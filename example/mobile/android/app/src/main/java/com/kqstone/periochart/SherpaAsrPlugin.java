@@ -237,6 +237,29 @@ public class SherpaAsrPlugin extends Plugin {
 
     private synchronized void ensureRecognizer() {
         if (recognizer != null) return;
+        // Degrade gracefully: hotwords must never take dictation down entirely.
+        try {
+            recognizer = createRecognizer(true);
+        } catch (Exception e) {
+            Log.w(TAG, "recognizer with hotwords failed, retrying without", e);
+            try {
+                recognizer = createRecognizer(false);
+            } catch (Exception e2) {
+                Log.w(TAG, "beam search recognizer failed, falling back to greedy", e2);
+                recognizer = createRecognizerGreedy();
+            }
+        }
+    }
+
+    private OnlineRecognizer createRecognizer(boolean useHotwords) {
+        return buildRecognizer("modified_beam_search", useHotwords);
+    }
+
+    private OnlineRecognizer createRecognizerGreedy() {
+        return buildRecognizer("greedy_search", false);
+    }
+
+    private OnlineRecognizer buildRecognizer(String decodingMethod, boolean useHotwords) {
         File dir = AsrModelDownloader.getModelDir(getContext());
 
         OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
@@ -251,7 +274,9 @@ public class SherpaAsrPlugin extends Plugin {
         modelConfig.setDebug(false);
         modelConfig.setProvider("cpu");
         modelConfig.setModelType("zipformer");
-        modelConfig.setModelingUnit("cjkchar+bpe");
+        // Hotwords are all Chinese characters present as single tokens. cjkchar+bpe would
+        // additionally require bpe.model via setBpeVocab; without it native creation fails.
+        modelConfig.setModelingUnit("cjkchar");
 
         FeatureConfig featConfig = new FeatureConfig();
         featConfig.setSampleRate(SAMPLE_RATE);
@@ -268,15 +293,17 @@ public class SherpaAsrPlugin extends Plugin {
         config.setModelConfig(modelConfig);
         config.setEndpointConfig(endpointConfig);
         config.setEnableEndpoint(true);
-        config.setDecodingMethod("modified_beam_search");
+        config.setDecodingMethod(decodingMethod);
         config.setMaxActivePaths(4);
-        String hotwordsPath = writeHotwordsFile();
-        if (hotwordsPath != null) {
-            config.setHotwordsFile(hotwordsPath);
-            config.setHotwordsScore(2.0f);
+        if (useHotwords) {
+            String hotwordsPath = writeHotwordsFile();
+            if (hotwordsPath != null) {
+                config.setHotwordsFile(hotwordsPath);
+                config.setHotwordsScore(2.0f);
+            }
         }
 
-        recognizer = new OnlineRecognizer(null, config);
+        return new OnlineRecognizer(null, config);
     }
 
     private String writeHotwordsFile() {
@@ -284,7 +311,7 @@ public class SherpaAsrPlugin extends Plugin {
             File file = new File(getContext().getFilesDir(), "perio-hotwords.txt");
             StringBuilder sb = new StringBuilder();
             for (String word : HOTWORDS) {
-                // cjkchar+bpe modeling unit: Chinese characters separated by spaces.
+                // cjkchar modeling unit: Chinese characters separated by spaces.
                 for (int i = 0; i < word.length(); i++) {
                     if (i > 0) sb.append(' ');
                     sb.append(word.charAt(i));
