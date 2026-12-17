@@ -1,4 +1,7 @@
 import { createServer } from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   createChart,
   createPatient,
@@ -11,7 +14,42 @@ import {
   updatePatient,
 } from './db.mjs';
 
-const PORT = Number(process.env.PORT || 3001);
+const DEFAULT_PORT = Number(process.env.PORT || 3001);
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+
+function tryServeStatic(res, staticDir, pathname) {
+  if (!staticDir) return false;
+  const safePath = pathname === '/' ? '/index.html' : pathname;
+  let filePath = resolve(staticDir, `.${safePath}`);
+  if (!filePath.startsWith(resolve(staticDir))) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return true;
+  }
+  if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+    filePath = join(staticDir, 'index.html');
+  }
+  if (!existsSync(filePath)) return false;
+  const ext = extname(filePath).toLowerCase();
+  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+  res.end(readFileSync(filePath));
+  return true;
+}
 
 function sendJson(res, status, payload) {
   res.writeHead(status, {
@@ -41,13 +79,15 @@ function readBody(req) {
   });
 }
 
-const server = createServer(async (req, res) => {
+export function createAppServer({ staticDir = process.env.PERIO_STATIC_DIR || '' } = {}) {
+  const resolvedStaticDir = staticDir ? resolve(staticDir) : '';
+  return createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     sendJson(res, 204, {});
     return;
   }
 
-  const url = new URL(req.url || '/', `http://localhost:${PORT}`);
+  const url = new URL(req.url || '/', 'http://127.0.0.1');
   const path = url.pathname;
 
   try {
@@ -176,12 +216,37 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    if (!path.startsWith('/api/') && tryServeStatic(res, resolvedStaticDir, path)) {
+      return;
+    }
+
     sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
     sendJson(res, 500, { error: err instanceof Error ? err.message : 'Internal error' });
   }
-});
+  });
+}
 
-server.listen(PORT, () => {
-  console.log(`[example-server] SQLite API listening on http://localhost:${PORT}`);
-});
+export function startServer({
+  port = DEFAULT_PORT,
+  host = '127.0.0.1',
+  staticDir = process.env.PERIO_STATIC_DIR || '',
+} = {}) {
+  const server = createAppServer({ staticDir });
+  return new Promise((resolvePromise, rejectPromise) => {
+    server.once('error', rejectPromise);
+    server.listen(port, host, () => {
+      const address = server.address();
+      const actualPort = typeof address === 'object' && address ? address.port : port;
+      console.log(`[example-server] SQLite API listening on http://${host}:${actualPort}`);
+      resolvePromise({ server, port: actualPort });
+    });
+  });
+}
+
+const isDirectRun =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isDirectRun) {
+  startServer();
+}

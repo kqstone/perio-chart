@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const DB_PATH = resolve(__dirname, '../data/perio.db');
+const DATA_DIR = process.env.PERIO_DATA_DIR
+  ? resolve(process.env.PERIO_DATA_DIR)
+  : resolve(__dirname, '../data');
+const DB_PATH = resolve(DATA_DIR, 'perio.db');
 
 mkdirSync(dirname(DB_PATH), { recursive: true });
 

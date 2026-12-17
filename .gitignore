@@ -5,5 +5,7 @@ dist-playground/
 .DS_Store
 *.tsbuildinfo
 
-# Example runtime SQLite database
+# Example runtime SQLite database & build artifacts
 example/data/
+example/dist/
+example/desktop/release/
