@@ -40,6 +40,8 @@
   "sideEffects": false,
   "scripts": {
     "dev": "vite",
+    "example:server": "node example/server/index.mjs",
+    "example:client": "vite --config example/vite.config.ts",
     "build": "tsup && node -e \"require('node:fs').writeFileSync('dist/css.d.ts', 'export {};\\n')\"",
     "build:playground": "vite build",
     "typecheck": "tsc --noEmit",

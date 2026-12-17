@@ -4,3 +4,6 @@ dist-playground/
 *.tgz
 .DS_Store
 *.tsbuildinfo
+
+# Example runtime SQLite database
+example/data/
