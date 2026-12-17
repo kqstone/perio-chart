@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 export interface AsrStatusResult {
   nativeSupported: boolean;
   modelReady: boolean;
+  offlineModelReady: boolean;
   downloading: boolean;
   listening: boolean;
   hasMicPermission: boolean;
@@ -30,6 +31,7 @@ export interface AsrStateEvent {
 export interface SherpaAsrPlugin {
   getStatus(): Promise<AsrStatusResult>;
   downloadModel(): Promise<{ ready: boolean }>;
+  warmUp(): Promise<{ warmed: boolean }>;
   deleteModel(): Promise<{ deleted: boolean }>;
   startListening(): Promise<{ started: boolean }>;
   stopListening(): Promise<{ text: string }>;
@@ -66,6 +68,7 @@ export const SherpaAsr: SherpaAsrPlugin = {
       return {
         nativeSupported: false,
         modelReady: false,
+        offlineModelReady: false,
         downloading: false,
         listening: false,
         hasMicPermission: false,
@@ -79,6 +82,12 @@ export const SherpaAsr: SherpaAsrPlugin = {
       throw new Error('离线语音模型仅支持在 Android APK 中下载运行');
     }
     return NativeSherpaAsr.downloadModel();
+  },
+  async warmUp() {
+    if (!isNativeAndroid()) {
+      return { warmed: false };
+    }
+    return NativeSherpaAsr.warmUp();
   },
   async deleteModel() {
     if (!isNativeAndroid()) {

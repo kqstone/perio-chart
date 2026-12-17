@@ -1,5 +1,5 @@
 import type { LlmConfig } from '../storage/localStore';
-import { buildPerioLlmSystemPrompt, type PerioDslField } from './perioRuleDsl';
+import { buildPerioLlmSystemPrompt, normalizeAsrText, type PerioDslField } from './perioRuleDsl';
 
 export interface LlmPreset {
   id: string;
@@ -68,7 +68,7 @@ export async function convertTextToPerioDsl({
   uiScopeFields,
   signal,
 }: ConvertTextToDslOptions): Promise<string> {
-  const userText = inputText.trim();
+  const userText = normalizeAsrText(inputText).trim();
   if (!userText) {
     throw new Error('请先输入或口述牙周检查内容');
   }
