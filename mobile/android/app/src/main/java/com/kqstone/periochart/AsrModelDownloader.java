@@ -30,6 +30,8 @@ public final class AsrModelDownloader {
         "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20";
     private static final String MODELSCOPE_BASE =
         "https://www.modelscope.cn/api/v1/models/pkufool/" + UPSTREAM_MODEL_NAME + "/repo?Revision=master&FilePath=";
+    private static final String HF_MIRROR_BASE =
+        "https://hf-mirror.com/csukuangfj/" + UPSTREAM_MODEL_NAME + "/resolve/main/";
     private static final String HF_BASE =
         "https://huggingface.co/csukuangfj/" + UPSTREAM_MODEL_NAME + "/resolve/main/";
 
@@ -56,25 +58,25 @@ public final class AsrModelDownloader {
             ASR_TOKENS_FILENAME,
             "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3",
             56_317L,
-            new String[] { MODELSCOPE_BASE + ASR_TOKENS_FILENAME, HF_BASE + ASR_TOKENS_FILENAME }
+            new String[] { MODELSCOPE_BASE + ASR_TOKENS_FILENAME, HF_MIRROR_BASE + ASR_TOKENS_FILENAME, HF_BASE + ASR_TOKENS_FILENAME }
         ),
         new ModelComponent(
             ASR_ENCODER_FILENAME,
             "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b",
             181_895_032L,
-            new String[] { MODELSCOPE_BASE + ASR_ENCODER_FILENAME, HF_BASE + ASR_ENCODER_FILENAME }
+            new String[] { MODELSCOPE_BASE + ASR_ENCODER_FILENAME, HF_MIRROR_BASE + ASR_ENCODER_FILENAME, HF_BASE + ASR_ENCODER_FILENAME }
         ),
         new ModelComponent(
             ASR_DECODER_FILENAME,
-            "2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d",
-            13_876_452L,
-            new String[] { MODELSCOPE_BASE + ASR_DECODER_FILENAME, HF_BASE + ASR_DECODER_FILENAME }
+            "1a70c593d71e53f023f5f55b0b4cfff5055abb786ee3992e5f63dc2e273cc4fa",
+            13_091_040L,
+            new String[] { MODELSCOPE_BASE + ASR_DECODER_FILENAME, HF_MIRROR_BASE + ASR_DECODER_FILENAME, HF_BASE + ASR_DECODER_FILENAME }
         ),
         new ModelComponent(
             ASR_JOINER_FILENAME,
             "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0",
             3_228_404L,
-            new String[] { MODELSCOPE_BASE + ASR_JOINER_FILENAME, HF_BASE + ASR_JOINER_FILENAME }
+            new String[] { MODELSCOPE_BASE + ASR_JOINER_FILENAME, HF_MIRROR_BASE + ASR_JOINER_FILENAME, HF_BASE + ASR_JOINER_FILENAME }
         )
     };
 
@@ -142,31 +144,41 @@ public final class AsrModelDownloader {
 
             boolean ok = false;
             for (String url : comp.urls) {
-                File tmpFile = new File(dir, comp.fileName + ".tmp");
-                if (tmpFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tmpFile.delete();
-                }
-
-                if (downloadFileWithProgress(url, tmpFile, completedBytes, totalBytes, comp.fileName, listener)) {
-                    if (verifySha256(tmpFile, comp.expectedSha256)) {
-                        if (targetFile.exists()) {
-                            //noinspection ResultOfMethodCallIgnored
-                            targetFile.delete();
+                for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+                    if (attempt > 0) {
+                        try {
+                            Thread.sleep(1500L);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
                         }
-                        if (tmpFile.renameTo(targetFile)) {
-                            ok = true;
-                            break;
-                        }
-                    } else {
-                        Log.w(TAG, "SHA256 mismatch for " + comp.fileName + " from " + url);
+                    }
+                    File tmpFile = new File(dir, comp.fileName + ".tmp");
+                    if (tmpFile.exists()) {
                         //noinspection ResultOfMethodCallIgnored
                         tmpFile.delete();
                     }
-                } else {
-                    //noinspection ResultOfMethodCallIgnored
-                    tmpFile.delete();
+
+                    if (downloadFileWithProgress(url, tmpFile, completedBytes, totalBytes, comp.fileName, listener)) {
+                        if (verifySha256(tmpFile, comp.expectedSha256)) {
+                            if (targetFile.exists()) {
+                                //noinspection ResultOfMethodCallIgnored
+                                targetFile.delete();
+                            }
+                            if (tmpFile.renameTo(targetFile)) {
+                                ok = true;
+                                break;
+                            }
+                        } else {
+                            Log.w(TAG, "SHA256 mismatch for " + comp.fileName + " from " + url);
+                            //noinspection ResultOfMethodCallIgnored
+                            tmpFile.delete();
+                        }
+                    } else {
+                        //noinspection ResultOfMethodCallIgnored
+                        tmpFile.delete();
+                    }
                 }
+                if (ok) break;
             }
 
             if (!ok) {
