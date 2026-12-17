@@ -18,10 +18,23 @@ export interface FurcationMarker {
   pointing: 'up' | 'down';
 }
 
+export interface DepthFillStop {
+  offset: number;
+  color: string;
+  opacity: number;
+}
+
+export interface DepthFillSegment {
+  points: DepthPoint[];
+  stops: DepthFillStop[];
+}
+
 export interface QuadrantDepthLines {
   /** Polylines (each array of points is one continuous segment; breaks at unrecorded/missing teeth). */
   recSegments: DepthPoint[][];
   pdSegments: DepthPoint[][];
+  /** Semi-transparent gradient fill polygons between REC and PD lines. */
+  depthFills: DepthFillSegment[];
   /** Positive BOP site dot coordinates (slightly coronal to CEJ). */
   bopDots: DepthPoint[];
   /** Positive plaque site dot coordinates (vertical center of crown). */
@@ -55,6 +68,49 @@ export function svgYToPixelY(fdi: number, svgY: number): number {
   return ((svgY - viewY) / viewH) * TOOTH_SVG_HEIGHT;
 }
 
+export function getPdSeverityStop(pd: number): { color: string; opacity: number } {
+  if (pd < 4) return { color: '#4ade80', opacity: 0.28 };
+  if (pd < 5) return { color: '#facc15', opacity: 0.32 };
+  return { color: '#f87171', opacity: 0.32 };
+}
+
+function buildDepthFillSegment(
+  recSeg: DepthPoint[],
+  pdSeg: DepthPoint[],
+  pdVals: number[],
+): DepthFillSegment | null {
+  if (recSeg.length < 2 || recSeg.length !== pdSeg.length || recSeg.length !== pdVals.length) {
+    return null;
+  }
+  const xStart = recSeg[0].x;
+  const xEnd = recSeg[recSeg.length - 1].x;
+  const span = xEnd - xStart;
+  if (span <= 0) return null;
+
+  const stops: DepthFillStop[] = [];
+  for (let i = 0; i < recSeg.length; i++) {
+    const offset = Number(((recSeg[i].x - xStart) / span).toFixed(4));
+    stops.push({ offset, ...getPdSeverityStop(pdVals[i]) });
+
+    if (i < recSeg.length - 1) {
+      const a = pdVals[i];
+      const b = pdVals[i + 1];
+      // Insert yellow midpoint when jumping directly between <4mm (green) and >=5mm (red)
+      if ((a < 4 && b >= 5) || (a >= 5 && b < 4)) {
+        const t = (4.5 - a) / (b - a);
+        const midX = recSeg[i].x + t * (recSeg[i + 1].x - recSeg[i].x);
+        const midOffset = Number(((midX - xStart) / span).toFixed(4));
+        stops.push({ offset: midOffset, ...getPdSeverityStop(4.5) });
+      }
+    }
+  }
+
+  return {
+    points: [...recSeg, ...[...pdSeg].reverse()],
+    stops,
+  };
+}
+
 /**
  * Builds REC (gingival margin) and PD (probing depth) polyline segments for a quadrant row.
  * - Baseline is each tooth's CEJ (`cejY`).
@@ -70,11 +126,25 @@ export function buildQuadrantDepthLines(
 ): QuadrantDepthLines {
   const recSegments: DepthPoint[][] = [];
   const pdSegments: DepthPoint[][] = [];
+  const depthFills: DepthFillSegment[] = [];
   const bopDots: DepthPoint[] = [];
   const plaqueDots: DepthPoint[] = [];
   const furcationMarkers: FurcationMarker[] = [];
   let currentRec: DepthPoint[] = [];
   let currentPd: DepthPoint[] = [];
+  let currentPdVals: number[] = [];
+
+  const flushSegment = () => {
+    if (currentRec.length > 0) {
+      recSegments.push(currentRec);
+      pdSegments.push(currentPd);
+      const fill = buildDepthFillSegment(currentRec, currentPd, currentPdVals);
+      if (fill) depthFills.push(fill);
+      currentRec = [];
+      currentPd = [];
+      currentPdVals = [];
+    }
+  };
 
   teeth.forEach((fdi, colIdx) => {
     const data = chartData[String(fdi)] ?? createDefaultToothData();
@@ -147,14 +217,7 @@ export function buildQuadrantDepthLines(
     }
 
     if (!spec || !isToothSideRecorded(data, side)) {
-      if (currentRec.length > 0) {
-        recSegments.push(currentRec);
-        currentRec = [];
-      }
-      if (currentPd.length > 0) {
-        pdSegments.push(currentPd);
-        currentPd = [];
-      }
+      flushSegment();
       return;
     }
 
@@ -166,7 +229,8 @@ export function buildQuadrantDepthLines(
     const recVals = side === 'buccal' ? data.recession_buccal : data.recession_lingual;
     const pdVals = side === 'buccal' ? data.probing_depth_buccal : data.probing_depth_lingual;
 
-    const centerX = colIdx * TOOTH_COL_WIDTH + TOOTH_COL_WIDTH / 2;
+    const gapOffset = midlineGap > 0 && colIdx >= Math.floor(teeth.length / 2) ? midlineGap : 0;
+    const centerX = colIdx * TOOTH_COL_WIDTH + TOOTH_COL_WIDTH / 2 + gapOffset;
     const dx = getSiteHalfSpread(fdi);
     const xs = [centerX - dx, centerX, centerX + dx];
 
@@ -175,11 +239,11 @@ export function buildQuadrantDepthLines(
       const pdY = gmY + apicalDir * pdVals[i] * DEPTH_PX_PER_MM;
       currentRec.push({ x: Number(xs[i].toFixed(2)), y: Number(gmY.toFixed(2)) });
       currentPd.push({ x: Number(xs[i].toFixed(2)), y: Number(pdY.toFixed(2)) });
+      currentPdVals.push(pdVals[i]);
     }
   });
 
-  if (currentRec.length > 0) recSegments.push(currentRec);
-  if (currentPd.length > 0) pdSegments.push(currentPd);
+  flushSegment();
 
-  return { recSegments, pdSegments, bopDots, plaqueDots, furcationMarkers };
+  return { recSegments, pdSegments, depthFills, bopDots, plaqueDots, furcationMarkers };
 }

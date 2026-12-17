@@ -3,6 +3,7 @@ import { createDefaultChartData, createDefaultToothData } from '../src/types';
 import {
   DEPTH_PX_PER_MM,
   buildQuadrantDepthLines,
+  getPdSeverityStop,
   isToothSideRecorded,
   svgYToPixelY,
 } from '../src/toothDepthLines';
@@ -127,5 +128,24 @@ describe('REC and PD depth lines', () => {
     const lowerLingual = buildQuadrantDepthLines([46], chart, 'lingual');
     expect(lowerLingual.furcationMarkers).toHaveLength(1);
     expect(lowerLingual.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'up' });
+  });
+
+  it('builds semi-transparent severity gradient fills between REC and PD lines', () => {
+    const chart = createDefaultChartData();
+    chart['11'] = { ...createDefaultToothData(), probing_depth_buccal: [2, 4, 6] };
+    chart['21'] = { ...createDefaultToothData(), probing_depth_buccal: [2, 6, 3] };
+
+    const result = buildQuadrantDepthLines([11, 21], chart, 'buccal', 1);
+    expect(result.depthFills).toHaveLength(1);
+
+    const fill = result.depthFills[0];
+    // 6 REC points + 6 reversed PD points
+    expect(fill.points).toHaveLength(12);
+    // 2->4 (green->yellow), 4->6 (yellow->red), 6->2 (red->yellow->green), 2->6 (green->yellow->red), 6->3 (red->yellow->green)
+    expect(fill.stops[0].color).toBe(getPdSeverityStop(2).color);
+    expect(fill.stops[1].color).toBe(getPdSeverityStop(4).color);
+    expect(fill.stops[2].color).toBe(getPdSeverityStop(6).color);
+    // Midline gap of 1px applied to second tooth (21)
+    expect(fill.points[3].x - fill.points[0].x).toBe(51);
   });
 });

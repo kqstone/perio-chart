@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useId, useMemo } from 'react';
 import { Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { ToothColumn } from './ToothColumn';
@@ -76,7 +76,8 @@ const DepthOverlay = memo(({ teeth, chartData, side, top, midlineGap = 0 }: {
   top: number;
   midlineGap?: number;
 }) => {
-  const { recSegments, pdSegments, bopDots, plaqueDots, furcationMarkers } = useMemo(
+  const gradientBaseId = useId();
+  const { recSegments, pdSegments, depthFills, bopDots, plaqueDots, furcationMarkers } = useMemo(
     () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap),
     [teeth, chartData, side, midlineGap],
   );
@@ -99,6 +100,34 @@ const DepthOverlay = memo(({ teeth, chartData, side, top, midlineGap = 0 }: {
       viewBox={`0 0 ${width} ${TOOTH_SVG_HEIGHT}`}
       style={{ top }}
     >
+      <defs>
+        {depthFills.map((fill, i) => (
+          <linearGradient
+            key={`grad-${i}`}
+            id={`${gradientBaseId}-fill-${i}`}
+            x1="0%"
+            y1="0%"
+            x2="100%"
+            y2="0%"
+          >
+            {fill.stops.map((stop, j) => (
+              <stop
+                key={j}
+                offset={`${stop.offset * 100}%`}
+                stopColor={stop.color}
+                stopOpacity={stop.opacity}
+              />
+            ))}
+          </linearGradient>
+        ))}
+      </defs>
+      {depthFills.map((fill, i) => (
+        <polygon
+          key={`fill-${i}`}
+          points={toPointsAttr(fill.points)}
+          fill={`url(#${gradientBaseId}-fill-${i})`}
+        />
+      ))}
       {recSegments.map((seg, i) => (
         <polyline
           key={`rec-${i}`}
@@ -200,7 +229,7 @@ export const PerioChartBoard: React.FC<{
         <div className="legend-item"><div style={{ width: 14, height: 14, borderRadius: '50%', background: '#ff4d4f' }} /> BOP positive</div>
         <div className="legend-item"><div style={{ width: 14, height: 14, borderRadius: 2, background: '#f59e0b' }} /> 菌斑 / PCR</div>
         <div className="legend-item"><div style={{ width: 14, height: 14, background: '#fff2f0', border: '1px solid #ff7875', borderRadius: 2 }} /> PD &gt;= 4mm</div>
-        <div className="legend-item"><div style={{ width: 16, height: 2, background: '#dc2626' }} /> 龈缘线 (REC)</div>
+        <div className="legend-item"><div style={{ width: 16, height: 2, background: '#f472b6' }} /> 龈缘线 (REC)</div>
         <div className="legend-item"><div style={{ width: 16, height: 2, background: '#2563eb' }} /> 探诊深度线 (PD)</div>
         <div className="legend-item"><div style={{ width: 14, height: 14, background: '#fffbe6', border: '1px solid #fadb14', borderRadius: 2 }} /> 低置信（请核对）</div>
         <div className="legend-item"><span style={{ fontSize: 14 }}>N</span> Natural</div>

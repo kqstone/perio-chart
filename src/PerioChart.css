@@ -75,7 +75,7 @@
 
 .depth-line-rec {
   fill: none;
-  stroke: #dc2626;
+  stroke: #f472b6;
   stroke-width: 1.6px;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -359,24 +359,17 @@
   vector-effect: non-scaling-stroke;
 }
 
-.tooth-svg.implant .tooth-svg-outline {
-  stroke: #7c3aed;
-  fill: #faf5ff;
+.tooth-svg-crown-tint {
+  fill: rgba(148, 163, 184, 0.25);
+  stroke: none;
 }
 
-.tooth-svg.crown .tooth-svg-outline {
-  stroke: #d97706;
-  fill: #fffbeb;
-}
-
-.tooth-svg.bridge .tooth-svg-outline {
-  stroke: #0d9488;
-  fill: #f0fdfa;
-}
-
-.tooth-svg.removable .tooth-svg-outline {
-  stroke: #ea580c;
-  fill: #fff7ed;
+.tooth-svg-base {
+  fill: rgba(203, 213, 225, 0.35);
+  stroke: #475569;
+  stroke-width: 1px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
 }
 
 .tooth-svg.missing .tooth-svg-outline {
