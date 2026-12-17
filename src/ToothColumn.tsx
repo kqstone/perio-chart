@@ -1,5 +1,5 @@
 import React, { useCallback, memo } from 'react';
-import { Tooltip, Popover } from 'antd';
+import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
 import {
   isMolar, isUpperMolar,
@@ -106,19 +106,17 @@ const BleedingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }:
 }) => (
   <div className="bleeding-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
     {values.map((v, i) => (
-      <Tooltip key={i} title={['MB', 'B', 'DB'][i]} mouseEnterDelay={0.8}>
-        <div
-          className={`bleed-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
-          tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
-          onClick={() => !disabled && onChange(i, !v)}
-          onKeyDown={e => {
-            if (disabled || e.repeat || e.key !== 'Control') return;
-            e.preventDefault();
-            onChange(i, !v);
-            focusNextTabIndex(tabIndices?.[i]);
-          }}
-        />
-      </Tooltip>
+      <div key={i}
+        className={`bleed-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
+        tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
+        onClick={() => !disabled && onChange(i, !v)}
+        onKeyDown={e => {
+          if (disabled || e.repeat || e.key !== 'Control') return;
+          e.preventDefault();
+          onChange(i, !v);
+          focusNextTabIndex(tabIndices?.[i]);
+        }}
+      />
     ))}
   </div>
 ));
@@ -132,19 +130,17 @@ const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndice
 }) => (
   <div className="plaque-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
     {values.map((v, i) => (
-      <Tooltip key={i} title={['近中', '颊侧', '远中'][i]} mouseEnterDelay={0.8}>
-        <div
-          className={`plaque-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
-          tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
-          onClick={() => !disabled && onChange(i, !v)}
-          onKeyDown={e => {
-            if (disabled || e.repeat || e.key !== 'Control') return;
-            e.preventDefault();
-            onChange(i, !v);
-            focusNextTabIndex(tabIndices?.[i]);
-          }}
-        />
-      </Tooltip>
+      <div key={i}
+        className={`plaque-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
+        tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
+        onClick={() => !disabled && onChange(i, !v)}
+        onKeyDown={e => {
+          if (disabled || e.repeat || e.key !== 'Control') return;
+          e.preventDefault();
+          onChange(i, !v);
+          focusNextTabIndex(tabIndices?.[i]);
+        }}
+      />
     ))}
   </div>
 ));
@@ -157,19 +153,17 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex 
   tabIndex?: number;
 }) => (
   <div className="plaque-row plaque-row-lingual" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
-    <Tooltip title="舌侧" mouseEnterDelay={0.8}>
-      <div
-        className={`plaque-dot ${value ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`}
-        tabIndex={disabled ? -1 : (tabIndex ?? 0)}
-        onClick={() => !disabled && onChange(!value)}
-        onKeyDown={e => {
-          if (disabled || e.repeat || e.key !== 'Control') return;
-          e.preventDefault();
-          onChange(!value);
-          focusNextTabIndex(tabIndex);
-        }}
-      />
-    </Tooltip>
+    <div
+      className={`plaque-dot ${value ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`}
+      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+      onClick={() => !disabled && onChange(!value)}
+      onKeyDown={e => {
+        if (disabled || e.repeat || e.key !== 'Control') return;
+        e.preventDefault();
+        onChange(!value);
+        focusNextTabIndex(tabIndex);
+      }}
+    />
   </div>
 ));
 
@@ -211,9 +205,8 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices }
 ));
 
 // Single furcation cell: click to cycle 0→I→II→III, or press 0/1/2/3 key
-const FurcationCell = memo(({ value, label, onChange, disabled, tabIndex }: {
+const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
   value: number;
-  label: string;
   onChange: (val: number) => void;
   disabled?: boolean;
   tabIndex?: number;
@@ -228,17 +221,15 @@ const FurcationCell = memo(({ value, label, onChange, disabled, tabIndex }: {
     }
   };
   return (
-    <Tooltip title={`${label} 根分叉 ${FURCATION_LABELS[value]}`} mouseEnterDelay={0.8}>
-      <div
-        className={`furcation-btn ${value > 0 ? `f${value}` : ''}`}
-        onClick={cycle}
-        onKeyDown={handleKey}
-        tabIndex={disabled ? -1 : (tabIndex ?? 0)}
-        style={{ userSelect: 'none', cursor: disabled ? 'not-allowed' : 'pointer' }}
-      >
-        {FURCATION_LABELS[value]}
-      </div>
-    </Tooltip>
+    <div
+      className={`furcation-btn ${value > 0 ? `f${value}` : ''}`}
+      onClick={cycle}
+      onKeyDown={handleKey}
+      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+      style={{ userSelect: 'none', cursor: disabled ? 'not-allowed' : 'pointer' }}
+    >
+      {FURCATION_LABELS[value]}
+    </div>
   );
 });
 
@@ -384,29 +375,27 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
   const mobVal = data.mobility ?? 0;
 
   const mobilityInput = (
-    <Tooltip title={`松动度 ${FURCATION_LABELS[mobVal]}`} mouseEnterDelay={0.8}>
-      <div
-        className={`furcation-btn ${mobVal > 0 ? `f${mobVal}` : ''}`}
-        onClick={() => !isMissing && onChange(fdi, 'mobility', (mobVal + 1) % 4)}
-        onKeyDown={e => {
-          if (isMissing) return;
-          const n = parseInt(e.key);
-          if (n >= 0 && n <= 3) {
-            onChange(fdi, 'mobility', n);
-            focusNextTabIndex(mobTabIndex);
-          }
-        }}
-        tabIndex={isMissing ? -1 : mobTabIndex}
-        style={{ userSelect: 'none', cursor: isMissing ? 'not-allowed' : 'pointer' }}
-      >
-        {FURCATION_LABELS[mobVal]}
-      </div>
-    </Tooltip>
+    <div
+      className={`furcation-btn ${mobVal > 0 ? `f${mobVal}` : ''}`}
+      onClick={() => !isMissing && onChange(fdi, 'mobility', (mobVal + 1) % 4)}
+      onKeyDown={e => {
+        if (isMissing) return;
+        const n = parseInt(e.key);
+        if (n >= 0 && n <= 3) {
+          onChange(fdi, 'mobility', n);
+          focusNextTabIndex(mobTabIndex);
+        }
+      }}
+      tabIndex={isMissing ? -1 : mobTabIndex}
+      style={{ userSelect: 'none', cursor: isMissing ? 'not-allowed' : 'pointer' }}
+    >
+      {FURCATION_LABELS[mobVal]}
+    </div>
   );
 
   const renderToothSide = (side: 'buccal' | 'lingual') => (
     <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
-      <div className={`tooth-svg-slot ${cfg.className}`} title={`${fdi} ${side === 'buccal' ? '颊侧' : '舌/腭侧'} (${cfg.label})`}>
+      <div className={`tooth-svg-slot ${cfg.className}`}>
         <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
         {isMissing && <span className="tooth-svg-missing-x">✕</span>}
       </div>
@@ -426,7 +415,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           {/* Buccal furcation placeholder — fixed height for all teeth */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcBuccal[0]} label="颊" onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} />
+              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} />
             )}
           </div>
           {renderToothSide('buccal')}
@@ -441,7 +430,6 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
                 <FurcationCell
                   key={i}
                   value={v}
-                  label={i === 0 ? '近舌' : '远舌'}
                   onChange={val => handleFurcLingual(i, val)}
                   disabled={isFurcationDisabled}
                   tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
@@ -465,7 +453,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           {/* Lingual furcation placeholder — fixed height */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcLingual[0]} label="舌" onChange={v => handleFurcLingual(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', 0, 1)} />
+              <FurcationCell value={furcLingual[0]} onChange={v => handleFurcLingual(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', 0, 1)} />
             )}
           </div>
           {renderToothSide('lingual')}
@@ -476,7 +464,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           {/* Buccal furcation placeholder — fixed height */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcBuccal[0]} label="颊" onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} />
+              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} />
             )}
           </div>
           {/* Buccal section (bottom for lower) */}
