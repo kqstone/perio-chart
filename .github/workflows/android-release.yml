@@ -108,7 +108,8 @@ jobs:
           export ANDROID_VERSION_NAME="$version-build.$GITHUB_RUN_NUMBER"
           echo "ANDROID_VERSION_CODE=$ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_NAME=$ANDROID_VERSION_NAME" >> "$GITHUB_ENV"
-          ./gradlew assembleRelease --no-daemon
+          echo "Building version $ANDROID_VERSION_NAME (versionCode $ANDROID_VERSION_CODE)"
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Verify signature and package APK
         run: |
