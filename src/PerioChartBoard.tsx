@@ -69,15 +69,16 @@ const furcationTrianglePoints = (m: FurcationMarker): string => {
   return `${m.x - hw},${m.y - hh} ${m.x + hw},${m.y - hh} ${m.x},${m.y + hh}`;
 };
 
-const DepthOverlay = memo(({ teeth, chartData, side, top }: {
+const DepthOverlay = memo(({ teeth, chartData, side, top, midlineGap = 0 }: {
   teeth: number[];
   chartData: ChartData;
   side: 'buccal' | 'lingual';
   top: number;
+  midlineGap?: number;
 }) => {
   const { recSegments, pdSegments, bopDots, plaqueDots, furcationMarkers } = useMemo(
-    () => buildQuadrantDepthLines(teeth, chartData, side),
-    [teeth, chartData, side],
+    () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap),
+    [teeth, chartData, side, midlineGap],
   );
   if (
     recSegments.length === 0 &&
@@ -89,7 +90,7 @@ const DepthOverlay = memo(({ teeth, chartData, side, top }: {
     return null;
   }
 
-  const width = teeth.length * TOOTH_COL_WIDTH;
+  const width = teeth.length * TOOTH_COL_WIDTH + midlineGap;
   return (
     <svg
       className="depth-line-overlay"
@@ -141,7 +142,7 @@ const Quadrant = memo(({ teeth, chartData, isUpper, uncertainByTooth, onToothCha
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => (
-  <div style={{ display: 'flex', position: 'relative' }}>
+  <div style={{ display: 'flex' }}>
     {teeth.map((fdi) => (
       <ToothColumn
         key={fdi}
@@ -152,20 +153,40 @@ const Quadrant = memo(({ teeth, chartData, isUpper, uncertainByTooth, onToothCha
         onChange={onToothChange}
       />
     ))}
-    <DepthOverlay
-      teeth={teeth}
-      chartData={chartData}
-      side={isUpper ? 'buccal' : 'lingual'}
-      top={TOP_SVG_OFFSET}
-    />
-    <DepthOverlay
-      teeth={teeth}
-      chartData={chartData}
-      side={isUpper ? 'lingual' : 'buccal'}
-      top={BOTTOM_SVG_OFFSET}
-    />
   </div>
 ));
+
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, uncertainByTooth, onToothChange }: {
+  rightTeeth: number[];
+  leftTeeth: number[];
+  chartData: ChartData;
+  isUpper: boolean;
+  uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
+  onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
+}) => {
+  const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
+  return (
+    <div style={{ display: 'flex', position: 'relative' }}>
+      <Quadrant teeth={rightTeeth} chartData={chartData} isUpper={isUpper} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
+      <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />
+      <Quadrant teeth={leftTeeth} chartData={chartData} isUpper={isUpper} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
+      <DepthOverlay
+        teeth={archTeeth}
+        chartData={chartData}
+        side={isUpper ? 'buccal' : 'lingual'}
+        top={TOP_SVG_OFFSET}
+        midlineGap={1}
+      />
+      <DepthOverlay
+        teeth={archTeeth}
+        chartData={chartData}
+        side={isUpper ? 'lingual' : 'buccal'}
+        top={BOTTOM_SVG_OFFSET}
+        midlineGap={1}
+      />
+    </div>
+  );
+});
 
 export const PerioChartBoard: React.FC<{
   chartData: ChartData;
@@ -207,20 +228,24 @@ export const PerioChartBoard: React.FC<{
           <RowLabels isUpper={false} />
         </div>
 
-        <div style={{ display: 'flex', flex: 1, overflowX: 'auto', paddingBottom: 16 }}>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <Quadrant teeth={UPPER_RIGHT_TEETH} chartData={chartData} isUpper={true} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
-            <div style={{ height: 2, background: '#1677ff', margin: '16px 0' }} />
-            <Quadrant teeth={LOWER_RIGHT_TEETH} chartData={chartData} isUpper={false} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
-          </div>
-
-          <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />
-
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <Quadrant teeth={UPPER_LEFT_TEETH} chartData={chartData} isUpper={true} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
-            <div style={{ height: 2, background: '#1677ff', margin: '16px 0' }} />
-            <Quadrant teeth={LOWER_LEFT_TEETH} chartData={chartData} isUpper={false} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
-          </div>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflowX: 'auto', paddingBottom: 16 }}>
+          <ArchRow
+            rightTeeth={UPPER_RIGHT_TEETH}
+            leftTeeth={UPPER_LEFT_TEETH}
+            chartData={chartData}
+            isUpper={true}
+            uncertainByTooth={uncertainByTooth}
+            onToothChange={onToothChange}
+          />
+          <div style={{ height: 2, background: '#1677ff', margin: '16px 0' }} />
+          <ArchRow
+            rightTeeth={LOWER_RIGHT_TEETH}
+            leftTeeth={LOWER_LEFT_TEETH}
+            chartData={chartData}
+            isUpper={false}
+            uncertainByTooth={uncertainByTooth}
+            onToothChange={onToothChange}
+          />
         </div>
       </div>
     </div>

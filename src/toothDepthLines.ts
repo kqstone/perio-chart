@@ -66,6 +66,7 @@ export function buildQuadrantDepthLines(
   teeth: number[],
   chartData: ChartData,
   side: 'buccal' | 'lingual',
+  midlineGap = 0,
 ): QuadrantDepthLines {
   const recSegments: DepthPoint[][] = [];
   const pdSegments: DepthPoint[][] = [];
@@ -87,7 +88,8 @@ export function buildQuadrantDepthLines(
     if (!isExcluded && spec) {
       const cejPxY = svgYToPixelY(fdi, spec.cejY);
       const coronalDir = spec.cejY > 55 ? 1 : -1;
-      const centerX = colIdx * TOOTH_COL_WIDTH + TOOTH_COL_WIDTH / 2;
+      const gapOffset = midlineGap > 0 && colIdx >= Math.floor(teeth.length / 2) ? midlineGap : 0;
+      const centerX = colIdx * TOOTH_COL_WIDTH + TOOTH_COL_WIDTH / 2 + gapOffset;
       const dx = getSiteHalfSpread(fdi);
       const xs = [centerX - dx, centerX, centerX + dx];
 
