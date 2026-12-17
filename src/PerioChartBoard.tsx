@@ -1,7 +1,14 @@
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { ToothColumn } from './ToothColumn';
+import {
+  TOOTH_COL_WIDTH,
+  TOOTH_SVG_HEIGHT,
+  buildQuadrantDepthLines,
+  type DepthPoint,
+  type FurcationMarker,
+} from './toothDepthLines';
 import {
   LOWER_TEETH_LEFT_TO_RIGHT,
   UPPER_TEETH_LEFT_TO_RIGHT,
@@ -46,6 +53,87 @@ const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
   );
 });
 
+const TOP_SVG_OFFSET = 108;
+const BOTTOM_SVG_OFFSET = 260;
+
+const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
+
+const FURCATION_ROMAN: Record<1 | 2 | 3, string> = { 1: 'I', 2: 'II', 3: 'III' };
+
+const furcationTrianglePoints = (m: FurcationMarker): string => {
+  const hw = 7.5;
+  const hh = 6.5;
+  if (m.pointing === 'up') {
+    return `${m.x},${m.y - hh} ${m.x - hw},${m.y + hh} ${m.x + hw},${m.y + hh}`;
+  }
+  return `${m.x - hw},${m.y - hh} ${m.x + hw},${m.y - hh} ${m.x},${m.y + hh}`;
+};
+
+const DepthOverlay = memo(({ teeth, chartData, side, top }: {
+  teeth: number[];
+  chartData: ChartData;
+  side: 'buccal' | 'lingual';
+  top: number;
+}) => {
+  const { recSegments, pdSegments, bopDots, plaqueDots, furcationMarkers } = useMemo(
+    () => buildQuadrantDepthLines(teeth, chartData, side),
+    [teeth, chartData, side],
+  );
+  if (
+    recSegments.length === 0 &&
+    pdSegments.length === 0 &&
+    bopDots.length === 0 &&
+    plaqueDots.length === 0 &&
+    furcationMarkers.length === 0
+  ) {
+    return null;
+  }
+
+  const width = teeth.length * TOOTH_COL_WIDTH;
+  return (
+    <svg
+      className="depth-line-overlay"
+      width={width}
+      height={TOOTH_SVG_HEIGHT}
+      viewBox={`0 0 ${width} ${TOOTH_SVG_HEIGHT}`}
+      style={{ top }}
+    >
+      {recSegments.map((seg, i) => (
+        <polyline
+          key={`rec-${i}`}
+          points={toPointsAttr(seg)}
+          className="depth-line-rec"
+        />
+      ))}
+      {pdSegments.map((seg, i) => (
+        <polyline
+          key={`pd-${i}`}
+          points={toPointsAttr(seg)}
+          className="depth-line-pd"
+        />
+      ))}
+      {bopDots.map((pt, i) => (
+        <circle key={`bop-${i}`} cx={pt.x} cy={pt.y} r={3.4} className="tooth-dot-bop" />
+      ))}
+      {plaqueDots.map((pt, i) => (
+        <circle key={`plq-${i}`} cx={pt.x} cy={pt.y} r={3.4} className="tooth-dot-plaque" />
+      ))}
+      {furcationMarkers.map((m, i) => (
+        <g key={`furc-${i}`} className={`furcation-marker grade-${m.grade}`}>
+          <polygon points={furcationTrianglePoints(m)} className="furcation-marker-triangle" />
+          <text
+            x={m.x}
+            y={m.pointing === 'up' ? m.y + 2 : m.y - 2}
+            className="furcation-marker-text"
+          >
+            {FURCATION_ROMAN[m.grade]}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+});
+
 const Quadrant = memo(({ teeth, chartData, isUpper, uncertainByTooth, onToothChange }: {
   teeth: number[];
   chartData: ChartData;
@@ -53,7 +141,7 @@ const Quadrant = memo(({ teeth, chartData, isUpper, uncertainByTooth, onToothCha
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => (
-  <div style={{ display: 'flex' }}>
+  <div style={{ display: 'flex', position: 'relative' }}>
     {teeth.map((fdi) => (
       <ToothColumn
         key={fdi}
@@ -64,6 +152,18 @@ const Quadrant = memo(({ teeth, chartData, isUpper, uncertainByTooth, onToothCha
         onChange={onToothChange}
       />
     ))}
+    <DepthOverlay
+      teeth={teeth}
+      chartData={chartData}
+      side={isUpper ? 'buccal' : 'lingual'}
+      top={TOP_SVG_OFFSET}
+    />
+    <DepthOverlay
+      teeth={teeth}
+      chartData={chartData}
+      side={isUpper ? 'lingual' : 'buccal'}
+      top={BOTTOM_SVG_OFFSET}
+    />
   </div>
 ));
 
@@ -79,6 +179,8 @@ export const PerioChartBoard: React.FC<{
         <div className="legend-item"><div style={{ width: 14, height: 14, borderRadius: '50%', background: '#ff4d4f' }} /> BOP positive</div>
         <div className="legend-item"><div style={{ width: 14, height: 14, borderRadius: 2, background: '#f59e0b' }} /> 菌斑 / PCR</div>
         <div className="legend-item"><div style={{ width: 14, height: 14, background: '#fff2f0', border: '1px solid #ff7875', borderRadius: 2 }} /> PD &gt;= 4mm</div>
+        <div className="legend-item"><div style={{ width: 16, height: 2, background: '#dc2626' }} /> 龈缘线 (REC)</div>
+        <div className="legend-item"><div style={{ width: 16, height: 2, background: '#2563eb' }} /> 探诊深度线 (PD)</div>
         <div className="legend-item"><div style={{ width: 14, height: 14, background: '#fffbe6', border: '1px solid #fadb14', borderRadius: 2 }} /> 低置信（请核对）</div>
         <div className="legend-item"><span style={{ fontSize: 14 }}>N</span> Natural</div>
         <div className="legend-item"><span style={{ fontSize: 14 }}>I</span> Implant</div>

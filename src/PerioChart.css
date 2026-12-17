@@ -52,6 +52,78 @@
   align-items: center;
   width: 58px;
   flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.perio-tooth-col *,
+.perio-tooth-col *::before,
+.perio-tooth-col *::after {
+  box-sizing: border-box;
+}
+
+.depth-line-overlay {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 2;
+}
+
+.depth-line-rec {
+  fill: none;
+  stroke: #dc2626;
+  stroke-width: 1.6px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.depth-line-pd {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 1.6px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tooth-dot-bop {
+  fill: #ef4444;
+}
+
+.tooth-dot-plaque {
+  fill: #9333ea;
+}
+
+.furcation-marker-triangle {
+  fill: #fffbeb;
+  stroke: #d97706;
+  stroke-width: 1.25px;
+  stroke-linejoin: round;
+}
+
+.furcation-marker.grade-2 .furcation-marker-triangle {
+  fill: #fef2f2;
+  stroke: #dc2626;
+}
+
+.furcation-marker.grade-3 .furcation-marker-triangle {
+  fill: #faf5ff;
+  stroke: #7c3aed;
+}
+
+.furcation-marker-text {
+  font-size: 7.5px;
+  font-weight: 700;
+  fill: #92400e;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.furcation-marker.grade-2 .furcation-marker-text {
+  fill: #b91c1c;
+}
+
+.furcation-marker.grade-3 .furcation-marker-text {
+  fill: #6d28d9;
 }
 
 .perio-tooth-col.missing {

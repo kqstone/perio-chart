@@ -29,6 +29,15 @@ export {
   getToothSvgViewBox,
 } from './toothSvgPaths';
 export type { ToothSideSvg, ToothSvgSpec } from './toothSvgPaths';
+export {
+  DEPTH_PX_PER_MM,
+  TOOTH_COL_WIDTH,
+  TOOTH_SVG_HEIGHT,
+  buildQuadrantDepthLines,
+  isToothSideRecorded,
+  svgYToPixelY,
+} from './toothDepthLines';
+export type { DepthPoint, FurcationMarker, QuadrantDepthLines } from './toothDepthLines';
 export { PerioRecognizeCompare } from './PerioRecognizeCompare';
 export { PerioChartWorkspace } from './PerioChartWorkspace';
 export type {
