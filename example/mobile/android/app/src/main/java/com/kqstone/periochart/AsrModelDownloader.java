@@ -47,6 +47,10 @@ public final class AsrModelDownloader {
         "https://hf-mirror.com/csukuangfj/" + OFFLINE_UPSTREAM_NAME + "/resolve/main/";
     private static final String OFFLINE_HF_BASE =
         "https://huggingface.co/csukuangfj/" + OFFLINE_UPSTREAM_NAME + "/resolve/main/";
+    // Mainland mirror (ModelScope CDN). Its q8 export differs by a few hundred bytes from the
+    // sherpa int8 export, so both SHA-256 values are accepted for the offline model file.
+    private static final String OFFLINE_MODELSCOPE_BASE =
+        "https://www.modelscope.cn/api/v1/models/xiaowangge/sherpa-onnx-sense-voice-small/repo?Revision=master&FilePath=";
 
     public interface ProgressListener {
         void onProgress(int percent, String message, boolean ready);
@@ -55,11 +59,11 @@ public final class AsrModelDownloader {
     private static final class ModelComponent {
         final String dirName;
         final String fileName;
-        final String expectedSha256;
+        final String[] expectedSha256;
         final long approxBytes;
         final String[] urls;
 
-        ModelComponent(String dirName, String fileName, String expectedSha256, long approxBytes, String[] urls) {
+        ModelComponent(String dirName, String fileName, String[] expectedSha256, long approxBytes, String[] urls) {
             this.dirName = dirName;
             this.fileName = fileName;
             this.expectedSha256 = expectedSha256;
@@ -72,28 +76,28 @@ public final class AsrModelDownloader {
         new ModelComponent(
             ASR_MODEL_DIR,
             ASR_TOKENS_FILENAME,
-            "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3",
+            new String[] { "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3" },
             56_317L,
             new String[] { MODELSCOPE_BASE + ASR_TOKENS_FILENAME, HF_MIRROR_BASE + ASR_TOKENS_FILENAME, HF_BASE + ASR_TOKENS_FILENAME }
         ),
         new ModelComponent(
             ASR_MODEL_DIR,
             ASR_ENCODER_FILENAME,
-            "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b",
+            new String[] { "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b" },
             181_895_032L,
             new String[] { MODELSCOPE_BASE + ASR_ENCODER_FILENAME, HF_MIRROR_BASE + ASR_ENCODER_FILENAME, HF_BASE + ASR_ENCODER_FILENAME }
         ),
         new ModelComponent(
             ASR_MODEL_DIR,
             ASR_DECODER_FILENAME,
-            "1a70c593d71e53f023f5f55b0b4cfff5055abb786ee3992e5f63dc2e273cc4fa",
+            new String[] { "1a70c593d71e53f023f5f55b0b4cfff5055abb786ee3992e5f63dc2e273cc4fa" },
             13_091_040L,
             new String[] { MODELSCOPE_BASE + ASR_DECODER_FILENAME, HF_MIRROR_BASE + ASR_DECODER_FILENAME, HF_BASE + ASR_DECODER_FILENAME }
         ),
         new ModelComponent(
             ASR_MODEL_DIR,
             ASR_JOINER_FILENAME,
-            "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0",
+            new String[] { "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0" },
             3_228_404L,
             new String[] { MODELSCOPE_BASE + ASR_JOINER_FILENAME, HF_MIRROR_BASE + ASR_JOINER_FILENAME, HF_BASE + ASR_JOINER_FILENAME }
         )
@@ -103,16 +107,27 @@ public final class AsrModelDownloader {
         new ModelComponent(
             OFFLINE_MODEL_DIR,
             OFFLINE_TOKENS_FILENAME,
-            "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+            new String[] { "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc" },
             315_894L,
-            new String[] { OFFLINE_HF_MIRROR_BASE + OFFLINE_TOKENS_FILENAME, OFFLINE_HF_BASE + OFFLINE_TOKENS_FILENAME }
+            new String[] {
+                OFFLINE_MODELSCOPE_BASE + OFFLINE_TOKENS_FILENAME,
+                OFFLINE_HF_MIRROR_BASE + OFFLINE_TOKENS_FILENAME,
+                OFFLINE_HF_BASE + OFFLINE_TOKENS_FILENAME
+            }
         ),
         new ModelComponent(
             OFFLINE_MODEL_DIR,
             OFFLINE_MODEL_FILENAME,
-            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+            new String[] {
+                "6887cdd6fc94c3e4cb5aea8b62dead45229643708d20b8ec8a4a736dfb45f6af",
+                "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+            },
             239_233_841L,
-            new String[] { OFFLINE_HF_MIRROR_BASE + OFFLINE_MODEL_FILENAME, OFFLINE_HF_BASE + OFFLINE_MODEL_FILENAME }
+            new String[] {
+                OFFLINE_MODELSCOPE_BASE + "model_q8.onnx",
+                OFFLINE_HF_MIRROR_BASE + OFFLINE_MODEL_FILENAME,
+                OFFLINE_HF_BASE + OFFLINE_MODEL_FILENAME
+            }
         )
     };
 
@@ -315,7 +330,7 @@ public final class AsrModelDownloader {
         }
     }
 
-    public static boolean verifySha256(File file, String expectedHex) {
+    public static boolean verifySha256(File file, String... expectedHexes) {
         if (!file.exists()) return false;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -331,7 +346,11 @@ public final class AsrModelDownloader {
             for (byte b : hash) {
                 sb.append(String.format(Locale.ROOT, "%02x", b));
             }
-            return sb.toString().equalsIgnoreCase(expectedHex);
+            String actual = sb.toString();
+            for (String expectedHex : expectedHexes) {
+                if (actual.equalsIgnoreCase(expectedHex)) return true;
+            }
+            return false;
         } catch (Exception e) {
             Log.e(TAG, "SHA256 verification error", e);
             return false;
