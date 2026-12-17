@@ -21,6 +21,7 @@ import { QrExportModal } from './components/QrExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ZoomableBoard } from './components/ZoomableBoard';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
+import { generateAndApplyEntry } from './llm/applyVoiceEntry';
 import {
   loadLlmConfig,
   loadStoredChart,
@@ -30,8 +31,10 @@ import {
 } from './storage/localStore';
 
 const SHORT_PRESS_MS = 300;
+/** Swipe up past this while holding to open the panel instead of auto-filling. */
+const SWIPE_UP_THRESHOLD_PX = 60;
 
-type VoicePhase = 'idle' | 'holding' | 'stopping';
+type VoicePhase = 'idle' | 'holding' | 'stopping' | 'generating';
 
 function MobileWorkspace() {
   const { message, modal } = AntdApp.useApp();
@@ -56,10 +59,13 @@ function MobileWorkspace() {
 
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   const [partialText, setPartialText] = useState('');
+  const [swipeUp, setSwipeUp] = useState(false);
   const voiceSessionRef = useRef<{
     startedAt: number;
     recording: boolean;
     segments: string[];
+    startY: number;
+    swipeUp: boolean;
   } | null>(null);
 
   const refreshAsrStatus = useCallback(async () => {
@@ -171,8 +177,15 @@ function MobileWorkspace() {
     if (voicePhase !== 'idle') return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const recording = asrStatus.nativeSupported && asrStatus.modelReady;
-    voiceSessionRef.current = { startedAt: Date.now(), recording, segments: [] };
+    voiceSessionRef.current = {
+      startedAt: Date.now(),
+      recording,
+      segments: [],
+      startY: event.clientY,
+      swipeUp: false,
+    };
     setPartialText('');
+    setSwipeUp(false);
     setVoicePhase('holding');
     if (recording) {
       void SherpaAsr.startListening().catch((err: unknown) => {
@@ -182,24 +195,36 @@ function MobileWorkspace() {
     }
   };
 
+  const handleVoicePressMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const session = voiceSessionRef.current;
+    if (!session || voicePhase !== 'holding') return;
+    const next = session.startY - event.clientY >= SWIPE_UP_THRESHOLD_PX;
+    if (next !== session.swipeUp) {
+      session.swipeUp = next;
+      setSwipeUp(next);
+    }
+  };
+
   const handleVoicePressEnd = async () => {
     const session = voiceSessionRef.current;
     if (!session || voicePhase !== 'holding') return;
     voiceSessionRef.current = null;
     const heldMs = Date.now() - session.startedAt;
+    const openPanel = session.swipeUp;
+    setSwipeUp(false);
 
     if (heldMs < SHORT_PRESS_MS) {
       setVoicePhase('idle');
       setPartialText('');
       if (session.recording) void SherpaAsr.stopListening().catch(() => undefined);
-      message.info('长按语音录入，松手进入录入面板');
+      message.info('长按语音录入：松手自动填入，上滑松手打开录入面板');
       return;
     }
 
     if (!session.recording) {
       setVoicePhase('idle');
       if (asrStatus.nativeSupported && !asrStatus.modelReady) {
-        message.warning('尚未下载离线语音模型，可在面板内前往设置下载，或用键盘/输入法语音输入');
+        message.warning('尚未下载离线语音模型，请在首页设置中下载，或在面板内用键盘/输入法语音输入');
       }
       openAiPanel('');
       return;
@@ -217,17 +242,55 @@ function MobileWorkspace() {
     if (stoppedText && !segments.join('，').includes(stoppedText)) {
       segments.push(stoppedText);
     }
+    const transcript = segments.join('，');
     setPartialText('');
-    setVoicePhase('idle');
     void refreshAsrStatus();
-    openAiPanel(segments.join('，'));
+
+    // Swipe up (or nothing recognised): hand the transcript to the panel.
+    if (openPanel || !transcript.trim()) {
+      setVoicePhase('idle');
+      openAiPanel(transcript);
+      return;
+    }
+
+    // Direct release: generate rules and fill the chart without the panel.
+    setVoicePhase('generating');
+    try {
+      const { result, summaryText, pdDefaultStripped } = await generateAndApplyEntry({
+        inputText: transcript,
+        config: llmConfig,
+        currentChart: chartData,
+        autoFillDefaultPd: llmConfig.autoFillDefaultPd,
+      });
+      setVoicePhase('idle');
+      handleApplyAiChart(result.chartData, summaryText);
+      if (pdDefaultStripped) {
+        message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
+      }
+      if (result.warnings.length > 0) {
+        message.warning(result.warnings.join('；'));
+      }
+    } catch (err) {
+      setVoicePhase('idle');
+      message.error(err instanceof Error ? err.message : 'LLM 生成失败，已打开面板可手动重试');
+      openAiPanel(transcript);
+    }
   };
 
-  const voiceHint = !asrStatus.nativeSupported
-    ? '浏览器预览：松手进入录入面板'
-    : !asrStatus.modelReady
-      ? '离线语音模型未下载，松手进入录入面板'
-      : partialText || '正在聆听，松手进入录入面板…';
+  const voiceHint =
+    voicePhase === 'generating'
+      ? '正在生成规则并填入…'
+      : !asrStatus.nativeSupported
+        ? '浏览器预览：松手进入录入面板'
+        : !asrStatus.modelReady
+          ? '离线语音模型未下载，松手进入录入面板'
+          : partialText || '正在聆听…';
+  const gestureHint =
+    voicePhase === 'holding' && asrStatus.nativeSupported && asrStatus.modelReady
+      ? swipeUp
+        ? '松手打开语音/文字面板'
+        : '上滑打开面板 · 松手自动生成并填入'
+      : null;
 
   return (
     <div className="mobile-shell">
@@ -244,7 +307,12 @@ function MobileWorkspace() {
         <PerioChartBoard chartData={chartData} hideRowLabels onToothChange={handleToothChange} />
       </ZoomableBoard>
 
-      {voicePhase !== 'idle' && <div className="mobile-voice-overlay">{voiceHint}</div>}
+      {voicePhase !== 'idle' && (
+        <div className={`mobile-voice-overlay${swipeUp ? ' swipe-up' : ''}`}>
+          <div>{voiceHint}</div>
+          {gestureHint && <div className="mobile-voice-gesture">{gestureHint}</div>}
+        </div>
+      )}
 
       {undoSnapshot && voicePhase === 'idle' && (
         <button type="button" className="mobile-undo-button" onClick={handleUndo}>
@@ -270,6 +338,7 @@ function MobileWorkspace() {
             className={`mobile-fab mobile-fab-voice${voicePhase !== 'idle' ? ' holding' : ''}`}
             aria-label="长按语音录入"
             onPointerDown={handleVoicePressStart}
+            onPointerMove={handleVoicePressMove}
             onPointerUp={() => void handleVoicePressEnd()}
             onPointerCancel={() => void handleVoicePressEnd()}
             onContextMenu={(event) => event.preventDefault()}
@@ -298,8 +367,6 @@ function MobileWorkspace() {
         initialTextKey={aiInitialTextKey}
         currentChart={chartData}
         config={llmConfig}
-        asrStatus={asrStatus}
-        onOpenSettings={() => setSettingsOpen(true)}
         onApplyChart={handleApplyAiChart}
       />
 

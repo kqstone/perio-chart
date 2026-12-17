@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultChartData, createDefaultToothData } from '../src/types';
-import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, parsePerioRuleDsl } from '../example/mobile/src/llm/perioRuleDsl';
+import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, isChartEmpty, parsePerioRuleDsl } from '../example/mobile/src/llm/perioRuleDsl';
+import { generateAndApplyEntry, guardPdDefault } from '../example/mobile/src/llm/applyVoiceEntry';
 
 describe('perioRuleDsl', () => {
   it('handles the user example: UR 1,3-6 prox 5-8, UL 4/6/7 prox 5-9, remaining 2-4, UR 8,2 missing', () => {
@@ -144,5 +145,75 @@ describe('perioRuleDsl', () => {
     expect(prompt).toContain('11,12,13,14,15,16,17');
     expect(prompt).toContain('PD');
   });
-});
 
+  it('detects empty vs non-empty charts for first-fill vs incremental entry', () => {
+    expect(isChartEmpty(createDefaultChartData())).toBe(true);
+    const chart = createDefaultChartData();
+    chart['16'] = { ...createDefaultToothData(), probing_depth_buccal: [3, 2, 3] };
+    expect(isChartEmpty(chart)).toBe(false);
+    const missingOnly = createDefaultChartData();
+    missingOnly['18'] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    expect(isChartEmpty(missingOnly)).toBe(false);
+  });
+
+  it('incremental entry on a non-empty chart only changes mentioned teeth/indices', async () => {
+    const base = createDefaultChartData();
+    base['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [6, 5, 6],
+      recession_buccal: [2, 1, 2],
+      bleeding_buccal: [true, false, true],
+      mobility: 2,
+    };
+    base['36'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [7, 4, 7],
+      probing_depth_lingual: [7, 4, 7],
+      mobility: 1,
+    };
+
+    const { result, incremental, pdDefaultStripped } = await generateAndApplyEntry({
+      inputText: '右上6邻面改成3到4毫米',
+      config: {} as never,
+      currentChart: base,
+      autoFillDefaultPd: true,
+      convertFn: async () => ['PD: 16 PROX = 3-4', 'PD_DEFAULT: 2-4'].join('\n'),
+    });
+
+    expect(incremental).toBe(true);
+    // PD_DEFAULT was not explicitly dictated, so it must not overwrite others.
+    expect(pdDefaultStripped).toBe(true);
+    expect(result.chartData['36']).toEqual(base['36']);
+    // Mentioned sites updated, unmentioned indices on the same tooth kept.
+    expect(result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
+    expect(result.chartData['16'].probing_depth_buccal[0]).toBeLessThanOrEqual(4);
+    expect(result.chartData['16'].probing_depth_buccal[1]).toBe(5);
+    expect(result.chartData['16'].recession_buccal).toEqual([2, 1, 2]);
+    expect(result.chartData['16'].bleeding_buccal).toEqual([true, false, true]);
+    expect(result.chartData['16'].mobility).toBe(2);
+    // No auto-fill on untouched teeth.
+    expect(result.chartData['11'].probing_depth_buccal).toEqual([0, 0, 0]);
+  });
+
+  it('keeps PD_DEFAULT in incremental entry only when remaining teeth are dictated', () => {
+    const dsl = 'PD: 16 PROX = 5-8\nPD_DEFAULT: 2-4';
+    expect(guardPdDefault(dsl, '右上6邻面5到8，余牙2到4', true)).toEqual({ dslText: dsl, stripped: false });
+    expect(guardPdDefault(dsl, '右上6邻面5到8', true).stripped).toBe(true);
+    expect(guardPdDefault(dsl, '右上6邻面5到8', false).stripped).toBe(false);
+  });
+
+  it('first fill on an empty chart still auto-fills unmentioned sites', async () => {
+    const { result, incremental } = await generateAndApplyEntry({
+      inputText: '右上6邻面5到8毫米',
+      config: {} as never,
+      currentChart: createDefaultChartData(),
+      autoFillDefaultPd: true,
+      convertFn: async () => 'PD: 16 PROX = 5-8',
+    });
+    expect(incremental).toBe(false);
+    for (const v of result.chartData['36'].probing_depth_buccal) {
+      expect(v).toBeGreaterThanOrEqual(1);
+      expect(v).toBeLessThanOrEqual(3);
+    }
+  });
+});

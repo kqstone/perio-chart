@@ -82,6 +82,17 @@ body,
   line-height: 1.5;
   text-align: center;
   pointer-events: none;
+  transition: background 0.15s ease;
+}
+
+.mobile-voice-overlay.swipe-up {
+  background: rgba(22, 119, 255, 0.92);
+}
+
+.mobile-voice-gesture {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.85;
 }
 
 .mobile-undo-button {
@@ -144,6 +155,10 @@ body,
 .mobile-fab-voice {
   width: 68px;
   height: 68px;
+  /* Pointer move must keep firing for the swipe-up gesture. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   border: none;
   background: #1677ff;
   color: #ffffff;

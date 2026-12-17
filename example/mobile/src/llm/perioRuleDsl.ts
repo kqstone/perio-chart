@@ -714,6 +714,31 @@ function resetToothField(tooth: ToothData, field: PerioDslField): void {
   }
 }
 
+/**
+ * True when every tooth is still at its default values. Used to decide
+ * first fill (empty chart, full generation) vs incremental entry on the
+ * same chart (only mentioned teeth/indices may change).
+ */
+export function isChartEmpty(chartData: ChartData): boolean {
+  const normalized = buildChartData(chartData);
+  return Object.values(normalized).every((tooth) => {
+    const plaque = normalizePlaque(tooth.plaque);
+    return (
+      tooth.tooth_type === 'natural' &&
+      !tooth.mobility &&
+      tooth.probing_depth_buccal.every((v) => v === 0) &&
+      tooth.probing_depth_lingual.every((v) => v === 0) &&
+      tooth.recession_buccal.every((v) => v === 0) &&
+      tooth.recession_lingual.every((v) => v === 0) &&
+      tooth.bleeding_buccal.every((v) => !v) &&
+      tooth.bleeding_lingual.every((v) => !v) &&
+      plaque.every((v) => !v) &&
+      (tooth.furcation_buccal ?? []).every((v) => v === 0) &&
+      (tooth.furcation_lingual ?? []).every((v) => v === 0)
+    );
+  });
+}
+
 /** Resolve and apply a compact DSL text onto a base ChartData with strict scope enforcement. */
 export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}): ApplyDslResult {
   const program = parsePerioRuleDsl(rawText);

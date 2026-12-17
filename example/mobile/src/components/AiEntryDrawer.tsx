@@ -14,15 +14,7 @@ import {
   Typography,
   message,
 } from 'antd';
-import {
-  AudioMutedOutlined,
-  AudioOutlined,
-  CheckOutlined,
-  ReloadOutlined,
-  RobotOutlined,
-  SettingOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons';
+import { CheckOutlined, ReloadOutlined, RobotOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import {
   ALL_PERIO_DSL_FIELDS,
   applyPerioRuleDsl,
@@ -31,7 +23,7 @@ import {
   type PerioDslField,
 } from '../llm/perioRuleDsl';
 import { convertTextToPerioDsl } from '../llm/llmClient';
-import { SherpaAsr, type AsrStatusResult } from '../native/sherpaAsr';
+import { guardPdDefault, resolveEntryMode } from '../llm/applyVoiceEntry';
 import type { ChartData } from '../../../../src/types';
 import type { LlmConfig } from '../storage/localStore';
 
@@ -47,8 +39,6 @@ interface AiEntryDrawerProps {
   initialTextKey?: number;
   currentChart: ChartData;
   config: LlmConfig;
-  asrStatus: AsrStatusResult;
-  onOpenSettings: () => void;
   onApplyChart: (nextChart: ChartData, summaryText: string) => void;
 }
 
@@ -64,9 +54,6 @@ const FIELD_LABELS: Record<PerioDslField, string> = {
   TYPE: '牙型/缺失',
 };
 
-const EXAMPLE_TEXT =
-  '右上1、3到6邻面牙周袋5-8mm，左上4/6/7邻面5-9mm，余牙及余位点2-4mm，右上8、2缺失';
-
 export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   open,
   onClose,
@@ -74,13 +61,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   initialTextKey = 0,
   currentChart,
   config,
-  asrStatus,
-  onOpenSettings,
   onApplyChart,
 }) => {
   const [speechText, setSpeechText] = useState('');
-  const [partialText, setPartialText] = useState('');
-  const [listening, setListening] = useState(false);
 
   const [toothScopeMode, setToothScopeMode] = useState<ToothScopeMode>('auto');
   const [customToothScope, setCustomToothScope] = useState('');
@@ -98,51 +81,15 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
   const deliveredTextKeyRef = useRef(0);
   useEffect(() => {
-    if (!open || !initialText?.trim() || deliveredTextKeyRef.current === initialTextKey) return;
+    if (!open || deliveredTextKeyRef.current === initialTextKey) return;
     deliveredTextKeyRef.current = initialTextKey;
-    const incoming = initialText.trim();
-    setSpeechText((prev) => (prev.trim() ? `${prev.trim()}，${incoming}` : incoming));
+    // Each entry starts fresh: only the current dictation, no appending to
+    // the previous text and no stale rule preview.
+    setSpeechText((initialText ?? '').trim());
+    setDslText('');
     // Only react to a newly delivered transcript, not to open/text identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTextKey]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
-
-    handles.push(
-      SherpaAsr.addListener('partialResult', (ev) => {
-        setPartialText(ev.text);
-      }),
-    );
-    handles.push(
-      SherpaAsr.addListener('finalResult', (ev) => {
-        setPartialText('');
-        if (ev.text.trim()) {
-          setSpeechText((prev) => (prev.trim() ? `${prev.trim()}，${ev.text.trim()}` : ev.text.trim()));
-        }
-      }),
-    );
-    handles.push(
-      SherpaAsr.addListener('stateChange', (ev) => {
-        setListening(ev.listening);
-        if (!ev.listening) setPartialText('');
-      }),
-    );
-    handles.push(
-      SherpaAsr.addListener('asrError', (ev) => {
-        setListening(false);
-        setPartialText('');
-        message.error(ev.message || '离线语音识别出错');
-      }),
-    );
-
-    return () => {
-      handles.forEach((p) => {
-        void p.then((h) => h.remove());
-      });
-    };
-  }, [open]);
 
   const resolvedUiScopeTeeth = useMemo<number[] | null>(() => {
     if (toothScopeMode === 'auto') return null;
@@ -158,49 +105,22 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
     return selectedFields;
   }, [limitFields, selectedFields]);
 
+  const entryMode = useMemo(
+    () => resolveEntryMode(currentChart, autoFillPd),
+    [currentChart, autoFillPd],
+  );
+
   const previewResult = useMemo<ApplyDslResult | null>(() => {
     if (!dslText.trim()) return null;
     return applyPerioRuleDsl(dslText, {
       baseChart: currentChart,
-      autoFillDefaultPd: autoFillPd,
+      autoFillDefaultPd: entryMode.autoFillDefaultPd,
+      resetScopedFields: entryMode.resetScopedFields,
       uiScopeTeeth: resolvedUiScopeTeeth,
       uiScopeFields: resolvedUiScopeFields,
       seed,
     });
-  }, [dslText, currentChart, autoFillPd, resolvedUiScopeTeeth, resolvedUiScopeFields, seed]);
-
-  const handleToggleVoice = async () => {
-    if (listening) {
-      try {
-        await SherpaAsr.stopListening();
-        setListening(false);
-        setPartialText('');
-      } catch (err) {
-        setListening(false);
-        message.error(err instanceof Error ? err.message : '停止语音识别失败');
-      }
-      return;
-    }
-
-    if (!asrStatus.nativeSupported) {
-      message.info('浏览器预览模式请直接使用键盘输入或点击下方示例填充');
-      return;
-    }
-    if (!asrStatus.modelReady) {
-      message.warning('尚未下载离线语音模型，请先在设置中下载（或直接用系统输入法语音输入）');
-      onOpenSettings();
-      return;
-    }
-
-    try {
-      setPartialText('');
-      await SherpaAsr.startListening();
-      setListening(true);
-    } catch (err) {
-      setListening(false);
-      message.error(err instanceof Error ? err.message : '启动语音识别失败');
-    }
-  };
+  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, seed]);
 
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
@@ -211,9 +131,14 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
         uiScopeTeeth: resolvedUiScopeTeeth,
         uiScopeFields: resolvedUiScopeFields,
       });
-      setDslText(output);
+      const guarded = guardPdDefault(output, speechText, entryMode.incremental);
+      setDslText(guarded.dslText);
       setSeed((s) => s + 1);
-      message.success('已生成紧凑规则文本，请核对后应用');
+      if (guarded.stripped) {
+        message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
+      } else {
+        message.success('已生成紧凑规则文本，请核对后应用');
+      }
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'LLM 解析失败');
     } finally {
@@ -238,38 +163,10 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
       open={open}
       onClose={onClose}
       destroyOnHidden
-      extra={
-        <Button size="small" icon={<SettingOutlined />} onClick={onOpenSettings}>
-          设置
-        </Button>
-      }
     >
       <Flex vertical gap={12}>
-        <Flex gap={8} wrap="wrap" align="center">
-          <Button
-            type={listening ? 'primary' : 'default'}
-            danger={listening}
-            icon={listening ? <AudioMutedOutlined /> : <AudioOutlined />}
-            onClick={() => void handleToggleVoice()}
-          >
-            {listening ? '停止口述' : asrStatus.modelReady ? '离线语音口述' : '语音输入'}
-          </Button>
-          <Button size="small" onClick={() => setSpeechText(EXAMPLE_TEXT)}>
-            填入示例描述
-          </Button>
-          {!asrStatus.modelReady && asrStatus.nativeSupported ? (
-            <Button size="small" type="link" onClick={onOpenSettings}>
-              下载离线语音模型
-            </Button>
-          ) : null}
-        </Flex>
-
-        {listening || partialText ? (
-          <Alert
-            type="info"
-            showIcon
-            title={partialText ? `正在识别：${partialText}` : '正在聆听，请连续口述牙周检查结果...'}
-          />
+        {entryMode.incremental ? (
+          <Alert type="info" showIcon title="增量录入：仅修改提及的牙位及指数，未提及保持原样" />
         ) : null}
 
         <TextArea
@@ -321,7 +218,12 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
           <Flex align="center" justify="space-between">
             <Text style={{ fontSize: 12 }}>未提及在位牙位点自动随机填入 PD 1-3mm</Text>
-            <Switch size="small" checked={autoFillPd} onChange={setAutoFillPd} />
+            <Switch
+              size="small"
+              checked={entryMode.autoFillDefaultPd}
+              disabled={entryMode.incremental}
+              onChange={setAutoFillPd}
+            />
           </Flex>
         </Flex>
 
