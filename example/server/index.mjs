@@ -1,10 +1,14 @@
 import { createServer } from 'node:http';
 import {
   createChart,
+  createPatient,
   deleteChart,
+  deletePatient,
   getChart,
-  listCharts,
+  getPatient,
+  listPatients,
   updateChart,
+  updatePatient,
 } from './db.mjs';
 
 const PORT = Number(process.env.PORT || 3001);
@@ -52,33 +56,96 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === 'GET' && path === '/api/charts') {
-      sendJson(res, 200, { items: listCharts() });
+    // Patients collection
+    if (req.method === 'GET' && path === '/api/patients') {
+      const q = url.searchParams.get('q') || '';
+      sendJson(res, 200, { items: listPatients(q) });
       return;
     }
 
-    if (req.method === 'POST' && path === '/api/charts') {
+    if (req.method === 'POST' && path === '/api/patients') {
       const body = await readBody(req);
-      if (!body.patient_name) {
-        sendJson(res, 400, { error: 'patient_name is required' });
-        return;
+      try {
+        const created = createPatient({
+          name: body.name,
+          gender: body.gender || '',
+          birth_date: body.birth_date || '',
+          record_no: body.record_no || '',
+        });
+        sendJson(res, 201, created);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid patient payload' });
       }
-      const created = createChart({
-        patient_name: body.patient_name,
-        chart_date: body.chart_date || new Date().toISOString().slice(0, 10),
-        notes: body.notes || '',
-        data: body.data || {},
-      });
-      sendJson(res, 201, created);
       return;
     }
 
-    const match = path.match(/^\/api\/charts\/(\d+)$/);
-    if (match) {
-      const id = Number(match[1]);
+    // Patient item
+    const patientMatch = path.match(/^\/api\/patients\/(\d+)$/);
+    if (patientMatch) {
+      const patientId = Number(patientMatch[1]);
 
       if (req.method === 'GET') {
-        const chart = getChart(id);
+        const patient = getPatient(patientId);
+        if (!patient) {
+          sendJson(res, 404, { error: 'Patient not found' });
+          return;
+        }
+        sendJson(res, 200, patient);
+        return;
+      }
+
+      if (req.method === 'PUT') {
+        const body = await readBody(req);
+        try {
+          const updated = updatePatient(patientId, body);
+          if (!updated) {
+            sendJson(res, 404, { error: 'Patient not found' });
+            return;
+          }
+          sendJson(res, 200, updated);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : 'Update patient failed' });
+        }
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        const deleted = deletePatient(patientId);
+        if (!deleted) {
+          sendJson(res, 404, { error: 'Patient not found' });
+          return;
+        }
+        sendJson(res, 200, { deleted: true });
+        return;
+      }
+    }
+
+    // Create chart under a patient
+    const patientChartsMatch = path.match(/^\/api\/patients\/(\d+)\/charts$/);
+    if (patientChartsMatch && req.method === 'POST') {
+      const patientId = Number(patientChartsMatch[1]);
+      const body = await readBody(req);
+      try {
+        const created = createChart({
+          patient_id: patientId,
+          chart_date: body.chart_date || new Date().toISOString().slice(0, 10),
+          data: body.data || {},
+          copy_from_chart_id: body.copy_from_chart_id,
+        });
+        sendJson(res, 201, created);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Create chart failed' });
+      }
+      return;
+    }
+
+    // Single chart item
+    const chartMatch = path.match(/^\/api\/charts\/(\d+)$/);
+    if (chartMatch) {
+      const chartId = Number(chartMatch[1]);
+
+      if (req.method === 'GET') {
+        const chart = getChart(chartId);
         if (!chart) {
           sendJson(res, 404, { error: 'Chart not found' });
           return;
@@ -89,7 +156,7 @@ const server = createServer(async (req, res) => {
 
       if (req.method === 'PUT') {
         const body = await readBody(req);
-        const updated = updateChart(id, body);
+        const updated = updateChart(chartId, body);
         if (!updated) {
           sendJson(res, 404, { error: 'Chart not found' });
           return;
@@ -99,7 +166,7 @@ const server = createServer(async (req, res) => {
       }
 
       if (req.method === 'DELETE') {
-        const deleted = deleteChart(id);
+        const deleted = deleteChart(chartId);
         if (!deleted) {
           sendJson(res, 404, { error: 'Chart not found' });
           return;

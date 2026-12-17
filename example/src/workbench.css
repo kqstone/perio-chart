@@ -1,0 +1,15 @@
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-content {
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  .ant-layout,
+  .ant-layout-content {
+    background: #fff !important;
+  }
+}

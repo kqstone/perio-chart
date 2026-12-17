@@ -9,20 +9,98 @@ const DB_PATH = resolve(__dirname, '../data/perio.db');
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA foreign_keys = ON');
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS charts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    patient_name TEXT NOT NULL,
-    chart_date TEXT NOT NULL,
-    notes TEXT NOT NULL DEFAULT '',
-    data_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )
-`);
+function generateRecordNo(idOrSeq) {
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const seqPart = String(idOrSeq).padStart(3, '0');
+  return `P${datePart}-${seqPart}`;
+}
 
-const countRow = db.prepare('SELECT COUNT(*) AS count FROM charts').get();
-if (countRow.count === 0) {
+function initSchemaAndMigrate() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS patients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      record_no TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      gender TEXT NOT NULL DEFAULT '',
+      birth_date TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+
+  const chartsTable = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'charts'")
+    .get();
+
+  if (chartsTable) {
+    const columns = db.prepare('PRAGMA table_info(charts)').all();
+    const hasPatientId = columns.some((c) => c.name === 'patient_id');
+    const hasPatientName = columns.some((c) => c.name === 'patient_name');
+
+    if (!hasPatientId && hasPatientName) {
+      db.exec('ALTER TABLE charts RENAME TO charts_legacy');
+      db.exec(`
+        CREATE TABLE charts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+          chart_date TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      `);
+
+      const legacyRows = db
+        .prepare('SELECT id, patient_name, chart_date, data_json, updated_at FROM charts_legacy ORDER BY id ASC')
+        .all();
+
+      const patientIdByName = new Map();
+      const insertPatient = db.prepare(
+        `INSERT INTO patients (record_no, name, gender, birth_date, created_at, updated_at)
+         VALUES (?, ?, '', '', ?, ?)`
+      );
+      const insertChart = db.prepare(
+        `INSERT INTO charts (patient_id, chart_date, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+
+      let seq = 1;
+      for (const row of legacyRows) {
+        const cleanName = String(row.patient_name || '未命名患者').trim() || '未命名患者';
+        let patientId = patientIdByName.get(cleanName);
+        if (!patientId) {
+          const ts = row.updated_at || new Date().toISOString().slice(0, 19).replace('T', ' ');
+          const res = insertPatient.run(generateRecordNo(seq++), cleanName, ts, ts);
+          patientId = Number(res.lastInsertRowid);
+          patientIdByName.set(cleanName, patientId);
+        }
+        const ts = row.updated_at || new Date().toISOString().slice(0, 19).replace('T', ' ');
+        insertChart.run(patientId, row.chart_date || new Date().toISOString().slice(0, 10), row.data_json, ts, ts);
+      }
+
+      db.exec('DROP TABLE charts_legacy');
+      return;
+    }
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS charts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+      chart_date TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+}
+
+initSchemaAndMigrate();
+
+const patientCountRow = db.prepare('SELECT COUNT(*) AS count FROM patients').get();
+if (patientCountRow.count === 0) {
   const sampleData = {
     '18': {
       tooth_type: 'missing',
@@ -402,71 +480,235 @@ if (countRow.count === 0) {
     },
   };
 
+  const today = new Date().toISOString().slice(0, 10);
+  const prevDate = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
+
+  const patientRes = db
+    .prepare(
+      `INSERT INTO patients (record_no, name, gender, birth_date)
+       VALUES (?, ?, ?, ?)`
+    )
+    .run('P20260001', '张伟', 'male', '1984-05-12');
+
+  const demoPatientId = Number(patientRes.lastInsertRowid);
+
   db.prepare(
-    `INSERT INTO charts (patient_name, chart_date, notes, data_json)
-     VALUES (?, ?, ?, ?)`
-  ).run(
-    '张伟 (示例患者)',
-    new Date().toISOString().slice(0, 10),
-    '初诊牙周检查记录（中度牙周炎，局部重度）',
-    JSON.stringify(sampleData)
-  );
+    `INSERT INTO charts (patient_id, chart_date, data_json)
+     VALUES (?, ?, ?)`
+  ).run(demoPatientId, prevDate, JSON.stringify(sampleData));
+
+  db.prepare(
+    `INSERT INTO charts (patient_id, chart_date, data_json)
+     VALUES (?, ?, ?)`
+  ).run(demoPatientId, today, JSON.stringify(sampleData));
 }
 
-export function listCharts() {
+export function listPatients(query = '') {
+  const q = String(query || '').trim();
+  const baseSql = `
+    SELECT
+      p.id,
+      p.record_no,
+      p.name,
+      p.gender,
+      p.birth_date,
+      p.created_at,
+      p.updated_at,
+      COUNT(c.id) AS chart_count,
+      MAX(c.chart_date) AS last_chart_date
+    FROM patients p
+    LEFT JOIN charts c ON c.patient_id = p.id
+  `;
+
+  if (q) {
+    const like = `%${q}%`;
+    return db
+      .prepare(
+        `${baseSql}
+         WHERE p.name LIKE ? OR p.record_no LIKE ?
+         GROUP BY p.id
+         ORDER BY COALESCE(MAX(c.updated_at), p.updated_at) DESC, p.id DESC`
+      )
+      .all(like, like);
+  }
+
   return db
     .prepare(
-      'SELECT id, patient_name, chart_date, notes, updated_at FROM charts ORDER BY id DESC'
+      `${baseSql}
+       GROUP BY p.id
+       ORDER BY COALESCE(MAX(c.updated_at), p.updated_at) DESC, p.id DESC`
     )
     .all();
+}
+
+export function getPatient(id) {
+  const patient = db
+    .prepare(
+      `SELECT id, record_no, name, gender, birth_date, created_at, updated_at
+       FROM patients WHERE id = ?`
+    )
+    .get(id);
+  if (!patient) return null;
+
+  const charts = db
+    .prepare(
+      `SELECT id, patient_id, chart_date, created_at, updated_at
+       FROM charts
+       WHERE patient_id = ?
+       ORDER BY chart_date DESC, id DESC`
+    )
+    .all(id);
+
+  return { ...patient, charts };
+}
+
+export function createPatient({ name, gender = '', birth_date = '', record_no = '' }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    throw new Error('患者姓名不能为空');
+  }
+
+  let finalRecordNo = String(record_no || '').trim();
+  if (!finalRecordNo) {
+    const maxRow = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM patients').get();
+    finalRecordNo = generateRecordNo(Number(maxRow.max_id) + 1);
+  }
+
+  const existing = db.prepare('SELECT id FROM patients WHERE record_no = ?').get(finalRecordNo);
+  if (existing) {
+    throw new Error(`病历号 "${finalRecordNo}" 已存在`);
+  }
+
+  const result = db
+    .prepare(
+      `INSERT INTO patients (record_no, name, gender, birth_date, created_at, updated_at)
+       VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`
+    )
+    .run(finalRecordNo, cleanName, gender || '', birth_date || '');
+
+  return getPatient(Number(result.lastInsertRowid));
+}
+
+export function updatePatient(id, { name, gender, birth_date, record_no }) {
+  const existing = db
+    .prepare('SELECT id, record_no, name, gender, birth_date FROM patients WHERE id = ?')
+    .get(id);
+  if (!existing) return null;
+
+  const nextName = name !== undefined ? String(name).trim() : existing.name;
+  if (!nextName) {
+    throw new Error('患者姓名不能为空');
+  }
+
+  const nextRecordNo = record_no !== undefined ? String(record_no).trim() : existing.record_no;
+  if (!nextRecordNo) {
+    throw new Error('病历号不能为空');
+  }
+
+  if (nextRecordNo !== existing.record_no) {
+    const dup = db
+      .prepare('SELECT id FROM patients WHERE record_no = ? AND id != ?')
+      .get(nextRecordNo, id);
+    if (dup) {
+      throw new Error(`病历号 "${nextRecordNo}" 已存在`);
+    }
+  }
+
+  db.prepare(
+    `UPDATE patients
+     SET record_no = ?, name = ?, gender = ?, birth_date = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(
+    nextRecordNo,
+    nextName,
+    gender !== undefined ? gender : existing.gender,
+    birth_date !== undefined ? birth_date : existing.birth_date,
+    id
+  );
+
+  return getPatient(id);
+}
+
+export function deletePatient(id) {
+  const result = db.prepare('DELETE FROM patients WHERE id = ?').run(id);
+  return result.changes > 0;
 }
 
 export function getChart(id) {
   const row = db
     .prepare(
-      'SELECT id, patient_name, chart_date, notes, data_json, updated_at FROM charts WHERE id = ?'
+      `SELECT c.id, c.patient_id, c.chart_date, c.data_json, c.created_at, c.updated_at,
+              p.name AS patient_name, p.record_no AS patient_record_no
+       FROM charts c
+       JOIN patients p ON p.id = c.patient_id
+       WHERE c.id = ?`
     )
     .get(id);
   if (!row) return null;
   return {
     id: row.id,
+    patient_id: row.patient_id,
     patient_name: row.patient_name,
+    patient_record_no: row.patient_record_no,
     chart_date: row.chart_date,
-    notes: row.notes,
     data: JSON.parse(row.data_json),
+    created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
-export function createChart({ patient_name, chart_date, notes = '', data = {} }) {
+export function createChart({ patient_id, chart_date, data = {}, copy_from_chart_id }) {
+  const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(patient_id);
+  if (!patient) {
+    throw new Error('患者不存在');
+  }
+
+  let finalData = data;
+  if (copy_from_chart_id != null) {
+    const source = db
+      .prepare('SELECT data_json FROM charts WHERE id = ? AND patient_id = ?')
+      .get(copy_from_chart_id, patient_id);
+    if (source) {
+      finalData = JSON.parse(source.data_json);
+    }
+  }
+
   const result = db
     .prepare(
-      `INSERT INTO charts (patient_name, chart_date, notes, data_json, updated_at)
-       VALUES (?, ?, ?, ?, datetime('now'))`
+      `INSERT INTO charts (patient_id, chart_date, data_json, created_at, updated_at)
+       VALUES (?, ?, ?, datetime('now'), datetime('now'))`
     )
-    .run(patient_name, chart_date, notes, JSON.stringify(data));
+    .run(patient_id, chart_date || new Date().toISOString().slice(0, 10), JSON.stringify(finalData || {}));
+
+  db.prepare("UPDATE patients SET updated_at = datetime('now') WHERE id = ?").run(patient_id);
   return getChart(Number(result.lastInsertRowid));
 }
 
-export function updateChart(id, { patient_name, chart_date, notes, data }) {
-  const existing = getChart(id);
+export function updateChart(id, { chart_date, data }) {
+  const existing = db
+    .prepare('SELECT id, patient_id, chart_date, data_json FROM charts WHERE id = ?')
+    .get(id);
   if (!existing) return null;
+
+  const nextDate = chart_date ?? existing.chart_date;
+  const nextDataJson = data !== undefined ? JSON.stringify(data) : existing.data_json;
 
   db.prepare(
     `UPDATE charts
-     SET patient_name = ?, chart_date = ?, notes = ?, data_json = ?, updated_at = datetime('now')
+     SET chart_date = ?, data_json = ?, updated_at = datetime('now')
      WHERE id = ?`
-  ).run(
-    patient_name ?? existing.patient_name,
-    chart_date ?? existing.chart_date,
-    notes ?? existing.notes,
-    JSON.stringify(data ?? existing.data),
-    id
-  );
+  ).run(nextDate, nextDataJson, id);
+
+  db.prepare("UPDATE patients SET updated_at = datetime('now') WHERE id = ?").run(existing.patient_id);
   return getChart(id);
 }
 
 export function deleteChart(id) {
+  const existing = db.prepare('SELECT patient_id FROM charts WHERE id = ?').get(id);
+  if (!existing) return false;
   const result = db.prepare('DELETE FROM charts WHERE id = ?').run(id);
+  if (result.changes > 0) {
+    db.prepare("UPDATE patients SET updated_at = datetime('now') WHERE id = ?").run(existing.patient_id);
+  }
   return result.changes > 0;
 }
