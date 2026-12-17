@@ -1,0 +1,567 @@
+import {
+  LOWER_TEETH_LEFT_TO_RIGHT,
+  UPPER_TEETH_LEFT_TO_RIGHT,
+  buildChartData,
+  createDefaultToothData,
+  isMolar,
+  isUpperMolar,
+  normalizePlaque,
+  type ChartData,
+  type ToothData,
+  type ToothType,
+} from '../../../src/types';
+
+export const QR_PAYLOAD_PREFIX = 'PC1:';
+const FORMAT_VERSION = 1;
+
+const TOOTH_TYPES: readonly ToothType[] = [
+  'natural',
+  'implant',
+  'crown',
+  'bridge',
+  'removable',
+  'missing',
+];
+
+const CANONICAL_TEETH: readonly number[] = [
+  ...UPPER_TEETH_LEFT_TO_RIGHT,
+  ...LOWER_TEETH_LEFT_TO_RIGHT,
+];
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8', { fatal: true });
+
+export interface ChartQrMeta {
+  patient_name: string;
+  chart_date: string;
+  notes: string;
+}
+
+export interface EncodeChartQrOptions {
+  chartData: ChartData;
+  meta?: ChartQrMeta;
+  includeMeta?: boolean;
+}
+
+export interface EncodeChartQrResult {
+  payload: string;
+  rawJsonBytes: number;
+  binaryBytes: number;
+  compressedBytes: number;
+  qrCharLength: number;
+}
+
+export interface DecodedChartQrResult {
+  version: number;
+  hasMeta: boolean;
+  meta?: ChartQrMeta;
+  chartData: ChartData;
+  summary: {
+    recordedTeeth: number;
+    missingTeeth: number;
+    pd4PlusSites: number;
+    bopSites: number;
+  };
+}
+
+class BitWriter {
+  private bytes: number[] = [];
+  private currentByte = 0;
+  private bitCount = 0;
+
+  writeByte(byte: number): void {
+    this.flushPartialByte();
+    this.bytes.push(byte & 0xff);
+  }
+
+  writeBytes(data: Uint8Array): void {
+    this.flushPartialByte();
+    for (let i = 0; i < data.length; i += 1) {
+      this.bytes.push(data[i]);
+    }
+  }
+
+  writeUint16BE(value: number): void {
+    this.writeByte((value >>> 8) & 0xff);
+    this.writeByte(value & 0xff);
+  }
+
+  writeBits(value: number, width: number): void {
+    for (let i = width - 1; i >= 0; i -= 1) {
+      const bit = (value >>> i) & 1;
+      this.currentByte = (this.currentByte << 1) | bit;
+      this.bitCount += 1;
+      if (this.bitCount === 8) {
+        this.bytes.push(this.currentByte);
+        this.currentByte = 0;
+        this.bitCount = 0;
+      }
+    }
+  }
+
+  private flushPartialByte(): void {
+    if (this.bitCount > 0) {
+      this.bytes.push(this.currentByte << (8 - this.bitCount));
+      this.currentByte = 0;
+      this.bitCount = 0;
+    }
+  }
+
+  toUint8Array(): Uint8Array {
+    this.flushPartialByte();
+    return new Uint8Array(this.bytes);
+  }
+}
+
+class BitReader {
+  private byteOffset = 0;
+  private bitOffset = 0;
+  private readonly data: Uint8Array;
+
+  constructor(data: Uint8Array) {
+    this.data = data;
+  }
+
+  get remainingBits(): number {
+    return (this.data.length - this.byteOffset) * 8 - this.bitOffset;
+  }
+
+  readByte(): number {
+    this.alignToByte();
+    if (this.byteOffset >= this.data.length) {
+      throw new Error('二维码数据不完整');
+    }
+    const byte = this.data[this.byteOffset];
+    this.byteOffset += 1;
+    return byte;
+  }
+
+  readUint16BE(): number {
+    const high = this.readByte();
+    const low = this.readByte();
+    return (high << 8) | low;
+  }
+
+  readBytes(length: number): Uint8Array {
+    this.alignToByte();
+    if (this.byteOffset + length > this.data.length) {
+      throw new Error('二维码数据长度异常');
+    }
+    const slice = this.data.subarray(this.byteOffset, this.byteOffset + length);
+    this.byteOffset += length;
+    return slice;
+  }
+
+  readBits(width: number): number {
+    if (this.remainingBits < width) {
+      throw new Error('二维码位流截断，无法完整解析');
+    }
+    let result = 0;
+    for (let i = 0; i < width; i += 1) {
+      const byte = this.data[this.byteOffset];
+      const bit = (byte >>> (7 - this.bitOffset)) & 1;
+      result = (result << 1) | bit;
+      this.bitOffset += 1;
+      if (this.bitOffset === 8) {
+        this.bitOffset = 0;
+        this.byteOffset += 1;
+      }
+    }
+    return result;
+  }
+
+  private alignToByte(): void {
+    if (this.bitOffset > 0) {
+      this.bitOffset = 0;
+      this.byteOffset += 1;
+    }
+  }
+}
+
+function clampInt(value: number | null | undefined, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return min;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function encodeNullableGrade(value: number | null | undefined): number {
+  if (value == null) return 0;
+  return clampInt(value, 0, 3) + 1;
+}
+
+function decodeNullableGrade(encoded: number): number | null {
+  if (encoded === 0) return null;
+  if (encoded >= 1 && encoded <= 4) return encoded - 1;
+  throw new Error('二维码包含无效的等级值');
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function fromBase64(base64: string): Uint8Array {
+  const normalized = base64.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function compressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream === 'undefined') {
+    throw new Error('当前浏览器不支持 CompressionStream 压缩');
+  }
+  const copy = new Uint8Array(input.byteLength);
+  copy.set(input);
+  const stream = new Blob([copy]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const buffer = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buffer);
+}
+
+async function decompressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('当前浏览器不支持 DecompressionStream 解压');
+  }
+  const copy = new Uint8Array(input.byteLength);
+  copy.set(input);
+  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const buffer = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buffer);
+}
+
+function writeLengthPrefixedString(writer: BitWriter, text: string, twoByteLength = true): void {
+  const encoded = textEncoder.encode(text);
+  if (twoByteLength) {
+    const clamped = encoded.subarray(0, 65535);
+    writer.writeUint16BE(clamped.length);
+    writer.writeBytes(clamped);
+  } else {
+    const clamped = encoded.subarray(0, 255);
+    writer.writeByte(clamped.length);
+    writer.writeBytes(clamped);
+  }
+}
+
+function readLengthPrefixedString(reader: BitReader, twoByteLength = true): string {
+  const len = twoByteLength ? reader.readUint16BE() : reader.readByte();
+  const bytes = reader.readBytes(len);
+  return textDecoder.decode(bytes);
+}
+
+function hasAnyFurcation(tooth: ToothData, fdi: number): boolean {
+  if (!isMolar(fdi)) return false;
+  const buccal = tooth.furcation_buccal?.[0];
+  const lingual0 = tooth.furcation_lingual?.[0];
+  const lingual1 = isUpperMolar(fdi) ? tooth.furcation_lingual?.[1] : null;
+  return (
+    (buccal != null && buccal !== 0) ||
+    (lingual0 != null && lingual0 !== 0) ||
+    (lingual1 != null && lingual1 !== 0)
+  );
+}
+
+function hasToothDetails(tooth: ToothData, fdi: number): boolean {
+  const plaque = normalizePlaque(tooth.plaque);
+  return (
+    tooth.mobility != null ||
+    tooth.probing_depth_buccal.some((v) => v !== 0) ||
+    tooth.probing_depth_lingual.some((v) => v !== 0) ||
+    tooth.recession_buccal.some((v) => v !== 0) ||
+    tooth.recession_lingual.some((v) => v !== 0) ||
+    tooth.bleeding_buccal.some(Boolean) ||
+    tooth.bleeding_lingual.some(Boolean) ||
+    plaque.some(Boolean) ||
+    hasAnyFurcation(tooth, fdi)
+  );
+}
+
+function summarizeChart(chartData: ChartData): DecodedChartQrResult['summary'] {
+  let recordedTeeth = 0;
+  let missingTeeth = 0;
+  let pd4PlusSites = 0;
+  let bopSites = 0;
+
+  for (const fdi of CANONICAL_TEETH) {
+    const tooth = chartData[String(fdi)];
+    if (!tooth) continue;
+    if (tooth.tooth_type === 'missing') {
+      missingTeeth += 1;
+      continue;
+    }
+    if (hasToothDetails(tooth, fdi) || tooth.tooth_type !== 'natural') {
+      recordedTeeth += 1;
+    }
+    for (const v of tooth.probing_depth_buccal) {
+      if (v >= 4) pd4PlusSites += 1;
+    }
+    for (const v of tooth.probing_depth_lingual) {
+      if (v >= 4) pd4PlusSites += 1;
+    }
+    for (const b of tooth.bleeding_buccal) {
+      if (b) bopSites += 1;
+    }
+    for (const b of tooth.bleeding_lingual) {
+      if (b) bopSites += 1;
+    }
+  }
+
+  return { recordedTeeth, missingTeeth, pd4PlusSites, bopSites };
+}
+
+export async function encodeChartQrPayload({
+  chartData,
+  meta,
+  includeMeta = true,
+}: EncodeChartQrOptions): Promise<EncodeChartQrResult> {
+  const normalized = buildChartData(chartData);
+  const withMeta = Boolean(includeMeta && meta);
+
+  const rawJson = JSON.stringify(
+    withMeta
+      ? {
+          patient_name: meta?.patient_name ?? '',
+          chart_date: meta?.chart_date ?? '',
+          notes: meta?.notes ?? '',
+          data: normalized,
+        }
+      : normalized,
+  );
+  const rawJsonBytes = textEncoder.encode(rawJson).length;
+
+  const writer = new BitWriter();
+  writer.writeByte(FORMAT_VERSION);
+  writer.writeByte(withMeta ? 0x01 : 0x00);
+
+  if (withMeta && meta) {
+    writeLengthPrefixedString(writer, meta.patient_name ?? '', true);
+    writeLengthPrefixedString(writer, meta.chart_date ?? '', false);
+    writeLengthPrefixedString(writer, meta.notes ?? '', true);
+  }
+
+  for (const fdi of CANONICAL_TEETH) {
+    const tooth = normalized[String(fdi)] ?? createDefaultToothData();
+    const typeIdx = Math.max(0, TOOTH_TYPES.indexOf(tooth.tooth_type));
+    const details = hasToothDetails(tooth, fdi);
+
+    writer.writeBits(typeIdx, 3);
+    writer.writeBits(details ? 1 : 0, 1);
+
+    if (!details) continue;
+
+    writer.writeBits(encodeNullableGrade(tooth.mobility), 3);
+    const hasRecession =
+      tooth.recession_buccal.some((v) => v !== 0) ||
+      tooth.recession_lingual.some((v) => v !== 0);
+    writer.writeBits(hasRecession ? 1 : 0, 1);
+
+    for (let i = 0; i < 3; i += 1) {
+      writer.writeBits(clampInt(tooth.probing_depth_buccal[i], 0, 20), 5);
+    }
+    for (let i = 0; i < 3; i += 1) {
+      writer.writeBits(clampInt(tooth.probing_depth_lingual[i], 0, 20), 5);
+    }
+
+    if (hasRecession) {
+      for (let i = 0; i < 3; i += 1) {
+        writer.writeBits(clampInt(tooth.recession_buccal[i], -10, 20) + 10, 5);
+      }
+      for (let i = 0; i < 3; i += 1) {
+        writer.writeBits(clampInt(tooth.recession_lingual[i], -10, 20) + 10, 5);
+      }
+    }
+
+    for (let i = 0; i < 3; i += 1) {
+      writer.writeBits(tooth.bleeding_buccal[i] ? 1 : 0, 1);
+    }
+    for (let i = 0; i < 3; i += 1) {
+      writer.writeBits(tooth.bleeding_lingual[i] ? 1 : 0, 1);
+    }
+
+    const plaque = normalizePlaque(tooth.plaque);
+    for (let i = 0; i < 4; i += 1) {
+      writer.writeBits(plaque[i] ? 1 : 0, 1);
+    }
+
+    if (isMolar(fdi)) {
+      const hasFurc = hasAnyFurcation(tooth, fdi);
+      writer.writeBits(hasFurc ? 1 : 0, 1);
+      if (hasFurc) {
+        writer.writeBits(encodeNullableGrade(tooth.furcation_buccal?.[0]), 3);
+        const lingualCount = isUpperMolar(fdi) ? 2 : 1;
+        for (let i = 0; i < lingualCount; i += 1) {
+          writer.writeBits(encodeNullableGrade(tooth.furcation_lingual?.[i]), 3);
+        }
+      }
+    }
+  }
+
+  const binary = writer.toUint8Array();
+  const compressed = await compressDeflateRaw(binary);
+  const payload = `${QR_PAYLOAD_PREFIX}${toBase64(compressed)}`;
+
+  return {
+    payload,
+    rawJsonBytes,
+    binaryBytes: binary.length,
+    compressedBytes: compressed.length,
+    qrCharLength: payload.length,
+  };
+}
+
+export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedChartQrResult> {
+  const trimmed = rawPayload.trim();
+  if (!trimmed.startsWith(QR_PAYLOAD_PREFIX)) {
+    throw new Error('不是有效的牙周检查表二维码（缺少 PC1: 前缀）');
+  }
+
+  const base64Body = trimmed.slice(QR_PAYLOAD_PREFIX.length).trim();
+  if (!base64Body) {
+    throw new Error('二维码内容为空');
+  }
+
+  let compressed: Uint8Array;
+  try {
+    compressed = fromBase64(base64Body);
+  } catch {
+    throw new Error('二维码 Base64 数据损坏，无法解码');
+  }
+
+  let binary: Uint8Array;
+  try {
+    binary = await decompressDeflateRaw(compressed);
+  } catch {
+    throw new Error('二维码解压失败，数据可能已损坏');
+  }
+
+  const reader = new BitReader(binary);
+  const version = reader.readByte();
+  if (version !== FORMAT_VERSION) {
+    throw new Error(`不支持的检查表二维码版本: v${version}`);
+  }
+
+  const flags = reader.readByte();
+  const hasMeta = (flags & 0x01) !== 0;
+
+  let meta: ChartQrMeta | undefined;
+  if (hasMeta) {
+    meta = {
+      patient_name: readLengthPrefixedString(reader, true),
+      chart_date: readLengthPrefixedString(reader, false),
+      notes: readLengthPrefixedString(reader, true),
+    };
+  }
+
+  const rawChart: ChartData = {};
+
+  for (const fdi of CANONICAL_TEETH) {
+    const typeIdx = reader.readBits(3);
+    if (typeIdx >= TOOTH_TYPES.length) {
+      throw new Error('二维码包含无效的牙齿类型');
+    }
+    const details = reader.readBits(1) === 1;
+    const tooth = createDefaultToothData();
+    tooth.tooth_type = TOOTH_TYPES[typeIdx];
+
+    if (details) {
+      tooth.mobility = decodeNullableGrade(reader.readBits(3));
+      const hasRecession = reader.readBits(1) === 1;
+
+      const pdBuccal: [number, number, number] = [
+        reader.readBits(5),
+        reader.readBits(5),
+        reader.readBits(5),
+      ];
+      const pdLingual: [number, number, number] = [
+        reader.readBits(5),
+        reader.readBits(5),
+        reader.readBits(5),
+      ];
+      if (
+        pdBuccal.some((v) => v > 20) ||
+        pdLingual.some((v) => v > 20)
+      ) {
+        throw new Error('二维码包含超出范围的探诊深度');
+      }
+      tooth.probing_depth_buccal = pdBuccal;
+      tooth.probing_depth_lingual = pdLingual;
+
+      if (hasRecession) {
+        const recBuccal: [number, number, number] = [
+          reader.readBits(5) - 10,
+          reader.readBits(5) - 10,
+          reader.readBits(5) - 10,
+        ];
+        const recLingual: [number, number, number] = [
+          reader.readBits(5) - 10,
+          reader.readBits(5) - 10,
+          reader.readBits(5) - 10,
+        ];
+        if (
+          recBuccal.some((v) => v < -10 || v > 20) ||
+          recLingual.some((v) => v < -10 || v > 20)
+        ) {
+          throw new Error('二维码包含超出范围的牙龈退缩值');
+        }
+        tooth.recession_buccal = recBuccal;
+        tooth.recession_lingual = recLingual;
+      }
+
+      tooth.bleeding_buccal = [
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+      ];
+      tooth.bleeding_lingual = [
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+      ];
+      tooth.plaque = [
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+        reader.readBits(1) === 1,
+      ];
+
+      if (isMolar(fdi)) {
+        const hasFurc = reader.readBits(1) === 1;
+        if (hasFurc) {
+          const furcBuccal = decodeNullableGrade(reader.readBits(3));
+          tooth.furcation_buccal = furcBuccal == null ? null : [furcBuccal];
+          const lingualCount = isUpperMolar(fdi) ? 2 : 1;
+          const lingualValues: number[] = [];
+          let hasNonNullLingual = false;
+          for (let i = 0; i < lingualCount; i += 1) {
+            const val = decodeNullableGrade(reader.readBits(3));
+            if (val != null) hasNonNullLingual = true;
+            lingualValues.push(val ?? 0);
+          }
+          tooth.furcation_lingual = hasNonNullLingual ? lingualValues : null;
+        }
+      }
+    }
+
+    rawChart[String(fdi)] = tooth;
+  }
+
+  if (reader.remainingBits >= 8) {
+    throw new Error('二维码末尾存在多余数据');
+  }
+
+  const chartData = buildChartData(rawChart);
+  return {
+    version,
+    hasMeta,
+    meta,
+    chartData,
+    summary: summarizeChart(chartData),
+  };
+}

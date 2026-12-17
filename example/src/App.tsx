@@ -12,7 +12,7 @@ import {
   Typography,
   message,
 } from 'antd';
-import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined, QrcodeOutlined, SaveOutlined, ScanOutlined } from '@ant-design/icons';
 import {
   PerioChartBoard,
   createDefaultChartData,
@@ -20,6 +20,9 @@ import {
   type ToothData,
   type ToothFieldValue,
 } from '@kqstone/perio-chart';
+import { QrExportModal } from './components/QrExportModal';
+import { QrScanModal } from './components/QrScanModal';
+import type { DecodedChartQrResult } from './utils/chartQrCodec';
 
 const { Header, Sider, Content } = Layout;
 const { Title, Text } = Typography;
@@ -46,6 +49,8 @@ export default function App() {
   const [chartDate, setChartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [chartData, setChartData] = useState<ChartData>(() => createDefaultChartData());
+  const [exportQrOpen, setExportQrOpen] = useState(false);
+  const [scanQrOpen, setScanQrOpen] = useState(false);
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -174,6 +179,49 @@ export default function App() {
     []
   );
 
+  const handleImportQrAsNew = useCallback(
+    async (decoded: DecodedChartQrResult) => {
+      const importedName = decoded.meta?.patient_name?.trim() || `扫码导入 ${charts.length + 1}`;
+      const importedDate = decoded.meta?.chart_date?.trim() || new Date().toISOString().slice(0, 10);
+      const importedNotes = decoded.meta?.notes ?? '';
+      try {
+        const res = await fetch('/api/charts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            patient_name: importedName,
+            chart_date: importedDate,
+            notes: importedNotes,
+            data: decoded.chartData,
+          }),
+        });
+        if (!res.ok) throw new Error('Import create failed');
+        const created: ChartDetail = await res.json();
+        await loadList();
+        setActiveId(created.id);
+        setPatientName(created.patient_name);
+        setChartDate(created.chart_date);
+        setNotes(created.notes);
+        setChartData({ ...createDefaultChartData(), ...(created.data || {}) });
+        message.success('已从二维码新建检查记录');
+      } catch (err) {
+        message.error('二维码导入新建记录失败');
+        throw err;
+      }
+    },
+    [charts.length, loadList]
+  );
+
+  const handleApplyQrToCurrent = useCallback((decoded: DecodedChartQrResult) => {
+    if (decoded.hasMeta && decoded.meta) {
+      if (decoded.meta.patient_name) setPatientName(decoded.meta.patient_name);
+      if (decoded.meta.chart_date) setChartDate(decoded.meta.chart_date);
+      setNotes(decoded.meta.notes ?? '');
+    }
+    setChartData({ ...createDefaultChartData(), ...decoded.chartData });
+    message.success('已将二维码数据填入当前检查表，请核对后点击“保存记录”');
+  }, []);
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Header
@@ -190,6 +238,16 @@ export default function App() {
           Perio Chart Example (React + SQLite)
         </Title>
         <Space>
+          <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
+            扫码录入
+          </Button>
+          <Button
+            icon={<QrcodeOutlined />}
+            disabled={activeId == null}
+            onClick={() => setExportQrOpen(true)}
+          >
+            导出二维码
+          </Button>
           <Button icon={<PlusOutlined />} onClick={handleCreate}>
             新建检查
           </Button>
@@ -296,6 +354,23 @@ export default function App() {
           )}
         </Content>
       </Layout>
+
+      <QrExportModal
+        open={exportQrOpen}
+        onClose={() => setExportQrOpen(false)}
+        patientName={patientName}
+        chartDate={chartDate}
+        notes={notes}
+        chartData={chartData}
+      />
+
+      <QrScanModal
+        open={scanQrOpen}
+        onClose={() => setScanQrOpen(false)}
+        hasActiveChart={activeId != null}
+        onImportAsNew={handleImportQrAsNew}
+        onApplyToCurrent={handleApplyQrToCurrent}
+      />
     </Layout>
   );
 }
