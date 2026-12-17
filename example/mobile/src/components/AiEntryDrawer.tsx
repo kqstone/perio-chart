@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -41,6 +41,10 @@ const { TextArea } = Input;
 interface AiEntryDrawerProps {
   open: boolean;
   onClose: () => void;
+  /** Transcript handed in from the main screen's hold-to-talk button. */
+  initialText?: string;
+  /** Bump to deliver a new initialText even if the text is unchanged. */
+  initialTextKey?: number;
   currentChart: ChartData;
   config: LlmConfig;
   asrStatus: AsrStatusResult;
@@ -66,6 +70,8 @@ const EXAMPLE_TEXT =
 export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   open,
   onClose,
+  initialText,
+  initialTextKey = 0,
   currentChart,
   config,
   asrStatus,
@@ -89,6 +95,16 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   useEffect(() => {
     setAutoFillPd(config.autoFillDefaultPd);
   }, [config.autoFillDefaultPd]);
+
+  const deliveredTextKeyRef = useRef(0);
+  useEffect(() => {
+    if (!open || !initialText?.trim() || deliveredTextKeyRef.current === initialTextKey) return;
+    deliveredTextKeyRef.current = initialTextKey;
+    const incoming = initialText.trim();
+    setSpeechText((prev) => (prev.trim() ? `${prev.trim()}，${incoming}` : incoming));
+    // Only react to a newly delivered transcript, not to open/text identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTextKey]);
 
   useEffect(() => {
     if (!open) return;

@@ -218,25 +218,37 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, uncertainByTo
 export const PerioChartBoard: React.FC<{
   chartData: ChartData;
   compact?: boolean;
+  /** Hide the left row-label column (PD/REC/BOP/…). Defaults to false. */
+  hideRowLabels?: boolean;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, uncertainByTooth = {}, onToothChange }) => (
+}> = ({ chartData, hideRowLabels = false, uncertainByTooth = {}, onToothChange }) => (
   <>
     <div className="perio-section">
-      <div style={{ display: 'flex', marginBottom: 4, paddingLeft: 80 }}>
+      <div style={{ display: 'flex', marginBottom: 4, paddingLeft: hideRowLabels ? 0 : 80 }}>
         <div style={{ width: 8 * 56, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
         <div style={{ width: 6 }} />
         <div style={{ width: 8 * 56, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 0 }}>
-        <div style={{ width: 80, flexShrink: 0, display: 'flex', flexDirection: 'column', paddingTop: 1 }}>
-          <RowLabels isUpper={true} />
-          <div style={{ height: 34 }} />
-          <RowLabels isUpper={false} />
-        </div>
+        {!hideRowLabels && (
+          <div style={{ width: 80, flexShrink: 0, display: 'flex', flexDirection: 'column', paddingTop: 1 }}>
+            <RowLabels isUpper={true} />
+            <div style={{ height: 34 }} />
+            <RowLabels isUpper={false} />
+          </div>
+        )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflowX: 'auto', paddingBottom: 16 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            flex: hideRowLabels ? undefined : 1,
+            overflowX: hideRowLabels ? 'visible' : 'auto',
+            paddingBottom: 16,
+          }}
+        >
           <ArchRow
             rightTeeth={UPPER_RIGHT_TEETH}
             leftTeeth={UPPER_LEFT_TEETH}
