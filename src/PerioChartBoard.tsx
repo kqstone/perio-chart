@@ -225,10 +225,13 @@ export const PerioChartBoard: React.FC<{
 }> = ({ chartData, hideRowLabels = false, uncertainByTooth = {}, onToothChange }) => (
   <>
     <div className="perio-section">
+      {/* Header widths must match the tooth columns (8 per side + 1px
+          midline); anything wider stretches the board and leaves a blank
+          strip on the right when the whole chart is fit-scaled. */}
       <div style={{ display: 'flex', marginBottom: 4, paddingLeft: hideRowLabels ? 0 : 80 }}>
-        <div style={{ width: 8 * 56, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
-        <div style={{ width: 6 }} />
-        <div style={{ width: 8 * 56, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
+        <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
+        <div style={{ width: 1 }} />
+        <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 0 }}>
