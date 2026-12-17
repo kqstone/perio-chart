@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultChartData, createDefaultToothData } from '../src/types';
-import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, isChartEmpty, parsePerioRuleDsl } from '../example/mobile/src/llm/perioRuleDsl';
+import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, isChartEmpty, normalizeAsrText, parsePerioRuleDsl } from '../example/mobile/src/llm/perioRuleDsl';
 import { generateAndApplyEntry, guardPdDefault } from '../example/mobile/src/llm/applyVoiceEntry';
 
 describe('perioRuleDsl', () => {
@@ -215,5 +215,11 @@ describe('perioRuleDsl', () => {
       expect(v).toBeGreaterThanOrEqual(1);
       expect(v).toBeLessThanOrEqual(3);
     }
+  });
+  it('normalizeAsrText fixes homophones and stutter, prompt carries correction guidance', () => {
+    expect(normalizeAsrText('左上林面夹侧蛇侧军斑根分插牙周带探针深度')).toBe('左上邻面颊侧舌侧菌斑根分叉牙周袋探诊深度');
+    expect(normalizeAsrText('深深深度度五到八')).toBe('深度五到八');
+    expect(normalizeAsrText('右上1到7邻面5到8')).toBe('右上1到7邻面5到8');
+    expect(buildPerioLlmSystemPrompt()).toContain('语音识别纠错');
   });
 });

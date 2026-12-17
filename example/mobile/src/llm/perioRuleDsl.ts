@@ -1022,6 +1022,28 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   };
 }
 
+const ASR_TERM_FIXES: Array<[RegExp, string]> = [
+  [/牙周带/g, '牙周袋'],
+  [/林面/g, '邻面'],
+  [/夹侧/g, '颊侧'],
+  [/蛇侧/g, '舌侧'],
+  [/军斑/g, '菌斑'],
+  [/根分插/g, '根分叉'],
+  [/探针深度/g, '探诊深度'],
+  [/深度度/g, '深度'],
+];
+
+/** Deterministic cleanup of common ASR homophone/repetition errors before LLM conversion. */
+export function normalizeAsrText(text: string): string {
+  let out = text;
+  for (const [pattern, replacement] of ASR_TERM_FIXES) {
+    out = out.replace(pattern, replacement);
+  }
+  // Collapse 3+ repeated identical characters (streaming stutter), keep legit doubles.
+  out = out.replace(/(.)\1{2,}/g, '$1');
+  return out;
+}
+
 /** Build the system prompt instructing the cloud LLM to output only compact DSL lines. */
 export function buildPerioLlmSystemPrompt(options?: {
   uiScopeTeeth?: number[] | null;
@@ -1037,6 +1059,12 @@ export function buildPerioLlmSystemPrompt(options?: {
 
   return [
     '你是口腔牙周检查表结构化指令转换器。请把用户的语音口述或文字记录转换为高度规则化的纯文本指令，禁止输出 Markdown 代码块、解释文字或 JSON。',
+    '',
+    '【语音识别纠错（重要）】',
+    '- 输入可能来自语音识别，含同音错字、重复字、数字与汉字混排。先按牙周检查语境纠正再转换，不要把错字当新概念。',
+    '- 常见误识示例：“左上一到期”=左上1到7；“压压住在在深深深度度五到八”=牙周袋深度5到8；“林面”=邻面；“夹侧”=颊侧；“蛇侧”=舌侧；“军斑”=菌斑；“根分插”=根分叉。',
+    '- 术语范围：左上/右上/左下/右下、邻面/颊侧/舌侧/近中/远中、牙周袋/探诊深度、出血/菌斑/松动/根分叉/退缩/缺失/余牙。',
+    '- 实在无法确定的片段宁可忽略，不要编造牙位或数值。',
     '',
     '【牙位编码规范（FDI）】',
     '- 右上 1~8 => 11~18；左上 1~8 => 21~28；左下 1~8 => 31~38；右下 1~8 => 41~48',

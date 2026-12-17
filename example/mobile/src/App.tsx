@@ -51,6 +51,7 @@ function MobileWorkspace() {
   const [asrStatus, setAsrStatus] = useState<AsrStatusResult>({
     nativeSupported: false,
     modelReady: false,
+    offlineModelReady: false,
     downloading: false,
     listening: false,
     hasMicPermission: false,
@@ -72,6 +73,7 @@ function MobileWorkspace() {
     try {
       const next = await SherpaAsr.getStatus();
       setAsrStatus(next);
+      if (next.modelReady) void SherpaAsr.warmUp().catch(() => {});
     } catch {
       // Ignore outside native shell
     }
@@ -278,13 +280,15 @@ function MobileWorkspace() {
   };
 
   const voiceHint =
-    voicePhase === 'generating'
-      ? '正在生成规则并填入…'
-      : !asrStatus.nativeSupported
-        ? '浏览器预览：松手进入录入面板'
-        : !asrStatus.modelReady
-          ? '离线语音模型未下载，松手进入录入面板'
-          : partialText || '正在聆听…';
+    voicePhase === 'stopping'
+      ? '正在识别…'
+      : voicePhase === 'generating'
+        ? '正在生成规则并填入…'
+        : !asrStatus.nativeSupported
+          ? '浏览器预览：松手进入录入面板'
+          : !asrStatus.modelReady
+            ? '离线语音模型未下载，松手进入录入面板'
+            : partialText || '正在聆听…';
   const gestureHint =
     voicePhase === 'holding' && asrStatus.nativeSupported && asrStatus.modelReady
       ? swipeUp

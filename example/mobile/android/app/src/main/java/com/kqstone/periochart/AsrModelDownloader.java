@@ -12,8 +12,9 @@ import java.security.MessageDigest;
 import java.util.Locale;
 
 /**
- * On-demand downloader and SHA-256 verifier for the Sherpa-ONNX streaming bilingual ASR model.
- * Mirrors voice-kiosk-relay's verified ModelScope + HuggingFace sources without bundling ~199MB in the APK.
+ * On-demand downloader and SHA-256 verifier for the Sherpa-ONNX ASR models: the streaming
+ * bilingual Zipformer (live preview, ~199MB) plus the offline SenseVoice int8 model
+ * (second-pass re-recognition on release, ~240MB). Nothing is bundled in the APK.
  */
 public final class AsrModelDownloader {
     private static final String TAG = "AsrModelDownloader";
@@ -35,17 +36,31 @@ public final class AsrModelDownloader {
     private static final String HF_BASE =
         "https://huggingface.co/csukuangfj/" + UPSTREAM_MODEL_NAME + "/resolve/main/";
 
+    public static final String OFFLINE_MODEL_DIR =
+        "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
+    public static final String OFFLINE_MODEL_FILENAME = "model.int8.onnx";
+    public static final String OFFLINE_TOKENS_FILENAME = "tokens.txt";
+
+    private static final String OFFLINE_UPSTREAM_NAME =
+        "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
+    private static final String OFFLINE_HF_MIRROR_BASE =
+        "https://hf-mirror.com/csukuangfj/" + OFFLINE_UPSTREAM_NAME + "/resolve/main/";
+    private static final String OFFLINE_HF_BASE =
+        "https://huggingface.co/csukuangfj/" + OFFLINE_UPSTREAM_NAME + "/resolve/main/";
+
     public interface ProgressListener {
         void onProgress(int percent, String message, boolean ready);
     }
 
     private static final class ModelComponent {
+        final String dirName;
         final String fileName;
         final String expectedSha256;
         final long approxBytes;
         final String[] urls;
 
-        ModelComponent(String fileName, String expectedSha256, long approxBytes, String[] urls) {
+        ModelComponent(String dirName, String fileName, String expectedSha256, long approxBytes, String[] urls) {
+            this.dirName = dirName;
             this.fileName = fileName;
             this.expectedSha256 = expectedSha256;
             this.approxBytes = approxBytes;
@@ -55,28 +70,49 @@ public final class AsrModelDownloader {
 
     private static final ModelComponent[] REQUIRED_COMPONENTS = new ModelComponent[] {
         new ModelComponent(
+            ASR_MODEL_DIR,
             ASR_TOKENS_FILENAME,
             "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3",
             56_317L,
             new String[] { MODELSCOPE_BASE + ASR_TOKENS_FILENAME, HF_MIRROR_BASE + ASR_TOKENS_FILENAME, HF_BASE + ASR_TOKENS_FILENAME }
         ),
         new ModelComponent(
+            ASR_MODEL_DIR,
             ASR_ENCODER_FILENAME,
             "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b",
             181_895_032L,
             new String[] { MODELSCOPE_BASE + ASR_ENCODER_FILENAME, HF_MIRROR_BASE + ASR_ENCODER_FILENAME, HF_BASE + ASR_ENCODER_FILENAME }
         ),
         new ModelComponent(
+            ASR_MODEL_DIR,
             ASR_DECODER_FILENAME,
             "1a70c593d71e53f023f5f55b0b4cfff5055abb786ee3992e5f63dc2e273cc4fa",
             13_091_040L,
             new String[] { MODELSCOPE_BASE + ASR_DECODER_FILENAME, HF_MIRROR_BASE + ASR_DECODER_FILENAME, HF_BASE + ASR_DECODER_FILENAME }
         ),
         new ModelComponent(
+            ASR_MODEL_DIR,
             ASR_JOINER_FILENAME,
             "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0",
             3_228_404L,
             new String[] { MODELSCOPE_BASE + ASR_JOINER_FILENAME, HF_MIRROR_BASE + ASR_JOINER_FILENAME, HF_BASE + ASR_JOINER_FILENAME }
+        )
+    };
+
+    private static final ModelComponent[] OFFLINE_COMPONENTS = new ModelComponent[] {
+        new ModelComponent(
+            OFFLINE_MODEL_DIR,
+            OFFLINE_TOKENS_FILENAME,
+            "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+            315_894L,
+            new String[] { OFFLINE_HF_MIRROR_BASE + OFFLINE_TOKENS_FILENAME, OFFLINE_HF_BASE + OFFLINE_TOKENS_FILENAME }
+        ),
+        new ModelComponent(
+            OFFLINE_MODEL_DIR,
+            OFFLINE_MODEL_FILENAME,
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+            239_233_841L,
+            new String[] { OFFLINE_HF_MIRROR_BASE + OFFLINE_MODEL_FILENAME, OFFLINE_HF_BASE + OFFLINE_MODEL_FILENAME }
         )
     };
 
@@ -86,11 +122,13 @@ public final class AsrModelDownloader {
         return new File(context.getFilesDir(), ASR_MODEL_DIR);
     }
 
-    public static boolean isModelReady(Context context) {
-        File dir = getModelDir(context);
-        if (!dir.exists() || !dir.isDirectory()) return false;
-        for (ModelComponent comp : REQUIRED_COMPONENTS) {
-            File file = new File(dir, comp.fileName);
+    public static File getOfflineModelDir(Context context) {
+        return new File(context.getFilesDir(), OFFLINE_MODEL_DIR);
+    }
+
+    private static boolean componentsReady(Context context, ModelComponent[] components) {
+        for (ModelComponent comp : components) {
+            File file = new File(new File(context.getFilesDir(), comp.dirName), comp.fileName);
             if (!file.exists() || file.length() <= 0 || !verifySha256(file, comp.expectedSha256)) {
                 return false;
             }
@@ -98,34 +136,52 @@ public final class AsrModelDownloader {
         return true;
     }
 
+    /** Streaming preview model ready (required to start dictation). */
+    public static boolean isModelReady(Context context) {
+        return componentsReady(context, REQUIRED_COMPONENTS);
+    }
+
+    /** Offline SenseVoice second-pass model ready. */
+    public static boolean isOfflineModelReady(Context context) {
+        return componentsReady(context, OFFLINE_COMPONENTS);
+    }
+
     public static void deleteModel(Context context) {
-        File dir = getModelDir(context);
-        if (!dir.exists()) return;
-        File[] files = dir.listFiles();
-        if (files != null) {
-            for (File f : files) {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
+        for (String dirName : new String[] { ASR_MODEL_DIR, OFFLINE_MODEL_DIR }) {
+            File dir = new File(context.getFilesDir(), dirName);
+            if (!dir.exists()) continue;
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
             }
+            //noinspection ResultOfMethodCallIgnored
+            dir.delete();
         }
-        //noinspection ResultOfMethodCallIgnored
-        dir.delete();
     }
 
     public static boolean ensureModelDownloaded(Context context, ProgressListener listener) {
-        File dir = getModelDir(context);
-        if (!dir.exists() && !dir.mkdirs()) {
-            listener.onProgress(-1, "无法创建模型存储目录", false);
-            return false;
+        for (String dirName : new String[] { ASR_MODEL_DIR, OFFLINE_MODEL_DIR }) {
+            File dir = new File(context.getFilesDir(), dirName);
+            if (!dir.exists() && !dir.mkdirs()) {
+                listener.onProgress(-1, "无法创建模型存储目录", false);
+                return false;
+            }
         }
 
-        if (isModelReady(context)) {
+        if (isModelReady(context) && isOfflineModelReady(context)) {
             listener.onProgress(100, "离线语音模型已校验就绪", true);
             return true;
         }
 
+        ModelComponent[] all = new ModelComponent[REQUIRED_COMPONENTS.length + OFFLINE_COMPONENTS.length];
+        System.arraycopy(REQUIRED_COMPONENTS, 0, all, 0, REQUIRED_COMPONENTS.length);
+        System.arraycopy(OFFLINE_COMPONENTS, 0, all, REQUIRED_COMPONENTS.length, OFFLINE_COMPONENTS.length);
+
         long totalBytes = 0L;
-        for (ModelComponent comp : REQUIRED_COMPONENTS) {
+        for (ModelComponent comp : all) {
             totalBytes += comp.approxBytes;
         }
         totalBytes = Math.max(1L, totalBytes);
@@ -133,7 +189,8 @@ public final class AsrModelDownloader {
         long completedBytes = 0L;
         listener.onProgress(0, "开始下载离线语音模型 (0%)...", false);
 
-        for (ModelComponent comp : REQUIRED_COMPONENTS) {
+        for (ModelComponent comp : all) {
+            File dir = new File(context.getFilesDir(), comp.dirName);
             File targetFile = new File(dir, comp.fileName);
             if (targetFile.exists() && verifySha256(targetFile, comp.expectedSha256)) {
                 completedBytes += comp.approxBytes;
