@@ -440,7 +440,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           </div>
           {renderToothSide('buccal')}
           {/* Center: FDI + type badge + mobility */}
-          <div className="tooth-fdi">{fdi}{typeBadge}</div>
+          <div className="tooth-fdi">{fdi}</div>
           {mobilityInput}
           {renderToothSide('lingual')}
           {/* Lingual furcation placeholder — fixed height for all teeth */}
@@ -479,7 +479,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           </div>
           {renderToothSide('lingual')}
           {/* Center: FDI + type badge + mobility */}
-          <div className="tooth-fdi">{fdi}{typeBadge}</div>
+          <div className="tooth-fdi">{fdi}</div>
           {mobilityInput}
           {renderToothSide('buccal')}
           {/* Buccal furcation placeholder — fixed height */}

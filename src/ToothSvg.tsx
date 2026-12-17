@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { TOOTH_SVG_SPECS, getToothSvgViewBox } from './toothSvgPaths';
+import { getToothSideSvg, getToothSvgViewBox } from './toothSvgPaths';
 import type { ToothType } from './types';
 
 export interface ToothSvgProps {
@@ -22,9 +22,8 @@ export const ToothSvg: React.FC<ToothSvgProps> = memo(({
   className = '',
   children,
 }) => {
-  const tooth = TOOTH_SVG_SPECS[fdi];
-  if (!tooth) return null;
-  const spec = tooth[side];
+  const spec = getToothSideSvg(fdi, side, toothType);
+  if (!spec) return null;
   const isMissing = toothType === 'missing';
 
   return (
@@ -37,6 +36,12 @@ export const ToothSvg: React.FC<ToothSvgProps> = memo(({
       data-cej-y={spec.cejY}
       aria-label={`FDI ${fdi} ${side}`}
     >
+      {spec.basePath && (
+        <path
+          d={spec.basePath}
+          className="tooth-svg-base"
+        />
+      )}
       {spec.behindPaths.map((d, idx) => (
         <path
           key={`b-${idx}`}
@@ -49,6 +54,12 @@ export const ToothSvg: React.FC<ToothSvgProps> = memo(({
         className="tooth-svg-outline"
         strokeDasharray={isMissing ? '2.5 2' : undefined}
       />
+      {spec.crownTint && (
+        <path
+          d={spec.crownTint}
+          className="tooth-svg-crown-tint"
+        />
+      )}
       {spec.frontPaths.map((d, idx) => (
         <path
           key={`f-${idx}`}

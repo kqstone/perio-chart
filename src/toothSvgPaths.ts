@@ -1,3 +1,5 @@
+import type { ToothType } from './types';
+
 export interface ToothSideSvg {
   /** Closed outer contour path (cubic Bezier segments). */
   outline: string;
@@ -5,6 +7,10 @@ export interface ToothSideSvg {
   behindPaths: string[];
   /** Paths drawn on top of the main outline (e.g. flat CEJ line, palatal cingulum/fossa, grooves). */
   frontPaths: string[];
+  /** Optional semi-transparent crown overlay path (for crown / bridge / removable). */
+  crownTint?: string;
+  /** Optional acrylic denture base path (for removable). */
+  basePath?: string;
   /** Y coordinate of the CEJ / 0mm gingival baseline in viewBox (0 0 60 110). */
   cejY: number;
   /** Total cubic Bezier ('C') segments across outline + behindPaths + frontPaths. */
@@ -64,6 +70,8 @@ function mirrorSide(side: ToothSideSvg): ToothSideSvg {
     outline: mirrorPathX(side.outline),
     behindPaths: side.behindPaths.map((p) => mirrorPathX(p)),
     frontPaths: side.frontPaths.map((p) => mirrorPathX(p)),
+    ...(side.crownTint ? { crownTint: mirrorPathX(side.crownTint) } : {}),
+    ...(side.basePath ? { basePath: mirrorPathX(side.basePath) } : {}),
     cejY: side.cejY,
     bezierCount: side.bezierCount,
   };
@@ -853,3 +861,313 @@ export const TOOTH_SVG_SPECS: Record<number, ToothSvgSpec> = {
   37: mirrorTooth(37, '下颌左侧第二磨牙 (Lower Left Second Molar)', RIGHT_QUADRANT_SPECS[47]),
   38: mirrorTooth(38, '下颌左侧第三磨牙 (Lower Left Third Molar)', RIGHT_QUADRANT_SPECS[48]),
 };
+
+type ProstheticToothType = 'implant' | 'crown' | 'bridge' | 'removable';
+
+function extractCrownSegments(outline: string, cejY: number): {
+  leftX: number;
+  rightX: number;
+  crownSegments: string[];
+} {
+  const crownDown = cejY >= 55; // cejY === 62 -> crown is below cejY; cejY === 48 -> crown is above cejY
+  const tokens = outline.trim().split(/(?=[MCZ])/);
+  let curX = 0;
+  let curY = 0;
+  const segs: { x0: number; y0: number; x1: number; y1: number; seg: string }[] = [];
+
+  for (const t of tokens) {
+    const s = t.trim();
+    if (!s || s === 'Z') continue;
+    if (s.startsWith('M')) {
+      const [x, y] = s.slice(1).trim().split(/[\s,]+/).map(Number);
+      curX = x;
+      curY = y;
+    } else if (s.startsWith('C')) {
+      const nums = s.slice(1).trim().split(/[\s,]+/).map(Number);
+      const x1 = nums[4];
+      const y1 = nums[5];
+      segs.push({ x0: curX, y0: curY, x1, y1, seg: s });
+      curX = x1;
+      curY = y1;
+    }
+  }
+
+  // Filter segments whose midpoint/endpoints lie on the crown side of cejY
+  const crownSegs = segs.filter(({ y0, y1 }) =>
+    crownDown ? (y0 >= cejY - 1 && y1 >= cejY - 1 && (y0 > cejY + 1 || y1 > cejY + 1)) : (y0 <= cejY + 1 && y1 <= cejY + 1 && (y0 < cejY - 1 || y1 < cejY - 1)),
+  );
+
+  if (crownSegs.length === 0) {
+    return { leftX: 19, rightX: 41, crownSegments: [] };
+  }
+
+  const startX = crownSegs[0].x0;
+  const endX = crownSegs[crownSegs.length - 1].x1;
+  return {
+    leftX: Math.min(startX, endX),
+    rightX: Math.max(startX, endX),
+    crownSegments: crownSegs.map((s) => s.seg),
+  };
+}
+
+function isCrownDetailPath(path: string, cejY: number): boolean {
+  const nums = path.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [];
+  if (nums.length < 2) return false;
+  const ys = nums.filter((_, idx) => idx % 2 === 1);
+  // Skip flat CEJ line
+  if (ys.every((y) => Math.abs(y - cejY) < 0.5)) return false;
+  const crownDown = cejY >= 55;
+  return crownDown ? ys.some((y) => y > cejY + 2) : ys.some((y) => y < cejY - 2);
+}
+
+function countBeziers(paths: string[]): number {
+  return paths.reduce((sum, p) => sum + (p.match(/C/g)?.length ?? 0), 0);
+}
+
+function buildProstheticSide(fdi: number, natural: ToothSideSvg, type: ProstheticToothType): ToothSideSvg {
+  const { cejY, outline, behindPaths, frontPaths } = natural;
+  const crownDown = cejY >= 55;
+  const { leftX, rightX, crownSegments } = extractCrownSegments(outline, cejY);
+  const crownDetails = frontPaths.filter((p) => isCrownDetailPath(p, cejY));
+
+  // Ensure crownSegments go from leftX -> rightX when crownDown, or rightX -> leftX
+  const firstNums = crownSegments[0]?.slice(1).trim().split(/[\s,]+/).map(Number) ?? [leftX, cejY];
+  const lastNums = crownSegments[crownSegments.length - 1]?.slice(1).trim().split(/[\s,]+/).map(Number) ?? [rightX, cejY];
+  const startX = crownDown ? Math.min(leftX, rightX) : Math.min(leftX, rightX);
+  const endX = crownDown ? Math.max(leftX, rightX) : Math.max(leftX, rightX);
+  void firstNums;
+  void lastNums;
+
+  const crownPath = `M ${crownSegments.length ? (extractCrownStartX(outline, cejY, crownDown)) : startX} ${cejY} ${crownSegments.join(' ')}`;
+  const crownEndX = crownSegments.length ? extractCrownEndX(outline, cejY, crownDown) : endX;
+  const crownStartX = crownSegments.length ? extractCrownStartX(outline, cejY, crownDown) : startX;
+
+  if (type === 'crown') {
+    const collarY = crownDown ? cejY + 3 : cejY - 3;
+    const crownTint = `${crownPath} Z`;
+    const newFront = [
+      `M ${startX} ${cejY} L ${endX} ${cejY}`,
+      `M ${startX} ${collarY} C ${startX + (endX - startX) * 0.25} ${collarY + (crownDown ? 1.5 : -1.5)}, ${startX + (endX - startX) * 0.75} ${collarY + (crownDown ? 1.5 : -1.5)}, ${endX} ${collarY}`,
+      ...crownDetails,
+    ];
+    return {
+      cejY,
+      outline,
+      behindPaths,
+      crownTint,
+      frontPaths: newFront,
+      bezierCount: countBeziers([outline, ...behindPaths, ...newFront]),
+    };
+  }
+
+  if (type === 'bridge') {
+    const ponticY = crownDown ? cejY - 5 : cejY + 5;
+    const bridgeOutline = `${crownPath} C ${crownEndX - (crownEndX - crownStartX) * 0.22} ${ponticY}, ${crownStartX + (crownEndX - crownStartX) * 0.22} ${ponticY}, ${crownStartX} ${cejY} Z`;
+    const cejCurveY = crownDown ? cejY + 2 : cejY - 2;
+    const newFront = [
+      `M ${startX} ${cejY} C ${startX + (endX - startX) * 0.25} ${cejCurveY}, ${startX + (endX - startX) * 0.75} ${cejCurveY}, ${endX} ${cejY}`,
+      ...crownDetails,
+    ];
+    return {
+      cejY,
+      outline: bridgeOutline,
+      crownTint: bridgeOutline,
+      behindPaths: [],
+      frontPaths: newFront,
+      bezierCount: countBeziers([bridgeOutline, ...newFront]),
+    };
+  }
+
+  if (type === 'removable') {
+    const baseEdgeY = crownDown ? cejY - 16 : cejY + 16;
+    const baseMidY = crownDown ? cejY - 6 : cejY + 6;
+    const baseL = Math.max(12, startX - 2);
+    const baseR = Math.min(48, endX + 2);
+    const basePath = `M ${baseL} ${baseEdgeY} C ${baseL} ${baseMidY}, ${baseL + 3} ${cejY}, 30 ${cejY} C ${baseR - 3} ${cejY}, ${baseR} ${baseMidY}, ${baseR} ${baseEdgeY} Z`;
+    const contactY = crownDown ? cejY - 3 : cejY + 3;
+    const remOutline = `${crownPath} C ${crownEndX - (crownEndX - crownStartX) * 0.22} ${contactY}, ${crownStartX + (crownEndX - crownStartX) * 0.22} ${contactY}, ${crownStartX} ${cejY} Z`;
+    const newFront = [
+      `M ${startX} ${cejY} L ${endX} ${cejY}`,
+      ...crownDetails,
+    ];
+    return {
+      cejY,
+      basePath,
+      outline: remOutline,
+      crownTint: remOutline,
+      behindPaths: [],
+      frontPaths: newFront,
+      bezierCount: countBeziers([basePath, remOutline, ...newFront]),
+    };
+  }
+
+  // implant
+  const num = fdi % 10;
+  let neckHalfW = 8;
+  let apexHalfW = 5.5;
+  if (num >= 6) {
+    neckHalfW = 13;
+    apexHalfW = 9;
+  } else if (fdi === 11 || fdi === 13) {
+    neckHalfW = 10;
+    apexHalfW = 7;
+  } else if (num === 4 || num === 5) {
+    neckHalfW = 8;
+    apexHalfW = 5.5;
+  } else if (fdi === 41 || fdi === 42) {
+    neckHalfW = 6;
+    apexHalfW = 4;
+  }
+  const neckL = 30 - neckHalfW;
+  const neckR = 30 + neckHalfW;
+  const apexL = 30 - apexHalfW;
+  const apexR = 30 + apexHalfW;
+  const apexY = crownDown ? 14 : 96;
+  const apexTipY = crownDown ? 12 : 98;
+  const collarY = crownDown ? cejY - 6 : cejY + 6;
+
+  // Build implant root from crownEndX -> apex -> crownStartX
+  const goingRightToLeft = crownEndX > crownStartX;
+  const side1Neck = goingRightToLeft ? neckR : neckL;
+  const side1Apex = goingRightToLeft ? apexR : apexL;
+  const side2Neck = goingRightToLeft ? neckL : neckR;
+  const side2Apex = goingRightToLeft ? apexL : apexR;
+
+  const rootSegs = [
+    `C ${crownEndX + (side1Neck - crownEndX) * 0.5} ${crownDown ? cejY - 2 : cejY + 2}, ${side1Neck} ${crownDown ? cejY - 4 : cejY + 4}, ${side1Neck} ${collarY}`,
+    `C ${side1Neck + (side1Apex - side1Neck) * 0.35} ${(collarY + apexY) / 2}, ${side1Apex + (side1Neck - side1Apex) * 0.25} ${apexY + (collarY - apexY) * 0.25}, ${side1Apex} ${apexY}`,
+    `C ${side1Apex + (side2Apex - side1Apex) * 0.3} ${apexTipY}, ${side2Apex + (side1Apex - side2Apex) * 0.3} ${apexTipY}, ${side2Apex} ${apexY}`,
+    `C ${side2Apex + (side2Neck - side2Apex) * 0.25} ${apexY + (collarY - apexY) * 0.25}, ${side2Neck + (side2Apex - side2Neck) * 0.35} ${(collarY + apexY) / 2}, ${side2Neck} ${collarY}`,
+    `C ${side2Neck} ${crownDown ? cejY - 4 : cejY + 4}, ${crownStartX + (side2Neck - crownStartX) * 0.5} ${crownDown ? cejY - 2 : cejY + 2}, ${crownStartX} ${cejY}`,
+  ];
+
+  const impOutline = `${crownPath} ${rootSegs.join(' ')} Z`;
+  const impRootTint = `M ${crownEndX} ${cejY} ${rootSegs.join(' ')} Z`;
+
+  const threadYs = crownDown ? [22, 31, 40, 49] : [61, 70, 79, 88];
+  const threads = threadYs.map((ty) => {
+    const t = Math.abs(ty - collarY) / Math.abs(apexY - collarY);
+    const hw = neckHalfW + (apexHalfW - neckHalfW) * t;
+    const tl = +(30 - hw).toFixed(1);
+    const tr = +(30 + hw).toFixed(1);
+    const cy = crownDown ? ty + 2 : ty - 2;
+    return `M ${tl} ${ty} C ${30 - hw * 0.35} ${cy}, ${30 + hw * 0.35} ${cy}, ${tr} ${ty}`;
+  });
+
+  const newFront = [
+    `M ${startX} ${cejY} L ${endX} ${cejY}`,
+    ...threads,
+    ...crownDetails,
+  ];
+
+  return {
+    cejY,
+    outline: impOutline,
+    crownTint: impRootTint,
+    behindPaths: [],
+    frontPaths: newFront,
+    bezierCount: countBeziers([impOutline, ...newFront]),
+  };
+}
+
+function extractCrownStartX(outline: string, cejY: number, crownDown: boolean): number {
+  const tokens = outline.trim().split(/(?=[MCZ])/);
+  let curX = 0;
+  let curY = 0;
+  for (const t of tokens) {
+    const s = t.trim();
+    if (s.startsWith('M')) {
+      const [x, y] = s.slice(1).trim().split(/[\s,]+/).map(Number);
+      curX = x;
+      curY = y;
+    } else if (s.startsWith('C')) {
+      const nums = s.slice(1).trim().split(/[\s,]+/).map(Number);
+      const y1 = nums[5];
+      const match = crownDown
+        ? (curY >= cejY - 1 && y1 >= cejY - 1 && (curY > cejY + 1 || y1 > cejY + 1))
+        : (curY <= cejY + 1 && y1 <= cejY + 1 && (curY < cejY - 1 || y1 < cejY - 1));
+      if (match) return curX;
+      curX = nums[4];
+      curY = y1;
+    }
+  }
+  return 19;
+}
+
+function extractCrownEndX(outline: string, cejY: number, crownDown: boolean): number {
+  const tokens = outline.trim().split(/(?=[MCZ])/);
+  let curX = 0;
+  let curY = 0;
+  let lastX = 41;
+  for (const t of tokens) {
+    const s = t.trim();
+    if (s.startsWith('M')) {
+      const [x, y] = s.slice(1).trim().split(/[\s,]+/).map(Number);
+      curX = x;
+      curY = y;
+    } else if (s.startsWith('C')) {
+      const nums = s.slice(1).trim().split(/[\s,]+/).map(Number);
+      const x1 = nums[4];
+      const y1 = nums[5];
+      const match = crownDown
+        ? (curY >= cejY - 1 && y1 >= cejY - 1 && (curY > cejY + 1 || y1 > cejY + 1))
+        : (curY <= cejY + 1 && y1 <= cejY + 1 && (curY < cejY - 1 || y1 < cejY - 1));
+      if (match) lastX = x1;
+      curX = x1;
+      curY = y1;
+    }
+  }
+  return lastX;
+}
+
+const PROSTHETIC_TYPES: ProstheticToothType[] = ['implant', 'crown', 'bridge', 'removable'];
+
+const PROSTHETIC_TOOTH_SVG_SPECS: Record<number, Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>> = (() => {
+  const map: Record<number, Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>> = {};
+
+  for (const [fdiStr, spec] of Object.entries(RIGHT_QUADRANT_SPECS)) {
+    const fdi = Number(fdiStr);
+    const entry = {} as Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>;
+    for (const t of PROSTHETIC_TYPES) {
+      entry[t] = {
+        buccal: buildProstheticSide(fdi, spec.buccal, t),
+        lingual: buildProstheticSide(fdi, spec.lingual, t),
+      };
+    }
+    map[fdi] = entry;
+  }
+
+  // Mirror Q1 (11-18) -> Q2 (21-28) and Q4 (41-48) -> Q3 (31-38)
+  for (let i = 1; i <= 8; i++) {
+    const q1 = 10 + i;
+    const q2 = 20 + i;
+    const q4 = 40 + i;
+    const q3 = 30 + i;
+    map[q2] = {} as Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>;
+    map[q3] = {} as Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>;
+    for (const t of PROSTHETIC_TYPES) {
+      map[q2][t] = {
+        buccal: mirrorSide(map[q1][t].buccal),
+        lingual: mirrorSide(map[q1][t].lingual),
+      };
+      map[q3][t] = {
+        buccal: mirrorSide(map[q4][t].buccal),
+        lingual: mirrorSide(map[q4][t].lingual),
+      };
+    }
+  }
+
+  return map;
+})();
+
+export function getToothSideSvg(
+  fdi: number,
+  side: 'buccal' | 'lingual',
+  toothType: ToothType = 'natural',
+): ToothSideSvg | undefined {
+  if (toothType !== 'natural' && toothType !== 'missing') {
+    const prosthetic = PROSTHETIC_TOOTH_SVG_SPECS[fdi]?.[toothType];
+    if (prosthetic) return prosthetic[side];
+  }
+  return TOOTH_SVG_SPECS[fdi]?.[side];
+}
