@@ -224,25 +224,6 @@ export const PerioChartBoard: React.FC<{
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }> = ({ chartData, compact, uncertainByTooth = {}, onToothChange }) => (
   <>
-    {!compact ? (
-      <div className="perio-legend">
-        <div className="legend-item"><div style={{ width: 14, height: 14, borderRadius: '50%', background: '#ff4d4f' }} /> BOP positive</div>
-        <div className="legend-item"><div style={{ width: 14, height: 14, borderRadius: 2, background: '#f59e0b' }} /> 菌斑 / PCR</div>
-        <div className="legend-item"><div style={{ width: 14, height: 14, background: '#fff2f0', border: '1px solid #ff7875', borderRadius: 2 }} /> PD &gt;= 4mm</div>
-        <div className="legend-item"><div style={{ width: 16, height: 2, background: '#f472b6' }} /> 龈缘线 (REC)</div>
-        <div className="legend-item"><div style={{ width: 16, height: 2, background: '#2563eb' }} /> 探诊深度线 (PD)</div>
-        <div className="legend-item"><div style={{ width: 14, height: 14, background: '#fffbe6', border: '1px solid #fadb14', borderRadius: 2 }} /> 低置信（请核对）</div>
-        <div className="legend-item"><span style={{ fontSize: 14 }}>N</span> Natural</div>
-        <div className="legend-item"><span style={{ fontSize: 14 }}>I</span> Implant</div>
-        <div className="legend-item"><span>X</span> Missing tooth</div>
-        <div className="legend-item">
-          <Tooltip title="BOP：颊侧 MB/B/DB，舌侧 ML/L/DL。菌斑：颊侧近中/颊/远中，舌侧仅正中。">
-            <InfoCircleOutlined /> Site order
-          </Tooltip>
-        </div>
-      </div>
-    ) : null}
-
     <div className="perio-section">
       <div style={{ display: 'flex', marginBottom: 4, paddingLeft: 80 }}>
         <div style={{ width: 8 * 56, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
