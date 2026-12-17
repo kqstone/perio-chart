@@ -1,6 +1,4 @@
 import React, { memo, useId, useMemo } from 'react';
-import { Tooltip } from 'antd';
-import { InfoCircleOutlined } from '@ant-design/icons';
 import { ToothColumn } from './ToothColumn';
 import {
   TOOTH_COL_WIDTH,
@@ -222,7 +220,7 @@ export const PerioChartBoard: React.FC<{
   compact?: boolean;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, compact, uncertainByTooth = {}, onToothChange }) => (
+}> = ({ chartData, uncertainByTooth = {}, onToothChange }) => (
   <>
     <div className="perio-section">
       <div style={{ display: 'flex', marginBottom: 4, paddingLeft: 80 }}>

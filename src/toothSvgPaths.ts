@@ -1096,14 +1096,12 @@ function extractCrownStartX(outline: string, cejY: number, crownDown: boolean): 
 
 function extractCrownEndX(outline: string, cejY: number, crownDown: boolean): number {
   const tokens = outline.trim().split(/(?=[MCZ])/);
-  let curX = 0;
   let curY = 0;
   let lastX = 41;
   for (const t of tokens) {
     const s = t.trim();
     if (s.startsWith('M')) {
-      const [x, y] = s.slice(1).trim().split(/[\s,]+/).map(Number);
-      curX = x;
+      const [, y] = s.slice(1).trim().split(/[\s,]+/).map(Number);
       curY = y;
     } else if (s.startsWith('C')) {
       const nums = s.slice(1).trim().split(/[\s,]+/).map(Number);
@@ -1113,7 +1111,6 @@ function extractCrownEndX(outline: string, cejY: number, crownDown: boolean): nu
         ? (curY >= cejY - 1 && y1 >= cejY - 1 && (curY > cejY + 1 || y1 > cejY + 1))
         : (curY <= cejY + 1 && y1 <= cejY + 1 && (curY < cejY - 1 || y1 < cejY - 1));
       if (match) lastX = x1;
-      curX = x1;
       curY = y1;
     }
   }

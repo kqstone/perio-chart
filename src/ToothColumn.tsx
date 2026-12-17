@@ -367,11 +367,6 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
       onChange(fdi, 'furcation_lingual', next);
     }, [fdi, onChange, furcLingual]);
 
-  const handleMobility = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) =>
-      onChange(fdi, 'mobility', e.target.value === '' ? null : Number(e.target.value)),
-    [fdi, onChange]);
-
   const handleToothType = useCallback(
     (t: ToothType) => onChange(fdi, 'tooth_type', t),
     [fdi, onChange]);
@@ -417,10 +412,6 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
       </div>
     </ToothTypePicker>
   );
-
-  const typeBadge = data.tooth_type !== 'natural' ? (
-    <span className={`tooth-type-badge ${cfg.className}`}>{cfg.label}</span>
-  ) : null;
 
   // Furcation rendered inline within each side's section
   return (
