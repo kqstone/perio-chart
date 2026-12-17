@@ -2,7 +2,7 @@ import { getToothSvgViewBox, TOOTH_SVG_SPECS } from './toothSvgPaths';
 import type { ChartData, ToothData } from './types';
 import { createDefaultToothData, isMolar, isUpperMolar, normalizePlaque } from './types';
 
-export const TOOTH_COL_WIDTH = 58;
+export const TOOTH_COL_WIDTH = 50;
 export const TOOTH_SVG_HEIGHT = 112;
 export const DEPTH_PX_PER_MM = 3.2;
 

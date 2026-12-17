@@ -50,9 +50,13 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 58px;
+  width: 50px;
   flex-shrink: 0;
   box-sizing: border-box;
+}
+
+.perio-tooth-col + .perio-tooth-col {
+  border-left: 1px dashed #94a3b8;
 }
 
 .perio-tooth-col *,
@@ -179,18 +183,19 @@
 /* 3-cell input row (MB, B, DB or ML, L, DL) */
 .three-cell-row {
   display: flex;
-  gap: 2px;
+  gap: 1px;
   margin: 1px 0;
 }
 
 .three-cell-row input {
-  width: 17px;
-  height: 20px;
+  width: 15px;
+  height: 17px;
   border: 1px solid #cbd5e1;
-  border-radius: 3px;
+  border-radius: 2px;
   text-align: center;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1;
   padding: 0;
   background: #fff;
   color: #0f172a;
@@ -229,13 +234,13 @@
 /* Bleeding dots */
 .bleeding-row {
   display: flex;
-  gap: 2px;
-  margin: 2px 0;
+  gap: 1px;
+  margin: 1px 0;
 }
 
 .bleed-dot {
-  width: 17px;
-  height: 17px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 1.5px solid #cbd5e1;
   cursor: pointer;
@@ -263,10 +268,10 @@
 /* Plaque dots */
 .plaque-row {
   display: flex;
-  gap: 2px;
-  margin: 2px 0;
+  gap: 1px;
+  margin: 1px 0;
   justify-content: center;
-  min-height: 17px;
+  min-height: 14px;
 }
 
 .plaque-row-lingual {
@@ -274,8 +279,8 @@
 }
 
 .plaque-dot {
-  width: 17px;
-  height: 17px;
+  width: 14px;
+  height: 14px;
   border-radius: 3px;
   border: 1.5px solid #cbd5e1;
   cursor: pointer;
@@ -299,7 +304,7 @@
 
 /* Tooth SVG morphology slot (buccal / lingual) */
 .tooth-svg-slot {
-  width: 60px;
+  width: 52px;
   height: 112px;
   margin: 0 -1px;
   display: flex;

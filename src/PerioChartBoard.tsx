@@ -31,10 +31,10 @@ const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
 
   return (
     <>
-      <div style={{ height: 22, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px', fontWeight: 600 }}>PD</div>
-      <div style={{ height: 20, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>BOP</div>
-      <div style={{ height: 20, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>Plq</div>
-      <div style={{ height: 22, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>REC</div>
+      <div style={{ height: 19, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px', fontWeight: 600 }}>PD</div>
+      <div style={{ height: 16, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>BOP</div>
+      <div style={{ height: 16, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>Plq</div>
+      <div style={{ height: 19, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px' }}>REC</div>
       <div style={{ height: 22, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>Furc</div>
       <div style={{ height: 112, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '112px' }}>
         {isUpper ? 'Buccal' : 'Lingual'}
@@ -45,16 +45,16 @@ const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
         {isUpper ? 'Lingual' : 'Buccal'}
       </div>
       <div style={{ height: 22, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>Furc</div>
-      <div style={{ height: 22, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>REC</div>
-      <div style={{ height: 20, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>Plq</div>
-      <div style={{ height: 20, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>BOP</div>
-      <div style={{ height: 22, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px', fontWeight: 600 }}>PD</div>
+      <div style={{ height: 19, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px' }}>REC</div>
+      <div style={{ height: 16, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>Plq</div>
+      <div style={{ height: 16, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>BOP</div>
+      <div style={{ height: 19, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px', fontWeight: 600 }}>PD</div>
     </>
   );
 });
 
-const TOP_SVG_OFFSET = 108;
-const BOTTOM_SVG_OFFSET = 260;
+const TOP_SVG_OFFSET = 92;
+const BOTTOM_SVG_OFFSET = 244;
 
 const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
 
