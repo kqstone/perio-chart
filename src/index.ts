@@ -45,6 +45,18 @@ export type {
   PerioRecognizeResult,
   PerioSourcePreview,
 } from './PerioChartWorkspace';
+export {
+  QR_PAYLOAD_PREFIX,
+  decodeChartQrPayload,
+  encodeChartQrPayload,
+  summarizeChart,
+} from './chartQrCodec';
+export type {
+  ChartQrMeta,
+  DecodedChartQrResult,
+  EncodeChartQrOptions,
+  EncodeChartQrResult,
+} from './chartQrCodec';
 
 export { PerioTemplatesPage } from './templates/PerioTemplatesPage';
 export { PerioTemplateEditor } from './templates/PerioTemplateEditor';
