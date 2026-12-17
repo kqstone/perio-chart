@@ -17,8 +17,8 @@ import {
   type ChartData,
   type ToothData,
   type ToothFieldValue,
-} from '../../src/index';
-import '../../src/PerioChart.css';
+} from '../../../src/index';
+import '../../../src/PerioChart.css';
 import './mobile.css';
 import { AiEntryDrawer } from './components/AiEntryDrawer';
 import { QrExportModal } from './components/QrExportModal';

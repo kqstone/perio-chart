@@ -32,7 +32,7 @@ import {
 } from '../llm/perioRuleDsl';
 import { convertTextToPerioDsl } from '../llm/llmClient';
 import { SherpaAsr, type AsrStatusResult } from '../native/sherpaAsr';
-import type { ChartData } from '../../../src/types';
+import type { ChartData } from '../../../../src/types';
 import type { LlmConfig } from '../storage/localStore';
 
 const { Text } = Typography;

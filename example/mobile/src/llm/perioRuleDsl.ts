@@ -10,7 +10,7 @@ import {
   type ChartData,
   type ToothData,
   type ToothType,
-} from '../../../src/types';
+} from '../../../../src/types';
 
 export type PerioDslField = 'PD' | 'REC' | 'BOP' | 'PLQ' | 'TM' | 'FI' | 'TYPE';
 

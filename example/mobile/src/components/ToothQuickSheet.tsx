@@ -9,7 +9,7 @@ import {
   type ToothData,
   type ToothFieldValue,
   type ToothType,
-} from '../../../src/types';
+} from '../../../../src/types';
 
 const { Text } = Typography;
 

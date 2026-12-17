@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist-playground', 'mobile/dist', 'mobile/android']),
+  globalIgnores(['dist', 'dist-playground', 'example/mobile/dist', 'example/mobile/android']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultChartData, createDefaultToothData } from '../src/types';
-import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, parsePerioRuleDsl } from '../mobile/src/llm/perioRuleDsl';
+import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, parsePerioRuleDsl } from '../example/mobile/src/llm/perioRuleDsl';
 
 describe('perioRuleDsl', () => {
   it('handles the user example: UR 1,3-6 prox 5-8, UL 4/6/7 prox 5-9, remaining 2-4, UR 8,2 missing', () => {

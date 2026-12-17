@@ -11,7 +11,7 @@
     "esModuleInterop": true,
     "noEmit": true,
     "paths": {
-      "@kqstone/perio-chart": ["../src/index.ts"]
+      "@kqstone/perio-chart": ["../../src/index.ts"]
     }
   },
   "include": ["src", "vite.config.ts", "capacitor.config.ts"]

@@ -1,4 +1,4 @@
-import { buildChartData, createDefaultChartData, type ChartData } from '../../../src/types';
+import { buildChartData, createDefaultChartData, type ChartData } from '../../../../src/types';
 
 export interface LlmConfig {
   presetId: string;

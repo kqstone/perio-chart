@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Flex, Modal, QRCode, Space, Spin, Tag, Typography, message } from 'antd';
 import { CopyOutlined, DownloadOutlined } from '@ant-design/icons';
-import { encodeChartQrPayload, type EncodeChartQrResult } from '../../../src/chartQrCodec';
-import type { ChartData } from '../../../src/types';
+import { encodeChartQrPayload, type EncodeChartQrResult } from '../../../../src/chartQrCodec';
+import type { ChartData } from '../../../../src/types';
 
 const { Text } = Typography;
 

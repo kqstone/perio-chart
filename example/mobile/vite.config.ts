@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@kqstone/perio-chart': resolve(__dirname, '../src/index.ts'),
+      '@kqstone/perio-chart': resolve(__dirname, '../../src/index.ts'),
     },
   },
   build: {

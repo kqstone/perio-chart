@@ -1,4 +1,4 @@
 packages:
-  - 'mobile'
+  - 'example/mobile'
 allowBuilds:
   esbuild: true

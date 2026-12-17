@@ -70,7 +70,7 @@ importers:
         specifier: ^4.1.11
         version: 4.1.12(@types/node@24.19.5)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.27.7))
 
-  mobile:
+  example/mobile:
     dependencies:
       '@ant-design/icons':
         specifier: ^6.1.1
