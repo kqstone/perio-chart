@@ -20,6 +20,15 @@ export type { ChartData, ToothData, ToothFieldValue, ToothType, ToothUncertain }
 
 export { PerioChartBoard } from './PerioChartBoard';
 export { ToothColumn } from './ToothColumn';
+export { ToothSvg } from './ToothSvg';
+export type { ToothSvgProps } from './ToothSvg';
+export {
+  TOOTH_SVG_SPECS,
+  TOOTH_SVG_VIEWBOX,
+  countCubicBeziers,
+  getToothSvgViewBox,
+} from './toothSvgPaths';
+export type { ToothSideSvg, ToothSvgSpec } from './toothSvgPaths';
 export { PerioRecognizeCompare } from './PerioRecognizeCompare';
 export { PerioChartWorkspace } from './PerioChartWorkspace';
 export type {

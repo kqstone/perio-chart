@@ -1,5 +1,6 @@
 import React, { useCallback, memo } from 'react';
 import { Tooltip, Popover } from 'antd';
+import { ToothSvg } from './ToothSvg';
 import {
   isMolar, isUpperMolar,
   normalizePlaque,
@@ -312,14 +313,18 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
     </Tooltip>
   );
 
-  const toothIcon = (
+  const renderToothSide = (side: 'buccal' | 'lingual') => (
     <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
-      <div className={`tooth-icon-area ${cfg.className}`}>
-        <span className="tooth-icon-symbol">{isMissing ? '✕' : '🦷'}</span>
-        <span className="tooth-icon-type-text">{data.tooth_type !== 'natural' ? cfg.label : ''}</span>
+      <div className={`tooth-svg-slot ${cfg.className}`} title={`${fdi} ${side === 'buccal' ? '颊侧' : '舌/腭侧'} (${cfg.label})`}>
+        <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
+        {isMissing && <span className="tooth-svg-missing-x">✕</span>}
       </div>
     </ToothTypePicker>
   );
+
+  const typeBadge = data.tooth_type !== 'natural' ? (
+    <span className={`tooth-type-badge ${cfg.className}`}>{cfg.label}</span>
+  ) : null;
 
   // Furcation rendered inline within each side's section
   return (
@@ -337,10 +342,11 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
               <FurcationCell value={furcBuccal[0]} label="颊" onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} />
             )}
           </div>
-          {/* Center: FDI + tooth icon + mobility */}
-          <div className="tooth-fdi">{fdi}</div>
-          {toothIcon}
+          {renderToothSide('buccal')}
+          {/* Center: FDI + type badge + mobility */}
+          <div className="tooth-fdi">{fdi}{typeBadge}</div>
           {mobilityInput}
+          {renderToothSide('lingual')}
           {/* Lingual furcation placeholder — fixed height for all teeth */}
           <div className="furcation-placeholder">
             {hasFurcation && (
@@ -374,10 +380,11 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
               <FurcationCell value={furcLingual[0]} label="舌" onChange={v => handleFurcLingual(0, v)} disabled={isFurcationDisabled} />
             )}
           </div>
-          {/* Center: FDI + tooth icon + mobility */}
-          <div className="tooth-fdi">{fdi}</div>
-          {toothIcon}
+          {renderToothSide('lingual')}
+          {/* Center: FDI + type badge + mobility */}
+          <div className="tooth-fdi">{fdi}{typeBadge}</div>
           {mobilityInput}
+          {renderToothSide('buccal')}
           {/* Buccal furcation placeholder — fixed height */}
           <div className="furcation-placeholder">
             {hasFurcation && (

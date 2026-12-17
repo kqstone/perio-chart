@@ -29,9 +29,14 @@ const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
       <div style={{ height: 20, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>Plq</div>
       <div style={{ height: 22, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>REC</div>
       <div style={{ height: 22, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>Furc</div>
+      <div style={{ height: 112, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '112px' }}>
+        {isUpper ? 'Buccal' : 'Lingual'}
+      </div>
       <div style={{ height: 20, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>FDI</div>
-      <div style={{ height: 46, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '46px' }}>Tooth</div>
       <div style={{ height: 18, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '18px' }}>Mob</div>
+      <div style={{ height: 112, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '112px' }}>
+        {isUpper ? 'Lingual' : 'Buccal'}
+      </div>
       <div style={{ height: 22, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>Furc</div>
       <div style={{ height: 22, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>REC</div>
       <div style={{ height: 20, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>Plq</div>
@@ -107,7 +112,7 @@ export const PerioChartBoard: React.FC<{
             <Quadrant teeth={LOWER_RIGHT_TEETH} chartData={chartData} isUpper={false} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
           </div>
 
-          <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: '0 2px' }} />
+          <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />
 
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <Quadrant teeth={UPPER_LEFT_TEETH} chartData={chartData} isUpper={true} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />

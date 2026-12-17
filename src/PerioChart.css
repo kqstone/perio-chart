@@ -58,8 +58,8 @@
   opacity: 0.25;
 }
 
-.perio-tooth-col.bridge > *:not(.tooth-icon-area):not(.tooth-fdi),
-.perio-tooth-col.removable > *:not(.tooth-icon-area):not(.tooth-fdi) {
+.perio-tooth-col.bridge > *:not(.tooth-svg-slot):not(.tooth-fdi),
+.perio-tooth-col.removable > *:not(.tooth-svg-slot):not(.tooth-fdi) {
   opacity: 0.3;
 }
 
@@ -76,13 +76,11 @@
   color: #f59e0b;
 }
 
-.perio-tooth-col.bridge .tooth-icon-area {
-  border-color: #0d9488;
+.perio-tooth-col.bridge .tooth-svg-slot {
   background: #f0fdfa;
 }
 
-.perio-tooth-col.removable .tooth-icon-area {
-  border-color: #ea580c;
+.perio-tooth-col.removable .tooth-svg-slot {
   background: #fff7ed;
 }
 
@@ -227,7 +225,95 @@
   box-shadow: 0 0 0 2px #fadb14;
 }
 
-/* Tooth icon area */
+/* Tooth SVG morphology slot (buccal / lingual) */
+.tooth-svg-slot {
+  width: 60px;
+  height: 112px;
+  margin: 0 -1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: visible;
+  transition: background 0.15s ease;
+}
+
+.tooth-svg-slot:hover {
+  background: #eef2ff;
+}
+
+.tooth-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.tooth-svg-outline {
+  fill: #ffffff;
+  stroke: #1e293b;
+  stroke-width: 1.25px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.tooth-svg-behind {
+  fill: #ffffff;
+  stroke: #64748b;
+  stroke-width: 1px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.tooth-svg-cej {
+  fill: none;
+  stroke: #334155;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tooth-svg-detail {
+  fill: none;
+  stroke: #475569;
+  stroke-width: 0.9px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.tooth-svg.implant .tooth-svg-outline {
+  stroke: #7c3aed;
+  fill: #faf5ff;
+}
+
+.tooth-svg.crown .tooth-svg-outline {
+  stroke: #d97706;
+  fill: #fffbeb;
+}
+
+.tooth-svg.bridge .tooth-svg-outline {
+  stroke: #0d9488;
+  fill: #f0fdfa;
+}
+
+.tooth-svg.removable .tooth-svg-outline {
+  stroke: #ea580c;
+  fill: #fff7ed;
+}
+
+.tooth-svg.missing .tooth-svg-outline {
+  stroke: #94a3b8;
+  fill: #f8fafc;
+}
+
+.tooth-svg-missing-x {
+  position: absolute;
+  font-size: 16px;
+  font-weight: 700;
+  color: #94a3b8;
+  pointer-events: none;
+}
 .tooth-icon-area {
   width: 52px;
   height: 42px;
@@ -369,11 +455,10 @@
 
 /* Separator between L/R */
 .perio-midline {
-  width: 2px;
+  width: 1px;
   background: #4f46e5;
-  margin: 0 3px;
+  margin: 0;
   flex-shrink: 0;
-  border-radius: 1px;
 }
 
 /* Legend */
