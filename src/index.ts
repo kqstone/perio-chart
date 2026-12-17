@@ -1,0 +1,73 @@
+export {
+  LOWER_TEETH_LEFT_TO_RIGHT,
+  UPPER_TEETH_LEFT_TO_RIGHT,
+  TOOTH_TYPE_CONFIG,
+  UNCERTAIN_THRESHOLD,
+  buildChartData,
+  chartHasMeaningfulData,
+  createDefaultChartData,
+  createDefaultToothData,
+  groupUncertainByTooth,
+  isBlankTooth,
+  isMolar,
+  isUpperMolar,
+  mergeChartFillEmpty,
+  normalizePlaque,
+  plaqueBuccal,
+  plaqueLingual,
+} from './types';
+export type { ChartData, ToothData, ToothFieldValue, ToothType, ToothUncertain } from './types';
+
+export { PerioChartBoard } from './PerioChartBoard';
+export { ToothColumn } from './ToothColumn';
+export { PerioRecognizeCompare } from './PerioRecognizeCompare';
+export { PerioChartWorkspace } from './PerioChartWorkspace';
+export type {
+  PerioRecognitionRecord,
+  PerioRecognizeResult,
+  PerioSourcePreview,
+} from './PerioChartWorkspace';
+
+export { PerioTemplatesPage } from './templates/PerioTemplatesPage';
+export { PerioTemplateEditor } from './templates/PerioTemplateEditor';
+export {
+  DRAG_THRESHOLD,
+  ROW_H_MAX,
+  ROW_H_MIN,
+  asBox,
+  clamp01,
+  clampRowH,
+  clampRoiAngle,
+  columnBounds,
+  defaultDetect,
+  ensureRoi,
+  interpolateAxis,
+  mapLayout,
+  normalizeLayout,
+  pinColumn,
+  pinRow,
+  resizeRowFromTop,
+  rowAppliesToFdi,
+  rowCellSkipped,
+  rowColor,
+  rowDetect,
+  setRoiBox,
+  setRowDetect,
+  setRowHeight,
+  unlockRoi,
+  unpinAll,
+} from './templates/perioTemplateLayout';
+export { CHART_TYPE_LABEL, CHART_TYPE_OPTIONS } from './templates/templateTypes';
+export type {
+  PerioChartLayout,
+  PerioChartTemplate,
+  PerioLayoutColumn,
+  PerioLayoutRow,
+  PerioNormBox,
+  PerioRoi,
+  PerioRoiMode,
+  PerioRoiSource,
+  PerioTemplateApi,
+  PerioTemplateChartType,
+  PerioTryRecognizeResult,
+} from './templates/templateTypes';

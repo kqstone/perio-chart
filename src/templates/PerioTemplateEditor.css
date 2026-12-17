@@ -1,0 +1,198 @@
+.perio-template-editor {
+  padding: 20px 24px 40px;
+}
+
+.perio-template-toolbar {
+  margin-bottom: 12px;
+}
+
+.perio-template-stage-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 16px;
+  align-items: start;
+}
+
+.perio-template-stage {
+  position: relative;
+  background: #0f172a;
+  border-radius: 8px;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.perio-template-stage img {
+  width: 100%;
+  display: block;
+}
+
+.perio-template-empty {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+}
+
+.perio-template-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.perio-template-overlay .match-box,
+.perio-template-overlay .cell,
+.perio-template-overlay .cell.pinned,
+.perio-template-overlay .cell.selected,
+.perio-template-overlay .resize-handle-hit,
+.perio-template-overlay .roi-handle {
+  vector-effect: non-scaling-stroke;
+}
+
+.perio-template-overlay .match-box {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.perio-template-overlay .match-box-fill {
+  fill: rgba(56, 189, 248, 0.08);
+}
+
+.perio-template-overlay .roi-handle {
+  fill: #38bdf8;
+  stroke: #0f172a;
+  stroke-width: 1;
+}
+
+.perio-template-overlay .cell,
+.perio-template-overlay .cell.pinned {
+  cursor: grab;
+  stroke-width: 1;
+}
+
+.perio-template-overlay .cell.selected {
+  cursor: grab;
+  stroke-width: 2;
+}
+
+.perio-template-overlay .cell.skipped {
+  opacity: 0.22;
+}
+
+.perio-template-overlay .resize-handle-hit {
+  cursor: ns-resize;
+  stroke: transparent;
+  stroke-width: 8;
+  fill: none;
+}
+
+.perio-template-rows button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 4px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.perio-template-rows button.active {
+  border-color: #1677ff;
+  background: #e6f4ff;
+}
+
+.perio-template-row-props {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.perio-try-preview {
+  position: relative;
+  margin-bottom: 10px;
+  background-color: #fff;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: 100% 100%;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.perio-try-preview img {
+  width: 100%;
+  display: block;
+  background: #fff;
+}
+
+.perio-try-preview .perio-template-overlay {
+  pointer-events: none;
+  background: transparent;
+}
+
+.perio-try-preview-empty {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  background: #f8fafc;
+}
+
+.perio-try-row-hit {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.perio-try-row-hit span {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  line-height: 1.2;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.88);
+  padding: 1px 4px;
+  border-radius: 3px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.perio-try-row-hit.active {
+  border-color: #fa8c16;
+  background: rgba(250, 173, 20, 0.16);
+}
+
+.perio-try-row-crop {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.perio-try-row-crop img {
+  width: 100%;
+  display: block;
+  margin-top: 4px;
+}
+
+@media (max-width: 900px) {
+  .perio-template-stage-wrap {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,253 @@
+// Type definitions for Periodontal Chart
+
+export type ToothType = 'natural' | 'implant' | 'crown' | 'bridge' | 'removable' | 'missing';
+
+export interface ToothData {
+  tooth_type: ToothType;
+  mobility?: number | null;            // 0-3
+  // Buccal side (颊侧): MB, B, DB
+  probing_depth_buccal: [number, number, number];
+  bleeding_buccal: [boolean, boolean, boolean];
+  recession_buccal: [number, number, number];
+  // Lingual side (舌侧): ML, L, DL
+  probing_depth_lingual: [number, number, number];
+  bleeding_lingual: [boolean, boolean, boolean];
+  recession_lingual: [number, number, number];
+  // Furcation — stored separately by side
+  // Upper molars: furcation_buccal=[B] (1 site), furcation_lingual=[ML, DL] (2 sites)
+  // Lower molars: furcation_buccal=[B] (1 site), furcation_lingual=[L] (1 site)
+  // Values: 0=none, 1=I, 2=II, 3=III
+  furcation_buccal?: number[] | null;
+  furcation_lingual?: number[] | null;
+  // Plaque / PCR: 4 sites [mesial, buccal, distal, lingual]
+  plaque?: [boolean, boolean, boolean, boolean];
+}
+
+export type ChartData = Record<string, ToothData>;
+
+// FDI tooth layout for display
+// Upper jaw: patient's right (18→11) | midline | patient's left (21→28)
+// Lower jaw: patient's right (48→41) | midline | patient's left (31→38)
+
+export const UPPER_TEETH_LEFT_TO_RIGHT = [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28];
+export const LOWER_TEETH_LEFT_TO_RIGHT = [48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38];
+
+// Molars that have furcation
+const UPPER_MOLARS = new Set([16, 17, 18, 26, 27, 28]);
+const LOWER_MOLARS = new Set([36, 37, 38, 46, 47, 48]);
+export const isMolar = (fdi: number) => UPPER_MOLARS.has(fdi) || LOWER_MOLARS.has(fdi);
+export const isUpperMolar = (fdi: number) => UPPER_MOLARS.has(fdi);
+
+// Tooth icon lookup
+export const TOOTH_TYPE_CONFIG: Record<ToothType, { label: string; symbol: string; className: string }> = {
+  natural:   { label: '天然牙', symbol: '🦷', className: 'natural-tooth'  },
+  implant:   { label: '种植体', symbol: '⬛', className: 'implant-tooth'  },
+  crown:     { label: '烤瓷冠', symbol: '👑', className: 'crown-tooth'    },
+  bridge:    { label: '桥体',   symbol: '🌉', className: 'bridge-tooth'   },
+  removable: { label: '活动义齿', symbol: '↕', className: 'removable-tooth' },
+  missing:   { label: '缺失',   symbol: '✕',  className: 'missing-tooth'  },
+};
+
+export const createDefaultToothData = (): ToothData => ({
+  tooth_type: 'natural',
+  mobility: null,
+  probing_depth_buccal: [0, 0, 0],
+  bleeding_buccal: [false, false, false],
+  recession_buccal: [0, 0, 0],
+  probing_depth_lingual: [0, 0, 0],
+  bleeding_lingual: [false, false, false],
+  recession_lingual: [0, 0, 0],
+  furcation_buccal: null,
+  furcation_lingual: null,
+  plaque: [false, false, false, false],
+});
+
+const plaqueBit = (value: unknown): boolean => {
+  if (typeof value === 'number') {
+    return value > 0;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '') {
+      return false;
+    }
+    const numeric = Number(trimmed);
+    if (!Number.isNaN(numeric)) {
+      return numeric > 0;
+    }
+    return ['true', '+', 'x', 'y'].includes(trimmed.toLowerCase());
+  }
+  return Boolean(value);
+};
+
+export const normalizePlaque = (raw?: unknown): [boolean, boolean, boolean, boolean] => {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [false, false, false, false];
+  }
+  const bits = raw.map(plaqueBit);
+  if (bits.length >= 6) {
+    return [Boolean(bits[0]), Boolean(bits[1]), Boolean(bits[2]), Boolean(bits[4])];
+  }
+  if (bits.length >= 4) {
+    return [Boolean(bits[0]), Boolean(bits[1]), Boolean(bits[2]), Boolean(bits[3])];
+  }
+  const padded = [...bits, false, false, false, false];
+  return [Boolean(padded[0]), Boolean(padded[1]), Boolean(padded[2]), Boolean(padded[3])];
+};
+
+export const plaqueBuccal = (plaque?: unknown): [boolean, boolean, boolean] => {
+  const sites = normalizePlaque(plaque);
+  return [sites[0], sites[1], sites[2]];
+};
+
+export const plaqueLingual = (plaque?: unknown): boolean => normalizePlaque(plaque)[3];
+
+export const createDefaultChartData = (): ChartData => {
+  const data: ChartData = {};
+  [...UPPER_TEETH_LEFT_TO_RIGHT, ...LOWER_TEETH_LEFT_TO_RIGHT].forEach(fdi => {
+    data[String(fdi)] = createDefaultToothData();
+  });
+  return data;
+};
+
+export const buildChartData = (chartData?: ChartData): ChartData => {
+  const data = createDefaultChartData();
+  Object.entries(chartData || {}).forEach(([fdi, tooth]) => {
+    if (!tooth) {
+      return;
+    }
+    data[fdi] = {
+      ...createDefaultToothData(),
+      ...tooth,
+      plaque: normalizePlaque(tooth.plaque),
+    };
+  });
+  return data;
+};
+
+export type ToothFieldValue = ToothType | number | null | number[] | boolean[];
+
+export type ToothUncertain = {
+  probing_depth_buccal?: [boolean, boolean, boolean];
+  probing_depth_lingual?: [boolean, boolean, boolean];
+  bleeding_buccal?: [boolean, boolean, boolean];
+  bleeding_lingual?: [boolean, boolean, boolean];
+  recession_buccal?: [boolean, boolean, boolean];
+  recession_lingual?: [boolean, boolean, boolean];
+  plaque?: [boolean, boolean, boolean, boolean];
+};
+
+export const UNCERTAIN_THRESHOLD = 0.7;
+
+export const isBlankTooth = (tooth?: ToothData) => {
+  if (!tooth) {
+    return true;
+  }
+  if (tooth.tooth_type === 'missing') {
+    return false;
+  }
+  const probing = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual];
+  const bleeding = [...tooth.bleeding_buccal, ...tooth.bleeding_lingual];
+  const recession = [...tooth.recession_buccal, ...tooth.recession_lingual];
+  const plaque = normalizePlaque(tooth.plaque);
+  return (
+    tooth.tooth_type === 'natural'
+    && !tooth.mobility
+    && probing.every((value) => !value)
+    && bleeding.every((value) => !value)
+    && recession.every((value) => !value)
+    && plaque.every((value) => !value)
+  );
+};
+
+const mergeNumericRow = (current: number[], incoming?: number[] | null) => {
+  if (!incoming) {
+    return current;
+  }
+  return current.map((value, index) => (value ? value : incoming[index] || 0));
+};
+
+const mergeBoolRow = (current: boolean[], incoming?: boolean[] | null) => {
+  if (!incoming) {
+    return current;
+  }
+  return current.map((value, index) => value || Boolean(incoming[index]));
+};
+
+export const mergeChartFillEmpty = (current: ChartData, incoming: ChartData): ChartData => {
+  const next: ChartData = { ...current };
+  Object.entries(incoming).forEach(([fdi, tooth]) => {
+    const existing = next[fdi];
+    if (!existing || isBlankTooth(existing)) {
+      next[fdi] = tooth;
+      return;
+    }
+    if (existing.tooth_type === 'missing' || tooth.tooth_type === 'missing') {
+      return;
+    }
+    next[fdi] = {
+      ...existing,
+      tooth_type: existing.tooth_type === 'natural' ? tooth.tooth_type : existing.tooth_type,
+      mobility: existing.mobility ?? tooth.mobility,
+      probing_depth_buccal: mergeNumericRow(existing.probing_depth_buccal, tooth.probing_depth_buccal) as ToothData['probing_depth_buccal'],
+      probing_depth_lingual: mergeNumericRow(existing.probing_depth_lingual, tooth.probing_depth_lingual) as ToothData['probing_depth_lingual'],
+      recession_buccal: mergeNumericRow(existing.recession_buccal, tooth.recession_buccal) as ToothData['recession_buccal'],
+      recession_lingual: mergeNumericRow(existing.recession_lingual, tooth.recession_lingual) as ToothData['recession_lingual'],
+      bleeding_buccal: mergeBoolRow(existing.bleeding_buccal, tooth.bleeding_buccal) as ToothData['bleeding_buccal'],
+      bleeding_lingual: mergeBoolRow(existing.bleeding_lingual, tooth.bleeding_lingual) as ToothData['bleeding_lingual'],
+      plaque: mergeBoolRow(normalizePlaque(existing.plaque), normalizePlaque(tooth.plaque)) as ToothData['plaque'],
+    };
+  });
+  return next;
+};
+
+export const chartHasMeaningfulData = (chart: ChartData) => (
+  Object.values(chart).some((tooth) => !isBlankTooth(tooth) || tooth.tooth_type === 'missing')
+);
+
+const TRIPLE_FIELDS = new Set([
+  'probing_depth_buccal',
+  'probing_depth_lingual',
+  'bleeding_buccal',
+  'bleeding_lingual',
+  'recession_buccal',
+  'recession_lingual',
+]);
+
+export const groupUncertainByTooth = (
+  cellConfidence: Record<string, number>,
+  threshold = UNCERTAIN_THRESHOLD,
+): Record<string, ToothUncertain> => {
+  const grouped: Record<string, ToothUncertain> = {};
+  Object.entries(cellConfidence).forEach(([key, score]) => {
+    if (score >= threshold) {
+      return;
+    }
+    const [fdi, field, indexText] = key.split('.');
+    if (!fdi || !field) {
+      return;
+    }
+    const index = Number(indexText);
+    if (field === 'plaque') {
+      if (!Number.isInteger(index) || index < 0 || index > 3) {
+        return;
+      }
+      const tooth = grouped[fdi] ?? {};
+      const current = (tooth.plaque ?? [false, false, false, false]) as [boolean, boolean, boolean, boolean];
+      current[index] = true;
+      grouped[fdi] = { ...tooth, plaque: current };
+      return;
+    }
+    if (!TRIPLE_FIELDS.has(field)) {
+      return;
+    }
+    if (!Number.isInteger(index) || index < 0 || index > 2) {
+      return;
+    }
+    const tooth = grouped[fdi] ?? {};
+    const current = (tooth[field as keyof ToothUncertain] ?? [false, false, false]) as [boolean, boolean, boolean];
+    current[index] = true;
+    grouped[fdi] = { ...tooth, [field]: current };
+  });
+  return grouped;
+};

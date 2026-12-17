@@ -1,0 +1,448 @@
+/* PerioChart.css — Modern Periodontal Chart Styles */
+
+.perio-chart {
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-size: 11px;
+  background: #fff;
+  overflow-x: auto;
+  user-select: none;
+  padding: 8px 4px;
+}
+
+.perio-section {
+  margin-bottom: 28px;
+}
+
+.perio-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #4f46e5;
+  margin-bottom: 12px;
+  padding: 4px 14px;
+  background: #eef2ff;
+  border-radius: 6px;
+  display: inline-block;
+  letter-spacing: -0.01em;
+}
+
+.perio-grid {
+  display: flex;
+  align-items: flex-start;
+}
+
+.perio-row-label {
+  width: 84px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: #64748b;
+  text-align: right;
+  padding-right: 10px;
+  line-height: 22px;
+}
+
+.perio-teeth-row {
+  display: flex;
+  flex: 1;
+}
+
+.perio-tooth-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 58px;
+  flex-shrink: 0;
+}
+
+.perio-tooth-col.missing {
+  opacity: 0.25;
+}
+
+.perio-tooth-col.bridge > *:not(.tooth-icon-area):not(.tooth-fdi),
+.perio-tooth-col.removable > *:not(.tooth-icon-area):not(.tooth-fdi) {
+  opacity: 0.3;
+}
+
+/* Implants: only furcation is grayed out */
+.perio-tooth-col.implant .furcation-placeholder {
+  opacity: 0.3;
+}
+
+.perio-tooth-col.implant .tooth-icon {
+  color: #7c3aed;
+}
+
+.perio-tooth-col.crown .tooth-icon {
+  color: #f59e0b;
+}
+
+.perio-tooth-col.bridge .tooth-icon-area {
+  border-color: #0d9488;
+  background: #f0fdfa;
+}
+
+.perio-tooth-col.removable .tooth-icon-area {
+  border-color: #ea580c;
+  background: #fff7ed;
+}
+
+/* FDI Number */
+.tooth-fdi {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 20px;
+  text-align: center;
+  font-family: monospace;
+}
+
+/* Tooth type badge */
+.tooth-type-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 4px;
+  line-height: 14px;
+  margin-bottom: 2px;
+}
+
+/* 3-cell input row (MB, B, DB or ML, L, DL) */
+.three-cell-row {
+  display: flex;
+  gap: 2px;
+  margin: 1px 0;
+}
+
+.three-cell-row input {
+  width: 17px;
+  height: 20px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0;
+  background: #fff;
+  color: #0f172a;
+  outline: none;
+  transition: all 0.15s ease;
+  -moz-appearance: textfield;
+}
+
+.three-cell-row input::-webkit-outer-spin-button,
+.three-cell-row input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.three-cell-row input:focus {
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 1px #4f46e5;
+}
+
+.three-cell-row input.abnormal {
+  background: #fef2f2;
+  color: #ef4444;
+  border-color: #fca5a5;
+}
+
+.three-cell-row input.shallow {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.three-cell-row input.uncertain {
+  background: #fffbe6;
+  border-color: #fadb14;
+}
+
+/* Bleeding dots */
+.bleeding-row {
+  display: flex;
+  gap: 2px;
+  margin: 2px 0;
+}
+
+.bleed-dot {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1.5px solid #cbd5e1;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+}
+
+.bleed-dot:hover {
+  border-color: #f87171;
+}
+
+.bleed-dot.active {
+  background: #ef4444;
+  border-color: #ef4444;
+  box-shadow: 0 1px 3px rgba(239, 68, 68, 0.4);
+}
+
+.bleed-dot.uncertain {
+  box-shadow: 0 0 0 2px #fadb14;
+}
+
+/* Plaque dots */
+.plaque-row {
+  display: flex;
+  gap: 2px;
+  margin: 2px 0;
+  justify-content: center;
+  min-height: 17px;
+}
+
+.plaque-row-lingual {
+  justify-content: center;
+}
+
+.plaque-dot {
+  width: 17px;
+  height: 17px;
+  border-radius: 3px;
+  border: 1.5px solid #cbd5e1;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  background: #fff;
+}
+
+.plaque-dot:hover {
+  border-color: #fbbf24;
+}
+
+.plaque-dot.active {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  box-shadow: 0 1px 3px rgba(245, 158, 11, 0.4);
+}
+
+.plaque-dot.uncertain {
+  box-shadow: 0 0 0 2px #fadb14;
+}
+
+/* Tooth icon area */
+.tooth-icon-area {
+  width: 52px;
+  height: 42px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 3px 0;
+  position: relative;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.tooth-icon-area:hover {
+  border-color: #4f46e5;
+  background: #eef2ff;
+  transform: translateY(-1px);
+}
+
+.tooth-icon-area.missing-tooth {
+  background: #f1f5f9;
+  border-style: dashed;
+  border-color: #cbd5e1;
+}
+
+.tooth-icon-area.implant-tooth {
+  border-color: #7c3aed;
+  background: #faf5ff;
+}
+
+.tooth-icon-area.crown-tooth {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.tooth-icon-area.bridge-tooth {
+  border-color: #0d9488;
+  background: #f0fdfa;
+}
+
+.tooth-icon-symbol {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.tooth-icon-type-text {
+  font-size: 8px;
+  color: #64748b;
+  line-height: 1.2;
+  margin-top: 2px;
+  font-weight: 500;
+}
+
+.mobility-input {
+  width: 32px;
+  height: 19px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: #0f172a;
+  outline: none;
+  background: #fff;
+  -moz-appearance: textfield;
+}
+
+.mobility-input::-webkit-outer-spin-button,
+.mobility-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.mobility-input:focus {
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 1px #4f46e5;
+}
+
+/* Furcation */
+.furcation-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 2px 0;
+}
+
+.furcation-placeholder {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin: 1px 0;
+}
+
+.furcation-row {
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+  margin: 1px 0;
+}
+
+.furcation-btn {
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 3px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 600;
+  color: #94a3b8;
+  background: #fff;
+  transition: all 0.15s ease;
+}
+
+.furcation-btn.f1 {
+  background: #fffbeb;
+  color: #d97706;
+  border-color: #f59e0b;
+}
+
+.furcation-btn.f2 {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #ef4444;
+}
+
+.furcation-btn.f3 {
+  background: #faf5ff;
+  color: #7c3aed;
+  border-color: #8b5cf6;
+}
+
+/* Separator between L/R */
+.perio-midline {
+  width: 2px;
+  background: #4f46e5;
+  margin: 0 3px;
+  flex-shrink: 0;
+  border-radius: 1px;
+}
+
+/* Legend */
+.perio-legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin-bottom: 20px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.perio-compare {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.perio-compare-source {
+  flex: 0 0 38%;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  padding: 8px;
+}
+
+.perio-compare-board {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  max-height: 70vh;
+}
+
+.perio-compare-source-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 8px;
+}
+
+.perio-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 900px) {
+  .perio-compare {
+    flex-direction: column;
+  }
+
+  .perio-compare-source,
+  .perio-compare-board {
+    flex: none;
+    width: 100%;
+    max-height: 40vh;
+  }
+}
