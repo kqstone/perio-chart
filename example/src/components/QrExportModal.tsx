@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Flex, Modal, QRCode, Space, Spin, Switch, Tag, Typography, message } from 'antd';
 import { CopyOutlined, DownloadOutlined } from '@ant-design/icons';
-import type { ChartData } from '@kqstone/perio-chart';
-import { encodeChartQrPayload, type EncodeChartQrResult } from '../utils/chartQrCodec';
+import { encodeChartQrPayload, type ChartData, type EncodeChartQrResult } from '@kqstone/perio-chart';
 
 const { Text } = Typography;
 

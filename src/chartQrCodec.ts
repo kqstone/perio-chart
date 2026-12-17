@@ -1,3 +1,4 @@
+import { deflateSync, inflateSync } from 'fflate';
 import {
   LOWER_TEETH_LEFT_TO_RIGHT,
   UPPER_TEETH_LEFT_TO_RIGHT,
@@ -9,7 +10,7 @@ import {
   type ChartData,
   type ToothData,
   type ToothType,
-} from '../../../src/types';
+} from './types';
 
 export const QR_PAYLOAD_PREFIX = 'PC1:';
 const FORMAT_VERSION = 1;
@@ -215,26 +216,34 @@ function fromBase64(base64: string): Uint8Array {
   return bytes;
 }
 
-async function compressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
-  if (typeof CompressionStream === 'undefined') {
-    throw new Error('当前浏览器不支持 CompressionStream 压缩');
+export async function compressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream !== 'undefined') {
+    try {
+      const copy = new Uint8Array(input.byteLength);
+      copy.set(input);
+      const stream = new Blob([copy]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+      const buffer = await new Response(stream).arrayBuffer();
+      return new Uint8Array(buffer);
+    } catch {
+      // Fallback to pure-JS raw deflate for older Android WebViews
+    }
   }
-  const copy = new Uint8Array(input.byteLength);
-  copy.set(input);
-  const stream = new Blob([copy]).stream().pipeThrough(new CompressionStream('deflate-raw'));
-  const buffer = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buffer);
+  return deflateSync(input, { level: 9 });
 }
 
-async function decompressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === 'undefined') {
-    throw new Error('当前浏览器不支持 DecompressionStream 解压');
+export async function decompressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'undefined') {
+    try {
+      const copy = new Uint8Array(input.byteLength);
+      copy.set(input);
+      const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      const buffer = await new Response(stream).arrayBuffer();
+      return new Uint8Array(buffer);
+    } catch {
+      // Fallback to pure-JS raw inflate
+    }
   }
-  const copy = new Uint8Array(input.byteLength);
-  copy.set(input);
-  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  const buffer = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buffer);
+  return inflateSync(input);
 }
 
 function writeLengthPrefixedString(writer: BitWriter, text: string, twoByteLength = true): void {
@@ -283,7 +292,7 @@ function hasToothDetails(tooth: ToothData, fdi: number): boolean {
   );
 }
 
-function summarizeChart(chartData: ChartData): DecodedChartQrResult['summary'] {
+export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summary'] {
   let recordedTeeth = 0;
   let missingTeeth = 0;
   let pd4PlusSites = 0;
@@ -316,6 +325,7 @@ function summarizeChart(chartData: ChartData): DecodedChartQrResult['summary'] {
   return { recordedTeeth, missingTeeth, pd4PlusSites, bopSites };
 }
 
+/** Encode periodontal chart data into a compressed PC1: QR payload string. */
 export async function encodeChartQrPayload({
   chartData,
   meta,
@@ -416,6 +426,7 @@ export async function encodeChartQrPayload({
   };
 }
 
+/** Decode a PC1: periodontal chart QR payload string back into ChartData and summary. */
 export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedChartQrResult> {
   const trimmed = rawPayload.trim();
   if (!trimmed.startsWith(QR_PAYLOAD_PREFIX)) {
@@ -565,3 +576,4 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
     summary: summarizeChart(chartData),
   };
 }
+

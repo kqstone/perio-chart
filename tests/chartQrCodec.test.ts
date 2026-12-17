@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildChartData,
   createDefaultChartData,
@@ -9,7 +9,7 @@ import {
   QR_PAYLOAD_PREFIX,
   decodeChartQrPayload,
   encodeChartQrPayload,
-} from '../example/src/utils/chartQrCodec';
+} from '../src/chartQrCodec';
 
 function createRichSampleChart(): ChartData {
   const chart = createDefaultChartData();
@@ -169,6 +169,25 @@ describe('chartQrCodec', () => {
     expect(decoded.hasMeta).toBe(false);
     expect(decoded.meta).toBeUndefined();
     expect(decoded.chartData).toEqual(sample);
+  });
+
+  it('cross-roundtrips between CompressionStream and fflate fallback', async () => {
+    const sample = createRichSampleChart();
+    const encodedNative = await encodeChartQrPayload({ chartData: sample, includeMeta: false });
+
+    vi.stubGlobal('CompressionStream', undefined);
+    vi.stubGlobal('DecompressionStream', undefined);
+    try {
+      const decodedFallback = await decodeChartQrPayload(encodedNative.payload);
+      expect(decodedFallback.chartData).toEqual(sample);
+
+      const encodedFallback = await encodeChartQrPayload({ chartData: sample, includeMeta: false });
+      vi.unstubAllGlobals();
+      const decodedNative = await decodeChartQrPayload(encodedFallback.payload);
+      expect(decodedNative.chartData).toEqual(sample);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('rejects invalid or corrupted QR payloads with clear errors', async () => {

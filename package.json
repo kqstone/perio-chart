@@ -84,5 +84,8 @@
     "registry": "https://registry.npmjs.org/",
     "provenance": true,
     "access": "public"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
   }
 }

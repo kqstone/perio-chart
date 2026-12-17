@@ -21,7 +21,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import jsQR from 'jsqr';
-import { decodeChartQrPayload, type DecodedChartQrResult } from '../utils/chartQrCodec';
+import { decodeChartQrPayload, type DecodedChartQrResult } from '@kqstone/perio-chart';
 
 const { Text } = Typography;
 const { Dragger } = Upload;

@@ -17,12 +17,12 @@ import {
   PerioChartBoard,
   createDefaultChartData,
   type ChartData,
+  type DecodedChartQrResult,
   type ToothData,
   type ToothFieldValue,
 } from '@kqstone/perio-chart';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
-import type { DecodedChartQrResult } from './utils/chartQrCodec';
 
 const { Header, Sider, Content } = Layout;
 const { Title, Text } = Typography;

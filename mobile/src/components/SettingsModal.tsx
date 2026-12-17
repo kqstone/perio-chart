@@ -1,0 +1,250 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Divider,
+  Flex,
+  Input,
+  Modal,
+  Progress,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
+import {
+  ApiOutlined,
+  CheckCircleOutlined,
+  CloudDownloadOutlined,
+  DeleteOutlined,
+  SoundOutlined,
+} from '@ant-design/icons';
+import { LLM_PRESETS, testLlmConnection } from '../llm/llmClient';
+import {
+  SherpaAsr,
+  isNativeAndroid,
+  type AsrDownloadProgressEvent,
+  type AsrStatusResult,
+} from '../native/sherpaAsr';
+import type { LlmConfig } from '../storage/localStore';
+
+const { Text } = Typography;
+
+interface SettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+  config: LlmConfig;
+  onSaveConfig: (next: LlmConfig) => void;
+  asrStatus: AsrStatusResult;
+  onRefreshAsrStatus: () => Promise<void>;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  onClose,
+  config,
+  onSaveConfig,
+  asrStatus,
+  onRefreshAsrStatus,
+}) => {
+  const [draft, setDraft] = useState<LlmConfig>(config);
+  const [testing, setTesting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<AsrDownloadProgressEvent | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(config);
+      void onRefreshAsrStatus();
+    }
+  }, [open, config, onRefreshAsrStatus]);
+
+  useEffect(() => {
+    if (!open || !isNativeAndroid()) return;
+    const listenerPromise = SherpaAsr.addListener('downloadProgress', (ev) => {
+      setDownloadProgress(ev);
+      if (ev.ready || ev.progress >= 100 || ev.progress < 0) {
+        setDownloading(false);
+        void onRefreshAsrStatus();
+      }
+    });
+    return () => {
+      void listenerPromise.then((h) => h.remove());
+    };
+  }, [open, onRefreshAsrStatus]);
+
+  const handlePresetChange = (presetId: string) => {
+    const preset = LLM_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setDraft((prev) => ({
+      ...prev,
+      presetId,
+      baseUrl: preset.baseUrl || prev.baseUrl,
+      model: preset.defaultModel || prev.model,
+    }));
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    try {
+      await testLlmConnection(draft);
+      message.success('LLM 接口连接成功');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '连接失败');
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleDownloadAsr = async () => {
+    setDownloading(true);
+    setDownloadProgress({ progress: 0, message: '准备下载离线语音模型...' });
+    try {
+      await SherpaAsr.downloadModel();
+      await onRefreshAsrStatus();
+      message.success('离线中文语音模型已就绪');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '模型下载失败');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleDeleteAsr = async () => {
+    await SherpaAsr.deleteModel();
+    setDownloadProgress(null);
+    await onRefreshAsrStatus();
+    message.success('已清理本地离线语音模型');
+  };
+
+  const handleSave = () => {
+    onSaveConfig(draft);
+    message.success('设置已保存');
+    onClose();
+  };
+
+  return (
+    <Modal
+      title="API 与离线语音设置"
+      open={open}
+      onCancel={onClose}
+      destroyOnHidden
+      width={440}
+      footer={
+        <Space>
+          <Button onClick={onClose}>取消</Button>
+          <Button type="primary" onClick={handleSave}>
+            保存设置
+          </Button>
+        </Space>
+      }
+    >
+      <Flex vertical gap={12}>
+        <Flex align="center" gap={6}>
+          <ApiOutlined />
+          <Text strong>LLM API 配置（OpenAI 兼容格式）</Text>
+        </Flex>
+
+        <Select
+          value={draft.presetId}
+          onChange={handlePresetChange}
+          options={LLM_PRESETS.map((p) => ({ label: p.label, value: p.id }))}
+        />
+
+        <Input
+          addonBefore="Base URL"
+          value={draft.baseUrl}
+          onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
+          placeholder="https://api.deepseek.com/v1"
+        />
+
+        <Input.Password
+          addonBefore="API Key"
+          value={draft.apiKey}
+          onChange={(e) => setDraft((prev) => ({ ...prev, apiKey: e.target.value }))}
+          placeholder="sk-..."
+        />
+
+        <Input
+          addonBefore="Model"
+          value={draft.model}
+          onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
+          placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
+        />
+
+        <Flex align="center" justify="space-between" style={{ padding: '4px 0' }}>
+          <Text style={{ fontSize: 13 }}>未提及的在位牙余位点默认随机填 PD 1-3mm</Text>
+          <Switch
+            checked={draft.autoFillDefaultPd}
+            onChange={(checked) => setDraft((prev) => ({ ...prev, autoFillDefaultPd: checked }))}
+          />
+        </Flex>
+
+        <Button loading={testing} onClick={() => void handleTest()}>
+          测试 LLM 连通性
+        </Button>
+
+        <Divider style={{ margin: '4px 0' }} />
+
+        <Flex align="center" justify="space-between">
+          <Space>
+            <SoundOutlined />
+            <Text strong>离线中文语音识别（Sherpa-ONNX）</Text>
+          </Space>
+          {asrStatus.modelReady ? (
+            <Tag color="green" icon={<CheckCircleOutlined />}>
+              已就绪
+            </Tag>
+          ) : (
+            <Tag color="default">未下载</Tag>
+          )}
+        </Flex>
+
+        {!asrStatus.nativeSupported ? (
+          <Alert
+            type="info"
+            showIcon
+            title="当前运行在浏览器调试环境。安装 Android APK 后可在端内按需下载 ~199MB 离线流式中文双语识别模型，或直接使用系统输入法语音输入。"
+          />
+        ) : (
+          <Flex vertical gap={8}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              借鉴 voice-kiosk-relay 方案：使用本地 Zipformer 流式模型（约 199MB，支持 SHA-256 校验），无需 Google 服务或云端语音接口。
+            </Text>
+            {downloadProgress ? (
+              <Flex vertical gap={4}>
+                <Progress
+                  percent={Math.max(0, Math.min(100, downloadProgress.progress))}
+                  status={downloadProgress.progress < 0 ? 'exception' : 'active'}
+                  size="small"
+                />
+                <Text type="secondary" style={{ fontSize: 11 }}>
+                  {downloadProgress.message}
+                </Text>
+              </Flex>
+            ) : null}
+            <Space>
+              <Button
+                type="primary"
+                ghost
+                icon={<CloudDownloadOutlined />}
+                loading={downloading || asrStatus.downloading}
+                onClick={() => void handleDownloadAsr()}
+              >
+                {asrStatus.modelReady ? '校验 / 重新下载模型' : '下载离线语音模型 (~199MB)'}
+              </Button>
+              {asrStatus.modelReady ? (
+                <Button danger icon={<DeleteOutlined />} onClick={() => void handleDeleteAsr()}>
+                  删除模型
+                </Button>
+              ) : null}
+            </Space>
+          </Flex>
+        )}
+      </Flex>
+    </Modal>
+  );
+};
+
