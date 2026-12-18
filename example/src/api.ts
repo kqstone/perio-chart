@@ -74,10 +74,31 @@ export function formatAge(birthDate: string): string | null {
   return age >= 0 ? `${age}岁` : null;
 }
 
+export interface PatientPage {
+  items: PatientSummary[];
+  total: number;
+  hasMore: boolean;
+}
+
 export async function fetchPatients(q = ''): Promise<PatientSummary[]> {
   const params = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-  const data = await requestJson<{ items: PatientSummary[] }>(`/api/patients${params}`);
+  const data = await requestJson<PatientPage>(`/api/patients${params}`);
   return data.items || [];
+}
+
+/** Paged patient list (newest first); q is a substring match on name/record_no. */
+export function fetchPatientsPage(
+  q: string,
+  limit: number,
+  offset: number,
+  signal?: AbortSignal
+): Promise<PatientPage> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (q.trim()) params.set('q', q.trim());
+  return requestJson<PatientPage>(`/api/patients?${params.toString()}`, { signal });
 }
 
 export function fetchPatient(id: number): Promise<PatientDetail> {

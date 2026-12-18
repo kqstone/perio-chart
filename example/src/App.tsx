@@ -3,27 +3,29 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Dropdown,
   Empty,
-  Flex,
   Input,
-  Layout,
-  List,
   Popconfirm,
+  Select,
   Space,
+  Spin,
+  Tabs,
   Tag,
-  Typography,
+  Tooltip,
 } from 'antd';
 import {
+  ArrowLeftOutlined,
   CalendarOutlined,
   DeleteOutlined,
-  EditOutlined,
+  DownOutlined,
   PlusOutlined,
   PrinterOutlined,
   QrcodeOutlined,
+  SaveOutlined,
   ScanOutlined,
   SearchOutlined,
   UserAddOutlined,
-  UserOutlined,
 } from '@ant-design/icons';
 import {
   PerioChartWorkspace,
@@ -39,70 +41,264 @@ import {
   deletePatient,
   fetchChart,
   fetchPatient,
-  fetchPatients,
+  fetchPatientsPage,
   formatAge,
   genderLabel,
   updateChart,
   updatePatient,
   type ChartDetail,
+  type Gender,
   type PatientDetail,
   type PatientPayload,
   type PatientSummary,
 } from './api';
 import { NewChartModal } from './NewChartModal';
-import { PatientModal } from './PatientModal';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 
-const { Header, Sider, Content } = Layout;
-const { Title, Text } = Typography;
+const PAGE_SIZE = 20;
+type View = 'home' | 'patient';
+type PatientTab = 'basic' | 'chart' | 'stats';
+
+interface ChartStats {
+  chartId: number;
+  chartDate: string;
+  bopPercent: number;
+  pd4Plus: number;
+  pd6Plus: number;
+  plaquePercent: number;
+  missingTeeth: number;
+}
+
+function computeStats(chartId: number, chartDate: string, data: ChartData): ChartStats {
+  let probableTeeth = 0;
+  let missingTeeth = 0;
+  let bopSites = 0;
+  let pd4Plus = 0;
+  let pd6Plus = 0;
+  let plaqueSurfaces = 0;
+  for (const tooth of Object.values(data)) {
+    if (tooth.tooth_type === 'missing') {
+      missingTeeth += 1;
+      continue;
+    }
+    if (tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
+    probableTeeth += 1;
+    for (const v of [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual]) {
+      if (v >= 4) pd4Plus += 1;
+      if (v >= 6) pd6Plus += 1;
+    }
+    for (const b of [...tooth.bleeding_buccal, ...tooth.bleeding_lingual]) {
+      if (b) bopSites += 1;
+    }
+    for (const p of tooth.plaque ?? []) {
+      if (p) plaqueSurfaces += 1;
+    }
+  }
+  const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
+  return {
+    chartId,
+    chartDate,
+    bopPercent: pct(bopSites, probableTeeth * 6),
+    pd4Plus,
+    pd6Plus,
+    plaquePercent: pct(plaqueSurfaces, probableTeeth * 4),
+    missingTeeth,
+  };
+}
+
+function TrendChart({
+  title,
+  color,
+  points,
+  format,
+}: {
+  title: string;
+  color: string;
+  points: { label: string; value: number }[];
+  format: (v: number) => string;
+}) {
+  const width = 640;
+  const height = 180;
+  const padX = 56;
+  const padTop = 30;
+  const padBottom = 34;
+  const max = Math.max(...points.map((p) => p.value), 1);
+  const coords = points.map((p, i) => {
+    const x =
+      points.length === 1
+        ? width / 2
+        : padX + (i * (width - padX * 2)) / (points.length - 1);
+    const y = padTop + (1 - p.value / max) * (height - padTop - padBottom);
+    return { ...p, x, y };
+  });
+  return (
+    <Card size="small" title={title} className="trend-card">
+      {points.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无检查数据" />
+      ) : (
+        <svg viewBox={`0 0 ${width} ${height}`} className="trend-svg" role="img" aria-label={title}>
+          <line x1={24} y1={height - padBottom} x2={width - 24} y2={height - padBottom} stroke="#e2e8f0" />
+          {coords.length > 1 ? (
+            <polyline
+              points={coords.map((c) => `${c.x},${c.y}`).join(' ')}
+              fill="none"
+              stroke={color}
+              strokeWidth={3}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          ) : null}
+          {coords.map((c) => (
+            <g key={c.label}>
+              <circle cx={c.x} cy={c.y} r={5} fill={color} />
+              <text x={c.x} y={c.y - 12} textAnchor="middle" fontSize={14} fontWeight={700} fill="#0f172a">
+                {format(c.value)}
+              </text>
+              <text x={c.x} y={height - 10} textAnchor="middle" fontSize={12} fill="#94a3b8">
+                {c.label}
+              </text>
+            </g>
+          ))}
+        </svg>
+      )}
+    </Card>
+  );
+}
 
 export default function App() {
   const { message, modal } = AntdApp.useApp();
 
-  const [patients, setPatients] = useState<PatientSummary[]>([]);
-  const [loadingPatients, setLoadingPatients] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [view, setView] = useState<View>('home');
+  const [tab, setTab] = useState<PatientTab>('basic');
 
+  // Home patient list (paged, newest first, substring search).
+  const [patients, setPatients] = useState<PatientSummary[]>([]);
+  const [totalPatients, setTotalPatients] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingList, setLoadingList] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const listSeqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const patientsRef = useRef<PatientSummary[]>([]);
+  useEffect(() => {
+    patientsRef.current = patients;
+  }, [patients]);
+
+  // Patient page.
   const [activePatient, setActivePatient] = useState<PatientDetail | null>(null);
+  const [isNewDraft, setIsNewDraft] = useState(false);
+  const [draft, setDraft] = useState<PatientPayload>({
+    name: '',
+    record_no: '',
+    gender: '',
+    birth_date: '',
+  });
+  const [savingPatient, setSavingPatient] = useState(false);
+
   const [activeChart, setActiveChart] = useState<ChartDetail | null>(null);
   const [chartDate, setChartDate] = useState('');
   const [loadingChart, setLoadingChart] = useState(false);
-
   const [isDirty, setIsDirty] = useState(false);
   const [savedToken, setSavedToken] = useState(0);
+  const [workspaceToken, setWorkspaceToken] = useState(0);
   const latestChartDataRef = useRef<ChartData>(createDefaultChartData());
-
-  const [patientModalOpen, setPatientModalOpen] = useState(false);
-  const [editingPatient, setEditingPatient] = useState<PatientDetail | null>(null);
-  const [submittingPatient, setSubmittingPatient] = useState(false);
 
   const [newChartModalOpen, setNewChartModalOpen] = useState(false);
   const [submittingChart, setSubmittingChart] = useState(false);
-
   const [exportQrOpen, setExportQrOpen] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
   const [printData, setPrintData] = useState<ChartData | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
-  const [workspaceToken, setWorkspaceToken] = useState(0);
 
-  const loadPatients = useCallback(
-    async (query = searchQuery) => {
-      setLoadingPatients(true);
+  const [statsRows, setStatsRows] = useState<ChartStats[]>([]);
+  const [loadingStats, setLoadingStats] = useState(false);
+  const statsKeyRef = useRef('');
+
+  const patientDirty = useMemo(() => {
+    if (isNewDraft) {
+      return Boolean(draft.name.trim() || draft.record_no.trim() || draft.gender || draft.birth_date);
+    }
+    if (!activePatient) return false;
+    return (
+      draft.name !== activePatient.name ||
+      draft.record_no !== activePatient.record_no ||
+      draft.gender !== activePatient.gender ||
+      draft.birth_date !== activePatient.birth_date
+    );
+  }, [activePatient, draft, isNewDraft]);
+
+  const loadFirstPage = useCallback(
+    async (query: string) => {
+      const seq = ++listSeqRef.current;
+      listAbortRef.current?.abort();
+      const controller = new AbortController();
+      listAbortRef.current = controller;
+      setLoadingList(true);
       try {
-        const items = await fetchPatients(query);
-        setPatients(items);
-        return items;
+        const page = await fetchPatientsPage(query, PAGE_SIZE, 0, controller.signal);
+        if (listSeqRef.current !== seq) return;
+        setPatients(page.items);
+        setTotalPatients(page.total);
+        setHasMore(page.hasMore);
       } catch (err) {
+        if (listSeqRef.current !== seq) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         message.error(err instanceof Error ? err.message : '无法连接后端服务，请确认 SQLite API 已启动');
-        return [];
       } finally {
-        setLoadingPatients(false);
+        if (listSeqRef.current === seq) setLoadingList(false);
       }
     },
-    [message, searchQuery]
+    [message]
   );
+
+  const loadNextPage = useCallback(async () => {
+    if (loadingList || !hasMore) return;
+    const seq = listSeqRef.current;
+    setLoadingList(true);
+    try {
+      const page = await fetchPatientsPage(
+        searchQuery,
+        PAGE_SIZE,
+        patientsRef.current.length
+      );
+      if (listSeqRef.current !== seq) return;
+      setPatients((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...page.items.filter((p) => !seen.has(p.id))];
+      });
+      setTotalPatients(page.total);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '加载患者列表失败');
+    } finally {
+      if (listSeqRef.current === seq) setLoadingList(false);
+    }
+  }, [hasMore, loadingList, message, searchQuery]);
+
+  // Initial load + debounced realtime search (same list, same paging).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadFirstPage(searchQuery);
+    }, searchQuery ? 280 : 0);
+    return () => window.clearTimeout(timer);
+  }, [loadFirstPage, searchQuery]);
+
+  // Infinite scroll sentinel.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || view !== 'home') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadNextPage();
+      },
+      { rootMargin: '240px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadNextPage, view]);
 
   const loadChartDetail = useCallback(
     async (chartId: number) => {
@@ -123,11 +319,21 @@ export default function App() {
     [message]
   );
 
-  const selectPatient = useCallback(
-    async (patientId: number, preferredChartId?: number) => {
+  const openPatient = useCallback(
+    async (patientId: number, preferredChartId?: number, targetTab: PatientTab = 'chart') => {
       try {
         const detail = await fetchPatient(patientId);
         setActivePatient(detail);
+        setIsNewDraft(false);
+        setDraft({
+          name: detail.name,
+          record_no: detail.record_no,
+          gender: detail.gender,
+          birth_date: detail.birth_date,
+        });
+        setView('patient');
+        setTab(targetTab);
+        statsKeyRef.current = '';
         if (detail.charts.length > 0) {
           const targetId =
             preferredChartId && detail.charts.some((c) => c.id === preferredChartId)
@@ -146,46 +352,95 @@ export default function App() {
     [loadChartDetail, message]
   );
 
-  // Initial load
-  useEffect(() => {
-    fetchPatients('')
-      .then((items) => {
-        setPatients(items);
-        if (items.length > 0) {
-          selectPatient(items[0].id);
-        }
-      })
-      .catch(() => {
-        message.error('无法连接后端服务，请确认 SQLite API 已启动');
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const startNewPatient = useCallback(() => {
+    setActivePatient(null);
+    setActiveChart(null);
+    setChartDate('');
+    setIsDirty(false);
+    setIsNewDraft(true);
+    setDraft({ name: '', record_no: '', gender: '', birth_date: '' });
+    setStatsRows([]);
+    statsKeyRef.current = '';
+    setView('patient');
+    setTab('basic');
   }, []);
 
-  // Debounced search
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      loadPatients(searchQuery);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery, loadPatients]);
-
-  const confirmDiscardIfDirty = useCallback(
+  const confirmDiscardIfNeeded = useCallback(
     (action: () => void | Promise<void>) => {
-      if (!isDirty) {
+      const parts: string[] = [];
+      if (patientDirty) parts.push('患者信息');
+      if (isDirty) parts.push('牙周检查表');
+      if (parts.length === 0) {
         void action();
         return;
       }
       modal.confirm({
-        title: '当前检查表有未保存的修改',
-        content: '切换前是否丢弃未保存的修改？',
+        title: `${parts.join('和')}有未保存的修改`,
+        content: '继续将丢弃未保存的修改，确定吗？',
         okText: '丢弃并继续',
         okButtonProps: { danger: true },
         cancelText: '返回编辑',
         onOk: () => action(),
       });
     },
-    [isDirty, modal]
+    [isDirty, modal, patientDirty]
   );
+
+  const handleSavePatient = async () => {
+    if (!draft.name.trim()) {
+      message.warning('请填写患者姓名（必填）');
+      return;
+    }
+    setSavingPatient(true);
+    try {
+      if (isNewDraft || !activePatient) {
+        const created = await createPatient({ ...draft, name: draft.name.trim() });
+        setActivePatient(created);
+        setIsNewDraft(false);
+        setDraft({
+          name: created.name,
+          record_no: created.record_no,
+          gender: created.gender,
+          birth_date: created.birth_date,
+        });
+        message.success(`患者已保存，病历号 ${created.record_no}`);
+        setTab('chart');
+        void loadFirstPage(searchQuery);
+      } else {
+        const updated = await updatePatient(activePatient.id, {
+          ...draft,
+          name: draft.name.trim(),
+        });
+        setActivePatient(updated);
+        setDraft({
+          name: updated.name,
+          record_no: updated.record_no,
+          gender: updated.gender,
+          birth_date: updated.birth_date,
+        });
+        message.success('患者信息已保存');
+        void loadFirstPage(searchQuery);
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '保存患者信息失败');
+    } finally {
+      setSavingPatient(false);
+    }
+  };
+
+  const handleDeletePatient = async () => {
+    if (!activePatient) return;
+    try {
+      await deletePatient(activePatient.id);
+      message.success('已删除患者档案');
+      setActivePatient(null);
+      setActiveChart(null);
+      setView('home');
+      void loadFirstPage(searchQuery);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '删除患者失败');
+    }
+  };
 
   const handleSaveChart = useCallback(
     async (data: ChartData) => {
@@ -197,74 +452,28 @@ export default function App() {
       setActiveChart((prev) => (prev ? { ...prev, ...updated, data } : null));
       setIsDirty(false);
       setSavedToken((t) => t + 1);
+      statsKeyRef.current = '';
       if (activePatient) {
-        const refreshed = await fetchPatient(activePatient.id);
-        setActivePatient(refreshed);
+        setActivePatient(await fetchPatient(activePatient.id));
       }
-      await loadPatients(searchQuery);
+      void loadFirstPage(searchQuery);
     },
-    [activeChart, activePatient, chartDate, loadPatients, searchQuery]
+    [activeChart, activePatient, chartDate, loadFirstPage, searchQuery]
   );
 
-  // Ctrl+S shortcut
+  // Ctrl+S saves the chart.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        if (activeChart) {
-          e.preventDefault();
-          handleSaveChart(latestChartDataRef.current)
-            .then(() => message.success('牙周检查表已保存'))
-            .catch((err) => message.error(err instanceof Error ? err.message : '保存失败'));
-        }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && activeChart) {
+        e.preventDefault();
+        handleSaveChart(latestChartDataRef.current)
+          .then(() => message.success('牙周检查表已保存'))
+          .catch((err) => message.error(err instanceof Error ? err.message : '保存失败'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleSaveChart, message]);
-
-  const handlePatientModalSubmit = async (values: PatientPayload) => {
-    setSubmittingPatient(true);
-    try {
-      if (editingPatient) {
-        const updated = await updatePatient(editingPatient.id, values);
-        setActivePatient(updated);
-        message.success('患者档案已更新');
-        setPatientModalOpen(false);
-        await loadPatients(searchQuery);
-      } else {
-        const created = await createPatient(values);
-        message.success('已新建患者档案');
-        setPatientModalOpen(false);
-        setSearchQuery('');
-        await loadPatients('');
-        await selectPatient(created.id);
-      }
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存患者档案失败');
-    } finally {
-      setSubmittingPatient(false);
-    }
-  };
-
-  const handleDeletePatient = async (patientId: number) => {
-    try {
-      await deletePatient(patientId);
-      message.success('已删除患者档案');
-      const items = await loadPatients(searchQuery);
-      if (activePatient?.id === patientId) {
-        if (items.length > 0) {
-          await selectPatient(items[0].id);
-        } else {
-          setActivePatient(null);
-          setActiveChart(null);
-          setChartDate('');
-          setIsDirty(false);
-        }
-      }
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '删除患者失败');
-    }
-  };
 
   const handleCreateChart = async (values: { chart_date: string; copy_from_chart_id?: number }) => {
     if (!activePatient) return;
@@ -277,8 +486,8 @@ export default function App() {
       });
       message.success('已新建牙周检查表');
       setNewChartModalOpen(false);
-      await loadPatients(searchQuery);
-      await selectPatient(activePatient.id, created.id);
+      void loadFirstPage(searchQuery);
+      await openPatient(activePatient.id, created.id, 'chart');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '新建检查表失败');
     } finally {
@@ -291,8 +500,8 @@ export default function App() {
     try {
       await deleteChart(chartId);
       message.success('已删除该次检查记录');
-      await loadPatients(searchQuery);
-      await selectPatient(activePatient.id);
+      void loadFirstPage(searchQuery);
+      await openPatient(activePatient.id, undefined, 'chart');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '删除检查表失败');
     }
@@ -304,11 +513,9 @@ export default function App() {
     try {
       await updateChart(activeChart.id, { chart_date: nextDate });
       setActiveChart((prev) => (prev ? { ...prev, chart_date: nextDate } : null));
-      if (activePatient) {
-        const refreshed = await fetchPatient(activePatient.id);
-        setActivePatient(refreshed);
-      }
-      await loadPatients(searchQuery);
+      statsKeyRef.current = '';
+      if (activePatient) setActivePatient(await fetchPatient(activePatient.id));
+      void loadFirstPage(searchQuery);
       message.success('检查日期已更新');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '更新日期失败');
@@ -317,30 +524,33 @@ export default function App() {
 
   const handleImportQrAsNew = useCallback(
     async (decoded: DecodedChartQrResult) => {
-      const importedDate =
-        decoded.meta?.chart_date?.trim() || new Date().toISOString().slice(0, 10);
+      const importedDate = decoded.meta?.chart_date?.trim() || new Date().toISOString().slice(0, 10);
       const normalizedData = buildChartData(decoded.chartData);
       try {
         let targetPatientId = activePatient?.id;
         if (!targetPatientId) {
-          const importedName =
-            decoded.meta?.patient_name?.trim() || `扫码导入 ${patients.length + 1}`;
-          const createdPatient = await createPatient({ name: importedName });
+          const importedName = decoded.meta?.patient_name?.trim() || '扫码导入患者';
+          const createdPatient = await createPatient({
+            name: importedName,
+            record_no: '',
+            gender: '',
+            birth_date: '',
+          });
           targetPatientId = createdPatient.id;
         }
         const createdChart = await createPatientChart(targetPatientId, {
           chart_date: importedDate,
           data: normalizedData,
         });
-        await loadPatients(searchQuery);
-        await selectPatient(targetPatientId, createdChart.id);
+        void loadFirstPage(searchQuery);
+        await openPatient(targetPatientId, createdChart.id, 'chart');
         message.success('已从二维码新建牙周检查记录');
       } catch (err) {
         message.error(err instanceof Error ? err.message : '二维码导入新建记录失败');
         throw err;
       }
     },
-    [activePatient, loadPatients, message, patients.length, searchQuery, selectPatient]
+    [activePatient, loadFirstPage, message, openPatient, searchQuery]
   );
 
   const handleApplyQrToCurrent = useCallback(
@@ -359,318 +569,511 @@ export default function App() {
     [activeChart, message]
   );
 
-  const ageText = useMemo(
-    () => (activePatient ? formatAge(activePatient.birth_date) : null),
-    [activePatient]
-  );
+  // Stats tab: aggregate every chart of the saved patient.
+  useEffect(() => {
+    if (view !== 'patient' || tab !== 'stats' || !activePatient) return;
+    const key = `${activePatient.id}:${activePatient.charts.map((c) => c.id).join(',')}:${savedToken}`;
+    if (statsKeyRef.current === key) return;
+    statsKeyRef.current = key;
+    let cancelled = false;
+    setLoadingStats(true);
+    Promise.all(activePatient.charts.map((c) => fetchChart(c.id)))
+      .then((details) => {
+        if (cancelled) return;
+        const rows = details
+          .map((d) => computeStats(d.id, d.chart_date, buildChartData(d.data)))
+          .sort((a, b) => a.chartDate.localeCompare(b.chartDate));
+        setStatsRows(rows);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          message.error(err instanceof Error ? err.message : '加载统计数据失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingStats(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePatient, message, savedToken, tab, view]);
+
+  const ageText = formatAge(draft.birth_date);
+  const summaryMeta = [
+    draft.gender ? genderLabel(draft.gender) : null,
+    draft.birth_date ? `${draft.birth_date}${ageText ? `（${ageText}）` : ''}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const tabsLocked = isNewDraft || !activePatient;
+  const latestStats = statsRows[statsRows.length - 1];
+  const prevStats = statsRows[statsRows.length - 2];
+  const delta = (cur?: number, prev?: number, unit = '') => {
+    if (cur == null || prev == null) return null;
+    const diff = cur - prev;
+    if (diff === 0) return <span className="stat-delta flat">较上次持平</span>;
+    return (
+      <span className={`stat-delta ${diff < 0 ? 'down' : 'up'}`}>
+        较上次 {diff < 0 ? '↓' : '↑'} {Math.abs(diff)}
+        {unit}
+      </span>
+    );
+  };
 
   return (
     <>
-    <Layout className="app-shell" style={{ minHeight: '100vh' }}>
-      <Header
-        className="no-print"
-        style={{
-          background: '#fff',
-          borderBottom: '1px solid #f0f0f0',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 20px',
-          height: 56,
-        }}
-      >
-        <Space size={12}>
-          <Title level={4} style={{ margin: 0 }}>
-            牙周检查临床工作台
-          </Title>
-          <Tag color="blue">SQLite 本地库</Tag>
-        </Space>
-        <Space>
-          <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
-            扫码录入
-          </Button>
-          <Button
-            icon={<QrcodeOutlined />}
-            disabled={!activeChart}
-            onClick={() => {
-              setExportQrData(latestChartDataRef.current);
-              setExportQrOpen(true);
-            }}
-          >
-            导出二维码
-          </Button>
-          <Button
-            type="primary"
-            icon={<UserAddOutlined />}
-            onClick={() => {
-              setEditingPatient(null);
-              setPatientModalOpen(true);
-            }}
-          >
-            新建患者
-          </Button>
-          <Button
-            icon={<PrinterOutlined />}
-            disabled={!activeChart}
-            onClick={() => {
-              setPrintData(latestChartDataRef.current);
-              // Let the print sheet render with the latest data first.
-              window.setTimeout(() => window.print(), 50);
-            }}
-          >
-            打印检查表
-          </Button>
-        </Space>
-      </Header>
+      <div className="app-shell">
+        {view === 'home' ? (
+          <main className="page home-page">
+            <header className="page-head">
+              <div>
+                <h1 className="logo">
+                  牙周<span>检查</span>工作台
+                </h1>
+                <p className="page-sub">患者列表 · 按最近更新排序</p>
+              </div>
+              <Space>
+                <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
+                  扫码导入
+                </Button>
+                <Button type="primary" icon={<UserAddOutlined />} onClick={startNewPatient}>
+                  新建患者
+                </Button>
+              </Space>
+            </header>
 
-      <Layout>
-        <Sider
-          width={290}
-          theme="light"
-          className="no-print"
-          style={{
-            borderRight: '1px solid #f0f0f0',
-            padding: 12,
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          <Input
-            allowClear
-            prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
-            placeholder="搜索姓名或病历号..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{ marginBottom: 10 }}
-          />
-          <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              患者列表 ({patients.length})
-            </Text>
-          </Flex>
-          <div style={{ flex: 1, overflowY: 'auto' }}>
-            <List
-              loading={loadingPatients}
-              dataSource={patients}
-              locale={{ emptyText: searchQuery ? '未找到匹配患者' : '暂无患者，请先新建' }}
-              renderItem={(item) => {
-                const isSelected = item.id === activePatient?.id;
+            <Input
+              className="patient-search"
+              size="large"
+              allowClear
+              prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
+              placeholder="按姓名或病历号搜索（模糊匹配）…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <p className="list-count">
+              {searchQuery.trim() ? `匹配 ${totalPatients} 位患者` : `共 ${totalPatients} 位患者`}
+            </p>
+
+            <div className="patient-list">
+              {patients.map((item) => {
                 const itemAge = formatAge(item.birth_date);
                 return (
-                  <List.Item
-                    onClick={() => {
-                      if (item.id === activePatient?.id) return;
-                      confirmDiscardIfDirty(() => selectPatient(item.id));
-                    }}
-                    style={{
-                      cursor: 'pointer',
-                      padding: '10px 12px',
-                      borderRadius: 8,
-                      border: isSelected ? '1px solid #91caff' : '1px solid transparent',
-                      background: isSelected ? '#e6f4ff' : '#fafafa',
-                      marginBottom: 6,
-                      transition: 'all 0.15s',
-                    }}
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="patient-row"
+                    onClick={() => void openPatient(item.id)}
                   >
-                    <div style={{ width: '100%' }}>
-                      <Flex justify="space-between" align="center">
-                        <Space size={6}>
-                          <Text strong>{item.name}</Text>
-                          {item.gender ? (
-                            <Text type="secondary" style={{ fontSize: 12 }}>
-                              {genderLabel(item.gender)}
-                              {itemAge ? ` · ${itemAge}` : ''}
-                            </Text>
-                          ) : itemAge ? (
-                            <Text type="secondary" style={{ fontSize: 12 }}>
-                              {itemAge}
-                            </Text>
-                          ) : null}
-                        </Space>
-                        <Tag color={item.chart_count > 0 ? 'processing' : 'default'} style={{ margin: 0 }}>
-                          {item.chart_count} 次检查
-                        </Tag>
-                      </Flex>
-                      <Flex justify="space-between" align="center" style={{ marginTop: 4 }}>
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          病历号: {item.record_no}
-                        </Text>
-                        {item.last_chart_date ? (
-                          <Text type="secondary" style={{ fontSize: 11 }}>
-                            {item.last_chart_date}
-                          </Text>
-                        ) : null}
-                      </Flex>
-                    </div>
-                  </List.Item>
+                    <span className="avatar">{item.name.slice(0, 1) || '?'}</span>
+                    <span className="patient-main">
+                      <span className="patient-name">{item.name}</span>
+                      <span className="patient-meta">
+                        {[item.gender ? genderLabel(item.gender) : null, itemAge]
+                          .filter(Boolean)
+                          .join(' · ') || '—'}
+                      </span>
+                    </span>
+                    <Tag className="record-tag">{item.record_no}</Tag>
+                    <span className="patient-recent">
+                      {item.last_chart_date ? (
+                        <>
+                          最近检查 <strong>{item.last_chart_date}</strong>
+                          <small>{item.chart_count} 次检查</small>
+                        </>
+                      ) : (
+                        <small>暂无检查</small>
+                      )}
+                    </span>
+                    <span className="row-arrow">›</span>
+                  </button>
                 );
-              }}
-            />
-          </div>
-        </Sider>
-
-        <Content className="print-only-content" style={{ padding: 16, overflow: 'auto' }}>
-          {!activePatient ? (
-            <Card>
-              <Empty description="请选择左侧患者，或点击右上角“新建患者”" />
-            </Card>
-          ) : (
-            <Flex vertical gap={12}>
-              {/* Patient Banner */}
-              <Card size="small">
-                <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-                  <Space size={16} wrap>
-                    <Space size={8}>
-                      <UserOutlined style={{ color: '#1677ff', fontSize: 16 }} />
-                      <Title level={5} style={{ margin: 0 }}>
-                        {activePatient.name}
-                      </Title>
-                    </Space>
-                    <Tag>{activePatient.record_no}</Tag>
-                    <Text type="secondary">性别：{genderLabel(activePatient.gender)}</Text>
-                    <Text type="secondary">
-                      出生日期：{activePatient.birth_date || '未填写'}
-                      {ageText ? `（${ageText}）` : ''}
-                    </Text>
-                    {activeChart ? (
-                      <Text type="secondary">本次检查日期：{chartDate}</Text>
-                    ) : null}
-                  </Space>
-
-                  <Space className="no-print">
-                    <Button
-                      size="small"
-                      icon={<EditOutlined />}
-                      onClick={() => {
-                        setEditingPatient(activePatient);
-                        setPatientModalOpen(true);
-                      }}
-                    >
-                      编辑档案
-                    </Button>
-                    <Popconfirm
-                      title={`确定删除患者“${activePatient.name}”吗？`}
-                      description="删除患者将同时删除其名下所有牙周检查记录。"
-                      okText="确定删除"
-                      okButtonProps={{ danger: true }}
-                      cancelText="取消"
-                      onConfirm={() => handleDeletePatient(activePatient.id)}
-                    >
-                      <Button size="small" danger icon={<DeleteOutlined />}>
-                        删除患者
-                      </Button>
-                    </Popconfirm>
-                  </Space>
-                </Flex>
-              </Card>
-
-              {/* Examination Switcher Bar */}
-              <Card size="small" className="no-print">
-                <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-                  <Space wrap align="center">
-                    <Text strong>历次检查 ({activePatient.charts.length})：</Text>
-                    {activePatient.charts.length === 0 ? (
-                      <Text type="secondary">暂无检查记录</Text>
-                    ) : (
-                      activePatient.charts.map((chart, index) => {
-                        const isCurrent = chart.id === activeChart?.id;
-                        return (
-                          <Button
-                            key={chart.id}
-                            size="small"
-                            type={isCurrent ? 'primary' : 'default'}
-                            icon={<CalendarOutlined />}
-                            onClick={() => {
-                              if (isCurrent) return;
-                              confirmDiscardIfDirty(() => loadChartDetail(chart.id));
-                            }}
-                          >
-                            {chart.chart_date}
-                            {index === 0 ? ' (最新)' : ''}
-                          </Button>
-                        );
-                      })
-                    )}
-                    <Button
-                      size="small"
-                      type="dashed"
-                      icon={<PlusOutlined />}
-                      onClick={() =>
-                        confirmDiscardIfDirty(() => setNewChartModalOpen(true))
-                      }
-                    >
-                      新建检查
-                    </Button>
-                  </Space>
-
-                  {activeChart ? (
-                    <Space>
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        检查日期:
-                      </Text>
-                      <Input
-                        type="date"
-                        size="small"
-                        value={chartDate}
-                        onChange={(e) => handleDateChange(e.target.value)}
-                        style={{ width: 140 }}
-                      />
-                      <Popconfirm
-                        title="确定删除本次检查记录吗？"
-                        okText="确定"
-                        okButtonProps={{ danger: true }}
-                        cancelText="取消"
-                        onConfirm={() => handleDeleteChart(activeChart.id)}
-                      >
-                        <Button size="small" danger icon={<DeleteOutlined />}>
-                          删除本次检查
-                        </Button>
-                      </Popconfirm>
-                    </Space>
-                  ) : null}
-                </Flex>
-              </Card>
-
-              {/* Periodontal Chart Workspace */}
-              {!activeChart ? (
+              })}
+              {!loadingList && patients.length === 0 ? (
                 <Card>
-                  <Empty description="该患者暂无牙周检查表">
-                    <Button
-                      type="primary"
-                      icon={<PlusOutlined />}
-                      onClick={() => setNewChartModalOpen(true)}
-                    >
-                      立即新建检查表
-                    </Button>
-                  </Empty>
-                </Card>
-              ) : (
-                <Card size="small" loading={loadingChart} style={{ overflowX: 'auto' }}>
-                  <PerioChartWorkspace
-                    key={`${activeChart.id}-${workspaceToken}`}
-                    initialChartData={activeChart.data}
-                    hideRecognize
-                    savedToken={savedToken}
-                    onDirtyChange={(dirty, data) => {
-                      setIsDirty(dirty);
-                      latestChartDataRef.current = data;
-                    }}
-                    onSave={handleSaveChart}
+                  <Empty
+                    description={searchQuery ? '未找到匹配患者' : '暂无患者，点击右上角新建'}
                   />
                 </Card>
-              )}
-            </Flex>
-          )}
-        </Content>
-      </Layout>
+              ) : null}
+              <div ref={sentinelRef} className="list-sentinel">
+                {loadingList ? <Spin size="small" /> : hasMore ? '向下滚动加载更多…' : patients.length > 0 ? '已加载全部' : ''}
+              </div>
+            </div>
+          </main>
+        ) : (
+          <main className="page patient-page">
+            <button
+              type="button"
+              className="back-link"
+              onClick={() =>
+                confirmDiscardIfNeeded(() => {
+                  setView('home');
+                  void loadFirstPage(searchQuery);
+                })
+              }
+            >
+              <ArrowLeftOutlined /> 返回患者列表
+            </button>
 
-      <PatientModal
-        open={patientModalOpen}
-        editingPatient={editingPatient}
-        submitting={submittingPatient}
-        onCancel={() => setPatientModalOpen(false)}
-        onSubmit={handlePatientModalSubmit}
-      />
+            <header className="patient-head">
+              <span className="avatar large">{draft.name.trim().slice(0, 1) || '新'}</span>
+              <div>
+                <h1 className="patient-title">{draft.name.trim() || '新建患者'}</h1>
+                <p className="page-sub">{summaryMeta || '填写基本信息后保存'}</p>
+              </div>
+              {draft.record_no ? <Tag className="record-tag">{draft.record_no}</Tag> : null}
+              {patientDirty ? <span className="dirty-dot">● 未保存</span> : null}
+            </header>
+
+            <Tabs
+              activeKey={tab}
+              onChange={(key) => {
+                const next = key as PatientTab;
+                if (next === tab) return;
+                confirmDiscardIfNeeded(() => setTab(next));
+              }}
+              items={[
+                { key: 'basic', label: '基本信息' },
+                {
+                  key: 'chart',
+                  label: tabsLocked ? (
+                    <Tooltip title="先保存患者信息">牙周检查表</Tooltip>
+                  ) : (
+                    '牙周检查表'
+                  ),
+                  disabled: tabsLocked,
+                },
+                {
+                  key: 'stats',
+                  label: tabsLocked ? (
+                    <Tooltip title="先保存患者信息">指标统计与变化</Tooltip>
+                  ) : (
+                    '指标统计与变化'
+                  ),
+                  disabled: tabsLocked,
+                },
+              ]}
+            />
+
+            {tab === 'basic' ? (
+              <>
+                <Card className="form-card" title="基本信息">
+                  <div className="form-grid">
+                    <label>
+                      姓名 <span className="required">*</span>
+                      <Input
+                        size="large"
+                        placeholder="请输入患者姓名"
+                        value={draft.name}
+                        onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+                      />
+                    </label>
+                    <label>
+                      病历号（留空自动生成）
+                      <Input
+                        size="large"
+                        placeholder="留空自动生成"
+                        value={draft.record_no}
+                        onChange={(e) => setDraft((d) => ({ ...d, record_no: e.target.value }))}
+                      />
+                    </label>
+                    <label>
+                      性别
+                      <Select<Gender>
+                        size="large"
+                        style={{ width: '100%' }}
+                        value={draft.gender}
+                        onChange={(gender) => setDraft((d) => ({ ...d, gender }))}
+                        options={[
+                          { value: '', label: '未填写' },
+                          { value: 'male', label: '男' },
+                          { value: 'female', label: '女' },
+                        ]}
+                      />
+                    </label>
+                    <label>
+                      出生日期
+                      <Input
+                        size="large"
+                        type="date"
+                        value={draft.birth_date}
+                        onChange={(e) => setDraft((d) => ({ ...d, birth_date: e.target.value }))}
+                      />
+                    </label>
+                  </div>
+                  <Space style={{ marginTop: 20 }}>
+                    <Button
+                      type="primary"
+                      icon={<SaveOutlined />}
+                      loading={savingPatient}
+                      onClick={() => void handleSavePatient()}
+                    >
+                      {isNewDraft ? '保存并进入检查表' : '保存修改'}
+                    </Button>
+                    {patientDirty && activePatient ? (
+                      <Button
+                        onClick={() =>
+                          setDraft({
+                            name: activePatient.name,
+                            record_no: activePatient.record_no,
+                            gender: activePatient.gender,
+                            birth_date: activePatient.birth_date,
+                          })
+                        }
+                      >
+                        撤销修改
+                      </Button>
+                    ) : null}
+                  </Space>
+                </Card>
+                {activePatient ? (
+                  <Card className="form-card danger-card" title="危险区">
+                    <div className="danger-row">
+                      <span>删除患者将同时删除其全部牙周检查记录，不可恢复。</span>
+                      <Popconfirm
+                        title={`确定删除患者“${activePatient.name}”吗？`}
+                        description="删除患者将同时删除其名下所有牙周检查记录。"
+                        okText="确定删除"
+                        okButtonProps={{ danger: true }}
+                        cancelText="取消"
+                        onConfirm={() => void handleDeletePatient()}
+                      >
+                        <Button danger icon={<DeleteOutlined />}>
+                          删除患者
+                        </Button>
+                      </Popconfirm>
+                    </div>
+                  </Card>
+                ) : null}
+              </>
+            ) : null}
+
+            {tab === 'chart' && activePatient ? (
+              <div className="chart-layout">
+                <aside className="date-list">
+                  <h4>检查日期</h4>
+                  {activePatient.charts.map((chart, index) => (
+                    <button
+                      key={chart.id}
+                      type="button"
+                      className={`date-item${chart.id === activeChart?.id ? ' on' : ''}`}
+                      onClick={() => {
+                        if (chart.id === activeChart?.id) return;
+                        confirmDiscardIfNeeded(() => loadChartDetail(chart.id));
+                      }}
+                    >
+                      {chart.chart_date}
+                      {index === 0 ? <small>最新</small> : null}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="date-item new"
+                    onClick={() => confirmDiscardIfNeeded(() => setNewChartModalOpen(true))}
+                  >
+                    <PlusOutlined /> 新建检查
+                  </button>
+                </aside>
+
+                <section className="chart-main">
+                  <div className="chart-toolbar">
+                    <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
+                      扫码导入
+                    </Button>
+                    <Dropdown
+                      disabled={!activeChart}
+                      menu={{
+                        items: [
+                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
+                          { key: 'print', icon: <PrinterOutlined />, label: '打印检查表' },
+                        ],
+                        onClick: ({ key }) => {
+                          if (key === 'qr') {
+                            setExportQrData(latestChartDataRef.current);
+                            setExportQrOpen(true);
+                          } else {
+                            setPrintData(latestChartDataRef.current);
+                            window.setTimeout(() => window.print(), 50);
+                          }
+                        },
+                      }}
+                    >
+                      <Button>
+                        导出 <DownOutlined />
+                      </Button>
+                    </Dropdown>
+                    {activeChart ? (
+                      <>
+                        <span className="toolbar-label">
+                          <CalendarOutlined /> 检查日期
+                        </span>
+                        <Input
+                          type="date"
+                          value={chartDate}
+                          onChange={(e) => void handleDateChange(e.target.value)}
+                          style={{ width: 150 }}
+                        />
+                        <Popconfirm
+                          title="确定删除本次检查记录吗？"
+                          okText="确定"
+                          okButtonProps={{ danger: true }}
+                          cancelText="取消"
+                          onConfirm={() => void handleDeleteChart(activeChart.id)}
+                        >
+                          <Button danger icon={<DeleteOutlined />}>
+                            删除本次
+                          </Button>
+                        </Popconfirm>
+                      </>
+                    ) : null}
+                    <span className="toolbar-spacer" />
+                    {isDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                    <Button
+                      type="primary"
+                      icon={<SaveOutlined />}
+                      disabled={!activeChart}
+                      onClick={() =>
+                        handleSaveChart(latestChartDataRef.current)
+                          .then(() => message.success('牙周检查表已保存'))
+                          .catch((err) =>
+                            message.error(err instanceof Error ? err.message : '保存失败')
+                          )
+                      }
+                    >
+                      保存
+                    </Button>
+                  </div>
+
+                  {!activeChart ? (
+                    <Card>
+                      <Empty description="该患者暂无牙周检查表">
+                        <Button
+                          type="primary"
+                          icon={<PlusOutlined />}
+                          onClick={() => setNewChartModalOpen(true)}
+                        >
+                          立即新建检查表
+                        </Button>
+                      </Empty>
+                    </Card>
+                  ) : (
+                    <Card size="small" loading={loadingChart} className="workspace-card">
+                      <PerioChartWorkspace
+                        key={`${activeChart.id}-${workspaceToken}`}
+                        initialChartData={activeChart.data}
+                        hideRecognize
+                        hideSave
+                        savedToken={savedToken}
+                        onDirtyChange={(dirty, data) => {
+                          setIsDirty(dirty);
+                          latestChartDataRef.current = data;
+                        }}
+                        onSave={handleSaveChart}
+                      />
+                    </Card>
+                  )}
+                </section>
+              </div>
+            ) : null}
+
+            {tab === 'stats' && activePatient ? (
+              <Spin spinning={loadingStats}>
+                {statsRows.length === 0 && !loadingStats ? (
+                  <Card>
+                    <Empty description="暂无检查记录，先在牙周检查表页新建检查" />
+                  </Card>
+                ) : (
+                  <>
+                    <div className="stat-cards">
+                      <Card size="small" className="stat-card">
+                        <p className="stat-k">BOP 出血位点</p>
+                        <p className="stat-v">{latestStats?.bopPercent ?? '—'}%</p>
+                        {delta(latestStats?.bopPercent, prevStats?.bopPercent, '%')}
+                      </Card>
+                      <Card size="small" className="stat-card">
+                        <p className="stat-k">PD ≥ 4mm 位点</p>
+                        <p className="stat-v">{latestStats?.pd4Plus ?? '—'}</p>
+                        {delta(latestStats?.pd4Plus, prevStats?.pd4Plus)}
+                      </Card>
+                      <Card size="small" className="stat-card">
+                        <p className="stat-k">PD ≥ 6mm 位点</p>
+                        <p className="stat-v">{latestStats?.pd6Plus ?? '—'}</p>
+                        {delta(latestStats?.pd6Plus, prevStats?.pd6Plus)}
+                      </Card>
+                      <Card size="small" className="stat-card">
+                        <p className="stat-k">菌斑 PCR</p>
+                        <p className="stat-v">{latestStats?.plaquePercent ?? '—'}%</p>
+                        {delta(latestStats?.plaquePercent, prevStats?.plaquePercent, '%')}
+                      </Card>
+                      <Card size="small" className="stat-card">
+                        <p className="stat-k">检查次数</p>
+                        <p className="stat-v">{statsRows.length}</p>
+                        <span className="stat-delta flat">
+                          {statsRows[0]?.chartDate.slice(0, 7)} 至{' '}
+                          {latestStats?.chartDate.slice(0, 7)}
+                        </span>
+                      </Card>
+                    </div>
+                    <div className="trend-grid">
+                      <TrendChart
+                        title="BOP 出血位点占比"
+                        color="#0d9488"
+                        format={(v) => `${v}%`}
+                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.bopPercent }))}
+                      />
+                      <TrendChart
+                        title="PD ≥ 4mm 位点数"
+                        color="#2563eb"
+                        format={(v) => `${v}`}
+                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.pd4Plus }))}
+                      />
+                      <TrendChart
+                        title="PD ≥ 6mm 位点数"
+                        color="#dc2626"
+                        format={(v) => `${v}`}
+                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.pd6Plus }))}
+                      />
+                      <TrendChart
+                        title="菌斑 PCR"
+                        color="#d97706"
+                        format={(v) => `${v}%`}
+                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.plaquePercent }))}
+                      />
+                    </div>
+                    <Card size="small" title="历次检查对比">
+                      <table className="stats-table">
+                        <thead>
+                          <tr>
+                            <th>检查日期</th>
+                            <th>BOP</th>
+                            <th>PD ≥ 4mm</th>
+                            <th>PD ≥ 6mm</th>
+                            <th>菌斑 PCR</th>
+                            <th>缺失牙</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[...statsRows].reverse().map((r) => (
+                            <tr key={r.chartId}>
+                              <td>{r.chartDate}</td>
+                              <td>{r.bopPercent}%</td>
+                              <td>{r.pd4Plus}</td>
+                              <td>{r.pd6Plus}</td>
+                              <td>{r.plaquePercent}%</td>
+                              <td>{r.missingTeeth}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </Card>
+                  </>
+                )}
+              </Spin>
+            ) : null}
+          </main>
+        )}
+      </div>
 
       <NewChartModal
         open={newChartModalOpen}
@@ -680,16 +1083,14 @@ export default function App() {
         onCancel={() => setNewChartModalOpen(false)}
         onSubmit={handleCreateChart}
       />
-
       <QrExportModal
         open={exportQrOpen}
         onClose={() => setExportQrOpen(false)}
-        patientName={activePatient?.name || ''}
+        patientName={draft.name || activePatient?.name || ''}
         chartDate={chartDate}
         notes=""
         chartData={exportQrData}
       />
-
       <QrScanModal
         open={scanQrOpen}
         onClose={() => setScanQrOpen(false)}
@@ -697,16 +1098,15 @@ export default function App() {
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />
-    </Layout>
-    {activePatient && activeChart ? (
-      <PrintSheet
-        patientName={activePatient.name}
-        gender={activePatient.gender}
-        birthDate={activePatient.birth_date}
-        chartDate={chartDate}
-        chartData={printData ?? activeChart.data}
-      />
-    ) : null}
-  </>
+      {activePatient && activeChart ? (
+        <PrintSheet
+          patientName={draft.name || activePatient.name}
+          gender={draft.gender}
+          birthDate={draft.birth_date}
+          chartDate={chartDate}
+          chartData={printData ?? activeChart.data}
+        />
+      ) : null}
+    </>
   );
 }
