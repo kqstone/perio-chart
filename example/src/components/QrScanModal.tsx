@@ -6,6 +6,7 @@ import {
   Flex,
   Input,
   Modal,
+  Select,
   Space,
   Tabs,
   Tag,
@@ -22,6 +23,7 @@ import {
 } from '@ant-design/icons';
 import jsQR from 'jsqr';
 import { decodeChartQrPayload, type DecodedChartQrResult } from '@kqstone/perio-chart';
+import { ScannerWedgeBuffer } from './scannerWedge';
 
 const { Text } = Typography;
 const { Dragger } = Upload;
@@ -80,6 +82,8 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [rawText, setRawText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string | undefined>(undefined);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -116,6 +120,43 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
     }
   }, [stopCamera]);
 
+  // USB scanners in keyboard-wedge mode type the payload; capture it
+  // anywhere in the modal (except while typing in a field) so scanning
+  // works without a camera. UVC scanner cameras use the camera tab below.
+  useEffect(() => {
+    if (!open || decoded) return;
+    const buffer = new ScannerWedgeBuffer();
+    let idleTimer: number | null = null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const payload = buffer.feed(e.key, performance.now());
+      if (idleTimer != null) window.clearTimeout(idleTimer);
+      if (payload) {
+        e.preventDefault();
+        void handleDecodedPayload(payload);
+        return;
+      }
+      idleTimer = window.setTimeout(() => {
+        const idlePayload = buffer.flushIdle(performance.now());
+        if (idlePayload) void handleDecodedPayload(idlePayload);
+      }, 350);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (idleTimer != null) window.clearTimeout(idleTimer);
+    };
+  }, [open, decoded, handleDecodedPayload]);
+
   const resetModalState = useCallback(() => {
     stopCamera();
     setDecoded(null);
@@ -137,6 +178,27 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   }, [open, stopCamera]);
 
   useEffect(() => {
+    if (!open || !navigator.mediaDevices?.enumerateDevices) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        if (!cancelled) {
+          setCameras(devices.filter((d) => d.kind === 'videoinput'));
+        }
+      } catch {
+        // Enumeration is best-effort; getUserMedia below reports real errors.
+      }
+    };
+    void refresh();
+    navigator.mediaDevices.addEventListener?.('devicechange', refresh);
+    return () => {
+      cancelled = true;
+      navigator.mediaDevices.removeEventListener?.('devicechange', refresh);
+    };
+  }, [open]);
+
+  useEffect(() => {
     if (!open || activeTab !== 'camera' || decoded) {
       stopCamera();
       return;
@@ -155,10 +217,34 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-          audio: false,
-        });
+        // Desktop/USB cameras often have no 'environment' facing mode, and
+        // a previously picked device may have been unplugged: fall back
+        // through progressively looser constraints before giving up.
+        const attempts: MediaStreamConstraints[] = [
+          ...(selectedCameraId
+            ? [{ video: { deviceId: { exact: selectedCameraId } }, audio: false }]
+            : []),
+          { video: { facingMode: { ideal: 'environment' } }, audio: false },
+          { video: true, audio: false },
+        ];
+        let stream: MediaStream | null = null;
+        let lastError: unknown = null;
+        for (const constraints of attempts) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(constraints);
+            break;
+          } catch (err) {
+            lastError = err;
+            const name = err instanceof Error ? err.name : '';
+            if (name !== 'NotFoundError' && name !== 'OverconstrainedError') break;
+          }
+        }
+        if (!stream) throw lastError ?? new Error('摄像头启动失败');
+        // Labels become available after permission is granted.
+        void navigator.mediaDevices
+          .enumerateDevices()
+          .then((devices) => setCameras(devices.filter((d) => d.kind === 'videoinput')))
+          .catch(() => undefined);
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -195,8 +281,17 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
         rafRef.current = requestAnimationFrame(scanFrame);
       } catch (err) {
         if (!cancelled) {
+          const name = err instanceof Error ? err.name : '';
+          const hint =
+            name === 'NotFoundError' || name === 'OverconstrainedError'
+              ? '未检测到摄像头设备。USB 扫码枪多为键盘模式而非摄像头，可直接对准二维码扫描（无需打开摄像头），或切换到“粘贴编码文本”后扫描'
+              : name === 'NotAllowedError'
+                ? '摄像头权限被拒绝，请在系统设置中允许本应用使用摄像头；USB 扫码枪也可直接扫描（键盘模式，无需摄像头）'
+                : name === 'NotReadableError'
+                  ? '摄像头被其他程序占用，请关闭占用摄像头的程序后重试'
+                  : '可切换到“上传/粘贴图片”识别二维码，USB 扫码枪也可直接扫描';
           const msg = err instanceof Error ? err.message : '摄像头启动失败';
-          setCameraError(`无法打开摄像头 (${msg})，可切换到“上传/粘贴图片”识别二维码`);
+          setCameraError(`无法打开摄像头 (${msg})。${hint}`);
         }
       }
     };
@@ -207,7 +302,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
       cancelled = true;
       stopCamera();
     };
-  }, [open, activeTab, decoded, handleDecodedPayload, stopCamera]);
+  }, [open, activeTab, decoded, selectedCameraId, handleDecodedPayload, stopCamera]);
 
   const handleImageBlob = useCallback(async (blob: Blob) => {
     setError(null);
@@ -348,6 +443,18 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
                 ),
                 children: (
                   <Flex vertical gap={10}>
+                    {cameras.length > 1 ? (
+                      <Select
+                        value={selectedCameraId}
+                        onChange={(value) => setSelectedCameraId(value)}
+                        placeholder="选择摄像头（USB 扫码摄像头）"
+                        options={cameras.map((camera, i) => ({
+                          value: camera.deviceId,
+                          label: camera.label || `摄像头 ${i + 1}`,
+                        }))}
+                        style={{ width: '100%' }}
+                      />
+                    ) : null}
                     {cameraError ? (
                       <Alert type="warning" title={cameraError} showIcon />
                     ) : (
@@ -366,7 +473,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
                         />
                         <canvas ref={canvasRef} style={{ display: 'none' }} />
                         <Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
-                          请将牙周检查表二维码对准摄像头，识别成功后将自动进入确认界面
+                          请将牙周检查表二维码对准摄像头，识别成功后将自动进入确认界面。USB 扫码枪（键盘模式）无需摄像头，直接扫描即可
                         </Text>
                       </>
                     )}

@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, session } from 'electron';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -44,6 +44,14 @@ function createWindow(port) {
 }
 
 app.whenReady().then(async () => {
+  // Grant camera access for QR scanning (USB/UVC scanner cameras included);
+  // without a handler Electron denies media permission requests.
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission === 'media');
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    return permission === 'media';
+  });
   const port = await startBackend();
   createWindow(port);
 
