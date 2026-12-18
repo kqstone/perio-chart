@@ -67,6 +67,7 @@
 
 .depth-line-overlay {
   position: absolute;
+  top: 0;
   left: 0;
   pointer-events: none;
   overflow: visible;
@@ -128,6 +129,73 @@
 
 .furcation-marker.grade-3 .furcation-marker-text {
   fill: #6d28d9;
+}
+
+.perio-arch-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.perio-arch-row-label {
+  width: 80px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 6px;
+  font-size: 9px;
+  font-weight: 600;
+  box-sizing: border-box;
+  position: sticky;
+  left: 0;
+  background: #fff;
+  z-index: 3;
+}
+
+.perio-arch-row-teeth {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+
+.perio-tooth-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 50px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.perio-tooth-cell + .perio-tooth-cell {
+  border-left: 1px dashed #94a3b8;
+}
+
+.perio-tooth-cell *,
+.perio-tooth-cell *::before,
+.perio-tooth-cell *::after {
+  box-sizing: border-box;
+}
+
+.perio-tooth-cell.missing {
+  opacity: 0.25;
+}
+
+.perio-tooth-cell.bridge:not(.row-svg):not(.row-fdi),
+.perio-tooth-cell.removable:not(.row-svg):not(.row-fdi) {
+  opacity: 0.3;
+}
+
+.perio-tooth-cell.implant.row-furc {
+  opacity: 0.3;
+}
+
+.perio-tooth-cell.bridge .tooth-svg-slot {
+  background: #f0fdfa;
+}
+
+.perio-tooth-cell.removable .tooth-svg-slot {
+  background: #fff7ed;
 }
 
 .perio-tooth-col.missing {

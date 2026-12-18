@@ -1,5 +1,5 @@
 import React, { memo, useId, useMemo } from 'react';
-import { ToothColumn } from './ToothColumn';
+import { ToothRowCell, type ToothRowKind } from './ToothColumn';
 import {
   TOOTH_COL_WIDTH,
   TOOTH_SVG_HEIGHT,
@@ -23,36 +23,34 @@ const UPPER_LEFT_TEETH = UPPER_TEETH_LEFT_TO_RIGHT.slice(8);
 const LOWER_RIGHT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(0, 8);
 const LOWER_LEFT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(8);
 
-const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
-  const primaryColor = isUpper ? '#1677ff' : '#722ed1';
-  const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
+interface ArchRowSpec {
+  key: string;
+  label: string;
+  row: ToothRowKind;
+  side?: 'buccal' | 'lingual';
+  colorRole: 'primary' | 'secondary' | 'neutral';
+}
 
-  return (
-    <div style={{ fontWeight: 600 }}>
-      <div style={{ height: 19, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px' }}>PD</div>
-      <div style={{ height: 19, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px' }}>REC</div>
-      <div style={{ height: 16, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>BOP</div>
-      <div style={{ height: 16, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>Plq</div>
-      <div style={{ height: 22, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>Furc</div>
-      <div style={{ height: 112, fontSize: 9, color: primaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '112px' }}>
-        {isUpper ? 'Buccal' : 'Lingual'}
-      </div>
-      <div style={{ height: 20, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>FDI</div>
-      <div style={{ height: 17, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '17px' }}>Mob</div>
-      <div style={{ height: 112, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '112px' }}>
-        {isUpper ? 'Lingual' : 'Buccal'}
-      </div>
-      <div style={{ height: 22, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '22px' }}>Furc</div>
-      <div style={{ height: 16, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>Plq</div>
-      <div style={{ height: 16, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '16px' }}>BOP</div>
-      <div style={{ height: 19, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px' }}>REC</div>
-      <div style={{ height: 19, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '19px' }}>PD</div>
-    </div>
-  );
-});
-
-const TOP_SVG_OFFSET = 92;
-const BOTTOM_SVG_OFFSET = 241;
+function getArchRowSpecs(isUpper: boolean): ArchRowSpec[] {
+  const topSide: 'buccal' | 'lingual' = isUpper ? 'buccal' : 'lingual';
+  const bottomSide: 'buccal' | 'lingual' = isUpper ? 'lingual' : 'buccal';
+  return [
+    { key: 'top-pd', label: 'PD', row: 'pd', side: topSide, colorRole: 'primary' },
+    { key: 'top-rec', label: 'REC', row: 'rec', side: topSide, colorRole: 'primary' },
+    { key: 'top-bop', label: 'BOP', row: 'bop', side: topSide, colorRole: 'primary' },
+    { key: 'top-plq', label: 'Plq', row: 'plq', side: topSide, colorRole: 'primary' },
+    { key: 'top-furc', label: 'Furc', row: 'furc', side: topSide, colorRole: 'primary' },
+    { key: 'top-svg', label: isUpper ? 'Buccal' : 'Lingual', row: 'svg', side: topSide, colorRole: 'primary' },
+    { key: 'fdi', label: 'FDI', row: 'fdi', colorRole: 'neutral' },
+    { key: 'mob', label: 'Mob', row: 'mob', colorRole: 'neutral' },
+    { key: 'bottom-svg', label: isUpper ? 'Lingual' : 'Buccal', row: 'svg', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-furc', label: 'Furc', row: 'furc', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-plq', label: 'Plq', row: 'plq', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-bop', label: 'BOP', row: 'bop', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-rec', label: 'REC', row: 'rec', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-pd', label: 'PD', row: 'pd', side: bottomSide, colorRole: 'secondary' },
+  ];
+}
 
 const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
 
@@ -67,11 +65,10 @@ const furcationTrianglePoints = (m: FurcationMarker): string => {
   return `${m.x - hw},${m.y - hh} ${m.x + hw},${m.y - hh} ${m.x},${m.y + hh}`;
 };
 
-const DepthOverlay = memo(({ teeth, chartData, side, top, midlineGap = 0 }: {
+const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0 }: {
   teeth: number[];
   chartData: ChartData;
   side: 'buccal' | 'lingual';
-  top: number;
   midlineGap?: number;
 }) => {
   const gradientBaseId = useId();
@@ -96,7 +93,6 @@ const DepthOverlay = memo(({ teeth, chartData, side, top, midlineGap = 0 }: {
       width={width}
       height={TOOTH_SVG_HEIGHT}
       viewBox={`0 0 ${width} ${TOOTH_SVG_HEIGHT}`}
-      style={{ top }}
     >
       <defs>
         {depthFills.map((fill, i) => (
@@ -162,55 +158,76 @@ const DepthOverlay = memo(({ teeth, chartData, side, top, midlineGap = 0 }: {
   );
 });
 
-const Quadrant = memo(({ teeth, chartData, isUpper, uncertainByTooth, onToothChange }: {
-  teeth: number[];
-  chartData: ChartData;
-  isUpper: boolean;
-  uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
-  onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}) => (
-  <div style={{ display: 'flex' }}>
-    {teeth.map((fdi) => (
-      <ToothColumn
-        key={fdi}
-        fdi={fdi}
-        data={chartData[String(fdi)] ?? createDefaultToothData()}
-        isUpper={isUpper}
-        uncertain={uncertainByTooth[String(fdi)]}
-        onChange={onToothChange}
-      />
-    ))}
-  </div>
-));
-
-const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, uncertainByTooth, onToothChange }: {
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, uncertainByTooth, onToothChange }: {
   rightTeeth: number[];
   leftTeeth: number[];
   chartData: ChartData;
   isUpper: boolean;
+  hideRowLabels: boolean;
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
+  const rows = useMemo(() => getArchRowSpecs(isUpper), [isUpper]);
+  const primaryColor = isUpper ? '#1677ff' : '#722ed1';
+  const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
+
+  const getLabelColor = (role: ArchRowSpec['colorRole']) => {
+    if (role === 'primary') return primaryColor;
+    if (role === 'secondary') return secondaryColor;
+    return '#888';
+  };
+
   return (
-    <div style={{ display: 'flex', position: 'relative' }}>
-      <Quadrant teeth={rightTeeth} chartData={chartData} isUpper={isUpper} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
-      <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />
-      <Quadrant teeth={leftTeeth} chartData={chartData} isUpper={isUpper} uncertainByTooth={uncertainByTooth} onToothChange={onToothChange} />
-      <DepthOverlay
-        teeth={archTeeth}
-        chartData={chartData}
-        side={isUpper ? 'buccal' : 'lingual'}
-        top={TOP_SVG_OFFSET}
-        midlineGap={1}
-      />
-      <DepthOverlay
-        teeth={archTeeth}
-        chartData={chartData}
-        side={isUpper ? 'lingual' : 'buccal'}
-        top={BOTTOM_SVG_OFFSET}
-        midlineGap={1}
-      />
+    <div style={{ display: 'flex', flexDirection: 'column' }}>
+      {rows.map((spec) => (
+        <div key={spec.key} className="perio-arch-row">
+          {!hideRowLabels && (
+            <div className="perio-arch-row-label" style={{ color: getLabelColor(spec.colorRole) }}>
+              {spec.label}
+            </div>
+          )}
+          <div className="perio-arch-row-teeth">
+            <div style={{ display: 'flex' }}>
+              {rightTeeth.map((fdi) => (
+                <ToothRowCell
+                  key={fdi}
+                  fdi={fdi}
+                  data={chartData[String(fdi)] ?? createDefaultToothData()}
+                  isUpper={isUpper}
+                  row={spec.row}
+                  side={spec.side}
+                  uncertain={uncertainByTooth[String(fdi)]}
+                  onChange={onToothChange}
+                />
+              ))}
+            </div>
+            <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />
+            <div style={{ display: 'flex' }}>
+              {leftTeeth.map((fdi) => (
+                <ToothRowCell
+                  key={fdi}
+                  fdi={fdi}
+                  data={chartData[String(fdi)] ?? createDefaultToothData()}
+                  isUpper={isUpper}
+                  row={spec.row}
+                  side={spec.side}
+                  uncertain={uncertainByTooth[String(fdi)]}
+                  onChange={onToothChange}
+                />
+              ))}
+            </div>
+            {spec.row === 'svg' && spec.side && (
+              <DepthOverlay
+                teeth={archTeeth}
+                chartData={chartData}
+                side={spec.side}
+                midlineGap={1}
+              />
+            )}
+          </div>
+        </div>
+      ))}
     </div>
   );
 });
@@ -225,51 +242,40 @@ export const PerioChartBoard: React.FC<{
 }> = ({ chartData, hideRowLabels = false, uncertainByTooth = {}, onToothChange }) => (
   <>
     <div className="perio-section">
-      {/* Header widths must match the tooth columns (8 per side + 1px
-          midline); anything wider stretches the board and leaves a blank
-          strip on the right when the whole chart is fit-scaled. */}
-      <div style={{ display: 'flex', marginBottom: 4, paddingLeft: hideRowLabels ? 0 : 80 }}>
-        <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
-        <div style={{ width: 1 }} />
-        <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 0 }}>
-        {!hideRowLabels && (
-          <div style={{ width: 80, flexShrink: 0, display: 'flex', flexDirection: 'column', paddingTop: 1 }}>
-            <RowLabels isUpper={true} />
-            <div style={{ height: 34 }} />
-            <RowLabels isUpper={false} />
-          </div>
-        )}
-
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            flex: hideRowLabels ? undefined : 1,
-            overflowX: hideRowLabels ? 'visible' : 'auto',
-            paddingBottom: 16,
-          }}
-        >
-          <ArchRow
-            rightTeeth={UPPER_RIGHT_TEETH}
-            leftTeeth={UPPER_LEFT_TEETH}
-            chartData={chartData}
-            isUpper={true}
-            uncertainByTooth={uncertainByTooth}
-            onToothChange={onToothChange}
-          />
-          <div style={{ height: 2, background: '#1677ff', margin: '16px 0' }} />
-          <ArchRow
-            rightTeeth={LOWER_RIGHT_TEETH}
-            leftTeeth={LOWER_LEFT_TEETH}
-            chartData={chartData}
-            isUpper={false}
-            uncertainByTooth={uncertainByTooth}
-            onToothChange={onToothChange}
-          />
+      <div
+        style={{
+          overflowX: hideRowLabels ? 'visible' : 'auto',
+          paddingBottom: 16,
+        }}
+      >
+        {/* Header widths must match the tooth columns (8 per side + 1px
+            midline); anything wider stretches the board and leaves a blank
+            strip on the right when the whole chart is fit-scaled. */}
+        <div style={{ display: 'flex', marginBottom: 4, paddingLeft: hideRowLabels ? 0 : 80 }}>
+          <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
+          <div style={{ width: 1 }} />
+          <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
         </div>
+
+        <ArchRow
+          rightTeeth={UPPER_RIGHT_TEETH}
+          leftTeeth={UPPER_LEFT_TEETH}
+          chartData={chartData}
+          isUpper={true}
+          hideRowLabels={hideRowLabels}
+          uncertainByTooth={uncertainByTooth}
+          onToothChange={onToothChange}
+        />
+        <div style={{ height: 2, background: '#1677ff', margin: '16px 0', marginLeft: hideRowLabels ? 0 : 80, width: 16 * TOOTH_COL_WIDTH + 1 }} />
+        <ArchRow
+          rightTeeth={LOWER_RIGHT_TEETH}
+          leftTeeth={LOWER_LEFT_TEETH}
+          chartData={chartData}
+          isUpper={false}
+          hideRowLabels={hideRowLabels}
+          uncertainByTooth={uncertainByTooth}
+          onToothChange={onToothChange}
+        />
       </div>
     </div>
   </>
