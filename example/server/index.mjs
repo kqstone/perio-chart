@@ -180,6 +180,9 @@ export function createAppServer({ staticDir = process.env.PERIO_STATIC_DIR || ''
           chart_date: body.chart_date || new Date().toISOString().slice(0, 10),
           data: body.data || {},
           copy_from_chart_id: body.copy_from_chart_id,
+          bone_loss_percent: body.bone_loss_percent,
+          smoking: body.smoking,
+          systemic: body.systemic,
         });
         sendJson(res, 201, created);
       } catch (err) {
@@ -205,7 +208,13 @@ export function createAppServer({ staticDir = process.env.PERIO_STATIC_DIR || ''
 
       if (req.method === 'PUT') {
         const body = await readBody(req);
-        const updated = updateChart(chartId, body);
+        let updated;
+        try {
+          updated = updateChart(chartId, body);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : 'Update chart failed' });
+          return;
+        }
         if (!updated) {
           sendJson(res, 404, { error: 'Chart not found' });
           return;

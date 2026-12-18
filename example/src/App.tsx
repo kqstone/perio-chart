@@ -56,56 +56,29 @@ import { NewChartModal } from './NewChartModal';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
+import { PraDetail, PraOverallBadge } from './components/PraPanel';
+import {
+  SMOKING_LABELS,
+  SYSTEMIC_LABELS,
+  computeExamStats,
+  computePra,
+  type ExamStats,
+  type PraInputs,
+  type SmokingStatus,
+  type SystemicFactor,
+} from './pra';
 
 const PAGE_SIZE = 20;
 type View = 'home' | 'patient';
 type PatientTab = 'basic' | 'chart' | 'stats';
 
-interface ChartStats {
+interface ChartStats extends ExamStats {
   chartId: number;
   chartDate: string;
-  bopPercent: number;
-  pd4Plus: number;
-  pd6Plus: number;
-  plaquePercent: number;
-  missingTeeth: number;
 }
 
 function computeStats(chartId: number, chartDate: string, data: ChartData): ChartStats {
-  let probableTeeth = 0;
-  let missingTeeth = 0;
-  let bopSites = 0;
-  let pd4Plus = 0;
-  let pd6Plus = 0;
-  let plaqueSurfaces = 0;
-  for (const tooth of Object.values(data)) {
-    if (tooth.tooth_type === 'missing') {
-      missingTeeth += 1;
-      continue;
-    }
-    if (tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
-    probableTeeth += 1;
-    for (const v of [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual]) {
-      if (v >= 4) pd4Plus += 1;
-      if (v >= 6) pd6Plus += 1;
-    }
-    for (const b of [...tooth.bleeding_buccal, ...tooth.bleeding_lingual]) {
-      if (b) bopSites += 1;
-    }
-    for (const p of tooth.plaque ?? []) {
-      if (p) plaqueSurfaces += 1;
-    }
-  }
-  const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
-  return {
-    chartId,
-    chartDate,
-    bopPercent: pct(bopSites, probableTeeth * 6),
-    pd4Plus,
-    pd6Plus,
-    plaquePercent: pct(plaqueSurfaces, probableTeeth * 4),
-    missingTeeth,
-  };
+  return { chartId, chartDate, ...computeExamStats(data) };
 }
 
 function TrendChart({
@@ -211,6 +184,21 @@ export default function App() {
   const [exportQrOpen, setExportQrOpen] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
   const [printData, setPrintData] = useState<ChartData | null>(null);
+  const [currentChartData, setCurrentChartData] = useState<ChartData>(() =>
+    createDefaultChartData()
+  );
+  const [praInputs, setPraInputs] = useState<PraInputs>({
+    boneLossPercent: null,
+    smoking: '',
+    systemic: '',
+  });
+  const [savedPraInputs, setSavedPraInputs] = useState<PraInputs>({
+    boneLossPercent: null,
+    smoking: '',
+    systemic: '',
+  });
+  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
+  const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
 
   const [statsRows, setStatsRows] = useState<ChartStats[]>([]);
@@ -229,6 +217,12 @@ export default function App() {
       draft.birth_date !== activePatient.birth_date
     );
   }, [activePatient, draft, isNewDraft]);
+
+  const praDirty =
+    praInputs.boneLossPercent !== savedPraInputs.boneLossPercent ||
+    praInputs.smoking !== savedPraInputs.smoking ||
+    praInputs.systemic !== savedPraInputs.systemic;
+  const chartDirty = isDirty || praDirty;
 
   const loadFirstPage = useCallback(
     async (query: string) => {
@@ -309,9 +303,20 @@ export default function App() {
         setActiveChart({ ...detail, data: normalized });
         setChartDate(detail.chart_date);
         latestChartDataRef.current = normalized;
+        setCurrentChartData(normalized);
+        const inputs: PraInputs = {
+          boneLossPercent: detail.bone_loss_percent,
+          smoking: detail.smoking ?? '',
+          systemic: detail.systemic ?? '',
+        };
+        setPraInputs(inputs);
+        setSavedPraInputs(inputs);
+        setFloatPanel(null);
         setIsDirty(false);
+        return { ...detail, data: normalized };
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载牙周检查表失败');
+        return null;
       } finally {
         setLoadingChart(false);
       }
@@ -339,9 +344,16 @@ export default function App() {
             preferredChartId && detail.charts.some((c) => c.id === preferredChartId)
               ? preferredChartId
               : detail.charts[0].id;
-          await loadChartDetail(targetId);
+          const loaded = await loadChartDetail(targetId);
+          if (detail.charts[0].id === targetId) {
+            setLatestChart(loaded);
+          } else {
+            const latest = await fetchChart(detail.charts[0].id);
+            setLatestChart({ ...latest, data: buildChartData(latest.data) });
+          }
         } else {
           setActiveChart(null);
+          setLatestChart(null);
           setChartDate('');
           setIsDirty(false);
         }
@@ -355,6 +367,7 @@ export default function App() {
   const startNewPatient = useCallback(() => {
     setActivePatient(null);
     setActiveChart(null);
+    setLatestChart(null);
     setChartDate('');
     setIsDirty(false);
     setIsNewDraft(true);
@@ -369,7 +382,7 @@ export default function App() {
     (action: () => void | Promise<void>) => {
       const parts: string[] = [];
       if (patientDirty) parts.push('患者信息');
-      if (isDirty) parts.push('牙周检查表');
+      if (chartDirty) parts.push('检查表');
       if (parts.length === 0) {
         void action();
         return;
@@ -383,7 +396,7 @@ export default function App() {
         onOk: () => action(),
       });
     },
-    [isDirty, modal, patientDirty]
+    [chartDirty, modal, patientDirty]
   );
 
   const handleSavePatient = async () => {
@@ -448,8 +461,15 @@ export default function App() {
       const updated = await updateChart(activeChart.id, {
         chart_date: chartDate || activeChart.chart_date,
         data,
+        bone_loss_percent: praInputs.boneLossPercent,
+        smoking: praInputs.smoking,
+        systemic: praInputs.systemic,
       });
       setActiveChart((prev) => (prev ? { ...prev, ...updated, data } : null));
+      setLatestChart((prev) =>
+        prev && prev.id === activeChart.id ? { ...prev, ...updated, data } : prev
+      );
+      setSavedPraInputs(praInputs);
       setIsDirty(false);
       setSavedToken((t) => t + 1);
       statsKeyRef.current = '';
@@ -458,7 +478,7 @@ export default function App() {
       }
       void loadFirstPage(searchQuery);
     },
-    [activeChart, activePatient, chartDate, loadFirstPage, searchQuery]
+    [activeChart, activePatient, chartDate, loadFirstPage, praInputs, searchQuery]
   );
 
   // Ctrl+S saves the chart.
@@ -513,6 +533,9 @@ export default function App() {
     try {
       await updateChart(activeChart.id, { chart_date: nextDate });
       setActiveChart((prev) => (prev ? { ...prev, chart_date: nextDate } : null));
+      setLatestChart((prev) =>
+        prev && prev.id === activeChart.id ? { ...prev, chart_date: nextDate } : prev
+      );
       statsKeyRef.current = '';
       if (activePatient) setActivePatient(await fetchPatient(activePatient.id));
       void loadFirstPage(searchQuery);
@@ -619,6 +642,21 @@ export default function App() {
       </span>
     );
   };
+
+  const currentStats = computeExamStats(currentChartData);
+  const currentPra = computePra(currentStats, praInputs, draft.birth_date, chartDate);
+  const latestPra = latestChart
+    ? computePra(
+        computeExamStats(latestChart.data),
+        {
+          boneLossPercent: latestChart.bone_loss_percent,
+          smoking: latestChart.smoking ?? '',
+          systemic: latestChart.systemic ?? '',
+        },
+        draft.birth_date,
+        latestChart.chart_date
+      )
+    : null;
 
   return (
     <>
@@ -738,9 +776,9 @@ export default function App() {
                 {
                   key: 'chart',
                   label: tabsLocked ? (
-                    <Tooltip title="先保存患者信息">牙周检查表</Tooltip>
+                    <Tooltip title="先保存患者信息">检查表</Tooltip>
                   ) : (
-                    '牙周检查表'
+                    '检查表'
                   ),
                   disabled: tabsLocked,
                 },
@@ -757,7 +795,8 @@ export default function App() {
             />
 
             {tab === 'basic' ? (
-              <>
+              <div className="basic-layout">
+                <div className="basic-main">
                 <Card className="form-card" title="基本信息">
                   <div className="form-grid">
                     <label>
@@ -799,6 +838,30 @@ export default function App() {
                         type="date"
                         value={draft.birth_date}
                         onChange={(e) => setDraft((d) => ({ ...d, birth_date: e.target.value }))}
+                      />
+                    </label>
+                    <label>
+                      吸烟（最近一次检查）
+                      <Input
+                        size="large"
+                        readOnly
+                        value={
+                          latestChart
+                            ? `${SMOKING_LABELS[latestChart.smoking ?? '']} · ${latestChart.chart_date}`
+                            : '未记录'
+                        }
+                      />
+                    </label>
+                    <label>
+                      全身因素（最近一次检查）
+                      <Input
+                        size="large"
+                        readOnly
+                        value={
+                          latestChart
+                            ? `${SYSTEMIC_LABELS[latestChart.systemic ?? '']} · ${latestChart.chart_date}`
+                            : '未记录'
+                        }
                       />
                     </label>
                   </div>
@@ -846,7 +909,27 @@ export default function App() {
                     </div>
                   </Card>
                 ) : null}
-              </>
+                </div>
+                <Card
+                  className="pra-summary-card"
+                  title={
+                    <span className="pra-card-title">
+                      PRA 牙周风险评估
+                      {latestChart ? <small>最近一次检查 {latestChart.chart_date}</small> : null}
+                      {latestPra ? <PraOverallBadge pra={latestPra} /> : null}
+                    </span>
+                  }
+                >
+                  {latestChart && latestPra ? (
+                    <PraDetail pra={latestPra} examDate={latestChart.chart_date} showRecall />
+                  ) : (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description="暂无检查记录"
+                    />
+                  )}
+                </Card>
+              </div>
             ) : null}
 
             {tab === 'chart' && activePatient ? (
@@ -928,7 +1011,7 @@ export default function App() {
                       </>
                     ) : null}
                     <span className="toolbar-spacer" />
-                    {isDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                    {chartDirty ? <span className="dirty-dot">● 未保存</span> : null}
                     <Button
                       type="primary"
                       icon={<SaveOutlined />}
@@ -968,11 +1051,121 @@ export default function App() {
                         onDirtyChange={(dirty, data) => {
                           setIsDirty(dirty);
                           latestChartDataRef.current = data;
+                          setCurrentChartData(data);
                         }}
                         onSave={handleSaveChart}
                       />
                     </Card>
                   )}
+
+                  {activeChart ? (
+                    <Card size="small" className="pra-input-bar">
+                      <div className="pra-input-row">
+                        <label>
+                          最大骨吸收
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            suffix="%"
+                            style={{ width: 110 }}
+                            value={praInputs.boneLossPercent ?? ''}
+                            onChange={(e) =>
+                              setPraInputs((v) => ({
+                                ...v,
+                                boneLossPercent:
+                                  e.target.value === '' ? null : Number(e.target.value),
+                              }))
+                            }
+                          />
+                        </label>
+                        <label>
+                          吸烟
+                          <Select<SmokingStatus>
+                            style={{ width: 170 }}
+                            value={praInputs.smoking}
+                            onChange={(smoking) => setPraInputs((v) => ({ ...v, smoking }))}
+                            options={[
+                              { value: '', label: '未记录' },
+                              { value: 'none', label: SMOKING_LABELS.none },
+                              { value: 'light', label: SMOKING_LABELS.light },
+                              { value: 'heavy', label: SMOKING_LABELS.heavy },
+                            ]}
+                          />
+                        </label>
+                        <label>
+                          全身因素
+                          <Select<SystemicFactor>
+                            style={{ width: 170 }}
+                            value={praInputs.systemic}
+                            onChange={(systemic) => setPraInputs((v) => ({ ...v, systemic }))}
+                            options={[
+                              { value: '', label: '未记录' },
+                              { value: 'none', label: SYSTEMIC_LABELS.none },
+                              { value: 'present', label: SYSTEMIC_LABELS.present },
+                            ]}
+                          />
+                        </label>
+                      </div>
+                    </Card>
+                  ) : null}
+
+                  {activeChart ? (
+                    <>
+                      <div className="float-actions">
+                        <button
+                          type="button"
+                          className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
+                          onClick={() =>
+                            setFloatPanel((v) => (v === 'stats' ? null : 'stats'))
+                          }
+                        >
+                          统计
+                        </button>
+                        <button
+                          type="button"
+                          className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
+                          onClick={() => setFloatPanel((v) => (v === 'pra' ? null : 'pra'))}
+                        >
+                          PRA
+                        </button>
+                      </div>
+                      {floatPanel === 'stats' ? (
+                        <div className="float-card">
+                          <div className="float-card-head">
+                            <strong>当次检查统计</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <div className="stats-grid">
+                            <div>在位牙<b>{currentStats.probableTeeth}</b></div>
+                            <div>BOP<b>{currentStats.bopPercent}%</b></div>
+                            <div>PD 均值<b>{currentStats.pdMean}mm</b></div>
+                            <div>菌斑 PCR<b>{currentStats.plaquePercent}%</b></div>
+                            <div>PD≥4 位点<b>{currentStats.pd4Plus}</b></div>
+                            <div>PD≥5 位点<b>{currentStats.pd5Plus}</b></div>
+                            <div>PD≥6 位点<b>{currentStats.pd6Plus}</b></div>
+                            <div>REC 最大<b>{currentStats.recMax}mm</b></div>
+                            <div>松动≥I<b>{currentStats.mobilityTeeth} 颗</b></div>
+                            <div>根分叉≥I<b>{currentStats.furcationTeeth} 颗</b></div>
+                          </div>
+                        </div>
+                      ) : null}
+                      {floatPanel === 'pra' ? (
+                        <div className="float-card">
+                          <div className="float-card-head">
+                            <strong>PRA 风险评估</strong>
+                            <PraOverallBadge pra={currentPra} />
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <PraDetail pra={currentPra} radarSize={300} />
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
                 </section>
               </div>
             ) : null}
@@ -981,7 +1174,7 @@ export default function App() {
               <Spin spinning={loadingStats}>
                 {statsRows.length === 0 && !loadingStats ? (
                   <Card>
-                    <Empty description="暂无检查记录，先在牙周检查表页新建检查" />
+                    <Empty description="暂无检查记录，先在检查表页新建检查" />
                   </Card>
                 ) : (
                   <>
@@ -1105,6 +1298,13 @@ export default function App() {
           birthDate={draft.birth_date}
           chartDate={chartDate}
           chartData={printData ?? activeChart.data}
+          stats={computeExamStats(printData ?? currentChartData)}
+          pra={computePra(
+            computeExamStats(printData ?? currentChartData),
+            praInputs,
+            draft.birth_date,
+            chartDate
+          )}
         />
       ) : null}
     </>
