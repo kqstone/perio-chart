@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import { createDefaultChartData, createDefaultToothData } from '../src/types';
+import { computeExamStats, computePra, nextRecallDate, type ExamStats } from '../example/src/pra';
+
+const baseStats: ExamStats = {
+  probableTeeth: 28,
+  missingTeeth: 0,
+  toothLoss28: 0,
+  bopSites: 0,
+  bopPercent: 0,
+  pdMean: 2,
+  pd4Plus: 0,
+  pd5Plus: 0,
+  pd6Plus: 0,
+  plaquePercent: 0,
+  recMax: 0,
+  mobilityTeeth: 0,
+  furcationTeeth: 0,
+};
+
+describe('computeExamStats', () => {
+  it('counts sites and excludes wisdom teeth from PRA tooth loss', () => {
+    const chart = createDefaultChartData();
+    chart['18'] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    chart['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [5, 6, 4],
+      bleeding_buccal: [true, false, true],
+      mobility: 2,
+      furcation_buccal: [1],
+    };
+    const stats = computeExamStats(chart);
+    expect(stats.missingTeeth).toBe(1);
+    expect(stats.toothLoss28).toBe(0);
+    expect(stats.pd5Plus).toBe(2);
+    expect(stats.pd6Plus).toBe(1);
+    expect(stats.bopSites).toBe(2);
+    expect(stats.mobilityTeeth).toBe(1);
+    expect(stats.furcationTeeth).toBe(1);
+  });
+});
+
+describe('computePra thresholds (Lang & Tonetti 2003)', () => {
+  const full = { boneLossPercent: 10, smoking: 'none' as const, systemic: 'none' as const };
+
+  it('BOP 9 low, 10 moderate, 26 high', () => {
+    const level = (bopPercent: number) =>
+      computePra({ ...baseStats, bopPercent }, full, '1990-01-01', '2026-12-18').parameters[0]
+        .level;
+    expect(level(9)).toBe('low');
+    expect(level(10)).toBe('moderate');
+    expect(level(25)).toBe('moderate');
+    expect(level(26)).toBe('high');
+  });
+
+  it('residual pockets 4 low, 5 moderate, 9 high', () => {
+    const level = (pd5Plus: number) =>
+      computePra({ ...baseStats, pd5Plus }, full, '1990-01-01', '2026-12-18').parameters[1]
+        .level;
+    expect(level(4)).toBe('low');
+    expect(level(5)).toBe('moderate');
+    expect(level(8)).toBe('moderate');
+    expect(level(9)).toBe('high');
+  });
+
+  it('bone loss / age 0.5 low, above moderate, above 1 high', () => {
+    const level = (boneLossPercent: number) =>
+      computePra(baseStats, { ...full, boneLossPercent }, '1986-12-18', '2026-12-18')
+        .parameters[3].level;
+    expect(level(20)).toBe('low');
+    expect(level(21)).toBe('moderate');
+    expect(level(40)).toBe('moderate');
+    expect(level(41)).toBe('high');
+  });
+
+  it('overall: one moderate is low, two moderate is moderate, two high is high', () => {
+    const one = computePra({ ...baseStats, bopPercent: 18 }, full, '1990-01-01', '2026-12-18');
+    expect(one.overall).toBe('low');
+    expect(one.recallMonths).toBe(12);
+    const two = computePra(
+      { ...baseStats, bopPercent: 18 },
+      { ...full, smoking: 'light' },
+      '1990-01-01',
+      '2026-12-18'
+    );
+    expect(two.overall).toBe('moderate');
+    expect(two.recallMonths).toBe(6);
+    const high = computePra(
+      { ...baseStats, bopPercent: 40, pd5Plus: 12 },
+      full,
+      '1990-01-01',
+      '2026-12-18'
+    );
+    expect(high.overall).toBe('high');
+    expect(high.recallMonths).toBe(3);
+  });
+
+  it('missing inputs stay partial unless two highs settle it', () => {
+    const partial = computePra(
+      baseStats,
+      { boneLossPercent: null, smoking: '', systemic: '' },
+      '',
+      '2026-12-18'
+    );
+    expect(partial.complete).toBe(false);
+    expect(partial.overall).toBeNull();
+    expect(partial.recallMonths).toBeNull();
+    const settled = computePra(
+      { ...baseStats, bopPercent: 40, pd5Plus: 12 },
+      { boneLossPercent: null, smoking: '', systemic: '' },
+      '',
+      '2026-12-18'
+    );
+    expect(settled.overall).toBe('high');
+  });
+
+  it('next recall date adds months', () => {
+    expect(nextRecallDate('2026-12-18', 6)).toBe('2027-06-18');
+  });
+});

@@ -102,6 +102,43 @@ function initSchemaAndMigrate() {
 
 initSchemaAndMigrate();
 
+// PRA inputs are stored per exam (snapshot), never on the patient, so a
+// later change cannot rewrite a historical PRA. Nullable: old exams
+// simply have no values yet.
+{
+  const columns = db.prepare('PRAGMA table_info(charts)').all().map((c) => c.name);
+  if (!columns.includes('bone_loss_percent')) {
+    db.exec('ALTER TABLE charts ADD COLUMN bone_loss_percent REAL');
+  }
+  if (!columns.includes('smoking')) {
+    db.exec("ALTER TABLE charts ADD COLUMN smoking TEXT NOT NULL DEFAULT ''");
+  }
+  if (!columns.includes('systemic')) {
+    db.exec("ALTER TABLE charts ADD COLUMN systemic TEXT NOT NULL DEFAULT ''");
+  }
+}
+
+const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
+const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
+
+function normalizePraInputs({ bone_loss_percent, smoking, systemic }, fallback) {
+  let bone = fallback.bone_loss_percent;
+  if (bone_loss_percent !== undefined) {
+    if (bone_loss_percent === null || bone_loss_percent === '') bone = null;
+    else {
+      bone = Number(bone_loss_percent);
+      if (!Number.isFinite(bone) || bone < 0 || bone > 100) {
+        throw new Error('最大骨吸收百分比须在 0–100 之间');
+      }
+    }
+  }
+  const nextSmoking = smoking === undefined ? fallback.smoking : String(smoking);
+  if (!SMOKING_VALUES.has(nextSmoking)) throw new Error('吸烟状态不合法');
+  const nextSystemic = systemic === undefined ? fallback.systemic : String(systemic);
+  if (!SYSTEMIC_VALUES.has(nextSystemic)) throw new Error('全身因素不合法');
+  return { bone_loss_percent: bone, smoking: nextSmoking, systemic: nextSystemic };
+}
+
 const patientCountRow = db.prepare('SELECT COUNT(*) AS count FROM patients').get();
 if (patientCountRow.count === 0) {
   const sampleData = {
@@ -549,7 +586,7 @@ export function getPatient(id) {
 
   const charts = db
     .prepare(
-      `SELECT id, patient_id, chart_date, created_at, updated_at
+      `SELECT id, patient_id, chart_date, bone_loss_percent, smoking, systemic, created_at, updated_at
        FROM charts
        WHERE patient_id = ?
        ORDER BY chart_date DESC, id DESC`
@@ -634,7 +671,7 @@ export function deletePatient(id) {
 export function getChart(id) {
   const row = db
     .prepare(
-      `SELECT c.id, c.patient_id, c.chart_date, c.data_json, c.created_at, c.updated_at,
+      `SELECT c.id, c.patient_id, c.chart_date, c.data_json, c.bone_loss_percent, c.smoking, c.systemic, c.created_at, c.updated_at,
               p.name AS patient_name, p.record_no AS patient_record_no
        FROM charts c
        JOIN patients p ON p.id = c.patient_id
@@ -648,13 +685,16 @@ export function getChart(id) {
     patient_name: row.patient_name,
     patient_record_no: row.patient_record_no,
     chart_date: row.chart_date,
+    bone_loss_percent: row.bone_loss_percent,
+    smoking: row.smoking,
+    systemic: row.systemic,
     data: JSON.parse(row.data_json),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
-export function createChart({ patient_id, chart_date, data = {}, copy_from_chart_id }) {
+export function createChart({ patient_id, chart_date, data = {}, copy_from_chart_id, bone_loss_percent, smoking, systemic }) {
   const patient = db.prepare('SELECT id FROM patients WHERE id = ?').get(patient_id);
   if (!patient) {
     throw new Error('患者不存在');
@@ -670,18 +710,36 @@ export function createChart({ patient_id, chart_date, data = {}, copy_from_chart
     }
   }
 
+  const latest = db
+    .prepare(
+      `SELECT bone_loss_percent, smoking, systemic FROM charts
+       WHERE patient_id = ? ORDER BY chart_date DESC, id DESC LIMIT 1`
+    )
+    .get(patient_id);
+  const pra = normalizePraInputs(
+    { bone_loss_percent, smoking, systemic },
+    latest ?? { bone_loss_percent: null, smoking: '', systemic: '' }
+  );
+
   const result = db
     .prepare(
-      `INSERT INTO charts (patient_id, chart_date, data_json, created_at, updated_at)
-       VALUES (?, ?, ?, datetime('now'), datetime('now'))`
+      `INSERT INTO charts (patient_id, chart_date, data_json, bone_loss_percent, smoking, systemic, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`
     )
-    .run(patient_id, chart_date || new Date().toISOString().slice(0, 10), JSON.stringify(finalData || {}));
+    .run(
+      patient_id,
+      chart_date || new Date().toISOString().slice(0, 10),
+      JSON.stringify(finalData || {}),
+      pra.bone_loss_percent,
+      pra.smoking,
+      pra.systemic
+    );
 
   db.prepare("UPDATE patients SET updated_at = datetime('now') WHERE id = ?").run(patient_id);
   return getChart(Number(result.lastInsertRowid));
 }
 
-export function updateChart(id, { chart_date, data }) {
+export function updateChart(id, { chart_date, data, bone_loss_percent, smoking, systemic }) {
   const existing = db
     .prepare('SELECT id, patient_id, chart_date, data_json FROM charts WHERE id = ?')
     .get(id);
@@ -690,11 +748,13 @@ export function updateChart(id, { chart_date, data }) {
   const nextDate = chart_date ?? existing.chart_date;
   const nextDataJson = data !== undefined ? JSON.stringify(data) : existing.data_json;
 
+  const pra = normalizePraInputs({ bone_loss_percent, smoking, systemic }, existing);
   db.prepare(
     `UPDATE charts
-     SET chart_date = ?, data_json = ?, updated_at = datetime('now')
+     SET chart_date = ?, data_json = ?, bone_loss_percent = ?, smoking = ?, systemic = ?,
+         updated_at = datetime('now')
      WHERE id = ?`
-  ).run(nextDate, nextDataJson, id);
+  ).run(nextDate, nextDataJson, pra.bone_loss_percent, pra.smoking, pra.systemic, id);
 
   db.prepare("UPDATE patients SET updated_at = datetime('now') WHERE id = ?").run(existing.patient_id);
   return getChart(id);

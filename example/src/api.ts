@@ -1,4 +1,7 @@
 import type { ChartData } from '@kqstone/perio-chart';
+import type { SmokingStatus, SystemicFactor } from './pra';
+
+export type { SmokingStatus, SystemicFactor };
 
 export type Gender = 'male' | 'female' | '';
 
@@ -18,6 +21,9 @@ export interface ChartSummary {
   id: number;
   patient_id: number;
   chart_date: string;
+  bone_loss_percent: number | null;
+  smoking: SmokingStatus;
+  systemic: SystemicFactor;
   created_at: string;
   updated_at: string;
 }
@@ -129,7 +135,14 @@ export function deletePatient(id: number): Promise<{ deleted: boolean }> {
 
 export function createPatientChart(
   patientId: number,
-  payload: { chart_date: string; data?: ChartData; copy_from_chart_id?: number }
+  payload: {
+    chart_date: string;
+    data?: ChartData;
+    copy_from_chart_id?: number;
+    bone_loss_percent?: number | null;
+    smoking?: SmokingStatus;
+    systemic?: SystemicFactor;
+  }
 ): Promise<ChartDetail> {
   return requestJson<ChartDetail>(`/api/patients/${patientId}/charts`, {
     method: 'POST',
@@ -144,7 +157,13 @@ export function fetchChart(id: number): Promise<ChartDetail> {
 
 export function updateChart(
   id: number,
-  payload: { chart_date?: string; data?: ChartData }
+  payload: {
+    chart_date?: string;
+    data?: ChartData;
+    bone_loss_percent?: number | null;
+    smoking?: SmokingStatus;
+    systemic?: SystemicFactor;
+  }
 ): Promise<ChartDetail> {
   return requestJson<ChartDetail>(`/api/charts/${id}`, {
     method: 'PUT',
