@@ -107,6 +107,29 @@ function createRichSampleChart(): ChartData {
 }
 
 describe('chartQrCodec', () => {
+  it('roundtrips blank furcation entrances without turning them into 0', async () => {
+    const chart = createDefaultChartData();
+    chart['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [5, 3, 5],
+      furcation_lingual: [2, null],
+    };
+    chart['26'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [3, 2, 3],
+      mobility: 0,
+      furcation_buccal: [0],
+      furcation_lingual: [0, null],
+    };
+    const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
+    const decoded = await decodeChartQrPayload(encoded.payload);
+    expect(decoded.chartData['16'].furcation_lingual).toEqual([2, null]);
+    expect(decoded.chartData['16'].furcation_buccal).toBeNull();
+    expect(decoded.chartData['26'].mobility).toBe(0);
+    expect(decoded.chartData['26'].furcation_buccal).toEqual([0]);
+    expect(decoded.chartData['26'].furcation_lingual).toEqual([0, null]);
+  });
+
   it('roundtrips a default blank chart compactly', async () => {
     const empty = createDefaultChartData();
     const encoded = await encodeChartQrPayload({

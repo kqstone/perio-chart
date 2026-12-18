@@ -16,9 +16,9 @@ export interface ToothData {
   // Furcation — stored separately by side
   // Upper molars: furcation_buccal=[B] (1 site), furcation_lingual=[ML, DL] (2 sites)
   // Lower molars: furcation_buccal=[B] (1 site), furcation_lingual=[L] (1 site)
-  // Values: 0=none, 1=I, 2=II, 3=III
-  furcation_buccal?: number[] | null;
-  furcation_lingual?: number[] | null;
+  // Values: 0=none, 1=I, 2=II, 3=III; null entrance = not recorded (blank)
+  furcation_buccal?: Array<number | null> | null;
+  furcation_lingual?: Array<number | null> | null;
   // Plaque / PCR: 4 sites [mesial, buccal, distal, lingual]
   plaque?: [boolean, boolean, boolean, boolean];
 }
@@ -125,7 +125,7 @@ export const buildChartData = (chartData?: ChartData): ChartData => {
   return data;
 };
 
-export type ToothFieldValue = ToothType | number | null | number[] | boolean[];
+export type ToothFieldValue = ToothType | number | null | number[] | Array<number | null> | boolean[];
 
 export type ToothUncertain = {
   probing_depth_buccal?: [boolean, boolean, boolean];

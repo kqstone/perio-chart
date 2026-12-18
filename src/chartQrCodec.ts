@@ -270,11 +270,8 @@ function hasAnyFurcation(tooth: ToothData, fdi: number): boolean {
   const buccal = tooth.furcation_buccal?.[0];
   const lingual0 = tooth.furcation_lingual?.[0];
   const lingual1 = isUpperMolar(fdi) ? tooth.furcation_lingual?.[1] : null;
-  return (
-    (buccal != null && buccal !== 0) ||
-    (lingual0 != null && lingual0 !== 0) ||
-    (lingual1 != null && lingual1 !== 0)
-  );
+  // Explicit 0 is a recorded grade; only blank (null) entrances are absent.
+  return buccal != null || lingual0 != null || lingual1 != null;
 }
 
 function hasToothDetails(tooth: ToothData, fdi: number): boolean {
@@ -548,12 +545,12 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
           const furcBuccal = decodeNullableGrade(reader.readBits(3));
           tooth.furcation_buccal = furcBuccal == null ? null : [furcBuccal];
           const lingualCount = isUpperMolar(fdi) ? 2 : 1;
-          const lingualValues: number[] = [];
+          const lingualValues: Array<number | null> = [];
           let hasNonNullLingual = false;
           for (let i = 0; i < lingualCount; i += 1) {
             const val = decodeNullableGrade(reader.readBits(3));
             if (val != null) hasNonNullLingual = true;
-            lingualValues.push(val ?? 0);
+            lingualValues.push(val);
           }
           tooth.furcation_lingual = hasNonNullLingual ? lingualValues : null;
         }
