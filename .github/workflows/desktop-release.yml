@@ -1,0 +1,108 @@
+name: Desktop release (Windows)
+
+# Build the Windows NSIS installer when main changes in ways that affect
+# the desktop app (shared chart UI, example web app, desktop wrapper,
+# local server). Docs/mobile-only pushes do not trigger a build.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "example/src/**"
+      - "example/index.html"
+      - "example/vite.config.ts"
+      - "example/desktop/**"
+      - "example/server/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/desktop-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-desktop:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build example web assets
+        run: pnpm exec vite build --config example/vite.config.ts
+
+      - name: Install desktop dependencies
+        working-directory: example/desktop
+        run: npm ci
+
+      - name: Build Windows NSIS installer
+        working-directory: example/desktop
+        env:
+          # Unsigned installer; no code-signing certificate configured.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          version=$(node -p "require('./package.json').version")
+          export DESKTOP_VERSION="$version-build.$GITHUB_RUN_NUMBER"
+          echo "DESKTOP_VERSION=$DESKTOP_VERSION" >> "$GITHUB_ENV"
+          echo "Building version $DESKTOP_VERSION"
+          npx electron-builder --win --publish never \
+            -c.extraMetadata.version="$DESKTOP_VERSION" \
+            -c.nsis.artifactName='perio-chart-desktop-${version}-setup.${ext}'
+
+      - name: Package installer with checksum
+        run: |
+          mkdir -p dist-desktop
+          exe=$(ls example/desktop/release/*.exe | head -n 1)
+          test -n "$exe"
+          cp "$exe" dist-desktop/
+          cd dist-desktop
+          sha256sum *.exe > "$(basename "$exe").sha256"
+          ls -lh
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: perio-chart-desktop-${{ env.DESKTOP_VERSION }}
+          path: |
+            dist-desktop/*.exe
+            dist-desktop/*.exe.sha256
+          if-no-files-found: error
+
+      # One prerelease per build; version increases with the workflow
+      # run number, mirroring the mobile APK releases.
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="desktop-v$DESKTOP_VERSION"
+          notes="Windows NSIS installer (unsigned) built from main @ $GITHUB_SHA (version $DESKTOP_VERSION)."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist-desktop/*.exe dist-desktop/*.exe.sha256 --clobber
+          else
+            gh release create "$tag" \
+              dist-desktop/*.exe \
+              dist-desktop/*.exe.sha256 \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "PerioChart desktop $DESKTOP_VERSION" \
+              --notes "$notes"
+          fi
