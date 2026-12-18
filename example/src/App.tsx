@@ -53,6 +53,7 @@ import { NewChartModal } from './NewChartModal';
 import { PatientModal } from './PatientModal';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
+import { PrintSheet } from './components/PrintSheet';
 
 const { Header, Sider, Content } = Layout;
 const { Title, Text } = Typography;
@@ -82,6 +83,7 @@ export default function App() {
 
   const [exportQrOpen, setExportQrOpen] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
+  const [printData, setPrintData] = useState<ChartData | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
   const [workspaceToken, setWorkspaceToken] = useState(0);
 
@@ -363,7 +365,8 @@ export default function App() {
   );
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
+    <>
+    <Layout className="app-shell" style={{ minHeight: '100vh' }}>
       <Header
         className="no-print"
         style={{
@@ -409,7 +412,11 @@ export default function App() {
           <Button
             icon={<PrinterOutlined />}
             disabled={!activeChart}
-            onClick={() => window.print()}
+            onClick={() => {
+              setPrintData(latestChartDataRef.current);
+              // Let the print sheet render with the latest data first.
+              window.setTimeout(() => window.print(), 50);
+            }}
           >
             打印检查表
           </Button>
@@ -691,5 +698,15 @@ export default function App() {
         onApplyToCurrent={handleApplyQrToCurrent}
       />
     </Layout>
+    {activePatient && activeChart ? (
+      <PrintSheet
+        patientName={activePatient.name}
+        gender={activePatient.gender}
+        birthDate={activePatient.birth_date}
+        chartDate={chartDate}
+        chartData={printData ?? activeChart.data}
+      />
+    ) : null}
+  </>
   );
 }
