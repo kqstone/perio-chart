@@ -11,25 +11,34 @@ import {
 /**
  * Entry semantics shared by the main screen (hold-to-talk, release to fill
  * directly) and the voice/text panel:
- * - Empty chart: first fill, full generation (reset + auto-fill default PD).
+ * - Empty chart: first fill, full generation (reset, then auto-fills).
  * - Non-empty chart: incremental entry on the same chart. Only mentioned
- *   teeth/indices change; no reset, no auto-fill, and a PD_DEFAULT rule is
+ *   teeth/indices change; no reset, unmentioned-teeth fill (A) is forced
+ *   off while mentioned-sites fill (B) still applies, and a PD_DEFAULT rule is
  *   honoured only when the dictation explicitly mentions the remaining
  *   teeth/sites （余牙/余位点）, so an LLM-invented default cannot overwrite
  *   existing records.
  */
-export interface EntryMode {
-  incremental: boolean;
-  resetScopedFields: boolean;
-  autoFillDefaultPd: boolean;
+export interface AutoFillOptions {
+  /** A: unmentioned empty teeth get healthy defaults. Default off. */
+  autoFillUnmentionedTeeth: boolean;
+  /** B: mentioned teeth get unmentioned empty sites filled. Default on. */
+  autoFillMentionedSites: boolean;
 }
 
-export function resolveEntryMode(currentChart: ChartData, autoFillDefaultPd: boolean): EntryMode {
+export interface EntryMode extends AutoFillOptions {
+  incremental: boolean;
+  resetScopedFields: boolean;
+}
+
+export function resolveEntryMode(currentChart: ChartData, autoFill: AutoFillOptions): EntryMode {
   const incremental = !isChartEmpty(currentChart);
   return {
     incremental,
     resetScopedFields: !incremental,
-    autoFillDefaultPd: incremental ? false : autoFillDefaultPd,
+    // Incremental entry never fills teeth the dictation did not mention.
+    autoFillUnmentionedTeeth: incremental ? false : autoFill.autoFillUnmentionedTeeth,
+    autoFillMentionedSites: autoFill.autoFillMentionedSites,
   };
 }
 
@@ -51,7 +60,8 @@ export interface GenerateAndApplyOptions {
   inputText: string;
   config: LlmConfig;
   currentChart: ChartData;
-  autoFillDefaultPd: boolean;
+  autoFillUnmentionedTeeth: boolean;
+  autoFillMentionedSites: boolean;
   uiScopeTeeth?: number[] | null;
   uiScopeFields?: PerioDslField[] | null;
   /** Injectable for tests; defaults to the real LLM call. */
@@ -70,7 +80,7 @@ export interface GenerateAndApplyResult {
 export async function generateAndApplyEntry(
   options: GenerateAndApplyOptions,
 ): Promise<GenerateAndApplyResult> {
-  const mode = resolveEntryMode(options.currentChart, options.autoFillDefaultPd);
+  const mode = resolveEntryMode(options.currentChart, options);
   const convert = options.convertFn ?? convertTextToPerioDsl;
   const rawDsl = await convert({
     inputText: options.inputText,
@@ -81,7 +91,8 @@ export async function generateAndApplyEntry(
   const { dslText, stripped } = guardPdDefault(rawDsl, options.inputText, mode.incremental);
   const result = applyPerioRuleDsl(dslText, {
     baseChart: options.currentChart,
-    autoFillDefaultPd: mode.autoFillDefaultPd,
+    autoFillUnmentionedTeeth: mode.autoFillUnmentionedTeeth,
+    autoFillMentionedSites: mode.autoFillMentionedSites,
     resetScopedFields: mode.resetScopedFields,
     uiScopeTeeth: options.uiScopeTeeth,
     uiScopeFields: options.uiScopeFields,

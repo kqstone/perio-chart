@@ -262,7 +262,8 @@ function MobileWorkspace() {
         inputText: transcript,
         config: llmConfig,
         currentChart: chartData,
-        autoFillDefaultPd: llmConfig.autoFillDefaultPd,
+        autoFillUnmentionedTeeth: llmConfig.autoFillUnmentionedTeeth,
+        autoFillMentionedSites: llmConfig.autoFillMentionedSites,
       });
       setVoicePhase('idle');
       handleApplyAiChart(result.chartData, summaryText);
@@ -371,6 +372,7 @@ function MobileWorkspace() {
         initialTextKey={aiInitialTextKey}
         currentChart={chartData}
         config={llmConfig}
+        onSaveConfig={handleSaveConfig}
         onApplyChart={handleApplyAiChart}
       />
 

@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDefaultChartData, createDefaultToothData } from '../src/types';
 import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, isChartEmpty, normalizeAsrText, parsePerioRuleDsl } from '../example/mobile/src/llm/perioRuleDsl';
 import { generateAndApplyEntry, guardPdDefault } from '../example/mobile/src/llm/applyVoiceEntry';
+import { loadLlmConfig } from '../example/mobile/src/storage/localStore';
 
 describe('perioRuleDsl', () => {
   it('handles the user example: UR 1,3-6 prox 5-8, UL 4/6/7 prox 5-9, remaining 2-4, UR 8,2 missing', () => {
@@ -63,7 +64,7 @@ describe('perioRuleDsl', () => {
     }
   });
 
-  it('auto-fills 1-3mm locally when PD_DEFAULT is omitted', () => {
+  it('B fills mentioned teeth empty PD sites 1-3mm, unmentioned teeth stay empty', () => {
     const dsl = [
       'PD: 13-17 PROX = 5-8',
       'BOP: 16 B',
@@ -78,10 +79,13 @@ describe('perioRuleDsl', () => {
     expect(res.chartData['46'].mobility).toBe(1);
     expect(res.chartData['46'].furcation_buccal).toEqual([2]);
 
-    for (const v of [...res.chartData['36'].probing_depth_buccal, ...res.chartData['36'].probing_depth_lingual]) {
-      expect(v).toBeGreaterThanOrEqual(1);
-      expect(v).toBeLessThanOrEqual(3);
-    }
+    // 16 was mentioned for PD: mid sites filled 1-3 by B.
+    expect(res.chartData['16'].probing_depth_buccal[1]).toBeGreaterThanOrEqual(1);
+    expect(res.chartData['16'].probing_depth_buccal[1]).toBeLessThanOrEqual(3);
+    expect(res.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
+    // 36 was not mentioned and A defaults off: stays empty.
+    expect(res.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['36'].probing_depth_lingual).toEqual([0, 0, 0]);
   });
 
   it('respects SCOPE_TEETH and SCOPE_FIELDS without touching out-of-scope teeth or indices', () => {
@@ -176,7 +180,8 @@ describe('perioRuleDsl', () => {
       inputText: '右上6邻面改成3到4毫米',
       config: {} as never,
       currentChart: base,
-      autoFillDefaultPd: true,
+      autoFillUnmentionedTeeth: true,
+      autoFillMentionedSites: true,
       convertFn: async () => ['PD: 16 PROX = 3-4', 'PD_DEFAULT: 2-4'].join('\n'),
     });
 
@@ -188,10 +193,13 @@ describe('perioRuleDsl', () => {
     expect(result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
     expect(result.chartData['16'].probing_depth_buccal[0]).toBeLessThanOrEqual(4);
     expect(result.chartData['16'].probing_depth_buccal[1]).toBe(5);
+    // B still applies incrementally: empty lingual mid site filled 1-3.
+    expect(result.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
+    expect(result.chartData['16'].probing_depth_lingual[1]).toBeLessThanOrEqual(3);
     expect(result.chartData['16'].recession_buccal).toEqual([2, 1, 2]);
     expect(result.chartData['16'].bleeding_buccal).toEqual([true, false, true]);
     expect(result.chartData['16'].mobility).toBe(2);
-    // No auto-fill on untouched teeth.
+    // A is forced off incrementally even though it was requested on.
     expect(result.chartData['11'].probing_depth_buccal).toEqual([0, 0, 0]);
   });
 
@@ -202,18 +210,99 @@ describe('perioRuleDsl', () => {
     expect(guardPdDefault(dsl, '右上6邻面5到8', false).stripped).toBe(false);
   });
 
-  it('first fill on an empty chart still auto-fills unmentioned sites', async () => {
+  it('first fill: B fills mentioned tooth empty sites, A off leaves other teeth empty', async () => {
     const { result, incremental } = await generateAndApplyEntry({
       inputText: '右上6邻面5到8毫米',
       config: {} as never,
       currentChart: createDefaultChartData(),
-      autoFillDefaultPd: true,
+      autoFillUnmentionedTeeth: false,
+      autoFillMentionedSites: true,
       convertFn: async () => 'PD: 16 PROX = 5-8',
     });
     expect(incremental).toBe(false);
-    for (const v of result.chartData['36'].probing_depth_buccal) {
+    expect(result.chartData['16'].probing_depth_buccal[1]).toBeGreaterThanOrEqual(1);
+    expect(result.chartData['16'].probing_depth_buccal[1]).toBeLessThanOrEqual(3);
+    expect(result.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
+  });
+
+  it('B is per-tooth: indices recorded on other teeth do not leak', () => {
+    const res = applyPerioRuleDsl('PD: 16 PROX = 5\nBOP: 17 B', { seed: 3 });
+    // 17 only recorded BOP: its PD sites stay empty.
+    expect(res.chartData['17'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['17'].bleeding_buccal).toEqual([true, true, true]);
+    // 16 recorded PD: mid sites filled.
+    expect(res.chartData['16'].probing_depth_buccal[1]).toBeGreaterThanOrEqual(1);
+    expect(res.chartData['16'].probing_depth_buccal[1]).toBeLessThanOrEqual(3);
+  });
+
+  it('A fills unmentioned empty teeth for involved indices only', () => {
+    const res = applyPerioRuleDsl('PD: 16 PROX = 5\nTM: 46 = 1', {
+      seed: 5,
+      autoFillUnmentionedTeeth: true,
+    });
+    for (const v of [...res.chartData['36'].probing_depth_buccal, ...res.chartData['36'].probing_depth_lingual]) {
       expect(v).toBeGreaterThanOrEqual(1);
       expect(v).toBeLessThanOrEqual(3);
+    }
+    expect(res.chartData['36'].mobility).toBe(0);
+    // FI was not involved: stays unrecorded.
+    expect(res.chartData['36'].furcation_buccal).toBeNull();
+
+    const tmOnly = applyPerioRuleDsl('TM: 46 = 1', { seed: 5, autoFillUnmentionedTeeth: true });
+    expect(tmOnly.chartData['36'].mobility).toBe(0);
+    expect(tmOnly.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
+  });
+
+  it('A skips non-empty and missing teeth; B never overwrites existing sites', () => {
+    const base = createDefaultChartData();
+    base['36'] = { ...createDefaultToothData(), probing_depth_buccal: [4, 0, 4] };
+    base['18'] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    base['16'] = { ...createDefaultToothData(), probing_depth_buccal: [0, 6, 0] };
+    const res = applyPerioRuleDsl('PD: 16 PROX = 5', {
+      baseChart: base,
+      seed: 9,
+      resetScopedFields: false,
+      autoFillUnmentionedTeeth: true,
+    });
+    expect(res.chartData['36'].probing_depth_buccal).toEqual([4, 0, 4]);
+    expect(res.chartData['18'].tooth_type).toBe('missing');
+    expect(res.chartData['18'].probing_depth_buccal).toEqual([0, 0, 0]);
+    // Existing mid value kept, empty lingual mid filled by B.
+    expect(res.chartData['16'].probing_depth_buccal[1]).toBe(6);
+    expect(res.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
+  });
+
+  it('FI fills: B completes the other entrance, A zeroes molars only', () => {
+    const res = applyPerioRuleDsl('FI: 46 B = 2', { seed: 2, autoFillUnmentionedTeeth: true });
+    expect(res.chartData['46'].furcation_buccal).toEqual([2]);
+    expect(res.chartData['46'].furcation_lingual).toEqual([0]);
+    expect(res.chartData['36'].furcation_buccal).toEqual([0]);
+    expect(res.chartData['36'].furcation_lingual).toEqual([0]);
+    expect(res.chartData['16'].furcation_lingual).toEqual([0, 0]);
+    expect(res.chartData['11'].furcation_buccal).toBeNull();
+  });
+
+  it('migrates the legacy single auto-fill switch to A off, B follows old value', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+    try {
+      store.set('perio_mobile_llm_config_v1', JSON.stringify({ autoFillDefaultPd: false }));
+      let config = loadLlmConfig();
+      expect(config.autoFillUnmentionedTeeth).toBe(false);
+      expect(config.autoFillMentionedSites).toBe(false);
+      store.set('perio_mobile_llm_config_v1', JSON.stringify({ autoFillDefaultPd: true }));
+      config = loadLlmConfig();
+      expect(config.autoFillUnmentionedTeeth).toBe(false);
+      expect(config.autoFillMentionedSites).toBe(true);
+      store.clear();
+      config = loadLlmConfig();
+      expect(config.autoFillUnmentionedTeeth).toBe(false);
+      expect(config.autoFillMentionedSites).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
   it('normalizeAsrText fixes homophones and stutter, prompt carries correction guidance', () => {

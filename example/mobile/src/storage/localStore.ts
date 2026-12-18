@@ -5,7 +5,10 @@ export interface LlmConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
-  autoFillDefaultPd: boolean;
+  /** A: unmentioned empty teeth get healthy defaults. Default off. */
+  autoFillUnmentionedTeeth: boolean;
+  /** B: mentioned teeth get unmentioned empty sites filled. Default on. */
+  autoFillMentionedSites: boolean;
 }
 
 const CHART_STORAGE_KEY = 'perio_mobile_chart_v1';
@@ -16,7 +19,8 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-chat',
-  autoFillDefaultPd: true,
+  autoFillUnmentionedTeeth: false,
+  autoFillMentionedSites: true,
 };
 
 export function loadStoredChart(): ChartData {
@@ -42,10 +46,14 @@ export function loadLlmConfig(): LlmConfig {
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_LLM_CONFIG };
-    const parsed = JSON.parse(raw) as Partial<LlmConfig>;
+    const parsed = JSON.parse(raw) as Partial<LlmConfig> & { autoFillDefaultPd?: boolean };
+    const { autoFillDefaultPd: legacyAutoFill, ...rest } = parsed;
     return {
       ...DEFAULT_LLM_CONFIG,
-      ...parsed,
+      ...rest,
+      // Migrate the old single auto-fill switch: A off, B follows old value.
+      autoFillUnmentionedTeeth: rest.autoFillUnmentionedTeeth ?? false,
+      autoFillMentionedSites: rest.autoFillMentionedSites ?? legacyAutoFill ?? true,
     };
   } catch {
     return { ...DEFAULT_LLM_CONFIG };
