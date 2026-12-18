@@ -18,7 +18,7 @@ interface ToothColumnProps {
   onChange: (
     fdi: number,
     field: keyof ToothData,
-    value: ToothType | number | null | number[] | boolean[],
+    value: ToothType | number | null | number[] | Array<number | null> | boolean[],
   ) => void;
 }
 
@@ -204,14 +204,15 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices }
   </div>
 ));
 
-// Single furcation cell: click to cycle 0→I→II→III, or press 0/1/2/3 key
+// Single grade cell: click to cycle blank→0→I→II→III→blank, or press 0/1/2/3 key.
+// Blank (null) means not recorded, same as PD/REC showing blank for 0.
 const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
-  value: number;
-  onChange: (val: number) => void;
+  value: number | null;
+  onChange: (val: number | null) => void;
   disabled?: boolean;
   tabIndex?: number;
 }) => {
-  const cycle = () => !disabled && onChange((value + 1) % 4);
+  const cycle = () => !disabled && onChange(value == null ? 0 : value >= 3 ? null : value + 1);
   const handleKey = (e: React.KeyboardEvent) => {
     if (disabled) return;
     const n = parseInt(e.key);
@@ -222,13 +223,13 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
   };
   return (
     <div
-      className={`furcation-btn ${value > 0 ? `f${value}` : ''}`}
+      className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
       onClick={cycle}
       onKeyDown={handleKey}
       tabIndex={disabled ? -1 : (tabIndex ?? 0)}
       style={{ userSelect: 'none', cursor: disabled ? 'not-allowed' : 'pointer' }}
     >
-      {FURCATION_LABELS[value]}
+      {value == null ? '' : FURCATION_LABELS[value]}
     </div>
   );
 });
@@ -279,11 +280,11 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
   // Default furcation arrays based on jaw/tooth type
   const buccalCount = 1; // always 1
   const lingualCount = isUpperMolar(fdi) ? 2 : 1;
-  const defaultBuccal = Array(buccalCount).fill(0);
-  const defaultLingual = Array(lingualCount).fill(0);
+  const defaultBuccal = Array<number | null>(buccalCount).fill(null);
+  const defaultLingual = Array<number | null>(lingualCount).fill(null);
 
-  const furcBuccal = (data.furcation_buccal ?? defaultBuccal) as number[];
-  const furcLingual = (data.furcation_lingual ?? defaultLingual) as number[];
+  const furcBuccal = data.furcation_buccal ?? defaultBuccal;
+  const furcLingual = data.furcation_lingual ?? defaultLingual;
 
   // Stable callbacks
   const handleProbingBuccal = useCallback(
@@ -345,17 +346,17 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
     }, [fdi, onChange, data.plaque]);
 
   const handleFurcBuccal = useCallback(
-    (i: number, v: number) => {
+    (i: number, v: number | null) => {
       const next = [...furcBuccal];
       next[i] = v;
-      onChange(fdi, 'furcation_buccal', next);
+      onChange(fdi, 'furcation_buccal', next.every((x) => x == null) ? null : next);
     }, [fdi, onChange, furcBuccal]);
 
   const handleFurcLingual = useCallback(
-    (i: number, v: number) => {
+    (i: number, v: number | null) => {
       const next = [...furcLingual];
       next[i] = v;
-      onChange(fdi, 'furcation_lingual', next);
+      onChange(fdi, 'furcation_lingual', next.every((x) => x == null) ? null : next);
     }, [fdi, onChange, furcLingual]);
 
   const handleToothType = useCallback(
@@ -372,12 +373,15 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
   const plqBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(601, fdi, isUpper, 'buccal', i)) as [number, number, number];
   const plqLingualTab = getSiteTabIndex(601, fdi, isUpper, 'lingual', 0, 1);
 
-  const mobVal = data.mobility ?? 0;
+  const mobVal = data.mobility ?? null;
 
   const mobilityInput = (
     <div
-      className={`furcation-btn ${mobVal > 0 ? `f${mobVal}` : ''}`}
-      onClick={() => !isMissing && onChange(fdi, 'mobility', (mobVal + 1) % 4)}
+      className={`furcation-btn ${mobVal != null && mobVal > 0 ? `f${mobVal}` : ''}`}
+      onClick={() =>
+        !isMissing &&
+        onChange(fdi, 'mobility', mobVal == null ? 0 : mobVal >= 3 ? null : mobVal + 1)
+      }
       onKeyDown={e => {
         if (isMissing) return;
         const n = parseInt(e.key);
@@ -389,7 +393,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
       tabIndex={isMissing ? -1 : mobTabIndex}
       style={{ userSelect: 'none', cursor: isMissing ? 'not-allowed' : 'pointer' }}
     >
-      {FURCATION_LABELS[mobVal]}
+      {mobVal == null ? '' : FURCATION_LABELS[mobVal]}
     </div>
   );
 

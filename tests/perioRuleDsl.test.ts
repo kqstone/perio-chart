@@ -244,12 +244,14 @@ describe('perioRuleDsl', () => {
       expect(v).toBeGreaterThanOrEqual(1);
       expect(v).toBeLessThanOrEqual(3);
     }
-    expect(res.chartData['36'].mobility).toBe(0);
-    // FI was not involved: stays unrecorded.
+    // TM default is blank, not 0 (A trigger/count unchanged).
+    expect(res.chartData['36'].mobility).toBeNull();
     expect(res.chartData['36'].furcation_buccal).toBeNull();
 
     const tmOnly = applyPerioRuleDsl('TM: 46 = 1', { seed: 5, autoFillUnmentionedTeeth: true });
-    expect(tmOnly.chartData['36'].mobility).toBe(0);
+    expect(tmOnly.chartData['36'].mobility).toBeNull();
+    // A still triggers and counts unmentioned teeth for TM alone.
+    expect(tmOnly.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
     expect(tmOnly.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
   });
 
@@ -272,14 +274,24 @@ describe('perioRuleDsl', () => {
     expect(res.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
   });
 
-  it('FI fills: B completes the other entrance, A zeroes molars only', () => {
+  it('FI default is blank: B/A leave unmentioned entrances empty, explicit 0 kept', () => {
     const res = applyPerioRuleDsl('FI: 46 B = 2', { seed: 2, autoFillUnmentionedTeeth: true });
     expect(res.chartData['46'].furcation_buccal).toEqual([2]);
-    expect(res.chartData['46'].furcation_lingual).toEqual([0]);
-    expect(res.chartData['36'].furcation_buccal).toEqual([0]);
-    expect(res.chartData['36'].furcation_lingual).toEqual([0]);
-    expect(res.chartData['16'].furcation_lingual).toEqual([0, 0]);
+    expect(res.chartData['46'].furcation_lingual).toBeNull();
+    expect(res.chartData['36'].furcation_buccal).toBeNull();
+    expect(res.chartData['36'].furcation_lingual).toBeNull();
+    expect(res.chartData['16'].furcation_lingual).toBeNull();
     expect(res.chartData['11'].furcation_buccal).toBeNull();
+    // A counting unchanged: unmentioned teeth still counted for FI.
+    expect(res.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
+
+    const ml = applyPerioRuleDsl('FI: 16 ML = 2', { seed: 2 });
+    expect(ml.chartData['16'].furcation_lingual).toEqual([2, null]);
+    expect(ml.chartData['16'].furcation_buccal).toBeNull();
+
+    const explicitZero = applyPerioRuleDsl('TM: 46 = 0\nFI: 46 B = 0', { seed: 2 });
+    expect(explicitZero.chartData['46'].mobility).toBe(0);
+    expect(explicitZero.chartData['46'].furcation_buccal).toEqual([0]);
   });
 
   it('migrates the legacy single auto-fill switch to A off, B follows old value', () => {

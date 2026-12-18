@@ -741,8 +741,8 @@ export function isToothEmpty(tooth: ToothData): boolean {
     tooth.bleeding_buccal.every((v) => !v) &&
     tooth.bleeding_lingual.every((v) => !v) &&
     plaque.every((v) => !v) &&
-    (tooth.furcation_buccal ?? []).every((v) => v === 0) &&
-    (tooth.furcation_lingual ?? []).every((v) => v === 0)
+    (tooth.furcation_buccal ?? []).every((v) => v == null || v === 0) &&
+    (tooth.furcation_lingual ?? []).every((v) => v == null || v === 0)
   );
 }
 
@@ -959,25 +959,22 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         const tooth = chartData[String(fdi)];
         if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type) || tooth.tooth_type === 'implant') continue;
         const upper = isUpperMolar(fdi);
-        const buccal = [...(tooth.furcation_buccal ?? [0])];
-        const lingual = [...(tooth.furcation_lingual ?? (upper ? [0, 0] : [0]))];
-
+        // Only the mentioned side/entrance is written; unmentioned
+        // entrances stay blank (null), never default to 0.
         if (rule.target === 'B' || rule.target === 'ALL') {
-          buccal[0] = rule.grade;
+          tooth.furcation_buccal = [rule.grade];
         }
         if (rule.target === 'L' || rule.target === 'ALL') {
-          lingual[0] = rule.grade;
-          if (upper) lingual[1] = rule.grade;
+          tooth.furcation_lingual = upper ? [rule.grade, rule.grade] : [rule.grade];
         }
         if (rule.target === 'ML') {
-          lingual[0] = rule.grade;
+          tooth.furcation_lingual = upper
+            ? [rule.grade, tooth.furcation_lingual?.[1] ?? null]
+            : [rule.grade];
         }
         if (rule.target === 'DL' && upper) {
-          lingual[1] = rule.grade;
+          tooth.furcation_lingual = [tooth.furcation_lingual?.[0] ?? null, rule.grade];
         }
-
-        tooth.furcation_buccal = buccal;
-        tooth.furcation_lingual = lingual;
         affectedTeethSet.add(fdi);
       }
     }
@@ -1014,20 +1011,16 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     return filled;
   };
 
-  const ensureFurcationZero = (fdi: number): boolean => {
+  // TM/FI default is blank: A/B still trigger and count as before, but
+  // the filled value is empty (null), never 0.
+  const furcationHasBlankEntrance = (fdi: number): boolean => {
     const tooth = chartData[String(fdi)];
     if (!tooth || !isMolar(fdi)) return false;
     if (NON_PROBABLE_TYPES.has(tooth.tooth_type) || tooth.tooth_type === 'implant') return false;
-    let changed = false;
-    if (!tooth.furcation_buccal) {
-      tooth.furcation_buccal = [0];
-      changed = true;
-    }
-    if (!tooth.furcation_lingual) {
-      tooth.furcation_lingual = isUpperMolar(fdi) ? [0, 0] : [0];
-      changed = true;
-    }
-    return changed;
+    const buccalBlank = !tooth.furcation_buccal || tooth.furcation_buccal.some((v) => v == null);
+    const lingualBlank =
+      !tooth.furcation_lingual || tooth.furcation_lingual.some((v) => v == null);
+    return buccalBlank || lingualBlank;
   };
 
   // Mentioned teeth and, per tooth, the indices recorded on it this entry.
@@ -1082,7 +1075,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
       let filled = 0;
       if (fields.has('PD')) filled += fillEmptyPdSites(fdi, healthyPdRange);
-      if (fields.has('FI') && ensureFurcationZero(fdi)) filled += 1;
+      if (fields.has('FI') && furcationHasBlankEntrance(fdi)) filled += 1;
       if (filled > 0) {
         mentionedSitesFilled += filled;
         affectedTeethSet.add(fdi);
@@ -1102,10 +1095,9 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       let filled = 0;
       if (involvedFields.has('PD')) filled += fillEmptyPdSites(fdi, healthyPdRange);
       if (involvedFields.has('TM') && tooth.mobility == null) {
-        tooth.mobility = 0;
         filled += 1;
       }
-      if (involvedFields.has('FI') && ensureFurcationZero(fdi)) filled += 1;
+      if (involvedFields.has('FI') && furcationHasBlankEntrance(fdi)) filled += 1;
       // REC/BOP/PLQ healthy defaults are already the empty state.
       if (filled > 0) {
         unmentionedTeethFilled += 1;
