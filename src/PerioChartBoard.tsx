@@ -38,7 +38,7 @@ const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
         {isUpper ? 'Buccal' : 'Lingual'}
       </div>
       <div style={{ height: 20, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '20px' }}>FDI</div>
-      <div style={{ height: 18, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '18px' }}>Mob</div>
+      <div style={{ height: 17, fontSize: 9, color: '#888', textAlign: 'right', paddingRight: 6, lineHeight: '17px' }}>Mob</div>
       <div style={{ height: 112, fontSize: 9, color: secondaryColor, textAlign: 'right', paddingRight: 6, lineHeight: '112px' }}>
         {isUpper ? 'Lingual' : 'Buccal'}
       </div>
@@ -52,7 +52,7 @@ const RowLabels = memo(({ isUpper }: { isUpper: boolean }) => {
 });
 
 const TOP_SVG_OFFSET = 92;
-const BOTTOM_SVG_OFFSET = 244;
+const BOTTOM_SVG_OFFSET = 241;
 
 const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
 
