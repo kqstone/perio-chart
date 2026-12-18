@@ -71,7 +71,17 @@ export interface ParsedDslProgram {
 
 export interface ApplyDslOptions {
   baseChart?: ChartData;
-  autoFillDefaultPd?: boolean;
+  /**
+   * A: fill unmentioned, still-empty teeth with healthy defaults for the
+   * indices involved in this entry. Default false.
+   */
+  autoFillUnmentionedTeeth?: boolean;
+  /**
+   * B: fill unmentioned empty sites on mentioned teeth, for the indices
+   * recorded on that tooth in this entry. Default true.
+   */
+  autoFillMentionedSites?: boolean;
+  /** PD range used by A/B fills. Default 1-3mm. */
   defaultPdRange?: IntRange;
   uiScopeTeeth?: number[] | null;
   uiScopeFields?: PerioDslField[] | null;
@@ -719,24 +729,28 @@ function resetToothField(tooth: ToothData, field: PerioDslField): void {
  * first fill (empty chart, full generation) vs incremental entry on the
  * same chart (only mentioned teeth/indices may change).
  */
+/** True when a tooth carries no recorded index values yet (type aside). */
+export function isToothEmpty(tooth: ToothData): boolean {
+  const plaque = normalizePlaque(tooth.plaque);
+  return (
+    !tooth.mobility &&
+    tooth.probing_depth_buccal.every((v) => v === 0) &&
+    tooth.probing_depth_lingual.every((v) => v === 0) &&
+    tooth.recession_buccal.every((v) => v === 0) &&
+    tooth.recession_lingual.every((v) => v === 0) &&
+    tooth.bleeding_buccal.every((v) => !v) &&
+    tooth.bleeding_lingual.every((v) => !v) &&
+    plaque.every((v) => !v) &&
+    (tooth.furcation_buccal ?? []).every((v) => v === 0) &&
+    (tooth.furcation_lingual ?? []).every((v) => v === 0)
+  );
+}
+
 export function isChartEmpty(chartData: ChartData): boolean {
   const normalized = buildChartData(chartData);
-  return Object.values(normalized).every((tooth) => {
-    const plaque = normalizePlaque(tooth.plaque);
-    return (
-      tooth.tooth_type === 'natural' &&
-      !tooth.mobility &&
-      tooth.probing_depth_buccal.every((v) => v === 0) &&
-      tooth.probing_depth_lingual.every((v) => v === 0) &&
-      tooth.recession_buccal.every((v) => v === 0) &&
-      tooth.recession_lingual.every((v) => v === 0) &&
-      tooth.bleeding_buccal.every((v) => !v) &&
-      tooth.bleeding_lingual.every((v) => !v) &&
-      plaque.every((v) => !v) &&
-      (tooth.furcation_buccal ?? []).every((v) => v === 0) &&
-      (tooth.furcation_lingual ?? []).every((v) => v === 0)
-    );
-  });
+  return Object.values(normalized).every(
+    (tooth) => tooth.tooth_type === 'natural' && isToothEmpty(tooth),
+  );
 }
 
 /** Resolve and apply a compact DSL text onto a base ChartData with strict scope enforcement. */
@@ -845,26 +859,6 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
 
-    const shouldFillDefault = options.autoFillDefaultPd !== false || program.defaultPdRange !== null;
-    const fillRange = program.defaultPdRange ?? options.defaultPdRange ?? { min: 1, max: 3 };
-    if (shouldFillDefault) {
-      for (const fdi of scopeTeethSet) {
-        const tooth = chartData[String(fdi)];
-        if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
-        for (const side of ['buccal', 'lingual'] as const) {
-          for (const idx of [0, 1, 2] as const) {
-            if (assignedPdSites.has(`${fdi}.${side}.${idx}`)) continue;
-            const val = randInt(rng, fillRange.min, fillRange.max);
-            if (side === 'buccal') {
-              tooth.probing_depth_buccal[idx] = val;
-            } else {
-              tooth.probing_depth_lingual[idx] = val;
-            }
-          }
-        }
-        affectedTeethSet.add(fdi);
-      }
-    }
   } else if (program.pdRules.length > 0 || program.defaultPdRange !== null) {
     warnings.push('本次作用域未包含 PD，探诊深度指令已忽略');
   }
@@ -991,6 +985,135 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     warnings.push('本次作用域未包含 FI，根分叉指令已忽略');
   }
 
+  // 8. Default fills, in priority order: explicit rules (above) >
+  // dictated PD_DEFAULT （余牙） > B (mentioned teeth, unmentioned sites) >
+  // A (unmentioned empty teeth). Fills only ever touch empty sites/teeth;
+  // existing records are never overwritten.
+  const healthyPdRange = options.defaultPdRange ?? { min: 1, max: 3 };
+
+  const fillEmptyPdSites = (fdi: number, range: IntRange): number => {
+    const tooth = chartData[String(fdi)];
+    if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) return 0;
+    let filled = 0;
+    for (const side of ['buccal', 'lingual'] as const) {
+      for (const idx of [0, 1, 2] as const) {
+        const key = `${fdi}.${side}.${idx}`;
+        if (assignedPdSites.has(key)) continue;
+        const current = side === 'buccal' ? tooth.probing_depth_buccal[idx] : tooth.probing_depth_lingual[idx];
+        if (current !== 0) continue;
+        const val = randInt(rng, range.min, range.max);
+        if (side === 'buccal') {
+          tooth.probing_depth_buccal[idx] = val;
+        } else {
+          tooth.probing_depth_lingual[idx] = val;
+        }
+        assignedPdSites.add(key);
+        filled += 1;
+      }
+    }
+    return filled;
+  };
+
+  const ensureFurcationZero = (fdi: number): boolean => {
+    const tooth = chartData[String(fdi)];
+    if (!tooth || !isMolar(fdi)) return false;
+    if (NON_PROBABLE_TYPES.has(tooth.tooth_type) || tooth.tooth_type === 'implant') return false;
+    let changed = false;
+    if (!tooth.furcation_buccal) {
+      tooth.furcation_buccal = [0];
+      changed = true;
+    }
+    if (!tooth.furcation_lingual) {
+      tooth.furcation_lingual = isUpperMolar(fdi) ? [0, 0] : [0];
+      changed = true;
+    }
+    return changed;
+  };
+
+  // Mentioned teeth and, per tooth, the indices recorded on it this entry.
+  const mentionedFieldsByTooth = new Map<number, Set<PerioDslField>>();
+  const noteMentioned = (teeth: number[], field: PerioDslField) => {
+    if (!scopeFieldsSet.has(field)) return;
+    for (const fdi of teeth) {
+      if (!scopeTeethSet.has(fdi)) continue;
+      let fields = mentionedFieldsByTooth.get(fdi);
+      if (!fields) {
+        fields = new Set();
+        mentionedFieldsByTooth.set(fdi, fields);
+      }
+      fields.add(field);
+    }
+  };
+  for (const rule of program.pdRules) noteMentioned(rule.teeth, 'PD');
+  for (const rule of program.recRules) noteMentioned(rule.teeth, 'REC');
+  for (const rule of program.bopRules) noteMentioned(rule.teeth, 'BOP');
+  for (const rule of program.plqRules) noteMentioned(rule.teeth, 'PLQ');
+  for (const rule of program.tmRules) noteMentioned(rule.teeth, 'TM');
+  for (const rule of program.fiRules) noteMentioned(rule.teeth, 'FI');
+
+  // Indices involved in this entry as a whole (PD_DEFAULT counts as PD).
+  const involvedFields = new Set<PerioDslField>();
+  for (const fields of mentionedFieldsByTooth.values()) {
+    for (const field of fields) involvedFields.add(field);
+  }
+  if (program.defaultPdRange !== null && scopeFieldsSet.has('PD')) {
+    involvedFields.add('PD');
+  }
+
+  // Dictated remaining-teeth PD range fills every empty unassigned PD site.
+  let pdDefaultFilledSites = 0;
+  if (program.defaultPdRange !== null && scopeFieldsSet.has('PD')) {
+    for (const fdi of scopeTeethSet) {
+      const filled = fillEmptyPdSites(fdi, program.defaultPdRange);
+      if (filled > 0) {
+        pdDefaultFilledSites += filled;
+        affectedTeethSet.add(fdi);
+      }
+    }
+  }
+
+  // B: mentioned teeth, unmentioned empty sites of the indices recorded
+  // on that tooth. REC/BOP/PLQ healthy values (0/negative) are the same
+  // state as empty, so only PD and FI visibly change.
+  let mentionedSitesFilled = 0;
+  if (options.autoFillMentionedSites !== false) {
+    for (const [fdi, fields] of mentionedFieldsByTooth) {
+      const tooth = chartData[String(fdi)];
+      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
+      let filled = 0;
+      if (fields.has('PD')) filled += fillEmptyPdSites(fdi, healthyPdRange);
+      if (fields.has('FI') && ensureFurcationZero(fdi)) filled += 1;
+      if (filled > 0) {
+        mentionedSitesFilled += filled;
+        affectedTeethSet.add(fdi);
+      }
+    }
+  }
+
+  // A: unmentioned, still-empty teeth get healthy defaults for every
+  // index involved in this entry.
+  let unmentionedTeethFilled = 0;
+  if (options.autoFillUnmentionedTeeth === true && involvedFields.size > 0) {
+    for (const fdi of scopeTeethSet) {
+      if (mentionedFieldsByTooth.has(fdi)) continue;
+      const tooth = chartData[String(fdi)];
+      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
+      if (!isToothEmpty(tooth)) continue;
+      let filled = 0;
+      if (involvedFields.has('PD')) filled += fillEmptyPdSites(fdi, healthyPdRange);
+      if (involvedFields.has('TM') && tooth.mobility == null) {
+        tooth.mobility = 0;
+        filled += 1;
+      }
+      if (involvedFields.has('FI') && ensureFurcationZero(fdi)) filled += 1;
+      // REC/BOP/PLQ healthy defaults are already the empty state.
+      if (filled > 0) {
+        unmentionedTeethFilled += 1;
+        affectedTeethSet.add(fdi);
+      }
+    }
+  }
+
   const summaryLines: string[] = [];
   if (effectiveTeethList.length < ALL_FDI_TEETH.length) {
     summaryLines.push(`作用域牙位：${effectiveTeethList.join(', ')}`);
@@ -1001,14 +1124,21 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   if (program.missingTeeth.length > 0 && scopeFieldsSet.has('TYPE')) {
     summaryLines.push(`缺失牙：${program.missingTeeth.filter((t) => scopeTeethSet.has(t)).join(', ')}`);
   }
-  if (scopeFieldsSet.has('PD')) {
-    if (program.pdRules.length > 0) {
-      summaryLines.push(`异常 PD 规则：${program.pdRules.length} 条`);
-    }
-    const fillRange = program.defaultPdRange ?? (options.autoFillDefaultPd !== false ? (options.defaultPdRange ?? { min: 1, max: 3 }) : null);
-    if (fillRange) {
-      summaryLines.push(`其余在位位点 PD：随机填入 ${fillRange.min}-${fillRange.max}mm`);
-    }
+  if (scopeFieldsSet.has('PD') && program.pdRules.length > 0) {
+    summaryLines.push(`异常 PD 规则：${program.pdRules.length} 条`);
+  }
+  if (program.defaultPdRange !== null && pdDefaultFilledSites > 0) {
+    summaryLines.push(
+      `余牙位点 PD：随机填入 ${program.defaultPdRange.min}-${program.defaultPdRange.max}mm（${pdDefaultFilledSites} 个位点）`,
+    );
+  }
+  if (mentionedSitesFilled > 0) {
+    summaryLines.push(`提及牙未提及位点：按健康默认补 ${mentionedSitesFilled} 个位点`);
+  }
+  if (unmentionedTeethFilled > 0) {
+    summaryLines.push(
+      `未提及牙：${unmentionedTeethFilled} 颗按健康默认填（${[...involvedFields].join('/')}）`,
+    );
   }
 
   return {

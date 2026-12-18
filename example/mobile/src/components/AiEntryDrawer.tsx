@@ -39,6 +39,7 @@ interface AiEntryDrawerProps {
   initialTextKey?: number;
   currentChart: ChartData;
   config: LlmConfig;
+  onSaveConfig: (next: LlmConfig) => void;
   onApplyChart: (nextChart: ChartData, summaryText: string) => void;
 }
 
@@ -61,6 +62,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   initialTextKey = 0,
   currentChart,
   config,
+  onSaveConfig,
   onApplyChart,
 }) => {
   const [speechText, setSpeechText] = useState('');
@@ -69,15 +71,32 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const [customToothScope, setCustomToothScope] = useState('');
   const [limitFields, setLimitFields] = useState(false);
   const [selectedFields, setSelectedFields] = useState<PerioDslField[]>(['PD']);
-  const [autoFillPd, setAutoFillPd] = useState(config.autoFillDefaultPd);
+  const [autoFillUnmentionedTeeth, setAutoFillUnmentionedTeeth] = useState(
+    config.autoFillUnmentionedTeeth,
+  );
+  const [autoFillMentionedSites, setAutoFillMentionedSites] = useState(
+    config.autoFillMentionedSites,
+  );
 
   const [loadingLlm, setLoadingLlm] = useState(false);
   const [dslText, setDslText] = useState('');
   const [seed, setSeed] = useState(1);
 
   useEffect(() => {
-    setAutoFillPd(config.autoFillDefaultPd);
-  }, [config.autoFillDefaultPd]);
+    setAutoFillUnmentionedTeeth(config.autoFillUnmentionedTeeth);
+    setAutoFillMentionedSites(config.autoFillMentionedSites);
+  }, [config.autoFillUnmentionedTeeth, config.autoFillMentionedSites]);
+
+  // Persist immediately so hold-to-talk direct release uses the same choices.
+  const handleAutoFillChange = (patch: Partial<LlmConfig>) => {
+    if (patch.autoFillUnmentionedTeeth !== undefined) {
+      setAutoFillUnmentionedTeeth(patch.autoFillUnmentionedTeeth);
+    }
+    if (patch.autoFillMentionedSites !== undefined) {
+      setAutoFillMentionedSites(patch.autoFillMentionedSites);
+    }
+    onSaveConfig({ ...config, ...patch });
+  };
 
   const deliveredTextKeyRef = useRef(0);
   useEffect(() => {
@@ -106,15 +125,17 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   }, [limitFields, selectedFields]);
 
   const entryMode = useMemo(
-    () => resolveEntryMode(currentChart, autoFillPd),
-    [currentChart, autoFillPd],
+    () =>
+      resolveEntryMode(currentChart, { autoFillUnmentionedTeeth, autoFillMentionedSites }),
+    [currentChart, autoFillUnmentionedTeeth, autoFillMentionedSites],
   );
 
   const previewResult = useMemo<ApplyDslResult | null>(() => {
     if (!dslText.trim()) return null;
     return applyPerioRuleDsl(dslText, {
       baseChart: currentChart,
-      autoFillDefaultPd: entryMode.autoFillDefaultPd,
+      autoFillUnmentionedTeeth: entryMode.autoFillUnmentionedTeeth,
+      autoFillMentionedSites: entryMode.autoFillMentionedSites,
       resetScopedFields: entryMode.resetScopedFields,
       uiScopeTeeth: resolvedUiScopeTeeth,
       uiScopeFields: resolvedUiScopeFields,
@@ -217,12 +238,27 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
           ) : null}
 
           <Flex align="center" justify="space-between">
-            <Text style={{ fontSize: 12 }}>未提及在位牙位点自动随机填入 PD 1-3mm</Text>
+            <Text style={{ fontSize: 12 }}>
+              提及牙位未提及位点按健康默认填（当次录入指数）
+            </Text>
             <Switch
               size="small"
-              checked={entryMode.autoFillDefaultPd}
+              checked={autoFillMentionedSites}
+              onChange={(checked) => handleAutoFillChange({ autoFillMentionedSites: checked })}
+            />
+          </Flex>
+          <Flex align="center" justify="space-between">
+            <Text style={{ fontSize: 12 }}>
+              未提及牙位按健康默认填（当次涉及指数）
+              {entryMode.incremental ? '（增量录入强制关闭）' : ''}
+            </Text>
+            <Switch
+              size="small"
+              checked={entryMode.autoFillUnmentionedTeeth}
               disabled={entryMode.incremental}
-              onChange={setAutoFillPd}
+              onChange={(checked) =>
+                handleAutoFillChange({ autoFillUnmentionedTeeth: checked })
+              }
             />
           </Flex>
         </Flex>

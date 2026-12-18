@@ -9,7 +9,6 @@ import {
   Progress,
   Select,
   Space,
-  Switch,
   Tag,
   Typography,
   message,
@@ -174,13 +173,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
         />
 
-        <Flex align="center" justify="space-between" style={{ padding: '4px 0' }}>
-          <Text style={{ fontSize: 13 }}>未提及的在位牙余位点默认随机填 PD 1-3mm</Text>
-          <Switch
-            checked={draft.autoFillDefaultPd}
-            onChange={(checked) => setDraft((prev) => ({ ...prev, autoFillDefaultPd: checked }))}
-          />
-        </Flex>
 
         <Button loading={testing} onClick={() => void handleTest()}>
           测试 LLM 连通性
