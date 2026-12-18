@@ -99,7 +99,16 @@ export function createAppServer({ staticDir = process.env.PERIO_STATIC_DIR || ''
     // Patients collection
     if (req.method === 'GET' && path === '/api/patients') {
       const q = url.searchParams.get('q') || '';
-      sendJson(res, 200, { items: listPatients(q) });
+      const limitParam = url.searchParams.get('limit');
+      const offsetParam = url.searchParams.get('offset');
+      sendJson(
+        res,
+        200,
+        listPatients(q, {
+          limit: limitParam == null ? null : Number(limitParam),
+          offset: offsetParam == null ? 0 : Number(offsetParam),
+        })
+      );
       return;
     }
 

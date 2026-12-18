@@ -506,42 +506,36 @@ if (patientCountRow.count === 0) {
   ).run(demoPatientId, today, JSON.stringify(sampleData));
 }
 
-export function listPatients(query = '') {
+export function listPatients(query = '', { limit = null, offset = 0 } = {}) {
   const q = String(query || '').trim();
-  const baseSql = `
-    SELECT
-      p.id,
-      p.record_no,
-      p.name,
-      p.gender,
-      p.birth_date,
-      p.created_at,
-      p.updated_at,
-      COUNT(c.id) AS chart_count,
-      MAX(c.chart_date) AS last_chart_date
-    FROM patients p
-    LEFT JOIN charts c ON c.patient_id = p.id
-  `;
+  // Escape LIKE wildcards so user input matches literally (substring).
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  const where = q ? `WHERE p.name LIKE ? ESCAPE '\\' OR p.record_no LIKE ? ESCAPE '\\'` : '';
+  const whereParams = q ? [like, like] : [];
 
-  if (q) {
-    const like = `%${q}%`;
-    return db
-      .prepare(
-        `${baseSql}
-         WHERE p.name LIKE ? OR p.record_no LIKE ?
-         GROUP BY p.id
-         ORDER BY COALESCE(MAX(c.updated_at), p.updated_at) DESC, p.id DESC`
-      )
-      .all(like, like);
-  }
+  const total = db
+    .prepare(`SELECT COUNT(*) AS count FROM patients p ${where}`)
+    .get(...whereParams).count;
 
-  return db
+  const pageLimit = limit == null ? -1 : Math.max(1, Math.min(100, Number(limit) || 20));
+  const pageOffset = Math.max(0, Number(offset) || 0);
+  const items = db
     .prepare(
-      `${baseSql}
+      `SELECT
+         p.id, p.record_no, p.name, p.gender, p.birth_date,
+         p.created_at, p.updated_at,
+         COUNT(c.id) AS chart_count,
+         MAX(c.chart_date) AS last_chart_date
+       FROM patients p
+       LEFT JOIN charts c ON c.patient_id = p.id
+       ${where}
        GROUP BY p.id
-       ORDER BY COALESCE(MAX(c.updated_at), p.updated_at) DESC, p.id DESC`
+       ORDER BY COALESCE(MAX(c.updated_at), p.updated_at) DESC, p.id DESC
+       LIMIT ? OFFSET ?`
     )
-    .all();
+    .all(...whereParams, pageLimit, pageOffset);
+
+  return { items, total, hasMore: pageOffset + items.length < total };
 }
 
 export function getPatient(id) {
