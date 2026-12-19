@@ -58,27 +58,67 @@
     pointer-events: none;
   }
 
-  .print-sheet-stats {
+  .print-sheet-summary {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px 18px;
-    font-size: 12px;
+    gap: 14px;
+    align-items: flex-start;
     border-top: 1px solid #999;
-    padding-top: 8px;
-    margin-top: 6px;
+    padding-top: 10px;
+    margin-top: 8px;
+  }
+
+  .print-sheet-stats {
+    flex: 0 0 215px;
+    font-size: 11px;
+    padding-right: 12px;
+    border-right: 1px solid #ddd;
+  }
+
+  .print-sheet-stats-title {
+    font-size: 13px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+
+  .print-sheet-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
+
+  .print-sheet-stat-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    line-height: 1.5;
+    border-bottom: 1px dashed #e2e8f0;
+    padding-bottom: 2px;
+    white-space: nowrap;
+  }
+
+  .print-sheet-stat-item span {
+    color: #475569;
   }
 
   .print-sheet-pra {
+    flex: 1;
+    min-width: 0;
     display: flex;
-    gap: 24px;
+    gap: 12px;
     align-items: center;
-    margin-top: 4px;
   }
 
-  .print-sheet-pra-detail { flex: 1; }
-  .print-sheet-pra-title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
-  .print-sheet .pra-table { font-size: 12px; }
-  .print-sheet .pra-table td { padding: 3px 6px; }
+  .print-sheet-pra-radar {
+    flex-shrink: 0;
+  }
+
+  .print-sheet-pra-detail {
+    flex: 1;
+    min-width: 0;
+  }
+  .print-sheet-pra-title { font-size: 13px; font-weight: 700; margin-bottom: 5px; }
+  .print-sheet .pra-table { font-size: 11px; width: 100%; }
+  .print-sheet .pra-table td { padding: 2px 5px; }
 
   .print-sheet-board input {
     border: none !important;

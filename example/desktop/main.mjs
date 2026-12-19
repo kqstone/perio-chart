@@ -1,4 +1,6 @@
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -32,6 +34,7 @@ function createWindow(port) {
     minHeight: 700,
     autoHideMenuBar: true,
     webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -43,6 +46,36 @@ function createWindow(port) {
   });
 }
 
+async function openPrintPreview(sender) {
+  const pdfBuffer = await sender.printToPDF({
+    printBackground: true,
+    preferCSSPageSize: true,
+    pageSize: 'A4',
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'perio-print-'));
+  const pdfPath = join(dir, 'perio-chart-preview.pdf');
+  await writeFile(pdfPath, pdfBuffer);
+
+  const parent = BrowserWindow.fromWebContents(sender) ?? undefined;
+  const previewWin = new BrowserWindow({
+    width: 900,
+    height: 960,
+    title: '打印预览',
+    parent,
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  previewWin.on('closed', () => {
+    void rm(dir, { recursive: true, force: true });
+  });
+
+  await previewWin.loadURL(pathToFileURL(pdfPath).href);
+}
+
 app.whenReady().then(async () => {
   // Grant camera access for QR scanning (USB/UVC scanner cameras included);
   // without a handler Electron denies media permission requests.
@@ -51,6 +84,9 @@ app.whenReady().then(async () => {
   });
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
     return permission === 'media';
+  });
+  ipcMain.handle('print-preview', async (event) => {
+    await openPrintPreview(event.sender);
   });
   const port = await startBackend();
   createWindow(port);

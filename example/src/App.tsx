@@ -1066,7 +1066,22 @@ export default function App() {
                       disabled={!activeChart}
                       onClick={() => {
                         setPrintData(latestChartDataRef.current);
-                        window.setTimeout(() => window.print(), 50);
+                        window.setTimeout(() => {
+                          const electronPrint = (
+                            window as Window & {
+                              electronAPI?: { printPreview?: () => Promise<void> };
+                            }
+                          ).electronAPI?.printPreview;
+                          if (electronPrint) {
+                            electronPrint().catch((err) => {
+                              message.error(
+                                err instanceof Error ? err.message : '打开打印预览失败'
+                              );
+                            });
+                          } else {
+                            window.print();
+                          }
+                        }, 50);
                       }}
                     >
                       打印
