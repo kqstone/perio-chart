@@ -222,10 +222,13 @@ const FIELD_ALIAS: Record<string, PerioDslField> = {
   PROBING: 'PD',
   PROBING_DEPTH: 'PD',
   REC: 'REC',
+  GM: 'REC',
+  GINGIVAL_MARGIN: 'REC',
   RECESSION: 'REC',
   BOP: 'BOP',
   BLEEDING: 'BOP',
   PLQ: 'PLQ',
+  PI: 'PLQ',
   PLAQUE: 'PLQ',
   PCR: 'PLQ',
   TM: 'TM',
@@ -236,6 +239,11 @@ const FIELD_ALIAS: Record<string, PerioDslField> = {
   FURCATION: 'FI',
   TYPE: 'TYPE',
   MISSING: 'TYPE',
+};
+
+// Display names used in prompts/UI; internal field keys stay unchanged.
+const FIELD_DISPLAY_NAME: Record<string, string> = {
+  PD: 'PD', REC: 'GM', BOP: 'BOP', PLQ: 'PI', TM: 'MOB', FI: 'FURC', TYPE: 'TYPE',
 };
 
 export function parseFieldScopeSpec(spec: string, warnings: string[]): PerioDslField[] {
@@ -585,7 +593,8 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
         break;
       }
       case 'PD':
-      case 'REC': {
+      case 'REC':
+      case 'GM': {
         const eqIdx = body.indexOf('=');
         if (eqIdx === -1) {
           warnings.push(`${cmd} 指令缺少 "=": ${line}`);
@@ -596,7 +605,7 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
         const { toothSpec, siteSpec } = splitTargetAndSites(lhs);
         const teeth = parseToothSpec(toothSpec, warnings);
         const { sites } = parseSiteSpec(siteSpec, warnings);
-        const isRec = cmd === 'REC';
+        const isRec = cmd === 'REC' || cmd === 'GM';
         const val = parseDepthValue(rhs, siteSpec, isRec ? -10 : 0, 20, warnings);
         if (teeth.length > 0 && val) {
           if (isRec) {
@@ -617,6 +626,7 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
         break;
       }
       case 'PLQ':
+      case 'PI':
       case 'PLAQUE': {
         const { toothSpec, siteSpec } = splitTargetAndSites(body);
         const teeth = parseToothSpec(toothSpec, warnings);
@@ -893,7 +903,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
   } else if (program.recRules.length > 0) {
-    warnings.push('本次作用域未包含 REC，退缩指令已忽略');
+    warnings.push('本次作用域未包含 GM，龈缘指令已忽略');
   }
 
   // 4. BOP
@@ -933,7 +943,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
   } else if (program.plqRules.length > 0) {
-    warnings.push('本次作用域未包含 PLQ，菌斑指令已忽略');
+    warnings.push('本次作用域未包含 PI，菌斑指令已忽略');
   }
 
   // 6. Mobility (TM)
@@ -948,7 +958,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
   } else if (program.tmRules.length > 0) {
-    warnings.push('本次作用域未包含 TM，松动度指令已忽略');
+    warnings.push('本次作用域未包含 MOB，松动度指令已忽略');
   }
 
   // 7. Furcation (FI)
@@ -979,7 +989,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
   } else if (program.fiRules.length > 0) {
-    warnings.push('本次作用域未包含 FI，根分叉指令已忽略');
+    warnings.push('本次作用域未包含 FURC，根分叉指令已忽略');
   }
 
   // 8. Default fills, in priority order: explicit rules (above) >
@@ -1176,7 +1186,8 @@ export function buildPerioLlmSystemPrompt(options?: {
     constraints.push(`- 前端已锁定修改牙位作用域：${options.uiScopeTeeth.join(',')}，请输出 SCOPE_TEETH 并只针对这些牙位生成规则。`);
   }
   if (options?.uiScopeFields && options.uiScopeFields.length > 0) {
-    constraints.push(`- 前端已锁定修改指数作用域：${options.uiScopeFields.join(',')}，请输出 SCOPE_FIELDS 并只生成这些指数的规则。`);
+    const displayFields = options.uiScopeFields.map((f) => FIELD_DISPLAY_NAME[f] ?? f);
+    constraints.push(`- 前端已锁定修改指数作用域：${displayFields.join(',')}，请输出 SCOPE_FIELDS 并只生成这些指数的规则。`);
   }
 
   return [
@@ -1195,11 +1206,11 @@ export function buildPerioLlmSystemPrompt(options?: {
     '【省略正常默认值原则（极其重要）】',
     '- 本地 App 会自动填充正常默认值，因此以下常规项目必须省略、不要输出：',
     '  * PD 在 1-3mm 以内的正常探诊深度（除非用户明确说了“余牙/余位点 X-Ymm”，此时输出 PD_DEFAULT: X-Y）',
-    '  * REC 为 0',
+    '  * GM 为 0',
     '  * BOP 为阴性 (-)',
-    '  * PLQ 为阴性 (-)',
-    '  * 松动度 TM 为 0',
-    '  * 根分叉 FI 为 0',
+    '  * PI 为阴性 (-)',
+    '  * 松动度 MOB 为 0',
+    '  * 根分叉 FURC 为 0',
     '',
     '【局部修改作用域原则】',
     '- 当用户只针对特定牙位修改（如“修改右上1-7”），首行输出 SCOPE_TEETH: 11-17。',
@@ -1208,16 +1219,16 @@ export function buildPerioLlmSystemPrompt(options?: {
     '',
     '【允许的指令格式（每行一条）】',
     'SCOPE_TEETH: <ALL | FDI列表/区间>',
-    'SCOPE_FIELDS: <ALL | PD,REC,BOP,PLQ,TM,FI,TYPE>',
+    'SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,TYPE>',
     'MISSING: <FDI列表/区间>',
     'TYPE:<IMPLANT|CROWN|BRIDGE|REMOVABLE>: <FDI列表/区间>',
     'PD_DEFAULT: <min>-<max>',
     'PD: <FDI列表/区间> <PROX|ALL|B|L|M|D|MID|MB|B_MID|DB|ML|L_MID|DL> = <单值 | min-max | 颊3点/舌3点>',
-    'REC: <FDI列表/区间> <位点> = <单值 | min-max>',
+    'GM: <FDI列表/区间> <位点> = <单值 | min-max>',
     'BOP: <FDI列表/区间> <位点>',
-    'PLQ: <FDI列表/区间> <位点>',
-    'TM: <FDI列表/区间> = <1|2|3>',
-    'FI: <FDI列表/区间> [B|L|ML|DL] = <1|2|3>',
+    'PI: <FDI列表/区间> <位点>',
+    'MOB: <FDI列表/区间> = <1|2|3>',
+    'FURC: <FDI列表/区间> [B|L|ML|DL] = <1|2|3>',
     '',
     '其中 PROX 表示邻面（近中+远中颊舌4个邻面位点）。',
     '',
@@ -1242,8 +1253,8 @@ export function buildPerioLlmSystemPrompt(options?: {
     '输出：',
     'PD: 13-17 PROX = 5-8',
     'BOP: 16 B',
-    'TM: 46 = 1',
-    'FI: 46 B = 2',
+    'MOB: 46 = 1',
+    'FURC: 46 B = 2',
   ].join('\n');
 }
 

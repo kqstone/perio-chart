@@ -47,11 +47,11 @@ type ToothScopeMode = 'auto' | 'upper' | 'lower' | 'custom';
 
 const FIELD_LABELS: Record<PerioDslField, string> = {
   PD: 'PD 探诊',
-  REC: 'REC 退缩',
+  REC: 'GM 龈缘',
   BOP: 'BOP 出血',
-  PLQ: 'Plq 菌斑',
-  TM: 'Mob 松动度',
-  FI: 'Furc 根分叉',
+  PLQ: 'PI 菌斑',
+  TM: 'MOB 松动度',
+  FI: 'FURC 根分叉',
   TYPE: '牙型/缺失',
 };
 

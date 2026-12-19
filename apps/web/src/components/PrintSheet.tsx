@@ -29,7 +29,7 @@ export const PrintSheet: React.FC<{
     </div>
     <div className="print-sheet-date">检查日期：{chartDate.trim() || '未知'}</div>
     <div className="print-sheet-board">
-      <PerioChartBoard chartData={chartData} onToothChange={() => undefined} />
+      <PerioChartBoard chartData={chartData} showCalRow onToothChange={() => undefined} />
     </div>
     <div className="print-sheet-summary">
       <div className="print-sheet-stats">
@@ -64,7 +64,7 @@ export const PrintSheet: React.FC<{
             <strong>{stats.pd6Plus} 位点</strong>
           </div>
           <div className="print-sheet-stat-item">
-            <span>REC 最大</span>
+            <span>GM 最大</span>
             <strong>{stats.recMax}mm</strong>
           </div>
           <div className="print-sheet-stat-item">

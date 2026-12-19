@@ -1168,7 +1168,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                             <div>PD≥4 位点<b>{currentStats.pd4Plus}</b></div>
                             <div>PD≥5 位点<b>{currentStats.pd5Plus}</b></div>
                             <div>PD≥6 位点<b>{currentStats.pd6Plus}</b></div>
-                            <div>REC 最大<b>{currentStats.recMax}mm</b></div>
+                            <div>GM 最大<b>{currentStats.recMax}mm</b></div>
                             <div>松动≥I<b>{currentStats.mobilityTeeth} 颗</b></div>
                             <div>根分叉≥I<b>{currentStats.furcationTeeth} 颗</b></div>
                           </div>

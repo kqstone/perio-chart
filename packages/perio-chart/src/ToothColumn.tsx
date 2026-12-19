@@ -9,6 +9,7 @@ import {
   UPPER_TEETH_LEFT_TO_RIGHT,
 } from './types';
 import type { ToothData, ToothType, ToothUncertain } from './types';
+import { computeCalValue } from './calValue';
 
 interface ToothColumnProps {
   fdi: number;
@@ -205,7 +206,7 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices }
 ));
 
 // Single grade cell: click to cycle blank→0→I→II→III→blank, or press 0/1/2/3 key.
-// Blank (null) means not recorded, same as PD/REC showing blank for 0.
+// Blank (null) means not recorded, same as PD/GM showing blank for 0.
 const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
   value: number | null;
   onChange: (val: number | null) => void;
@@ -269,7 +270,22 @@ const ToothTypePicker = memo(({ current, onChange, children }: {
 
 // ─── Row-oriented cell for PerioChartBoard ──────────────────────────────────
 
-export type ToothRowKind = 'pd' | 'rec' | 'bop' | 'plq' | 'furc' | 'svg' | 'fdi' | 'mob';
+export type ToothRowKind = 'pd' | 'rec' | 'cal' | 'bop' | 'plq' | 'furc' | 'svg' | 'fdi' | 'mob';
+
+const CalRow = memo(({ pdValues, gmValues, disabled }: {
+  pdValues: [number, number, number];
+  gmValues: [number, number, number];
+  disabled?: boolean;
+}) => (
+  <div className="three-cell-row cal-row" aria-hidden="true">
+    {pdValues.map((pd, i) => {
+      const cal = disabled ? null : computeCalValue(pd, gmValues[i]);
+      return (
+        <span key={i} className="cal-cell">{cal == null ? '' : cal}</span>
+      );
+    })}
+  </div>
+));
 
 export interface ToothRowCellProps {
   fdi: number;
@@ -337,6 +353,14 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
         />
+      );
+      break;
+    }
+    case 'cal': {
+      const pdField = side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual';
+      const gmField = side === 'buccal' ? 'recession_buccal' : 'recession_lingual';
+      content = (
+        <CalRow pdValues={data[pdField]} gmValues={data[gmField]} disabled={isIndicesDisabled} />
       );
       break;
     }

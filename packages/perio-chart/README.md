@@ -1,6 +1,6 @@
 # @kqstone/perio-chart
 
-牙周检查表 React 组件：全口 32 颗牙、每牙六个位点的 PD、REC、BOP、菌斑、松动度（TM）和根分叉（FURC）录入。组件是纯前端的，不联网、没有账号体系，数据存到哪里由宿主应用决定。
+牙周检查表 React 组件：全口 32 颗牙、每牙六个位点的 PD、GM、BOP、PI、MOB 和 FURC 录入，行标签悬停显示英文全称。组件是纯前端的，不联网、没有账号体系，数据存到哪里由宿主应用决定。
 
 完整项目（Docker 网页版、Windows 桌面版、安卓版）见仓库：https://github.com/kqstone/perio-chart
 
@@ -54,7 +54,7 @@ export function App() {
 
 完整清单以仓库的 `packages/perio-chart/src/index.ts` 为准。PRA、统计趋势、患者管理在仓库的 `apps/web` 里，不在这个包内。
 
-未记录的 TM/FURC 保持空白（`null`），和明确录的 0 区分，宿主存数据时请保留这个区别。
+未记录的 MOB/FURC 保持空白（`null`），和明确录的 0 区分，宿主存数据时请保留这个区别。界面缩写与数据字段对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。`PerioChartBoard` 可选 prop `showCalRow`（默认关）显示推导行 CAL（= PD + GM，任一为空留空），供打印页使用，录入界面不显示。
 
 ## License
 
@@ -64,7 +64,7 @@ MIT
 
 # @kqstone/perio-chart (English)
 
-React components for periodontal charting: probing depth (PD), recession (REC), bleeding on probing (BOP), plaque, mobility (TM) and furcation (FURC) at six sites per tooth, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
+React components for periodontal charting: probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB) and furcation involvement (FURC) at six sites per tooth; hovering a row label shows its English full name, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
 
 The full project (Docker web app, Windows desktop, Android) lives in the repo: https://github.com/kqstone/perio-chart
 
@@ -114,7 +114,7 @@ export function App() {
 
 See `packages/perio-chart/src/index.ts` in the repo for the full list. PRA, trend charts and patient management live in the repo's `apps/web`, not in this package.
 
-Unrecorded TM/FURC values stay blank (`null`), distinct from an explicitly recorded 0. Keep that distinction when persisting data.
+Unrecorded MOB/FURC values stay blank (`null`), distinct from an explicitly recorded 0. Keep that distinction when persisting data. Display-to-field mapping (field names unchanged): GM is stored in `recession_buccal/lingual`, PI in `plaque`, MOB in `mobility`, FURC in `furcation_buccal/lingual`. The optional `showCalRow` prop on `PerioChartBoard` (default off) shows the derived CAL row (= PD + GM, blank when either side is blank) for print sheets; entry UIs do not show CAL.
 
 ## License
 
