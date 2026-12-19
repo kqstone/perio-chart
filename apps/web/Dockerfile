@@ -9,7 +9,7 @@ COPY apps/web/package.json apps/web/
 COPY apps/website/package.json apps/website/
 COPY apps/playground/package.json apps/playground/
 COPY apps/mobile/package.json apps/mobile/
-RUN pnpm install --frozen-lockfile --filter @kqstone/perio-chart-web --filter @kqstone/perio-chart-website
+RUN pnpm install --frozen-lockfile --filter @kqstone/perio-chart-web... --filter @kqstone/perio-chart-website
 COPY packages/perio-chart packages/perio-chart
 COPY apps/web apps/web
 COPY apps/website apps/website
