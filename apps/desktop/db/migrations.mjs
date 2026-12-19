@@ -51,6 +51,52 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 2,
+    up(db) {
+      db.exec(`
+        CREATE TABLE local_audit_events (
+          id TEXT PRIMARY KEY,
+          occurred_at TEXT NOT NULL,
+          actor_name TEXT NOT NULL DEFAULT 'local',
+          patient_id TEXT,
+          chart_id TEXT,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT,
+          action TEXT NOT NULL,
+          summary TEXT NOT NULL DEFAULT '',
+          changes_json TEXT NOT NULL DEFAULT '[]',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          base_version INTEGER,
+          new_version INTEGER,
+          snapshot_id TEXT
+        );
+        CREATE INDEX ix_local_audit_patient ON local_audit_events(patient_id, occurred_at);
+        CREATE INDEX ix_local_audit_chart ON local_audit_events(chart_id, occurred_at);
+        CREATE TABLE local_chart_snapshots (
+          id TEXT PRIMARY KEY,
+          patient_id TEXT NOT NULL,
+          chart_id TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          reason TEXT NOT NULL,
+          state_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX ix_local_snapshots_chart ON local_chart_snapshots(chart_id, created_at);
+        CREATE TABLE local_edit_audit_buffer (
+          chart_id TEXT PRIMARY KEY,
+          patient_id TEXT NOT NULL,
+          base_version INTEGER,
+          base_state_json TEXT NOT NULL DEFAULT '{}',
+          latest_state_json TEXT NOT NULL DEFAULT '{}',
+          latest_version INTEGER,
+          source TEXT NOT NULL DEFAULT '',
+          first_saved_at TEXT NOT NULL,
+          last_saved_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

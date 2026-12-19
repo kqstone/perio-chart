@@ -66,6 +66,7 @@ export interface ChartPayload {
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
+  audit_source?: string;
 }
 
 export interface ChartUpdatePayload {
@@ -76,6 +77,32 @@ export interface ChartUpdatePayload {
   systemic?: SystemicFactor;
   expected_version?: number;
   lock_holder_id?: string;
+  audit_source?: string;
+  force_overwrite?: boolean;
+}
+
+export interface AuditChange {
+  path: string;
+  label: string;
+  old: unknown;
+  new: unknown;
+}
+
+export interface AuditEventItem {
+  id: string;
+  occurred_at: string;
+  actor_name: string;
+  actor_role: string;
+  patient_id: string | null;
+  chart_id: string | null;
+  entity_type: string;
+  action: string;
+  summary: string;
+  changes: AuditChange[];
+  metadata: Record<string, unknown>;
+  base_version: number | null;
+  new_version: number | null;
+  snapshot_id: string | null;
 }
 
 export interface ChartLockState {
@@ -184,6 +211,9 @@ export const deleteChart = impl.deleteChart;
 export const acquireChartLock = impl.acquireChartLock;
 export const heartbeatChartLock = impl.heartbeatChartLock;
 export const releaseChartLock = impl.releaseChartLock;
+export const fetchPatientAudit = impl.fetchPatientAudit;
+export const fetchChartAudit = impl.fetchChartAudit;
+export const recordChartAuditEvent = impl.recordChartAuditEvent;
 
 /** Best-effort lock release on page close; no-op on desktop. */
 export function releaseChartLockBeacon(id: string, holderId: string): void {

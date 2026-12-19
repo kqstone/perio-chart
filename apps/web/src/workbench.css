@@ -547,3 +547,11 @@ body { background: #f8fafc; }
 .autosave-status.error {
   color: #dc2626;
 }
+
+.audit-timeline { display: flex; flex-direction: column; gap: 12px; }
+.audit-item { border-bottom: 1px solid #f1f5f9; padding-bottom: 10px; }
+.audit-item:last-child { border-bottom: none; }
+.audit-item-head { display: flex; align-items: center; gap: 8px; }
+.audit-summary { font-size: 14px; color: #0f172a; }
+.audit-meta { margin-top: 4px; font-size: 12px; color: #94a3b8; display: flex; align-items: center; gap: 4px; }
+.audit-changes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }

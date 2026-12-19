@@ -23,6 +23,9 @@ function registerIpc() {
     'perio:chartsGet': (_e, id) => store.chartsGet(id),
     'perio:chartsUpdate': (_e, id, payload) => store.chartsUpdate(id, payload),
     'perio:chartsDelete': (_e, id) => store.chartsDelete(id),
+    'perio:auditPatient': (_e, id, limit) => store.auditPatient(id, limit),
+    'perio:auditChart': (_e, id, limit) => store.auditChart(id, limit),
+    'perio:auditRecord': (_e, id, action) => store.auditRecord(id, action),
   };
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, handler);

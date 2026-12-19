@@ -32,6 +32,8 @@ class ChartCreatePayload(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None
+    # Audit provenance, e.g. "qr_scan" for QR-code import.
+    audit_source: Optional[str] = Field(default=None, max_length=32)
 
 
 class ChartUpdatePayload(BaseModel):
@@ -46,6 +48,9 @@ class ChartUpdatePayload(BaseModel):
     # Edit-lease holder (per-tab session id); writes are refused while a
     # different holder's lease is live.
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+    audit_source: Optional[str] = Field(default=None, max_length=32)
+    # True when the user chose "force overwrite" after a version conflict.
+    force_overwrite: bool = False
 
 
 class ChartLockPayload(BaseModel):
@@ -59,3 +64,9 @@ class AdminSettingsPayload(BaseModel):
 
 class AdminResetPasswordPayload(BaseModel):
     password: str = Field(min_length=8)
+
+
+class AuditEventPayload(BaseModel):
+    """Best-effort client-side audit markers (export / print)."""
+
+    action: Literal["export.qr", "print"]

@@ -4,10 +4,19 @@ import uuid
 from datetime import datetime, timezone
 
 from account_kit.deps import get_current_user
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import (
+    diff_patient,
+    flush_patient_buffers,
+    patient_state,
+    record_event,
+    safe_audit,
+    save_snapshot,
+    summarize,
+)
 from app.db import get_db
 from app.models import Chart, Patient
 from app.routers.common import (
@@ -81,6 +90,7 @@ async def list_patients(
 @router.post("", status_code=201)
 async def create_patient(
     payload: PatientPayload,
+    request: Request,
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -113,6 +123,15 @@ async def create_patient(
         birth_date=payload.birth_date,
     )
     db.add(patient)
+    await db.flush()
+    async with safe_audit(db):
+        await record_event(
+            db, owner_id=user.id, user=user, entity_type="patient",
+            entity_id=patient.id, action="patient.create",
+            patient_id=patient.id,
+            summary=summarize("patient.create", [], patient.record_no),
+            request=request,
+        )
     await db.commit()
     await db.refresh(patient)
     return patient_detail(patient, [])
@@ -132,10 +151,12 @@ async def get_patient(
 async def update_patient(
     patient_id: uuid.UUID,
     payload: PatientUpdatePayload,
+    request: Request,
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
+    before = patient_state(patient)
     fields = payload.model_fields_set
     if "name" in fields:
         name = (payload.name or "").strip()
@@ -159,6 +180,16 @@ async def update_patient(
     if "birth_date" in fields and payload.birth_date is not None:
         patient.birth_date = payload.birth_date
     await touch(db, patient)
+    changes = diff_patient(before, patient_state(patient))
+    if changes:
+        async with safe_audit(db):
+            await record_event(
+                db, owner_id=user.id, user=user, entity_type="patient",
+                entity_id=patient.id, action="patient.update",
+                patient_id=patient.id, changes=changes,
+                summary=summarize("patient.update", changes, patient.record_no),
+                request=request,
+            )
     await db.commit()
     await db.refresh(patient)
     return patient_detail(patient, await patient_charts(db, user.id, patient_id))
@@ -167,10 +198,16 @@ async def update_patient(
 @router.delete("/{patient_id}")
 async def delete_patient(
     patient_id: uuid.UUID,
+    request: Request,
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
+    charts_before = await patient_charts(db, user.id, patient_id)
+    async with safe_audit(db):
+        await flush_patient_buffers(db, patient_id, user=user, request=request)
+        for chart in charts_before:
+            await save_snapshot(db, chart=chart, user=user, reason="pre_delete")
     now = datetime.now(timezone.utc)
     patient.deleted_at = now
     await touch(db, patient)
@@ -178,5 +215,14 @@ async def delete_patient(
     for chart in charts:
         chart.deleted_at = now
         await touch(db, chart)
+    async with safe_audit(db):
+        await record_event(
+            db, owner_id=user.id, user=user, entity_type="patient",
+            entity_id=patient.id, action="patient.delete",
+            patient_id=patient.id,
+            summary=summarize("patient.delete", [], patient.record_no),
+            metadata={"chart_count": len(charts)},
+            request=request,
+        )
     await db.commit()
     return {"deleted": True}

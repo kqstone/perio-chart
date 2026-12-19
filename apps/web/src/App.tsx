@@ -4,6 +4,7 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Drawer,
   Dropdown,
   Empty,
   Input,
@@ -21,6 +22,7 @@ import {
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
+  HistoryOutlined,
   PlusOutlined,
   PrinterOutlined,
   QrcodeOutlined,
@@ -47,16 +49,20 @@ import {
   deleteChart,
   deletePatient,
   fetchChart,
+  fetchChartAudit,
   fetchPatient,
+  fetchPatientAudit,
   fetchPatientsPage,
   formatAge,
   genderLabel,
   heartbeatChartLock,
   isDesktopApp,
   releaseChartLock,
+  recordChartAuditEvent,
   releaseChartLockBeacon,
   updateChart,
   updatePatient,
+  type AuditEventItem,
   type ChartDetail,
   type ChartUpdatePayload,
   type PatientDetail,
@@ -66,6 +72,7 @@ import {
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
+import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
@@ -286,6 +293,13 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
 
+  const [patientAudit, setPatientAudit] = useState<AuditEventItem[]>([]);
+  const [loadingPatientAudit, setLoadingPatientAudit] = useState(false);
+  const [chartAuditOpen, setChartAuditOpen] = useState(false);
+  const [chartAudit, setChartAudit] = useState<AuditEventItem[]>([]);
+  const [loadingChartAudit, setLoadingChartAudit] = useState(false);
+  const auditSourceRef = useRef<string | undefined>(undefined);
+  const forceOverwriteRef = useRef(false);
   const [statsRows, setStatsRows] = useState<ChartStats[]>([]);
   const [loadingStats, setLoadingStats] = useState(false);
   const statsKeyRef = useRef('');
@@ -462,7 +476,11 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         ...diff,
         expected_version: versionRef.current,
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
+        audit_source: auditSourceRef.current,
+        force_overwrite: forceOverwriteRef.current || undefined,
       });
+      auditSourceRef.current = undefined;
+      forceOverwriteRef.current = false;
       versionRef.current = updated.version ?? versionRef.current + 1;
       setActiveChart((prev) =>
         prev && prev.id === chartId ? { ...prev, ...updated, data: prev.data } : prev
@@ -767,6 +785,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const handleConflictForce = async () => {
     const serverVersion = (autoSave.error as ApiError | null)?.detail?.version;
     if (typeof serverVersion === 'number') versionRef.current = serverVersion;
+    forceOverwriteRef.current = true;
     autoSave.clearConflict();
     const ok = await autoSave.flushNow();
     if (ok) message.success('已覆盖保存');
@@ -828,6 +847,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         const createdChart = await createPatientChart(targetPatientId, {
           chart_date: importedDate,
           data: normalizedData,
+          audit_source: 'qr_scan',
         });
         void loadFirstPage(searchQuery);
         await openPatient(targetPatientId, createdChart.id, 'chart');
@@ -853,6 +873,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         { data: normalizedData, pra: praInputsRef.current },
         { transaction: true }
       );
+      auditSourceRef.current = 'qr_scan';
       pendingSyncDataRef.current = JSON.stringify(normalizedData);
       latestChartDataRef.current = normalizedData;
       setCurrentChartData(normalizedData);
@@ -861,6 +882,42 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     },
     [activeChart, historyPush, message]
   );
+
+  // Patient audit timeline (basic tab).
+  useEffect(() => {
+    if (view !== 'patient' || tab !== 'basic' || !activePatient) return;
+    let cancelled = false;
+    setLoadingPatientAudit(true);
+    fetchPatientAudit(activePatient.id)
+      .then((res) => {
+        if (!cancelled) setPatientAudit(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setPatientAudit([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPatientAudit(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePatient, savedToken, tab, view]);
+
+  const openChartAudit = async () => {
+    if (!activeChart) return;
+    setChartAuditOpen(true);
+    setLoadingChartAudit(true);
+    try {
+      // Flush pending edits first so the session event is included.
+      if (!readOnly && autoSave.hasUnsavedChanges()) await autoSave.flushNow();
+      const res = await fetchChartAudit(activeChart.id);
+      setChartAudit(res.items || []);
+    } catch {
+      setChartAudit([]);
+    } finally {
+      setLoadingChartAudit(false);
+    }
+  };
 
   // Stats tab: aggregate every chart of the saved patient.
   useEffect(() => {
@@ -1155,6 +1212,11 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     </div>
                   </Card>
                 ) : null}
+                {activePatient ? (
+                  <Card className="form-card" title="历史记录">
+                    <AuditTimeline items={patientAudit} loading={loadingPatientAudit} />
+                  </Card>
+                ) : null}
                 </div>
                 <Card
                   className="pra-summary-card"
@@ -1251,6 +1313,13 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     >
                       重做
                     </Button>
+                    <Button
+                      icon={<HistoryOutlined />}
+                      disabled={!activeChart}
+                      onClick={() => void openChartAudit()}
+                    >
+                      历史
+                    </Button>
                     <Dropdown
                       disabled={!activeChart}
                       menu={{
@@ -1261,6 +1330,11 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                           if (key === 'qr') {
                             setExportQrData(latestChartDataRef.current);
                             setExportQrOpen(true);
+                            if (activeChart) {
+                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
+                                () => undefined
+                              );
+                            }
                           }
                         },
                       }}
@@ -1311,6 +1385,11 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       icon={<PrinterOutlined />}
                       disabled={!activeChart}
                       onClick={() => {
+                        if (activeChart) {
+                          void recordChartAuditEvent(activeChart.id, 'print').catch(
+                            () => undefined
+                          );
+                        }
                         setPrintData(latestChartDataRef.current);
                         window.setTimeout(() => {
                           const electronPrint = (
@@ -1652,6 +1731,14 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         onCancel={() => setNewChartModalOpen(false)}
         onSubmit={handleCreateChart}
       />
+      <Drawer
+        title="检查表历史"
+        open={chartAuditOpen}
+        onClose={() => setChartAuditOpen(false)}
+        width={420}
+      >
+        <AuditTimeline items={chartAudit} loading={loadingChartAudit} />
+      </Drawer>
       <QrExportModal
         open={exportQrOpen}
         onClose={() => setExportQrOpen(false)}

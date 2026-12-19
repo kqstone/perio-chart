@@ -2,6 +2,7 @@
 // talks to the main-process SQLite store over IPC. No login on desktop.
 import type {
   AdminSettings,
+  AuditEventItem,
   AuthConfig,
   AuthUser,
   ChartDetail,
@@ -27,6 +28,9 @@ export interface PerioDesktopApi {
   chartsGet(id: string): Promise<ChartDetail>;
   chartsUpdate(id: string, payload: ChartUpdatePayload): Promise<ChartDetail>;
   chartsDelete(id: string): Promise<{ deleted: boolean }>;
+  auditPatient(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
+  auditChart(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
+  auditRecord(id: string, action: string): Promise<{ recorded: boolean }>;
 }
 
 declare global {
@@ -85,6 +89,21 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
 
 export function deleteChart(id: string): Promise<{ deleted: boolean }> {
   return api().chartsDelete(id);
+}
+
+export function fetchPatientAudit(id: string): Promise<{ items: AuditEventItem[] }> {
+  return api().auditPatient(id, 100);
+}
+
+export function fetchChartAudit(id: string): Promise<{ items: AuditEventItem[] }> {
+  return api().auditChart(id, 100);
+}
+
+export function recordChartAuditEvent(
+  id: string,
+  action: 'export.qr' | 'print'
+): Promise<{ recorded: boolean }> {
+  return api().auditRecord(id, action);
 }
 
 // Desktop is single-user local: no edit lock, always the editor.
