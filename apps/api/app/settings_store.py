@@ -1,0 +1,48 @@
+"""Runtime settings in app_settings (registration switches).
+
+Env vars only seed the first value; afterwards the admin panel owns them.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models import AppSetting
+
+KEY_ALLOW_REGISTER = "allow_register"
+KEY_REQUIRE_APPROVAL = "require_approval"
+
+
+async def get_registration_settings(db: AsyncSession) -> dict[str, bool]:
+    rows = (await db.execute(select(AppSetting))).scalars().all()
+    values = {row.key: row.value for row in rows}
+    return {
+        "allowRegister": bool(values.get(KEY_ALLOW_REGISTER, settings.PERIO_ALLOW_REGISTER)),
+        "requireApproval": bool(
+            values.get(KEY_REQUIRE_APPROVAL, settings.PERIO_REQUIRE_APPROVAL)
+        ),
+    }
+
+
+async def update_registration_settings(
+    db: AsyncSession, *, allow_register=None, require_approval=None
+) -> dict[str, bool]:
+    updates = {}
+    if allow_register is not None:
+        updates[KEY_ALLOW_REGISTER] = bool(allow_register)
+    if require_approval is not None:
+        updates[KEY_REQUIRE_APPROVAL] = bool(require_approval)
+    now = datetime.now(timezone.utc)
+    for key, value in updates.items():
+        row = await db.get(AppSetting, key)
+        if row is None:
+            db.add(AppSetting(key=key, value=value, updated_at=now))
+        else:
+            row.value = value
+            row.updated_at = now
+    await db.commit()
+    return await get_registration_settings(db)

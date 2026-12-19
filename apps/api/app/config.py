@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from typing import Optional
+from urllib.parse import quote
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # Database: DATABASE_URL wins; otherwise assembled from POSTGRES_*.
+    DATABASE_URL: Optional[str] = None
+    POSTGRES_HOST: str = "db"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_DB: str = "perio"
+    POSTGRES_USER: str = "perio"
+    POSTGRES_PASSWORD: str = ""
+
+    # account-kit secrets. JWT_SECRET is required outside local dev;
+    # the dev default keeps `uvicorn --reload` usable without a .env.
+    JWT_SECRET: str = "dev-only-change-me"
+    SECRET_KEY: str = ""
+
+    # First admin (only created while no admin exists; see app.cli).
+    BOOTSTRAP_ADMIN_USERNAME: str = ""
+    BOOTSTRAP_ADMIN_EMAIL: str = ""
+    BOOTSTRAP_ADMIN_PASSWORD: str = ""
+
+    # Registration defaults; runtime values live in app_settings and are
+    # editable from the admin panel. Env only seeds the first value.
+    PERIO_ALLOW_REGISTER: bool = True
+    PERIO_REQUIRE_APPROVAL: bool = False
+
+    # SMTP for account-kit email codes (registration requires a code).
+    # Without SMTP the app still starts and existing users can log in,
+    # but self-registration cannot deliver codes.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_TLS: bool = True
+
+    PUBLIC_BASE_URL: str = ""
+    CORS_ORIGINS: str = ""
+
+    @model_validator(mode="after")
+    def assemble_db_url(self) -> "Settings":
+        if not self.DATABASE_URL:
+            user = quote(self.POSTGRES_USER, safe="")
+            password = quote(self.POSTGRES_PASSWORD, safe="")
+            auth = f"{user}:{password}" if password else user
+            self.DATABASE_URL = (
+                f"postgresql+asyncpg://{auth}@{self.POSTGRES_HOST}:"
+                f"{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+            )
+        return self
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.SMTP_HOST.strip())
+
+
+settings = Settings()

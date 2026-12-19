@@ -1,0 +1,106 @@
+"""Mount account-kit for perio-chart (minimal host, dental-style).
+
+Avatar / 2FA / WeChat / SSO stay off. Image captcha after repeated login
+failures stays on. Registration switches live in app_settings: the
+approval flag is refreshed into the kit config on every account request
+and open/closed registration is enforced in before_register.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+
+from fastapi import HTTPException
+
+from account_kit import mount_account
+from account_kit.config import AccountKitConfig, SmtpConfig, get_config
+from app.config import settings
+from app.db import async_session_maker
+from app.settings_store import get_registration_settings
+
+
+def client_ip(request) -> str:
+    """Peer address; behind our own nginx (private/loopback peer) use X-Real-IP."""
+    client = getattr(request, "client", None)
+    peer = getattr(client, "host", "") or ""
+    forwarded = (request.headers.get("x-real-ip") or "").strip()
+    if forwarded and _is_internal(peer):
+        return forwarded
+    return peer
+
+
+def _is_internal(host: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback
+
+
+async def _before_register(request) -> None:
+    async with async_session_maker() as db:
+        registration = await get_registration_settings(db)
+    if not registration["allowRegister"]:
+        raise HTTPException(status_code=403, detail="注册未开放")
+
+
+async def account_get_db():
+    # Refresh the approval switch from app_settings so admin toggles take
+    # effect without a restart (kit reads config.require_approval live).
+    try:
+        async with async_session_maker() as db:
+            registration = await get_registration_settings(db)
+        get_config().require_approval = registration["requireApproval"]
+    except Exception:
+        pass
+    async with async_session_maker() as session:
+        yield session
+
+
+def mount_perio_account(app) -> None:
+    mount_account(
+        app,
+        account_get_db,
+        AccountKitConfig(
+            jwt_secret=settings.JWT_SECRET,
+            secret_key=settings.SECRET_KEY or settings.JWT_SECRET,
+            brand_name="Perio Chart",
+            session_mode="stateless",
+            two_factor_enabled=False,
+            two_factor_email_enabled=False,
+            role_change_enabled=False,
+            avatar_enabled=False,
+            change_password_require_email_code=False,
+            require_approval=settings.PERIO_REQUIRE_APPROVAL,
+            # Off so the bootstrap admin may literally be named "admin";
+            # the single-admin unique index still prevents a second admin.
+            forbid_admin_like_usernames=False,
+            api_prefix="/api/v1/auth",
+            admin_prefix="/api/v1/admin/account",
+            before_register=_before_register,
+            captcha_builtin=True,
+            captcha_fail_threshold=3,
+            captcha_fail_window_seconds=900,
+            client_ip=client_ip,
+            state_backend="db",
+            profile_email_change="verify",
+            refresh_token_enabled=False,
+            self_delete_enabled=False,
+            logout_enabled=True,
+            audit_log_enabled=True,
+            default_locale="zh-CN",
+            supported_locales=("zh-CN", "en"),
+            wechat_enabled=False,
+            sso_idp_enabled=False,
+            approval_emails_enabled=settings.smtp_configured,
+            public_base_url=settings.PUBLIC_BASE_URL,
+            smtp=SmtpConfig(
+                host=settings.SMTP_HOST,
+                port=settings.SMTP_PORT,
+                user=settings.SMTP_USER,
+                password=settings.SMTP_PASSWORD,
+                from_email=settings.SMTP_FROM_EMAIL,
+                tls=settings.SMTP_TLS,
+            ),
+        ),
+    )
