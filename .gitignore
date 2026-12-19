@@ -7,3 +7,4 @@ dist/
 # Web app runtime SQLite database & build artifacts
 apps/web/data/
 apps/desktop/release/
+.env

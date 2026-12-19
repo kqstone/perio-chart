@@ -85,7 +85,7 @@ docker run -d --name perio-chart \
   ghcr.io/kqstone/perio-chart:latest
 ```
 
-或使用仓库根目录的 `docker-compose.yml`（`docker compose up -d`）。浏览器打开 `http://<主机>:8080` 即可注册、登录使用；每个用户只能看到自己的患者数据，管理员在「用户管理」里审批/启停用账号。
+或使用仓库根目录的 `docker-compose.yml`：先 `cp example.env .env` 并修改其中的密码等变量，再 `docker compose up -d`。`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 设置内置 PostgreSQL 的库名、用户名与密码，仅在数据卷首次初始化时生效。浏览器打开 `http://<主机>:8080` 即可注册、登录使用；每个用户只能看到自己的患者数据，管理员在「用户管理」里审批/启停用账号。
 
 - **首个管理员**：`ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` 仅在用户表为空时创建管理员，创建后可删除。忘记密码时在容器内重置：`docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password '新密码'`。
 - **注册审批**：默认新注册不需审批、注册即用。管理员可在「用户管理」里打开「新注册需审批」或关闭「开放注册」，即时生效；也可用环境变量 `PERIO_REQUIRE_APPROVAL=true` / `PERIO_ALLOW_REGISTER=false` 设置首次默认值。

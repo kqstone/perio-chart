@@ -32,8 +32,7 @@ ENV PORT=8080 \
     HOST=0.0.0.0 \
     PERIO_DB_DRIVER=postgres \
     PERIO_AUTH_MODE=local \
-    PERIO_STATIC_DIR=/app/dist \
-    DATABASE_URL=postgres://perio@127.0.0.1:5432/perio
+    PERIO_STATIC_DIR=/app/dist
 
 EXPOSE 8080
 VOLUME ["/data"]
