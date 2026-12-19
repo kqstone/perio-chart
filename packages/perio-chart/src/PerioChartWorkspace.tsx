@@ -60,6 +60,11 @@ export const PerioChartWorkspace: React.FC<{
   onRecognize?: (file: File) => Promise<PerioRecognizeResult>;
   onMarkApplied?: (recognitionId: string) => void;
   onDirtyChange?: (dirty: boolean, data: ChartData) => void;
+  /**
+   * Host-driven data replacement (undo/redo, QR import): when `token`
+   * changes, the workspace adopts `data` without remounting.
+   */
+  syncChartData?: { data: ChartData; token: number };
   savedToken?: number;
   renderSource?: (preview: PerioSourcePreview) => ReactNode;
 }> = ({
@@ -74,6 +79,7 @@ export const PerioChartWorkspace: React.FC<{
   onRecognize,
   onMarkApplied,
   onDirtyChange,
+  syncChartData,
   savedToken = 0,
   renderSource,
 }) => {
@@ -207,6 +213,16 @@ export const PerioChartWorkspace: React.FC<{
   useEffect(() => {
     onDirtyChange?.(isDirty, chartData);
   }, [chartData, isDirty, onDirtyChange]);
+
+  const seenSyncTokenRef = useRef(syncChartData?.token);
+  useEffect(() => {
+    if (!syncChartData || seenSyncTokenRef.current === syncChartData.token) {
+      return;
+    }
+    seenSyncTokenRef.current = syncChartData.token;
+    setChartData(syncChartData.data);
+    setIsDirty(true);
+  }, [syncChartData]);
 
   const seenSavedTokenRef = useRef(savedToken);
   useEffect(() => {

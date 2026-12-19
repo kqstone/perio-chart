@@ -24,15 +24,18 @@ import {
   PlusOutlined,
   PrinterOutlined,
   QrcodeOutlined,
+  RedoOutlined,
   SaveOutlined,
   ScanOutlined,
   SearchOutlined,
+  UndoOutlined,
   UserAddOutlined,
 } from '@ant-design/icons';
 import {
   PerioChartWorkspace,
   buildChartData,
   createDefaultChartData,
+  useChartHistory,
   type ChartData,
   type DecodedChartQrResult,
 } from '@kqstone/perio-chart';
@@ -93,6 +96,43 @@ interface ChartSnapshot {
   smoking: SmokingStatus;
   systemic: SystemicFactor;
   chartDate: string;
+}
+
+/** Undo snapshot: chart data + PRA inputs (chart date is not undoable). */
+interface HistorySnapshot {
+  data: ChartData;
+  pra: PraInputs;
+}
+
+/**
+ * Coalesce key for a data change: the single changed cell path
+ * (e.g. "16.pd_buccal.0"), or undefined when many cells changed.
+ */
+function chartDiffKey(prev: ChartData, next: ChartData): string | undefined {
+  const changed: string[] = [];
+  const toothKeys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  for (const toothKey of toothKeys) {
+    const a = prev[toothKey] as unknown as Record<string, unknown> | undefined;
+    const b = next[toothKey] as unknown as Record<string, unknown> | undefined;
+    if (a === b) continue;
+    const fields = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
+    for (const field of fields) {
+      const av = a?.[field];
+      const bv = b?.[field];
+      if (JSON.stringify(av) === JSON.stringify(bv)) continue;
+      if (Array.isArray(av) && Array.isArray(bv)) {
+        const idx = av.findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(bv[i]));
+        const multi = av.some(
+          (v, i) => i !== idx && JSON.stringify(v) !== JSON.stringify(bv[i])
+        );
+        changed.push(multi ? `${toothKey}.${field}` : `${toothKey}.${field}.${idx}`);
+      } else {
+        changed.push(`${toothKey}.${field}`);
+      }
+      if (changed.length > 1) return undefined;
+    }
+  }
+  return changed.length === 1 ? changed[0] : undefined;
 }
 
 function lockHolderId(): string {
@@ -229,6 +269,19 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     smoking: '',
     systemic: '',
   });
+  const praInputsRef = useRef(praInputs);
+  useEffect(() => {
+    praInputsRef.current = praInputs;
+  }, [praInputs]);
+  const history = useChartHistory<HistorySnapshot>({
+    data: createDefaultChartData(),
+    pra: { boneLossPercent: null, smoking: '', systemic: '' },
+  });
+  const [syncData, setSyncData] = useState<{ data: ChartData; token: number } | undefined>(
+    undefined
+  );
+  const { push: historyPush, undo: historyUndo, redo: historyRedo, clear: historyClear } = history;
+  const pendingSyncDataRef = useRef<string | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
@@ -368,6 +421,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         };
         versionRef.current = detail.version ?? 1;
         latestChartDataRef.current = normalized;
+        historyClear({ data: normalized, pra: inputs });
         setCurrentChartData(normalized);
         setPraInputs(inputs);
         setChartDate(detail.chart_date);
@@ -382,7 +436,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         setLoadingChart(false);
       }
     },
-    [acquireLock, message, releaseCurrentLock]
+    [acquireLock, historyClear, message, releaseCurrentLock]
   );
 
   const autoSave = useAutoSave<ChartSnapshot, ChartUpdatePayload>({
@@ -608,6 +662,86 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleManualSave, readOnly]);
 
+  // Undo/redo: apply the snapshot through the normal edit channel so the
+  // auto-saver persists it like any other change.
+  const applyHistorySnapshot = useCallback((snap: HistorySnapshot) => {
+    pendingSyncDataRef.current = JSON.stringify(snap.data);
+    latestChartDataRef.current = snap.data;
+    praInputsRef.current = snap.pra;
+    setCurrentChartData(snap.data);
+    setPraInputs(snap.pra);
+    setSyncData((prev) => ({ data: snap.data, token: (prev?.token ?? 0) + 1 }));
+  }, []);
+
+  // Stable handler: an inline callback would re-fire the workspace effect on
+  // every render and echo stale data back into history after undo/redo.
+  const handleWorkspaceDirty = useCallback(
+    (_dirty: boolean, data: ChartData) => {
+      const pending = pendingSyncDataRef.current;
+      if (pending !== null) {
+        if (JSON.stringify(data) !== pending) return; // stale pre-sync echo
+        pendingSyncDataRef.current = null;
+      }
+      latestChartDataRef.current = data;
+      setCurrentChartData(data);
+      if (!readOnly) {
+        historyPush(
+          { data, pra: praInputsRef.current },
+          { coalesceKey: chartDiffKey(history.controller.presentSnapshot.data, data) }
+        );
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [historyPush, readOnly]
+  );
+
+  const updatePraInputs = useCallback(
+    (next: PraInputs, coalesceKey: string) => {
+      praInputsRef.current = next;
+      setPraInputs(next);
+      historyPush({ data: latestChartDataRef.current, pra: next }, { coalesceKey });
+    },
+    [historyPush]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (readOnly) return;
+    const snap = historyUndo();
+    if (snap) applyHistorySnapshot(snap);
+  }, [applyHistorySnapshot, historyUndo, readOnly]);
+
+  const handleRedo = useCallback(() => {
+    if (readOnly) return;
+    const snap = historyRedo();
+    if (snap) applyHistorySnapshot(snap);
+  }, [applyHistorySnapshot, historyRedo, readOnly]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !activeChart || readOnly) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return; // keep native text undo inside form fields
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeChart, handleRedo, handleUndo, readOnly]);
+
   const handleTakeover = async () => {
     if (!activeChart) return;
     try {
@@ -714,12 +848,18 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         setChartDate(decoded.meta.chart_date);
       }
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
+      // Batch import is a single undo step.
+      historyPush(
+        { data: normalizedData, pra: praInputsRef.current },
+        { transaction: true }
+      );
+      pendingSyncDataRef.current = JSON.stringify(normalizedData);
       latestChartDataRef.current = normalizedData;
       setCurrentChartData(normalizedData);
-      setWorkspaceToken((t) => t + 1);
+      setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
       message.success('已将二维码数据填入当前检查表，将自动保存');
     },
-    [activeChart, message]
+    [activeChart, historyPush, message]
   );
 
   // Stats tab: aggregate every chart of the saved patient.
@@ -1095,6 +1235,22 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
                       扫码导入
                     </Button>
+                    <Button
+                      icon={<UndoOutlined />}
+                      disabled={!activeChart || readOnly || !history.canUndo}
+                      onClick={handleUndo}
+                      aria-label="撤销"
+                    >
+                      撤销
+                    </Button>
+                    <Button
+                      icon={<RedoOutlined />}
+                      disabled={!activeChart || readOnly || !history.canRedo}
+                      onClick={handleRedo}
+                      aria-label="重做"
+                    >
+                      重做
+                    </Button>
                     <Dropdown
                       disabled={!activeChart}
                       menu={{
@@ -1243,10 +1399,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         hideSave
                         readOnly={readOnly}
                         savedToken={savedToken}
-                        onDirtyChange={(_dirty, data) => {
-                          latestChartDataRef.current = data;
-                          setCurrentChartData(data);
-                        }}
+                        syncChartData={syncData}
+                        onDirtyChange={handleWorkspaceDirty}
                         onSave={async () => {
                           await handleManualSave();
                         }}
@@ -1317,11 +1471,14 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                                 suffix="%"
                                 value={praInputs.boneLossPercent ?? ''}
                                 onChange={(e) =>
-                                  setPraInputs((v) => ({
-                                    ...v,
-                                    boneLossPercent:
-                                      e.target.value === '' ? null : Number(e.target.value),
-                                  }))
+                                  updatePraInputs(
+                                    {
+                                      ...praInputsRef.current,
+                                      boneLossPercent:
+                                        e.target.value === '' ? null : Number(e.target.value),
+                                    },
+                                    'pra.boneLossPercent'
+                                  )
                                 }
                               />
                             </label>
@@ -1331,7 +1488,9 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                                 size="small"
                                 disabled={readOnly}
                                 value={praInputs.smoking}
-                                onChange={(smoking) => setPraInputs((v) => ({ ...v, smoking }))}
+                                onChange={(smoking) =>
+                                  updatePraInputs({ ...praInputsRef.current, smoking }, 'pra.smoking')
+                                }
                                 options={[
                                   { value: '', label: '未记录' },
                                   { value: 'none', label: SMOKING_LABELS.none },
@@ -1346,7 +1505,12 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                                 size="small"
                                 disabled={readOnly}
                                 value={praInputs.systemic}
-                                onChange={(systemic) => setPraInputs((v) => ({ ...v, systemic }))}
+                                onChange={(systemic) =>
+                                  updatePraInputs(
+                                    { ...praInputsRef.current, systemic },
+                                    'pra.systemic'
+                                  )
+                                }
                                 options={[
                                   { value: '', label: '未记录' },
                                   { value: 'none', label: SYSTEMIC_LABELS.none },
