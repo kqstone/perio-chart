@@ -187,7 +187,9 @@ export function computePra(
       value:
         boneAgeRatio != null
           ? `${inputs.boneLossPercent}% / ${age} = ${boneAgeRatio.toFixed(2)}`
-          : '待补充',
+          : inputs.boneLossPercent != null && age == null
+            ? '缺出生日期'
+            : '待补充',
       level:
         boneAgeRatio != null
           ? boneAgeRatio > 1

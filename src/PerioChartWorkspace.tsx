@@ -267,21 +267,12 @@ export const PerioChartWorkspace: React.FC<{
     ? renderSource(sourcePreview)
     : undefined;
 
+  const showHeaderActions = (!hideRecognize && Boolean(onRecognize)) || (!hideSave && Boolean(onSave));
+
   return (
     <div className="perio-chart">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
-        <Space wrap>
-          <div style={{ fontSize: 12, background: '#fff2f0', border: '1px solid #ffccc7', borderRadius: 6, padding: '4px 10px', color: '#cf1322' }}>
-            BOP: <b>{stats.bleeding}/{stats.totalSites}</b> ({stats.bopPercent}%)
-          </div>
-          <div style={{ fontSize: 12, background: '#f6ffed', border: '1px solid #b7eb8f', borderRadius: 6, padding: '4px 10px', color: '#389e0d' }}>
-            PCR: <b>{stats.plaqueFree}/{stats.plaqueSites}</b> ({stats.pcrPercent}%)
-          </div>
-          <div style={{ fontSize: 12, background: '#fff7e6', border: '1px solid #ffd591', borderRadius: 6, padding: '4px 10px', color: '#d46b08' }}>
-            PD &gt;= 4mm: <b>{stats.deepPockets}</b>
-          </div>
-        </Space>
-
+      {showHeaderActions ? (
+      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Space>
           {isDirty ? (
             <div style={{ fontSize: 11, color: '#fa8c16' }}>未保存</div>
@@ -347,6 +338,7 @@ export const PerioChartWorkspace: React.FC<{
           )}
         </Space>
       </div>
+      ) : null}
 
       {recognitions.length > 0 ? (
         <div className="perio-history">
