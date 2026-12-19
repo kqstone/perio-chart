@@ -43,7 +43,7 @@ describe('perio types utilities', () => {
     const current = buildChartData({
       '11': {
         ...createDefaultToothData(),
-        probing_depth_buccal: [3, 0, 0],
+        probing_depth_buccal: [3, null, null],
         bleeding_buccal: [true, false, false],
       },
     });

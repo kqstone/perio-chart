@@ -13,7 +13,10 @@ import {
 } from './types';
 
 export const QR_PAYLOAD_PREFIX = 'PC1:';
-const FORMAT_VERSION = 1;
+// v2: PD/GM site values are nullable (blank != measured 0).
+// PD 5 bits: 0 = blank, 1..21 = 0..20mm. GM 6 bits: 0 = blank, 1..40 = -19..20mm.
+// v1 payloads still decode with legacy semantics (0 = blank).
+const FORMAT_VERSION = 2;
 
 const TOOTH_TYPES: readonly ToothType[] = [
   'natural',
@@ -278,10 +281,10 @@ function hasToothDetails(tooth: ToothData, fdi: number): boolean {
   const plaque = normalizePlaque(tooth.plaque);
   return (
     tooth.mobility != null ||
-    tooth.probing_depth_buccal.some((v) => v !== 0) ||
-    tooth.probing_depth_lingual.some((v) => v !== 0) ||
-    tooth.recession_buccal.some((v) => v !== 0) ||
-    tooth.recession_lingual.some((v) => v !== 0) ||
+    tooth.probing_depth_buccal.some((v) => v != null) ||
+    tooth.probing_depth_lingual.some((v) => v != null) ||
+    tooth.recession_buccal.some((v) => v != null) ||
+    tooth.recession_lingual.some((v) => v != null) ||
     tooth.bleeding_buccal.some(Boolean) ||
     tooth.bleeding_lingual.some(Boolean) ||
     plaque.some(Boolean) ||
@@ -306,10 +309,10 @@ export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summ
       recordedTeeth += 1;
     }
     for (const v of tooth.probing_depth_buccal) {
-      if (v >= 4) pd4PlusSites += 1;
+      if (v != null && v >= 4) pd4PlusSites += 1;
     }
     for (const v of tooth.probing_depth_lingual) {
-      if (v >= 4) pd4PlusSites += 1;
+      if (v != null && v >= 4) pd4PlusSites += 1;
     }
     for (const b of tooth.bleeding_buccal) {
       if (b) bopSites += 1;
@@ -365,23 +368,25 @@ export async function encodeChartQrPayload({
 
     writer.writeBits(encodeNullableGrade(tooth.mobility), 3);
     const hasRecession =
-      tooth.recession_buccal.some((v) => v !== 0) ||
-      tooth.recession_lingual.some((v) => v !== 0);
+      tooth.recession_buccal.some((v) => v != null) ||
+      tooth.recession_lingual.some((v) => v != null);
     writer.writeBits(hasRecession ? 1 : 0, 1);
 
+    const encodePd = (v: number | null) => (v == null ? 0 : clampInt(v, 0, 20) + 1);
+    const encodeGm = (v: number | null) => (v == null ? 0 : clampInt(v, -19, 20) + 20);
     for (let i = 0; i < 3; i += 1) {
-      writer.writeBits(clampInt(tooth.probing_depth_buccal[i], 0, 20), 5);
+      writer.writeBits(encodePd(tooth.probing_depth_buccal[i]), 5);
     }
     for (let i = 0; i < 3; i += 1) {
-      writer.writeBits(clampInt(tooth.probing_depth_lingual[i], 0, 20), 5);
+      writer.writeBits(encodePd(tooth.probing_depth_lingual[i]), 5);
     }
 
     if (hasRecession) {
       for (let i = 0; i < 3; i += 1) {
-        writer.writeBits(clampInt(tooth.recession_buccal[i], -10, 20) + 10, 5);
+        writer.writeBits(encodeGm(tooth.recession_buccal[i]), 6);
       }
       for (let i = 0; i < 3; i += 1) {
-        writer.writeBits(clampInt(tooth.recession_lingual[i], -10, 20) + 10, 5);
+        writer.writeBits(encodeGm(tooth.recession_lingual[i]), 6);
       }
     }
 
@@ -451,7 +456,7 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
 
   const reader = new BitReader(binary);
   const version = reader.readByte();
-  if (version !== FORMAT_VERSION) {
+  if (version !== 1 && version !== FORMAT_VERSION) {
     throw new Error(`不支持的检查表二维码版本: v${version}`);
   }
 
@@ -482,44 +487,37 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
       tooth.mobility = decodeNullableGrade(reader.readBits(3));
       const hasRecession = reader.readBits(1) === 1;
 
-      const pdBuccal: [number, number, number] = [
-        reader.readBits(5),
-        reader.readBits(5),
-        reader.readBits(5),
-      ];
-      const pdLingual: [number, number, number] = [
-        reader.readBits(5),
-        reader.readBits(5),
-        reader.readBits(5),
-      ];
+      const decodePd = (encoded: number): number | null => {
+        if (version === 1) return encoded === 0 ? null : encoded;
+        return encoded === 0 ? null : encoded - 1;
+      };
+      const pdBuccal = [reader.readBits(5), reader.readBits(5), reader.readBits(5)].map(decodePd);
+      const pdLingual = [reader.readBits(5), reader.readBits(5), reader.readBits(5)].map(decodePd);
       if (
-        pdBuccal.some((v) => v > 20) ||
-        pdLingual.some((v) => v > 20)
+        pdBuccal.some((v) => v != null && v > 20) ||
+        pdLingual.some((v) => v != null && v > 20)
       ) {
         throw new Error('二维码包含超出范围的探诊深度');
       }
-      tooth.probing_depth_buccal = pdBuccal;
-      tooth.probing_depth_lingual = pdLingual;
+      tooth.probing_depth_buccal = pdBuccal as typeof tooth.probing_depth_buccal;
+      tooth.probing_depth_lingual = pdLingual as typeof tooth.probing_depth_lingual;
 
       if (hasRecession) {
-        const recBuccal: [number, number, number] = [
-          reader.readBits(5) - 10,
-          reader.readBits(5) - 10,
-          reader.readBits(5) - 10,
-        ];
-        const recLingual: [number, number, number] = [
-          reader.readBits(5) - 10,
-          reader.readBits(5) - 10,
-          reader.readBits(5) - 10,
-        ];
+        const gmBits = version === 1 ? 5 : 6;
+        const decodeGm = (encoded: number): number | null => {
+          if (version === 1) return encoded - 10;
+          return encoded === 0 ? null : encoded - 20;
+        };
+        const recBuccal = [reader.readBits(gmBits), reader.readBits(gmBits), reader.readBits(gmBits)].map(decodeGm);
+        const recLingual = [reader.readBits(gmBits), reader.readBits(gmBits), reader.readBits(gmBits)].map(decodeGm);
         if (
-          recBuccal.some((v) => v < -10 || v > 20) ||
-          recLingual.some((v) => v < -10 || v > 20)
+          recBuccal.some((v) => v != null && (v < -19 || v > 20)) ||
+          recLingual.some((v) => v != null && (v < -19 || v > 20))
         ) {
           throw new Error('二维码包含超出范围的牙龈退缩值');
         }
-        tooth.recession_buccal = recBuccal;
-        tooth.recession_lingual = recLingual;
+        tooth.recession_buccal = recBuccal as typeof tooth.recession_buccal;
+        tooth.recession_lingual = recLingual as typeof tooth.recession_lingual;
       }
 
       tooth.bleeding_buccal = [

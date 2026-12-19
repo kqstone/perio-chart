@@ -61,7 +61,7 @@ function getArchRowSpecs(isUpper: boolean, showCalRow: boolean): ArchRowSpec[] {
     { key: 'top-plq', label: 'PI', hint: INDEX_HINTS.PI, row: 'plq', side: topSide, colorRole: 'primary' },
     { key: 'top-furc', label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side: topSide, colorRole: 'primary' },
     { key: 'top-svg', label: isUpper ? 'Buccal' : 'Lingual', row: 'svg', side: topSide, colorRole: 'primary' },
-    { key: 'fdi', label: 'FDI', row: 'fdi', colorRole: 'neutral' },
+    { key: 'fdi', label: '', row: 'fdi', colorRole: 'neutral' },
     { key: 'mob', label: 'MOB', hint: INDEX_HINTS.MOB, row: 'mob', colorRole: 'neutral' },
     { key: 'bottom-svg', label: isUpper ? 'Lingual' : 'Buccal', row: 'svg', side: bottomSide, colorRole: 'secondary' },
     { key: 'bottom-furc', label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side: bottomSide, colorRole: 'secondary' },

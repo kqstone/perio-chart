@@ -17,8 +17,8 @@ describe('perioRuleDsl', () => {
 
     expect(res.chartData['18'].tooth_type).toBe('missing');
     expect(res.chartData['12'].tooth_type).toBe('missing');
-    expect(res.chartData['18'].probing_depth_buccal).toEqual([0, 0, 0]);
-    expect(res.chartData['12'].probing_depth_lingual).toEqual([0, 0, 0]);
+    expect(res.chartData['18'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['12'].probing_depth_lingual).toEqual([null, null, null]);
 
     // 11, 13, 14, 15, 16 proximal sites in [5, 8], mid sites in [2, 4]
     for (const fdi of [11, 13, 14, 15, 16]) {
@@ -84,8 +84,8 @@ describe('perioRuleDsl', () => {
     expect(res.chartData['16'].probing_depth_buccal[1]).toBeLessThanOrEqual(3);
     expect(res.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
     // 36 was not mentioned and A defaults off: stays empty.
-    expect(res.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
-    expect(res.chartData['36'].probing_depth_lingual).toEqual([0, 0, 0]);
+    expect(res.chartData['36'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['36'].probing_depth_lingual).toEqual([null, null, null]);
   });
 
   it('respects SCOPE_TEETH and SCOPE_FIELDS without touching out-of-scope teeth or indices', () => {
@@ -200,7 +200,7 @@ describe('perioRuleDsl', () => {
     expect(result.chartData['16'].bleeding_buccal).toEqual([true, false, true]);
     expect(result.chartData['16'].mobility).toBe(2);
     // A is forced off incrementally even though it was requested on.
-    expect(result.chartData['11'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(result.chartData['11'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
   it('keeps PD_DEFAULT in incremental entry only when remaining teeth are dictated', () => {
@@ -222,13 +222,13 @@ describe('perioRuleDsl', () => {
     expect(incremental).toBe(false);
     expect(result.chartData['16'].probing_depth_buccal[1]).toBeGreaterThanOrEqual(1);
     expect(result.chartData['16'].probing_depth_buccal[1]).toBeLessThanOrEqual(3);
-    expect(result.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(result.chartData['36'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
   it('B is per-tooth: indices recorded on other teeth do not leak', () => {
     const res = applyPerioRuleDsl('PD: 16 PROX = 5\nBOP: 17 B', { seed: 3 });
     // 17 only recorded BOP: its PD sites stay empty.
-    expect(res.chartData['17'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['17'].probing_depth_buccal).toEqual([null, null, null]);
     expect(res.chartData['17'].bleeding_buccal).toEqual([true, true, true]);
     // 16 recorded PD: mid sites filled.
     expect(res.chartData['16'].probing_depth_buccal[1]).toBeGreaterThanOrEqual(1);
@@ -252,7 +252,7 @@ describe('perioRuleDsl', () => {
     expect(tmOnly.chartData['36'].mobility).toBeNull();
     // A still triggers and counts unmentioned teeth for TM alone.
     expect(tmOnly.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
-    expect(tmOnly.chartData['36'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(tmOnly.chartData['36'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
   it('A skips non-empty and missing teeth; B never overwrites existing sites', () => {
@@ -268,7 +268,7 @@ describe('perioRuleDsl', () => {
     });
     expect(res.chartData['36'].probing_depth_buccal).toEqual([4, 0, 4]);
     expect(res.chartData['18'].tooth_type).toBe('missing');
-    expect(res.chartData['18'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['18'].probing_depth_buccal).toEqual([null, null, null]);
     // Existing mid value kept, empty lingual mid filled by B.
     expect(res.chartData['16'].probing_depth_buccal[1]).toBe(6);
     expect(res.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
@@ -348,5 +348,25 @@ describe('perioRuleDsl', () => {
     expect(prompt).toContain('MOB: 46 = 1');
     expect(prompt).not.toContain('REC: <');
     expect(prompt).not.toContain('PLQ: <');
+  });
+});
+
+describe('zero and negative GM in DSL', () => {
+  it('explicit PD 0 / GM 0 / negative GM are recorded, auto-fill does not overwrite 0', () => {
+    const res = applyPerioRuleDsl(
+      ['PD: 16 B = 0', 'GM: 16 B = -2', 'GM: 11 ALL = 0'].join('\n'),
+      { seed: 3 },
+    );
+    // B fill only touches blank sites; explicit 0 stays 0.
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['16'].recession_buccal).toEqual([-2, -2, -2]);
+    expect(res.chartData['11'].recession_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['11'].recession_lingual).toEqual([0, 0, 0]);
+    expect(isChartEmpty(res.chartData)).toBe(false);
+  });
+
+  it('GM below -10 down to -19 is accepted', () => {
+    const res = applyPerioRuleDsl('GM: 16 B = -13', { seed: 3 });
+    expect(res.chartData['16'].recession_buccal).toEqual([-13, -13, -13]);
   });
 });

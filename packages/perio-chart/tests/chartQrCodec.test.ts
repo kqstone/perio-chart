@@ -170,7 +170,7 @@ describe('chartQrCodec', () => {
     expect(encoded.qrCharLength).toBeLessThan(450);
 
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(1);
+    expect(decoded.version).toBe(2);
     expect(decoded.hasMeta).toBe(true);
     expect(decoded.meta).toEqual(meta);
     expect(decoded.chartData).toEqual(sample);

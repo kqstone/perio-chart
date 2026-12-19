@@ -2,17 +2,21 @@
 
 export type ToothType = 'natural' | 'implant' | 'crown' | 'bridge' | 'removable' | 'missing';
 
+/** One recorded site value; null = not recorded (blank), 0 = measured zero. */
+export type SiteValue = number | null;
+export type SiteTriple = [SiteValue, SiteValue, SiteValue];
+
 export interface ToothData {
   tooth_type: ToothType;
   mobility?: number | null;            // 0-3
   // Buccal side (颊侧): MB, B, DB
-  probing_depth_buccal: [number, number, number];
+  probing_depth_buccal: SiteTriple;
   bleeding_buccal: [boolean, boolean, boolean];
-  recession_buccal: [number, number, number];
+  recession_buccal: SiteTriple;
   // Lingual side (舌侧): ML, L, DL
-  probing_depth_lingual: [number, number, number];
+  probing_depth_lingual: SiteTriple;
   bleeding_lingual: [boolean, boolean, boolean];
-  recession_lingual: [number, number, number];
+  recession_lingual: SiteTriple;
   // Furcation — stored separately by side
   // Upper molars: furcation_buccal=[B] (1 site), furcation_lingual=[ML, DL] (2 sites)
   // Lower molars: furcation_buccal=[B] (1 site), furcation_lingual=[L] (1 site)
@@ -51,12 +55,12 @@ export const TOOTH_TYPE_CONFIG: Record<ToothType, { label: string; symbol: strin
 export const createDefaultToothData = (): ToothData => ({
   tooth_type: 'natural',
   mobility: null,
-  probing_depth_buccal: [0, 0, 0],
+  probing_depth_buccal: [null, null, null],
   bleeding_buccal: [false, false, false],
-  recession_buccal: [0, 0, 0],
-  probing_depth_lingual: [0, 0, 0],
+  recession_buccal: [null, null, null],
+  probing_depth_lingual: [null, null, null],
   bleeding_lingual: [false, false, false],
-  recession_lingual: [0, 0, 0],
+  recession_lingual: [null, null, null],
   furcation_buccal: null,
   furcation_lingual: null,
   plaque: [false, false, false, false],
@@ -110,15 +114,47 @@ export const createDefaultChartData = (): ChartData => {
   return data;
 };
 
+const SITE_FIELDS = [
+  'probing_depth_buccal',
+  'probing_depth_lingual',
+  'recession_buccal',
+  'recession_lingual',
+] as const;
+
+const normalizeSiteTriple = (raw: unknown, legacyZeroBlank: boolean): SiteTriple => {
+  const arr = Array.isArray(raw) ? raw : [];
+  return [0, 1, 2].map((i) => {
+    const v = arr[i];
+    if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+    // Legacy charts stored 0 for "not recorded"; only convert those.
+    if (legacyZeroBlank && v === 0) return null;
+    return v;
+  }) as SiteTriple;
+};
+
 export const buildChartData = (chartData?: ChartData): ChartData => {
   const data = createDefaultChartData();
-  Object.entries(chartData || {}).forEach(([fdi, tooth]) => {
+  // Historical data used 0 as blank for PD/GM and contained no nulls in
+  // those fields. New data uses null for blank, so any null marks the
+  // new format and its 0 values are measured zeros that must survive.
+  // A legacy chart is therefore migrated 0 -> null on load. (A new chart
+  // with every PD/GM site recorded has no nulls and is indistinguishable
+  // from legacy; that fully-recorded case is the one ambiguity.)
+  const entries = Object.entries(chartData || {});
+  const hasNullSite = entries.some(([, tooth]) =>
+    tooth && SITE_FIELDS.some((f) => Array.isArray(tooth[f]) && tooth[f].some((v) => v == null)));
+  const legacyZeroBlank = entries.length > 0 && !hasNullSite;
+  entries.forEach(([fdi, tooth]) => {
     if (!tooth) {
       return;
     }
     data[fdi] = {
       ...createDefaultToothData(),
       ...tooth,
+      probing_depth_buccal: normalizeSiteTriple(tooth.probing_depth_buccal, legacyZeroBlank),
+      probing_depth_lingual: normalizeSiteTriple(tooth.probing_depth_lingual, legacyZeroBlank),
+      recession_buccal: normalizeSiteTriple(tooth.recession_buccal, legacyZeroBlank),
+      recession_lingual: normalizeSiteTriple(tooth.recession_lingual, legacyZeroBlank),
       plaque: normalizePlaque(tooth.plaque),
     };
   });
@@ -150,21 +186,24 @@ export const isBlankTooth = (tooth?: ToothData) => {
   const bleeding = [...tooth.bleeding_buccal, ...tooth.bleeding_lingual];
   const recession = [...tooth.recession_buccal, ...tooth.recession_lingual];
   const plaque = normalizePlaque(tooth.plaque);
+  const furcation = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
   return (
     tooth.tooth_type === 'natural'
-    && !tooth.mobility
-    && probing.every((value) => !value)
+    && tooth.mobility == null
+    && probing.every((value) => value == null)
     && bleeding.every((value) => !value)
-    && recession.every((value) => !value)
+    && recession.every((value) => value == null)
     && plaque.every((value) => !value)
+    && furcation.every((value) => value == null)
   );
 };
 
-const mergeNumericRow = (current: number[], incoming?: number[] | null) => {
+const mergeNumericRow = (current: SiteTriple, incoming?: SiteTriple | null): SiteTriple => {
   if (!incoming) {
     return current;
   }
-  return current.map((value, index) => (value ? value : incoming[index] || 0));
+  // Only blank (null) cells are filled; a measured 0 is never overwritten.
+  return current.map((value, index) => (value != null ? value : incoming[index] ?? null)) as SiteTriple;
 };
 
 const mergeBoolRow = (current: boolean[], incoming?: boolean[] | null) => {
