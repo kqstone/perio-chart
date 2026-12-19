@@ -8,7 +8,6 @@ import {
   chartHasMeaningfulData,
   groupUncertainByTooth,
   mergeChartFillEmpty,
-  normalizePlaque,
 } from './types';
 import type { ChartData, ToothData, ToothFieldValue } from './types';
 import { CHART_TYPE_LABEL } from './templates/templateTypes';
@@ -214,38 +213,6 @@ export const PerioChartWorkspace: React.FC<{
     seenSavedTokenRef.current = savedToken;
     setIsDirty(false);
   }, [savedToken]);
-
-  const stats = useMemo(() => {
-    let bleeding = 0;
-    let totalSites = 0;
-    let deepPockets = 0;
-    let plaquePositive = 0;
-    let plaqueSites = 0;
-    Object.values(chartData).forEach((tooth) => {
-      if (tooth.tooth_type === 'missing') {
-        return;
-      }
-      const allBleeding = [...tooth.bleeding_buccal, ...tooth.bleeding_lingual];
-      const allProbingDepth = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual];
-      const plaque = normalizePlaque(tooth.plaque);
-      bleeding += allBleeding.filter(Boolean).length;
-      totalSites += 6;
-      deepPockets += allProbingDepth.filter((value) => value >= 4).length;
-      plaquePositive += plaque.filter(Boolean).length;
-      plaqueSites += 4;
-    });
-    const plaqueFree = Math.max(0, plaqueSites - plaquePositive);
-    return {
-      bleeding,
-      totalSites,
-      deepPockets,
-      bopPercent: totalSites > 0 ? Math.round((bleeding / totalSites) * 100) : 0,
-      plaquePositive,
-      plaqueFree,
-      plaqueSites,
-      pcrPercent: plaqueSites > 0 ? Math.round((plaqueFree / plaqueSites) * 100) : 0,
-    };
-  }, [chartData]);
 
   const handleSave = async () => {
     if (!onSave) {
