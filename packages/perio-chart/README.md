@@ -4,6 +4,8 @@
 
 完整项目（Docker 网页版、Windows 桌面版、安卓版）见仓库：https://github.com/kqstone/perio-chart
 
+本包是检查数据的记录组件，不是医疗器械，不提供诊断或治疗功能；宿主应用中的统计与参考分层不构成诊断或治疗建议。
+
 ![牙周检查表](https://raw.githubusercontent.com/kqstone/perio-chart/main/apps/website/public/chart.png)
 
 *截图为虚拟病例。*
@@ -65,6 +67,8 @@ MIT
 React components for periodontal charting: probing depth (PD), recession (REC), bleeding on probing (BOP), plaque, mobility (TM) and furcation (FURC) at six sites per tooth, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
 
 The full project (Docker web app, Windows desktop, Android) lives in the repo: https://github.com/kqstone/perio-chart
+
+This package is a data-recording component. It is not a medical device and provides no diagnosis or treatment functionality; statistics and reference stratification in a host app are not diagnostic or treatment advice.
 
 ## Install
 

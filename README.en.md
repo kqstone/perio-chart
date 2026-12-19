@@ -14,7 +14,7 @@
   <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-A periodontal charting tool. It records probing depth (PD), recession (REC), bleeding on probing (BOP), plaque, mobility and furcation involvement at six sites per tooth for the full dentition, then works out per-exam statistics and a PRA risk grade. Repeat exams show up as trends, and everything prints on one A4 page.
+A periodontal charting tool. It records probing depth (PD), recession (REC), bleeding on probing (BOP), plaque, mobility and furcation involvement at six sites per tooth for the full dentition, then works out per-exam statistics and a PRA reference stratification. Repeat exams show up as trends, and everything prints on one A4 page.
 
 The repo ships in a few forms; pick the one that fits:
 
@@ -31,14 +31,15 @@ The repo ships in a few forms; pick the one that fits:
 
 - Full dentition, six sites per tooth: PD, REC, BOP, plaque, mobility (TM), furcation (FURC) and tooth type (missing, implant, etc.). An unrecorded TM/FURC stays blank, which is kept distinct from an explicitly recorded 0.
 - Per-exam statistics: BOP %, sites with PD ≥ 4 mm, sites with PD ≥ 6 mm, and plaque control record (PCR).
-- PRA risk assessment (Lang & Tonetti 2003): six parameters graded low/moderate/high, an overall risk grade and a suggested recall interval. Bone loss percentage, smoking and systemic factors are recorded per exam, so an old assessment does not change when newer values are entered. If those three are missing, the PRA result is only partial.
+- PRA reference stratification (Lang & Tonetti 2003): six parameters graded low/moderate/high against the literature thresholds, an overall reference grade and the literature-suggested recall interval. Bone loss percentage, smoking and systemic factors are recorded per exam, so an old result does not change when newer values are entered. If those three are missing, the result is only partial.
+- This is a recording and statistics tool for periodontal examination data. It is not a medical device and does not provide diagnosis or treatment. Statistics and the PRA reference stratification are not diagnostic or treatment advice; clinical decisions remain with the treating professional. Terms and privacy policy for the web version are at `/terms/en` and `/privacy/en` on the website.
 - Trends across exams: the four indicators above, charted over a patient's visits.
 - Printing: chart, statistics and PRA on a single A4 portrait page. Empty patient fields print as "unknown" rather than being hidden.
 - QR exchange: a chart can be encoded as a QR code, scanned in on a phone, or read on the desktop with a USB barcode scanner in keyboard-wedge mode.
 - Auto-fill: when only part of the chart was dictated or entered, unmentioned sites can be filled with default values. Two separate switches control unmentioned teeth and unmentioned sites on mentioned teeth. It only fills blanks and never overwrites recorded values.
 - Android voice entry: offline Chinese speech recognition (models are downloaded in the app, roughly 199 MB for the streaming preview model and 240 MB for the full-sentence model). The transcript is converted into chart entries by an LLM. You supply an OpenAI-compatible endpoint and API key in the settings; without one, entry is by touch and typed text only.
 
-![PRA risk assessment radar chart](apps/website/public/pra-radar.png)
+![PRA reference stratification radar chart (fictional case)](apps/website/public/pra-radar.png)
 
 ![Indicator trends across exams](apps/website/public/stats.png)
 

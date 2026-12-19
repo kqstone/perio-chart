@@ -67,5 +67,13 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 .pra-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 .pra-badge{background:#FEE2E2;color:#B91C1C;font-size:12px;font-weight:700;padding:3px 12px;border-radius:99px}
 @media(max-width:820px){.pra-row{grid-template-columns:1fr}.pra-frame{padding:24px}}
+.legal{max-width:820px;margin:auto;padding:48px 24px 8px;line-height:1.85;color:#334155;font-size:15px}
+.legal h1{font-size:32px;margin:0 0 8px}
+.legal-updated{color:#94A3B8;font-size:13px;margin-bottom:20px}
+.legal-section{padding:18px 0 0}
+.legal-section h2{font-size:19px;text-align:left;margin:0 0 8px}
+.legal p{margin-bottom:12px}
+.legal-links{margin-top:28px}
+.legal a{color:#0D9488}
 .logo{white-space:nowrap}.nav .btn{white-space:nowrap}
 @media(max-width:480px){.logo{font-size:15px}.nav{gap:14px;padding:12px 16px}.btn{padding:8px 14px}}

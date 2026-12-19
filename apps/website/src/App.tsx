@@ -1,11 +1,13 @@
+import { LegalPage } from './Legal';
+
 const APP_URL = '/app/';
 const RELEASES_URL = 'https://github.com/kqstone/perio-chart/releases';
 const REPO_URL = 'https://github.com/kqstone/perio-chart';
 
 const FEATURES: Array<[string, string, string]> = [
   ['✎', '快速录入', '点选、键盘与扫码枪录入，自动填规则补齐未提及位点，语音口述生成检查表。'],
-  ['◔', '统计与 PRA', '当次 BOP%、深袋位点、菌斑率自动汇总；Lang & Tonetti PRA 风险与复查间隔一键评估。'],
-  ['↗', '复查趋势', '同一患者历次检查指标趋势对比，治疗效果变化一目了然。'],
+  ['◔', '统计与 PRA', '当次 BOP%、深袋位点、菌斑率自动汇总；Lang & Tonetti 文献模型参考分层与复查间隔参考一并算出。'],
+  ['↗', '复查趋势', '同一患者历次检查指标趋势对比，变化一目了然。'],
   ['⎙', 'A4 打印', '检查表、统计与 PRA 一页打完，患者信息齐全，空字段显示「未知」。'],
   ['▦', '二维码交换', '检查表生成二维码，手机扫码带入、桌面扫码枪直接读入。'],
   ['⚿', '多用户与数据隔离', '网页版账号注册登录，各医生数据互不可见；管理员可控注册审批。'],
@@ -21,6 +23,9 @@ const PRA_ROWS: Array<[string, string, string, string]> = [
 ];
 
 export function App() {
+  if (/^\/(terms|privacy)(\/en)?\/?$/.test(window.location.pathname)) {
+    return <LegalPage pathname={window.location.pathname} />;
+  }
   return (
     <>
       <header>
@@ -50,8 +55,7 @@ export function App() {
               录得快、<em>看得清</em>
             </h1>
             <p className="sub">
-              全口六位点探诊深度、退缩、出血、菌斑、松动度与根分叉，一张表录完；当次统计、PRA
-              风险评估与复查趋势自动生成，A4 一页打印。
+              全口六位点探诊深度、退缩、出血、菌斑、松动度与根分叉，一张表录完；当次统计、PRA 参考分层与历次趋势自动生成，A4 一页打印。
             </p>
             <div className="cta">
               <a className="primary" href={APP_URL}>
@@ -77,7 +81,7 @@ export function App() {
           </div>
           <div>
             <b>6 参数</b>
-            <span>PRA 风险自动评估</span>
+            <span>PRA 文献模型参考分层</span>
           </div>
           <div>
             <b>4 指标</b>
@@ -107,8 +111,8 @@ export function App() {
 
       <section id="pra">
         <div className="kicker">PRA &amp; TRENDS</div>
-        <h2>PRA 风险评估与指标变化</h2>
-        <p className="lead">每次检查自动评估，历次趋势一目了然</p>
+        <h2>PRA 参考分层与指标变化</h2>
+        <p className="lead">每次检查自动统计，历次趋势一目了然</p>
 
         <div className="frame pra-frame">
           <div className="pra-row">
@@ -116,7 +120,7 @@ export function App() {
               <h3>PRA 雷达图</h3>
               <p>
                 基于 Lang &amp; Tonetti
-                模型的六参数评估，总体风险等级与复查间隔自动给出，写进病历有据可依。
+                模型的六个参数逐项对照文献阈值，给出风险因素参考分层与文献建议的复查间隔参考。不构成诊断或治疗建议，临床决策由医生结合检查判断。
               </p>
               <table className="pra-table">
                 <tbody>
@@ -130,17 +134,17 @@ export function App() {
                 </tbody>
               </table>
               <div className="pra-recall">
-                <b>复查间隔建议：3 个月</b>
+                <b>文献建议复查间隔参考：3 个月</b>
                 <br />
-                <span>建议下次复查不晚于 2026-04-15</span>
+                <span>按文献间隔推算：2026-04-15 前</span>
               </div>
             </div>
             <div>
               <div className="pra-head">
-                <b>PRA 牙周风险评估</b>
+                <b>PRA 风险因素参考分层</b>
                 <span className="pra-badge">高风险</span>
               </div>
-              <img src="/pra-radar.png" alt="PRA 风险评估蛛网图" style={{ width: '100%', display: 'block' }} />
+              <img src="/pra-radar.png" alt="PRA 参考分层雷达图（虚拟病例）" style={{ width: '100%', display: 'block' }} />
             </div>
           </div>
         </div>
@@ -153,7 +157,7 @@ export function App() {
             <h3>指标变化趋势</h3>
             <p>
               BOP 出血位点、PD≥4mm 与 ≥6mm 位点、菌斑 PCR
-              四项指标历次对比，治疗前后改善多少，一眼看清。
+              四项指标历次对比，变化多少一眼看清。
             </p>
             <ul>
               <li>四张趋势图 + 历次对比表</li>
@@ -203,6 +207,8 @@ export function App() {
       <footer>
         <div className="foot">
           <span>© 2026 PerioChart</span>
+          <a href="/terms">用户协议</a>
+          <a href="/privacy">隐私政策</a>
           <a href={REPO_URL}>使用说明</a>
           <a href={RELEASES_URL}>更新日志</a>
           <a href={REPO_URL}>GitHub</a>

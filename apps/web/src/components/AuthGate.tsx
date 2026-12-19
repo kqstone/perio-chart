@@ -3,6 +3,7 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Checkbox,
   Divider,
   Dropdown,
   Form,
@@ -51,6 +52,33 @@ import {
   shouldAutoStartSso,
   ssoErrorMessage,
 } from './ssoHelpers';
+
+const CONSENT_TEXT = (
+  <>
+    我已阅读并同意
+    <a href="/terms" target="_blank" rel="noreferrer">
+      《用户协议》
+    </a>
+    <a href="/privacy" target="_blank" rel="noreferrer">
+      《隐私政策》
+    </a>
+    ，并确认录入患者数据前已取得患者同意或已脱敏
+  </>
+);
+
+function LegalLinks() {
+  return (
+    <p className="auth-legal">
+      <a href="/terms" target="_blank" rel="noreferrer">
+        用户协议
+      </a>
+      {' · '}
+      <a href="/privacy" target="_blank" rel="noreferrer">
+        隐私政策
+      </a>
+    </p>
+  );
+}
 
 const STATUS_TAGS: Record<AuthUser['approval_status'], { color: string; label: string }> = {
   pending: { color: 'gold', label: '待审批' },
@@ -487,6 +515,22 @@ function AuthPage({
               </Space.Compact>
             </Form.Item>
           ) : null}
+          {mode === 'register' ? (
+            <Form.Item
+              name="agree"
+              valuePropName="checked"
+              rules={[
+                {
+                  validator: (_, value) =>
+                    value
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('请先阅读并同意用户协议与隐私政策')),
+                },
+              ]}
+            >
+              <Checkbox className="auth-consent">{CONSENT_TEXT}</Checkbox>
+            </Form.Item>
+          ) : null}
           <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
             {mode === 'login' ? '登录' : '注册'}
           </Button>
@@ -499,6 +543,7 @@ function AuthPage({
             </Button>
           </>
         ) : null}
+        <LegalLinks />
       </Card>
     </div>
   );
@@ -521,6 +566,7 @@ function SsoBindPage({
     data.has_email_conflict ? 'bind' : 'create'
   );
   const [submitting, setSubmitting] = useState(false);
+  const [agree, setAgree] = useState(false);
   const [captcha, setCaptcha] = useState<{ captcha_id: string; image_base64: string } | null>(
     null
   );
@@ -659,11 +705,20 @@ function SsoBindPage({
               将以 {data.identity.email} 创建本地账号并与 Gingiva
               账号绑定，无需邮箱验证码；若开启注册审批，需管理员通过后才能登录。
             </p>
+            <Checkbox
+              className="auth-consent"
+              checked={agree}
+              onChange={(e) => setAgree(e.target.checked)}
+              style={{ marginBottom: 12 }}
+            >
+              {CONSENT_TEXT}
+            </Checkbox>
             <Button
               type="primary"
               size="large"
               block
               loading={submitting}
+              disabled={!agree}
               onClick={() => void submitCreate()}
             >
               创建新账号并登录
@@ -673,6 +728,7 @@ function SsoBindPage({
         <Button type="link" block onClick={onCancel} style={{ marginTop: 8 }}>
           返回本地账号登录
         </Button>
+        <LegalLinks />
       </Card>
     </div>
   );

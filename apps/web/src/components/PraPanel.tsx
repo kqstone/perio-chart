@@ -32,7 +32,7 @@ export const PraRadar: React.FC<{ pra: PraResult; size?: number }> = ({ pra, siz
       viewBox="0 0 360 310"
       style={{ width: size, maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
       role="img"
-      aria-label="PRA 风险雷达图"
+      aria-label="PRA 风险因素参考分层雷达图"
     >
       {ring(1, '#fef2f2')}
       {ring(0.7, '#fffbeb')}
@@ -58,7 +58,7 @@ export const PraOverallBadge: React.FC<{ pra: PraResult }> = ({ pra }) =>
   pra.overall ? (
     <span className={`risk-badge ${pra.overall}`}>{RISK_LABELS[pra.overall]}风险</span>
   ) : (
-    <span className="risk-badge partial">部分评估</span>
+    <span className="risk-badge partial">参数待补充</span>
   );
 
 /** Radar + six-parameter table. Recall advice only where the caller asks for it. */
@@ -83,10 +83,13 @@ export const PraDetail: React.FC<{
         ))}
       </tbody>
     </table>
+    <p className="pra-disclaimer">
+      基于 Lang &amp; Tonetti 文献模型的风险因素参考分层，不构成诊断或治疗建议，临床决策由医生结合检查判断。
+    </p>
     {showRecall && pra.recallMonths != null && examDate ? (
       <div className="pra-recall">
-        <strong>复查间隔建议：{pra.recallMonths} 个月</strong>
-        <span>建议下次复查不晚于 {nextRecallDate(examDate, pra.recallMonths)}</span>
+        <strong>文献建议复查间隔参考：{pra.recallMonths} 个月</strong>
+        <span>按文献间隔推算：{nextRecallDate(examDate, pra.recallMonths)} 前</span>
       </div>
     ) : null}
   </div>
