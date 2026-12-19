@@ -1,8 +1,81 @@
-# @kqstone/perio-chart
+<p align="center">
+  <img src="apps/website/public/logo.svg" alt="PerioChart logo" width="96" />
+</p>
 
-牙周检查表 React UI 组件库：检查表格子、录入工作台、识别对照、模板列表与坐标微调编辑器。组件本身纯前端无后端依赖，通过 props 与回调接入任意病例系统或调试台。
+<h1 align="center">PerioChart 牙周检查表</h1>
 
-## 安装
+<p align="center">
+  <a href="README.md">中文</a> | <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@kqstone/perio-chart"><img src="https://img.shields.io/npm/v/@kqstone/perio-chart" alt="npm version" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
+  <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
+记录全口牙周检查的工具：每颗牙六个位点的探诊深度（PD）、退缩（REC）、探诊出血（BOP）、菌斑、松动度和根分叉，录完自动算当次统计和 PRA 风险等级，历次检查可以看趋势，A4 一页打印。
+
+同一个仓库里有几种用法，按需要选：
+
+- **网页版（Docker 自部署）**：多用户，注册登录，各看各的患者数据。适合科室或几个人共用一台服务器。
+- **桌面版（Windows）**：单机使用，数据存在本机 SQLite，不用注册。
+- **安卓版**：手机上录入，支持离线语音口述填表（语音转文字在本机，口述内容转成表格需要自己配置一个 LLM API，见下文）。
+- **npm 组件包 `@kqstone/perio-chart`**：把检查表组件嵌进自己的病例系统，数据存哪、账号怎么做由宿主决定，组件本身不联网、没有账号体系。
+
+![牙周检查表：全口六位点 PD、REC、BOP 等记录](apps/website/public/chart.png)
+
+*截图为虚拟病例，下同。*
+
+## 功能
+
+- 全口 32 颗牙、每牙六位点录入：PD、REC、BOP、菌斑、松动度（TM）、根分叉（FURC）、牙型（缺失、种植等）。未记录的 TM/FURC 保持空白，和明确录的 0 区分。
+- 当次统计：BOP%、PD≥4mm 位点数、PD≥6mm 位点数、菌斑检出率（PCR）。
+- PRA 风险评估（Lang & Tonetti 2003）：六个参数分低/中/高，给出总体风险和建议复查间隔。骨吸收百分比、吸烟、全身因素按每次检查单独记录，历史评估不随后来修改而变化；这三项没填时 PRA 只能算出一部分。
+- 历次检查趋势：同一患者多次检查的四项指标变化。
+- A4 纵向一页打印：检查表、统计和 PRA 在同一页，患者信息空字段打印为「未知」。
+- 二维码交换：检查表生成二维码，手机扫码带入；桌面端支持 USB 扫码枪（键盘模式）直接读入。
+- 自动填：口述或只录了部分位点时，未提及的位点可按规则补默认值，两个开关分别控制「未提及的牙」和「提及的牙未提及的位点」，只填空位、不覆盖已录数据。
+- 安卓语音录入：离线中文识别（模型需在应用内下载，流式预览约 199MB、高精度整句约 240MB），识别文字再由 LLM 转成填表指令。LLM 要自己在设置里填 OpenAI 兼容接口的地址和 API Key，不配就只能用手录和文字输入。
+
+![PRA 风险评估雷达图](apps/website/public/pra-radar.png)
+
+![历次检查指标变化趋势](apps/website/public/stats.png)
+
+## 快速开始
+
+### Docker 自部署（网页版）
+
+单镜像内含前端、后端与 PostgreSQL，只暴露一个 HTTP 端口（默认 8080）：
+
+```bash
+git clone https://github.com/kqstone/perio-chart.git
+cd perio-chart
+cp example.env .env   # 改掉里面的密码
+docker compose up -d
+```
+
+浏览器打开 `http://<主机>:8080` 是官网，点「进入工作台」或直接打开 `http://<主机>:8080/app/` 注册、登录使用。每个用户只能看到自己的患者数据。
+
+几个要注意的点：
+
+- **首个管理员**：`.env` 里的 `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` 只在用户表为空时用来创建管理员，创建后可以删掉这三行。忘记管理员密码时在容器内重置：`docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password '新密码'`。
+- **注册审批**：默认新注册不需审批、注册即用。管理员可在「用户管理」里改成需审批或关闭开放注册，改完即时生效；`PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` 只是首次启动的默认值。
+- **数据库变量**：`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 只在数据卷首次初始化时生效，之后改 `.env` 不会改库里的账号。
+- **数据与备份**：全部数据在 `perio-data` 卷的 `/data` 下（PostgreSQL 数据在 `/data/pg`），升级镜像保留该卷即可。手动备份：`docker exec perio-chart perio-backup`，备份文件写到 `/data/backups/`。PostgreSQL 只监听容器内 127.0.0.1，不对外。
+- **HTTPS**：容器本身只提供 HTTP。局域网或 Tailscale 内可以直接用；要挂公网域名，在前面加一层反向代理做 TLS，例如 Caddy：`perio.example.com { reverse_proxy 127.0.0.1:8080 }`。
+- **镜像标签**：`main` 分支推送发布 `edge` 和 `sha-<short>`，打 `v*` tag 时发布语义版本和 `latest`（amd64 + arm64）。`docker-compose.yml` 默认用 `latest`；想跟最新开发版就改成 `edge`。
+
+不用 compose 也可以直接 `docker run`，把上面 `.env` 里的变量用 `-e` 传进去，挂 `-v perio-data:/data -p 8080:8080`，镜像 `ghcr.io/kqstone/perio-chart:latest`。
+
+### 桌面版 / 安卓版下载
+
+安装包在 [Releases](https://github.com/kqstone/perio-chart/releases) 里，桌面版和安卓版是分开的预发布（`desktop-v*`、`mobile-v*`），取最新的：
+
+- Windows：`perio-chart-desktop-*-setup.exe`。安装包没有代码签名，首次运行 Windows 可能弹 SmartScreen 提示，确认来源后继续即可。数据存在本机，单用户、无登录。
+- Android：`perio-chart-mobile-*.apk`，直接安装。语音录入的离线模型和 LLM API 在应用设置里配（见上文功能说明）。
+
+### npm 包接入
 
 ```bash
 pnpm add @kqstone/perio-chart
@@ -11,9 +84,7 @@ pnpm add @kqstone/perio-chart
 
 Peer dependencies：`react@^19.0.0`、`react-dom@^19.0.0`、`antd@^6.0.0`、`@ant-design/icons@^6.0.0`。
 
-## 快速上手
-
-在应用入口引入组件样式，并确保外层包裹 Ant Design 的 `<App>`（工作台和模板编辑器内部通过 `App.useApp()` 弹出提示）：
+在应用入口引入组件样式，并确保外层包裹 Ant Design 的 `<App>`（工作台内部通过 `App.useApp()` 弹出提示）：
 
 ```tsx
 import { App as AntdApp, ConfigProvider } from 'antd';
@@ -27,6 +98,7 @@ export function App() {
         <PerioChartWorkspace
           initialChartData={buildChartData()}
           onSave={async (data) => {
+            // data 是整张检查表，存到你自己的后端
             console.log('saved chart', data);
           }}
         />
@@ -36,63 +108,44 @@ export function App() {
 }
 ```
 
-## 主要导出
+主要导出（完整清单以 `packages/perio-chart/src/index.ts` 为准）：
 
-- **核心组件**
-  - `PerioChartWorkspace`：带统计摘要（BOP / PCR / PD>=4mm）、保存、图片识别、识别记录回溯与对照弹窗的完整工作台
-  - `PerioChartBoard`：32 颗牙四象限交互检查表网格
-  - `ToothColumn`：单牙位列组件（PD、BOP、菌斑 Plq、REC、根分叉 Furc、松动度 Mob、牙型）
-  - `PerioRecognizeCompare`：原件预览与识别草稿左右对照组件
-- **模板编辑组件**
-  - `PerioTemplatesPage`：模板管理列表页
-  - `PerioTemplateEditor`：支持 ROI 框拖拽、行高与列坐标钉选/插值微调、试识别的编辑器
-- **数据与布局工具**
-  - `buildChartData`、`createDefaultChartData`、`createDefaultToothData`、`mergeChartFillEmpty`、`chartHasMeaningfulData`、`isBlankTooth`、`normalizePlaque`、`plaqueBuccal`、`plaqueLingual`、`groupUncertainByTooth`
-  - `normalizeLayout`、`mapLayout`、`setRoiBox`、`unlockRoi`、`pinColumn`、`pinRow`、`setRowHeight`、`resizeRowFromTop`、`setRowDetect`、`unpinAll`、`columnBounds`
+- 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（32 颗牙检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
+- 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `ChartData` / `ToothData` 类型。
+- 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
+- 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
-## 本地开发与调试
+注意 PRA、统计趋势、患者管理这些在 `apps/web` 里，不在 npm 包内。包里只有检查表本身和相关工具。
+
+## 本地开发
+
+需要 Node 和 pnpm（仓库锁定 `pnpm@10.34.10`）。
 
 ```bash
 pnpm install
-pnpm dev:playground  # 启动 playground (http://127.0.0.1:3020)
-pnpm dev:web         # 启动患者工作台前端
-pnpm dev:server      # 启动工作台本地 SQLite API
-pnpm typecheck       # TypeScript 类型检查
-pnpm lint            # ESLint 检查
-pnpm test            # 运行单元测试与 Antd 6 契约检查
-pnpm build           # tsup 构建 packages/perio-chart/dist/
+pnpm dev:web         # 患者工作台前端（http://127.0.0.1:5174）
+pnpm dev:server      # 工作台本地 API（SQLite）
+pnpm dev:website     # 官网（http://127.0.0.1:3030）
+pnpm dev:playground  # 组件调试页（http://127.0.0.1:3020）
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build           # 构建 npm 包到 packages/perio-chart/dist/
 ```
 
-## 仓库结构（monorepo）
+仓库结构（monorepo）：
 
-- `packages/perio-chart`：npm 包 `@kqstone/perio-chart` 本体
-- `apps/web`：患者工作台（前端 + 本地 SQLite API 服务）
-- `apps/desktop`：Electron 桌面端（复用 web 构建产物与服务，独立 npm 安装）
-- `apps/mobile`：Capacitor 安卓小工具
+- `packages/perio-chart`：npm 包本体
+- `apps/web`：患者工作台（前端 + 后端服务，桌面版和 Docker 版共用）
+- `apps/website`：官网（Docker 部署时 `/` 是官网、`/app/` 是工作台）
+- `apps/desktop`：Electron 桌面端，复用 web 构建产物，独立 npm 安装、不在 pnpm workspace 里
+- `apps/mobile`：Capacitor 安卓版
 - `apps/playground`：组件调试页
-- `apps/website`：官网（Docker 部署时 `/` 为官网、`/app/` 为工作台）
 
-## Docker 部署（多用户）
+## 数据与隐私
 
-单镜像内含前端、后端与 PostgreSQL，只暴露一个 HTTP 端口（默认 8080）：
+桌面版数据在本机 SQLite 文件里；Docker 版在你自己服务器的数据卷里；安卓版存在手机本地。npm 组件不发任何网络请求。唯一会把内容发出去的是安卓语音录入里你自己配置的 LLM 接口——口述文字会发到那个接口，配之前想清楚。离线语音识别本身在本机完成。
 
-```bash
-docker run -d --name perio-chart \
-  -p 8080:8080 \
-  -v perio-data:/data \
-  -e ADMIN_USERNAME=admin \
-  -e ADMIN_EMAIL=admin@example.com \
-  -e ADMIN_PASSWORD='change-me-please' \
-  ghcr.io/kqstone/perio-chart:latest
-```
+## License
 
-或使用仓库根目录的 `docker-compose.yml`：先 `cp example.env .env` 并修改其中的密码等变量，再 `docker compose up -d`。`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 设置内置 PostgreSQL 的库名、用户名与密码，仅在数据卷首次初始化时生效。浏览器打开 `http://<主机>:8080` 是官网，点「进入工作台」或直接打开 `http://<主机>:8080/app/` 注册、登录使用；每个用户只能看到自己的患者数据，管理员在「用户管理」里审批/启停用账号。
-
-- **首个管理员**：`ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` 仅在用户表为空时创建管理员，创建后可删除。忘记密码时在容器内重置：`docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password '新密码'`。
-- **注册审批**：默认新注册不需审批、注册即用。管理员可在「用户管理」里打开「新注册需审批」或关闭「开放注册」，即时生效；也可用环境变量 `PERIO_REQUIRE_APPROVAL=true` / `PERIO_ALLOW_REGISTER=false` 设置首次默认值。
-- **数据卷**：`/data` 卷保存全部数据（PostgreSQL 数据在 `/data/pg`，备份在 `/data/backups`），升级镜像时保留该卷即可。PostgreSQL 只监听容器内 127.0.0.1，不对外暴露。
-- **备份**：`docker exec perio-chart perio-backup` 生成 `pg_dump` 备份到 `/data/backups/`。
-- **公网 HTTPS**：容器本身只提供 HTTP。局域网 / Tailscale 内可直接用；公网域名访问请在前面加一层反向代理做 TLS，例如 Caddy 一行：`perio.example.com { reverse_proxy 127.0.0.1:8080 }`。
-- **镜像标签**：`main` 推送发布 `edge` 与 `sha-<short>`，`v*` tag 发布语义版本与 `latest`（amd64 + arm64）。
-
-桌面端不受影响：仍为本地 SQLite 单用户、无登录。
+[MIT](LICENSE)
