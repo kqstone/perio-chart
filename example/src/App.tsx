@@ -481,6 +481,35 @@ export default function App() {
     [activeChart, activePatient, chartDate, loadFirstPage, praInputs, searchQuery]
   );
 
+  // Auto-save PRA inputs (bone loss, smoking, systemic) with debounce.
+  useEffect(() => {
+    if (!activeChart || !praDirty) return;
+    const chartId = activeChart.id;
+    const snapshot = praInputs;
+    const timer = window.setTimeout(() => {
+      updateChart(chartId, {
+        bone_loss_percent: snapshot.boneLossPercent,
+        smoking: snapshot.smoking,
+        systemic: snapshot.systemic,
+      })
+        .then((updated) => {
+          setActiveChart((prev) => (prev && prev.id === chartId ? { ...prev, ...updated } : prev));
+          setLatestChart((prev) => (prev && prev.id === chartId ? { ...prev, ...updated } : prev));
+          setSavedPraInputs((prev) =>
+            prev.boneLossPercent === snapshot.boneLossPercent &&
+            prev.smoking === snapshot.smoking &&
+            prev.systemic === snapshot.systemic
+              ? prev
+              : snapshot
+          );
+        })
+        .catch((err) => {
+          message.error(err instanceof Error ? err.message : 'PRA 指标自动保存失败');
+        });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [activeChart, praDirty, praInputs]);
+
   // Ctrl+S saves the chart.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -741,59 +770,69 @@ export default function App() {
           </main>
         ) : (
           <main className="page patient-page">
-            <button
-              type="button"
-              className="back-link"
-              onClick={() =>
-                confirmDiscardIfNeeded(() => {
-                  setView('home');
-                  void loadFirstPage(searchQuery);
-                })
-              }
-            >
-              <ArrowLeftOutlined /> 返回患者列表
-            </button>
+            <div className="patient-topbar">
+              <div className="patient-topbar-inner">
+                <header className="patient-head">
+                  <Tooltip title="返回患者列表">
+                    <button
+                      type="button"
+                      className="back-icon-btn"
+                      aria-label="返回患者列表"
+                      onClick={() =>
+                        confirmDiscardIfNeeded(() => {
+                          setView('home');
+                          void loadFirstPage(searchQuery);
+                        })
+                      }
+                    >
+                      <ArrowLeftOutlined />
+                    </button>
+                  </Tooltip>
+                  <span className="avatar small">{draft.name.trim().slice(0, 1) || '新'}</span>
+                  <div className="patient-title-row">
+                    <Tooltip title={summaryMeta || '填写基本信息后保存'}>
+                      <h1 className="patient-title">{draft.name.trim() || '新建患者'}</h1>
+                    </Tooltip>
+                    {draft.record_no ? <Tag className="record-tag">{draft.record_no}</Tag> : null}
+                    {patientDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                  </div>
+                </header>
 
-            <header className="patient-head">
-              <span className="avatar large">{draft.name.trim().slice(0, 1) || '新'}</span>
-              <div>
-                <h1 className="patient-title">{draft.name.trim() || '新建患者'}</h1>
-                <p className="page-sub">{summaryMeta || '填写基本信息后保存'}</p>
+                <Tabs
+                  className="patient-tabs"
+                  activeKey={tab}
+                  onChange={(key) => {
+                    const next = key as PatientTab;
+                    if (next === tab) return;
+                    confirmDiscardIfNeeded(() => setTab(next));
+                  }}
+                  items={[
+                    { key: 'basic', label: '基本信息' },
+                    {
+                      key: 'chart',
+                      label: tabsLocked ? (
+                        <Tooltip title="先保存患者信息">检查表</Tooltip>
+                      ) : (
+                        '检查表'
+                      ),
+                      disabled: tabsLocked,
+                    },
+                    {
+                      key: 'stats',
+                      label: tabsLocked ? (
+                        <Tooltip title="先保存患者信息">指标统计与变化</Tooltip>
+                      ) : (
+                        '指标统计与变化'
+                      ),
+                      disabled: tabsLocked,
+                    },
+                  ]}
+                />
               </div>
-              {draft.record_no ? <Tag className="record-tag">{draft.record_no}</Tag> : null}
-              {patientDirty ? <span className="dirty-dot">● 未保存</span> : null}
-            </header>
+            </div>
 
-            <Tabs
-              activeKey={tab}
-              onChange={(key) => {
-                const next = key as PatientTab;
-                if (next === tab) return;
-                confirmDiscardIfNeeded(() => setTab(next));
-              }}
-              items={[
-                { key: 'basic', label: '基本信息' },
-                {
-                  key: 'chart',
-                  label: tabsLocked ? (
-                    <Tooltip title="先保存患者信息">检查表</Tooltip>
-                  ) : (
-                    '检查表'
-                  ),
-                  disabled: tabsLocked,
-                },
-                {
-                  key: 'stats',
-                  label: tabsLocked ? (
-                    <Tooltip title="先保存患者信息">指标统计与变化</Tooltip>
-                  ) : (
-                    '指标统计与变化'
-                  ),
-                  disabled: tabsLocked,
-                },
-              ]}
-            />
-
+            <div className={`patient-body${tab === 'chart' && activePatient ? ' is-chart' : ''}`}>
+              <div className="patient-body-inner">
             {tab === 'basic' ? (
               <div className="basic-layout">
                 <div className="basic-main">
@@ -935,28 +974,53 @@ export default function App() {
             {tab === 'chart' && activePatient ? (
               <div className="chart-layout">
                 <aside className="date-list">
-                  <h4>检查日期</h4>
-                  {activePatient.charts.map((chart, index) => (
+                  <div className="date-list-head">
+                    <h4>检查日期</h4>
                     <button
-                      key={chart.id}
                       type="button"
-                      className={`date-item${chart.id === activeChart?.id ? ' on' : ''}`}
-                      onClick={() => {
-                        if (chart.id === activeChart?.id) return;
-                        confirmDiscardIfNeeded(() => loadChartDetail(chart.id));
-                      }}
+                      className="date-item new"
+                      onClick={() => confirmDiscardIfNeeded(() => setNewChartModalOpen(true))}
                     >
-                      {chart.chart_date}
-                      {index === 0 ? <small>最新</small> : null}
+                      <PlusOutlined /> 新建检查
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="date-item new"
-                    onClick={() => confirmDiscardIfNeeded(() => setNewChartModalOpen(true))}
-                  >
-                    <PlusOutlined /> 新建检查
-                  </button>
+                  </div>
+                  <div className="date-list-scroll">
+                    {activePatient.charts.map((chart, index) => (
+                      <div
+                        key={chart.id}
+                        className={`date-item${chart.id === activeChart?.id ? ' on' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="date-item-main"
+                          onClick={() => {
+                            if (chart.id === activeChart?.id) return;
+                            confirmDiscardIfNeeded(() => loadChartDetail(chart.id));
+                          }}
+                        >
+                          <span className="date-item-text">{chart.chart_date}</span>
+                          {index === 0 ? <span className="date-latest-dot" title="最新" /> : null}
+                        </button>
+                        <Popconfirm
+                          title="确定删除本次检查记录吗？"
+                          okText="确定"
+                          okButtonProps={{ danger: true }}
+                          cancelText="取消"
+                          onConfirm={() => void handleDeleteChart(chart.id)}
+                        >
+                          <button
+                            type="button"
+                            className="date-del-btn"
+                            aria-label={`删除 ${chart.chart_date} 检查记录`}
+                            title="删除本次检查"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <DeleteOutlined />
+                          </button>
+                        </Popconfirm>
+                      </div>
+                    ))}
+                  </div>
                 </aside>
 
                 <section className="chart-main">
@@ -969,15 +1033,11 @@ export default function App() {
                       menu={{
                         items: [
                           { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
-                          { key: 'print', icon: <PrinterOutlined />, label: '打印检查表' },
                         ],
                         onClick: ({ key }) => {
                           if (key === 'qr') {
                             setExportQrData(latestChartDataRef.current);
                             setExportQrOpen(true);
-                          } else {
-                            setPrintData(latestChartDataRef.current);
-                            window.setTimeout(() => window.print(), 50);
                           }
                         },
                       }}
@@ -997,21 +1057,20 @@ export default function App() {
                           onChange={(e) => void handleDateChange(e.target.value)}
                           style={{ width: 150 }}
                         />
-                        <Popconfirm
-                          title="确定删除本次检查记录吗？"
-                          okText="确定"
-                          okButtonProps={{ danger: true }}
-                          cancelText="取消"
-                          onConfirm={() => void handleDeleteChart(activeChart.id)}
-                        >
-                          <Button danger icon={<DeleteOutlined />}>
-                            删除本次
-                          </Button>
-                        </Popconfirm>
                       </>
                     ) : null}
                     <span className="toolbar-spacer" />
                     {chartDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                    <Button
+                      icon={<PrinterOutlined />}
+                      disabled={!activeChart}
+                      onClick={() => {
+                        setPrintData(latestChartDataRef.current);
+                        window.setTimeout(() => window.print(), 50);
+                      }}
+                    >
+                      打印
+                    </Button>
                     <Button
                       type="primary"
                       icon={<SaveOutlined />}
@@ -1057,58 +1116,6 @@ export default function App() {
                       />
                     </Card>
                   )}
-
-                  {activeChart ? (
-                    <Card size="small" className="pra-input-bar">
-                      <div className="pra-input-row">
-                        <label>
-                          最大骨吸收
-                          <Input
-                            type="number"
-                            min={0}
-                            max={100}
-                            suffix="%"
-                            style={{ width: 110 }}
-                            value={praInputs.boneLossPercent ?? ''}
-                            onChange={(e) =>
-                              setPraInputs((v) => ({
-                                ...v,
-                                boneLossPercent:
-                                  e.target.value === '' ? null : Number(e.target.value),
-                              }))
-                            }
-                          />
-                        </label>
-                        <label>
-                          吸烟
-                          <Select<SmokingStatus>
-                            style={{ width: 170 }}
-                            value={praInputs.smoking}
-                            onChange={(smoking) => setPraInputs((v) => ({ ...v, smoking }))}
-                            options={[
-                              { value: '', label: '未记录' },
-                              { value: 'none', label: SMOKING_LABELS.none },
-                              { value: 'light', label: SMOKING_LABELS.light },
-                              { value: 'heavy', label: SMOKING_LABELS.heavy },
-                            ]}
-                          />
-                        </label>
-                        <label>
-                          全身因素
-                          <Select<SystemicFactor>
-                            style={{ width: 170 }}
-                            value={praInputs.systemic}
-                            onChange={(systemic) => setPraInputs((v) => ({ ...v, systemic }))}
-                            options={[
-                              { value: '', label: '未记录' },
-                              { value: 'none', label: SYSTEMIC_LABELS.none },
-                              { value: 'present', label: SYSTEMIC_LABELS.present },
-                            ]}
-                          />
-                        </label>
-                      </div>
-                    </Card>
-                  ) : null}
 
                   {activeChart ? (
                     <>
@@ -1160,6 +1167,53 @@ export default function App() {
                             <button type="button" onClick={() => setFloatPanel(null)}>
                               ✕
                             </button>
+                          </div>
+                          <div className="pra-card-inputs">
+                            <label>
+                              <span>最大骨吸收</span>
+                              <Input
+                                size="small"
+                                type="number"
+                                min={0}
+                                max={100}
+                                suffix="%"
+                                value={praInputs.boneLossPercent ?? ''}
+                                onChange={(e) =>
+                                  setPraInputs((v) => ({
+                                    ...v,
+                                    boneLossPercent:
+                                      e.target.value === '' ? null : Number(e.target.value),
+                                  }))
+                                }
+                              />
+                            </label>
+                            <label>
+                              <span>吸烟</span>
+                              <Select<SmokingStatus>
+                                size="small"
+                                value={praInputs.smoking}
+                                onChange={(smoking) => setPraInputs((v) => ({ ...v, smoking }))}
+                                options={[
+                                  { value: '', label: '未记录' },
+                                  { value: 'none', label: SMOKING_LABELS.none },
+                                  { value: 'light', label: SMOKING_LABELS.light },
+                                  { value: 'heavy', label: SMOKING_LABELS.heavy },
+                                ]}
+                              />
+                            </label>
+                            <label>
+                              <span>全身因素</span>
+                              <Select<SystemicFactor>
+                                size="small"
+                                value={praInputs.systemic}
+                                onChange={(systemic) => setPraInputs((v) => ({ ...v, systemic }))}
+                                options={[
+                                  { value: '', label: '未记录' },
+                                  { value: 'none', label: SYSTEMIC_LABELS.none },
+                                  { value: 'present', label: SYSTEMIC_LABELS.present },
+                                ]}
+                              />
+                            </label>
                           </div>
                           <PraDetail pra={currentPra} radarSize={300} />
                         </div>
@@ -1264,6 +1318,8 @@ export default function App() {
                 )}
               </Spin>
             ) : null}
+              </div>
+            </div>
           </main>
         )}
       </div>
