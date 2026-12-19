@@ -102,6 +102,29 @@ export interface AdminSettings {
   allowRegister: boolean;
 }
 
+export interface SsoStatus {
+  enabled: boolean;
+  provider_name: string;
+}
+
+export interface SsoBindRequired {
+  status: 'bind_required';
+  bind_ticket: string;
+  expires_in: number;
+  identity: { email: string; name: string; email_verified: boolean };
+  email_match: boolean;
+  has_email_conflict: boolean;
+}
+
+export type SsoFinishResult =
+  | { status: 'ok'; access_token: string; token_type: string }
+  | { status: 'bound'; bound: boolean }
+  | SsoBindRequired;
+
+export type SsoBindResult =
+  | { status: 'ok'; access_token: string; token_type: string }
+  | { status: 'pending'; user: AuthUser };
+
 const impl = typeof window !== 'undefined' && window.perioApi ? desktop : http;
 
 export function genderLabel(gender: string): string {
@@ -164,3 +187,16 @@ export const adminPatchUser = impl.adminPatchUser;
 export const adminResetPassword = impl.adminResetPassword;
 export const fetchAdminSettings = impl.fetchAdminSettings;
 export const updateAdminSettings = impl.updateAdminSettings;
+export const fetchSsoStatus = impl.fetchSsoStatus;
+export const ssoStart = impl.ssoStart;
+export const ssoFinish = impl.ssoFinish;
+export const ssoBindExisting = impl.ssoBindExisting;
+export const ssoCreateAccount = impl.ssoCreateAccount;
+
+/** Desktop (Electron) has no SSO this phase; AuthGate also guards on it. */
+export const isDesktopApp = typeof window !== 'undefined' && !!window.perioApi;
+
+/** Whether a local Bearer token exists (portal ?sso=auto gate). */
+export function hasAuthToken(): boolean {
+  return !isDesktopApp && !!http.getToken();
+}

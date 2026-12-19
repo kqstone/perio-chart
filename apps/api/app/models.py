@@ -23,6 +23,7 @@ from sqlalchemy import (
     Sequence,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -91,6 +92,58 @@ class Chart(SyncColumns, Base):
     bone_loss_percent: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     smoking: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     systemic: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+
+
+class SsoIdentity(Base):
+    """Binding between a local user and an IdP identity (issuer + sub).
+
+    Public schema like the other business tables: the auth schema belongs
+    to account-kit's migration chain, so user_id is a plain UUID with no
+    cross-schema FK (same convention as Patient.owner_id). One local user
+    binds at most one identity per issuer, and one IdP identity binds at
+    most one local user.
+    """
+
+    __tablename__ = "sso_identities"
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", name="uq_sso_identities_issuer_subject"),
+        UniqueConstraint("user_id", "issuer", name="uq_sso_identities_user_issuer"),
+        Index("ix_sso_identities_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    email_at_bind: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=func.now()
+    )
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SsoState(Base):
+    """One-shot OIDC state + PKCE verifier, persisted so restarts and
+    multiple workers cannot lose or replay an authorization attempt.
+
+    Only the SHA-256 hash of the state value is stored; the raw state
+    exists solely in the authorize redirect and the callback query.
+    """
+
+    __tablename__ = "sso_states"
+    __table_args__ = (Index("ix_sso_states_expires_at", "expires_at"),)
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    code_verifier: Mapped[str] = mapped_column(String(128), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(String(512), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="login", server_default="login")
+    bind_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=func.now()
+    )
 
 
 class AppSetting(Base):

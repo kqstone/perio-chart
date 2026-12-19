@@ -10,6 +10,9 @@ import type {
   PatientDetail,
   PatientPage,
   PatientPayload,
+  SsoBindResult,
+  SsoFinishResult,
+  SsoStatus,
 } from './index';
 
 const TOKEN_KEY = 'perio_access_token';
@@ -35,7 +38,9 @@ export class ApiError extends Error {
 
 function errorFromBody(status: number, body: unknown): ApiError {
   const detail = (body as { detail?: unknown })?.detail;
-  if (typeof detail === 'string') return new ApiError(status, '', detail);
+  // account-kit puts the machine code at the top level, message in detail.
+  const topCode = (body as { code?: string })?.code || '';
+  if (typeof detail === 'string') return new ApiError(status, topCode, detail);
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const d = detail as { code?: string; message?: string };
     return new ApiError(status, d.code || '', d.message || d.code || `请求失败 (${status})`);
@@ -244,4 +249,51 @@ export function updateAdminSettings(
   settings: Partial<AdminSettings>
 ): Promise<AdminSettings> {
   return requestJson('/api/admin/settings', jsonInit('PUT', settings));
+}
+
+// ---- SSO relying party (course IdP) ---------------------------------------
+
+export function fetchSsoStatus(): Promise<SsoStatus> {
+  return requestJson<SsoStatus>('/api/v1/auth/sso/status');
+}
+
+export function ssoStart(): Promise<{ url: string }> {
+  return requestJson<{ url: string }>('/api/v1/auth/sso/start', { method: 'POST' });
+}
+
+export async function ssoFinish(code: string, state: string): Promise<SsoFinishResult> {
+  const body = await requestJson<SsoFinishResult>(
+    '/api/v1/auth/sso/finish',
+    jsonInit('POST', { code, state })
+  );
+  if (body.status === 'ok') setToken(body.access_token);
+  return body;
+}
+
+export async function ssoBindExisting(
+  bindTicket: string,
+  username: string,
+  password: string,
+  captcha?: { captcha_id: string; captcha_code: string }
+): Promise<SsoBindResult> {
+  const body = await requestJson<SsoBindResult>(
+    '/api/v1/auth/sso/bind-existing',
+    jsonInit('POST', {
+      bind_ticket: bindTicket,
+      username,
+      password,
+      ...(captcha || {}),
+    })
+  );
+  if (body.status === 'ok') setToken(body.access_token);
+  return body;
+}
+
+export async function ssoCreateAccount(bindTicket: string): Promise<SsoBindResult> {
+  const body = await requestJson<SsoBindResult>(
+    '/api/v1/auth/sso/create-account',
+    jsonInit('POST', { bind_ticket: bindTicket })
+  );
+  if (body.status === 'ok') setToken(body.access_token);
+  return body;
 }
