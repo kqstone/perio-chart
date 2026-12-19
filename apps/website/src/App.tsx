@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react';
 import { LegalPage } from './Legal';
 
 const APP_URL = '/app/';
-const RELEASES_URL = 'https://github.com/kqstone/perio-chart/releases';
+const DOWNLOADS_URL = '#editions';
 const REPO_URL = 'https://github.com/kqstone/perio-chart';
 
 const FEATURES: Array<[string, string, string]> = [
@@ -22,7 +23,36 @@ const PRA_ROWS: Array<[string, string, string, string]> = [
   ['吸烟', '不吸烟/戒烟>5年', '低', 'lv-low'],
 ];
 
+interface DownloadItem {
+  kind: 'desktop' | 'android';
+  filename: string;
+  version: string | null;
+  size: number;
+  url: string;
+}
+
+function formatSize(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function useDownloads(): Record<string, DownloadItem> {
+  const [items, setItems] = useState<Record<string, DownloadItem>>({});
+  useEffect(() => {
+    fetch('/api/downloads')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data?.items) return;
+        const byKind: Record<string, DownloadItem> = {};
+        for (const item of data.items as DownloadItem[]) byKind[item.kind] = item;
+        setItems(byKind);
+      })
+      .catch(() => undefined);
+  }, []);
+  return items;
+}
+
 export function App() {
+  const downloads = useDownloads();
   if (/^\/(terms|privacy)(\/en)?\/?$/.test(window.location.pathname)) {
     return <LegalPage pathname={window.location.pathname} />;
   }
@@ -36,7 +66,7 @@ export function App() {
           <a href="#features">功能</a>
           <a href="#pra">PRA 与趋势</a>
           <a href="#editions">版本</a>
-          <a href={RELEASES_URL}>下载</a>
+          <a href={DOWNLOADS_URL}>下载</a>
           <div className="sp" />
           <a href={APP_URL}>登录</a>
           <a className="btn" href={APP_URL}>
@@ -61,7 +91,7 @@ export function App() {
               <a className="primary" href={APP_URL}>
                 免费开始使用
               </a>
-              <a className="ghost" href={RELEASES_URL}>
+              <a className="ghost" href={DOWNLOADS_URL}>
                 下载桌面端
               </a>
             </div>
@@ -171,7 +201,7 @@ export function App() {
       <section id="editions">
         <div className="kicker">EDITIONS</div>
         <h2>选择适合你的版本</h2>
-        <p className="lead">同一套检查表，两种部署方式</p>
+        <p className="lead">同一套检查表，三种使用方式</p>
         <div className="versions">
           <div className="ver hot">
             <h3>网页版</h3>
@@ -191,7 +221,36 @@ export function App() {
               <li>零登录、开机即用</li>
               <li>扫码枪与打印优化</li>
             </ul>
-            <a href={RELEASES_URL}>下载安装包 →</a>
+            {downloads.desktop ? (
+              <a href={downloads.desktop.url}>
+                下载安装包{downloads.desktop.version ? ` v${downloads.desktop.version}` : ''}（
+                {formatSize(downloads.desktop.size)}）→
+              </a>
+            ) : (
+              <span className="dl-none">安装包暂未上传</span>
+            )}
+            <div className="dl-sub">
+              <b>Android 辅助录入工具</b>
+              <p>periochart辅助录入工具：手机扫码、语音口述快捷录入，与桌面端/网页版联动。</p>
+              {downloads.android ? (
+                <a href={downloads.android.url}>
+                  下载 APK{downloads.android.version ? ` v${downloads.android.version}` : ''}（
+                  {formatSize(downloads.android.size)}）→
+                </a>
+              ) : (
+                <span className="dl-none">APK 暂未上传</span>
+              )}
+            </div>
+          </div>
+          <div className="ver">
+            <h3>自部署</h3>
+            <p>装在自己的服务器上，数据自己掌控。</p>
+            <ul>
+              <li>Docker Compose 三服务：前端、后端、PostgreSQL</li>
+              <li>GHCR 官方镜像，拉取即用</li>
+              <li>多用户、注册审批、数据隔离</li>
+            </ul>
+            <a href={REPO_URL}>查看仓库与部署文档 →</a>
           </div>
         </div>
       </section>
@@ -210,7 +269,7 @@ export function App() {
           <a href="/terms">用户协议</a>
           <a href="/privacy">隐私政策</a>
           <a href={REPO_URL}>使用说明</a>
-          <a href={RELEASES_URL}>更新日志</a>
+          <a href={REPO_URL}>更新日志</a>
           <a href={REPO_URL}>GitHub</a>
           <div className="sp" />
           <span>periochart.gingiva.top</span>

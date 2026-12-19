@@ -37,7 +37,7 @@ h2{font-size:32px;text-align:center;margin:10px 0 10px}.lead{text-align:center;c
 .frame{background:#fff;border:1px solid #E2E8F0;border-radius:18px;box-shadow:0 24px 54px rgba(15,23,42,.10);padding:10px}
 .frame img{width:100%;border-radius:12px;display:block}
 .pra-img{max-width:430px;margin:auto}
-.versions{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.versions{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
 .ver{background:#fff;border:1px solid #E2E8F0;border-radius:18px;padding:30px}
 .ver.hot{border:2px solid #0D9488;position:relative}
 .ver.hot:before{content:"推荐";position:absolute;top:-13px;right:22px;background:#0D9488;color:#fff;font-size:12px;font-weight:700;padding:3px 14px;border-radius:99px}
@@ -77,3 +77,7 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 .legal a{color:#0D9488}
 .logo{white-space:nowrap}.nav .btn{white-space:nowrap}
 @media(max-width:480px){.logo{font-size:15px}.nav{gap:14px;padding:12px 16px}.btn{padding:8px 14px}}
+
+.dl-none{display:inline-block;color:#94A3B8;font-size:14px;padding:11px 0}
+.dl-sub{margin-top:22px;padding-top:18px;border-top:1px dashed #E2E8F0}
+.dl-sub b{font-size:15px}.dl-sub p{margin:6px 0 14px}
