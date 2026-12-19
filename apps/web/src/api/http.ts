@@ -2,6 +2,7 @@
 // Access token (Bearer) is kept in localStorage; there is no cookie session.
 import type {
   AdminSettings,
+  AuditEventItem,
   AuthConfig,
   AuthUser,
   ChartDetail,
@@ -135,6 +136,21 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
 
 export function deleteChart(id: string): Promise<{ deleted: boolean }> {
   return requestJson<{ deleted: boolean }>(`/api/charts/${id}`, { method: 'DELETE' });
+}
+
+export function fetchPatientAudit(id: string): Promise<{ items: AuditEventItem[] }> {
+  return requestJson(`/api/patients/${id}/audit`);
+}
+
+export function fetchChartAudit(id: string): Promise<{ items: AuditEventItem[] }> {
+  return requestJson(`/api/charts/${id}/audit`);
+}
+
+export function recordChartAuditEvent(
+  id: string,
+  action: 'export.qr' | 'print'
+): Promise<{ recorded: boolean }> {
+  return requestJson(`/api/charts/${id}/audit-events`, jsonInit('POST', { action }));
 }
 
 export function acquireChartLock(id: string, holderId: string): Promise<ChartLockState> {

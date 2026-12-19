@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import { currentVersion, LATEST_VERSION, runMigrations } from './migrations.mjs';
+import { AUDIT_CAP, MAX_CHANGES, diffChartStates, diffPatient, summarize } from './audit.mjs';
 
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
@@ -141,6 +142,141 @@ export function createStore(db) {
     return { bone_loss_percent: bone, smoking, systemic };
   }
 
+  // --- local audit (best-effort: failures never break business writes) ---
+  function chartState(row) {
+    return {
+      chart_date: row.chart_date,
+      data: JSON.parse(row.data_json || '{}'),
+      bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
+      smoking: row.smoking || '',
+      systemic: row.systemic || '',
+    };
+  }
+
+  function patientState(row) {
+    return { name: row.name, record_no: row.record_no, gender: row.gender, birth_date: row.birth_date };
+  }
+
+  function auditSafe(fn) {
+    try {
+      fn();
+    } catch (err) {
+      console.error('local audit write failed', err);
+    }
+  }
+
+  function recordEvent({ patientId = null, chartId = null, entityType, entityId = null,
+    action, summary, changes = [], metadata = {}, baseVersion = null,
+    newVersion = null, snapshotId = null }) {
+    const truncated = changes.length > MAX_CHANGES;
+    db.prepare(
+      `INSERT INTO local_audit_events (id, occurred_at, actor_name, patient_id, chart_id,
+         entity_type, entity_id, action, summary, changes_json, metadata_json,
+         base_version, new_version, snapshot_id)
+       VALUES (?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      randomUUID(), nowIso(), patientId, chartId, entityType, entityId, action,
+      summary ?? summarize(action, changes),
+      JSON.stringify(changes.slice(0, MAX_CHANGES)),
+      JSON.stringify(truncated ? { ...metadata, truncated: true } : metadata),
+      baseVersion, newVersion, snapshotId
+    );
+    // Cap: keep the newest AUDIT_CAP events/snapshots.
+    db.prepare(
+      `DELETE FROM local_audit_events WHERE id IN
+         (SELECT id FROM local_audit_events ORDER BY occurred_at DESC, rowid DESC
+          LIMIT -1 OFFSET ?)`
+    ).run(AUDIT_CAP);
+  }
+
+  function saveSnapshot(row, reason, state = null) {
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO local_chart_snapshots (id, patient_id, chart_id, version, reason, state_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, row.patient_id, row.id, Number(row.version ?? 1), reason,
+      JSON.stringify(state ?? chartState(row)), nowIso());
+    db.prepare(
+      `DELETE FROM local_chart_snapshots WHERE id IN
+         (SELECT id FROM local_chart_snapshots ORDER BY created_at DESC, rowid DESC
+          LIMIT -1 OFFSET ?)`
+    ).run(AUDIT_CAP);
+    return id;
+  }
+
+  function bufferChartEdit(row, before, after, baseVersion, source) {
+    const existing = db.prepare(
+      'SELECT chart_id FROM local_edit_audit_buffer WHERE chart_id = ?'
+    ).get(row.id);
+    const ts = nowIso();
+    if (!existing) {
+      db.prepare(
+        `INSERT INTO local_edit_audit_buffer (chart_id, patient_id, base_version,
+           base_state_json, latest_state_json, latest_version, source, first_saved_at, last_saved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(row.id, row.patient_id, baseVersion, JSON.stringify(before),
+        JSON.stringify(after), Number(row.version ?? 1), source || '', ts, ts);
+    } else {
+      db.prepare(
+        `UPDATE local_edit_audit_buffer SET latest_state_json = ?, latest_version = ?,
+           source = CASE WHEN ? != '' THEN ? ELSE source END, last_saved_at = ?
+         WHERE chart_id = ?`
+      ).run(JSON.stringify(after), Number(row.version ?? 1), source || '', source || '', ts, row.id);
+    }
+  }
+
+  function flushBuffer(chartId) {
+    const buf = db.prepare(
+      'SELECT * FROM local_edit_audit_buffer WHERE chart_id = ?'
+    ).get(chartId);
+    if (!buf) return;
+    const changes = diffChartStates(
+      JSON.parse(buf.base_state_json || '{}'),
+      JSON.parse(buf.latest_state_json || '{}')
+    );
+    if (changes.length) {
+      recordEvent({
+        patientId: buf.patient_id, chartId, entityType: 'chart', entityId: chartId,
+        action: 'chart.update', changes,
+        metadata: buf.source ? { source: buf.source } : {},
+        baseVersion: buf.base_version, newVersion: buf.latest_version,
+      });
+    }
+    db.prepare('DELETE FROM local_edit_audit_buffer WHERE chart_id = ?').run(chartId);
+  }
+
+  function flushPatientBuffers(patientId) {
+    const rows = db.prepare(
+      'SELECT chart_id FROM local_edit_audit_buffer WHERE patient_id = ?'
+    ).all(patientId);
+    for (const r of rows) flushBuffer(r.chart_id);
+  }
+
+  function auditItems(where, id, limit) {
+    const rows = db.prepare(
+      `SELECT * FROM local_audit_events WHERE ${where} = ?
+       ORDER BY occurred_at DESC, rowid DESC LIMIT ?`
+    ).all(id, Math.max(1, Math.min(500, Number(limit) || 100)));
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        occurred_at: r.occurred_at,
+        actor_name: r.actor_name,
+        actor_role: 'local',
+        patient_id: r.patient_id,
+        chart_id: r.chart_id,
+        entity_type: r.entity_type,
+        action: r.action,
+        summary: r.summary,
+        changes: JSON.parse(r.changes_json || '[]'),
+        metadata: JSON.parse(r.metadata_json || '{}'),
+        base_version: r.base_version,
+        new_version: r.new_version,
+        snapshot_id: r.snapshot_id,
+      })),
+    };
+  }
+
   return {
     db,
 
@@ -215,12 +351,17 @@ export function createStore(db) {
         `INSERT INTO patients (id, record_no, name, gender, birth_date, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       ).run(id, recordNo, name, payload.gender || '', payload.birth_date || '', ts, ts);
+      auditSafe(() => recordEvent({
+        patientId: id, entityType: 'patient', entityId: id, action: 'patient.create',
+        summary: summarize('patient.create', [], recordNo),
+      }));
       return patientDetail(patientRow(id));
     },
 
     patientsUpdate(id, payload) {
       const row = patientRow(id);
       if (!row) throw new Error('未找到');
+      const before = patientState(row);
       const name = payload.name !== undefined ? String(payload.name).trim() : row.name;
       if (!name) throw new Error('患者姓名不能为空');
       const recordNo =
@@ -240,12 +381,28 @@ export function createStore(db) {
         nowIso(),
         id
       );
+      auditSafe(() => {
+        const changes = diffPatient(before, patientState(patientRow(id)));
+        if (changes.length) {
+          recordEvent({
+            patientId: id, entityType: 'patient', entityId: id, action: 'patient.update',
+            changes, summary: summarize('patient.update', changes, recordNo),
+          });
+        }
+      });
       return patientDetail(patientRow(id));
     },
 
     patientsDelete(id) {
       const row = patientRow(id);
       if (!row) throw new Error('未找到');
+      auditSafe(() => {
+        flushPatientBuffers(id);
+        const charts = db.prepare(
+          'SELECT * FROM charts WHERE patient_id = ? AND deleted_at IS NULL'
+        ).all(id);
+        for (const c of charts) saveSnapshot(c, 'pre_delete');
+      });
       const ts = nowIso();
       db.prepare(
         'UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
@@ -254,6 +411,10 @@ export function createStore(db) {
         `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
          WHERE patient_id = ? AND deleted_at IS NULL`
       ).run(ts, ts, id);
+      auditSafe(() => recordEvent({
+        patientId: id, entityType: 'patient', entityId: id, action: 'patient.delete',
+        summary: summarize('patient.delete', [], row.record_no),
+      }));
       return { deleted: true };
     },
 
@@ -292,6 +453,17 @@ export function createStore(db) {
         ts
       );
       touchPatient(patientId);
+      auditSafe(() => {
+        const created = chartRow(id);
+        const snapshotId = saveSnapshot(created, 'create');
+        recordEvent({
+          patientId, chartId: id, entityType: 'chart', entityId: id,
+          action: 'chart.create',
+          summary: summarize('chart.create', [], patient.record_no),
+          metadata: payload.audit_source ? { source: payload.audit_source } : {},
+          newVersion: Number(created.version ?? 1), snapshotId,
+        });
+      });
       return chartDetail(chartRow(id));
     },
 
@@ -314,6 +486,8 @@ export function createStore(db) {
         throw err;
       }
       const pra = normalizePra(payload, row);
+      const before = chartState(row);
+      const baseVersion = Number(row.version ?? 1);
       db.prepare(
         `UPDATE charts SET chart_date = ?, data_json = ?, bone_loss_percent = ?,
            smoking = ?, systemic = ?, updated_at = ?, version = version + 1, dirty = 1
@@ -328,18 +502,71 @@ export function createStore(db) {
         id
       );
       touchPatient(row.patient_id);
+      auditSafe(() => {
+        const updated = chartRow(id);
+        const after = chartState(updated);
+        if (payload.force_overwrite) {
+          flushBuffer(id);
+          const snapshotId = saveSnapshot(updated, 'pre_overwrite', before);
+          const changes = diffChartStates(before, after);
+          recordEvent({
+            patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
+            action: 'chart.force_overwrite', changes,
+            baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
+          });
+        } else {
+          bufferChartEdit(updated, before, after, baseVersion, payload.audit_source);
+        }
+      });
       return chartDetail(chartRow(id));
     },
 
     chartsDelete(id) {
       const row = chartRow(id);
       if (!row) throw new Error('未找到');
+      let snapshotId = null;
+      auditSafe(() => {
+        flushBuffer(id);
+        snapshotId = saveSnapshot(row, 'pre_delete');
+      });
       const ts = nowIso();
       db.prepare(
         'UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
       ).run(ts, ts, id);
       touchPatient(row.patient_id);
+      auditSafe(() => recordEvent({
+        patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
+        action: 'chart.delete',
+        summary: summarize('chart.delete', [], patientRow(row.patient_id)?.record_no || ''),
+        snapshotId,
+      }));
       return { deleted: true };
+    },
+
+    auditPatient(patientId, limit = 100) {
+      if (!patientRow(patientId)) throw new Error('未找到');
+      auditSafe(() => flushPatientBuffers(patientId));
+      return auditItems('patient_id', patientId, limit);
+    },
+
+    auditChart(chartId, limit = 100) {
+      if (!chartRow(chartId)) throw new Error('未找到');
+      auditSafe(() => flushBuffer(chartId));
+      return auditItems('chart_id', chartId, limit);
+    },
+
+    auditRecord(chartId, action) {
+      const row = chartRow(chartId);
+      if (!row) throw new Error('未找到');
+      if (!['export.qr', 'print'].includes(action)) throw new Error('不支持的审计动作');
+      auditSafe(() => {
+        flushBuffer(chartId);
+        recordEvent({
+          patientId: row.patient_id, chartId, entityType: 'chart', entityId: chartId,
+          action,
+        });
+      });
+      return { recorded: true };
     },
 
     // One-time read-only import of the pre-refactor desktop database

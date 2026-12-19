@@ -96,3 +96,42 @@ test('migration backup on upgrade', (t) => {
   store.patientsCreate({ name: '王五' });
   assert.equal(store.patientsList('', 20, 0).total, 1);
 });
+
+test('local audit: session coalescing, snapshots, cap tables exist', (t) => {
+  const store = openStore({ dataDir: tempDir(t) });
+  const tooth = (pd) => ({
+    tooth_type: 'natural', mobility: null,
+    probing_depth_buccal: pd, bleeding_buccal: [false, false, false],
+    recession_buccal: [null, null, null],
+    probing_depth_lingual: [null, null, null],
+    bleeding_lingual: [false, false, false],
+    recession_lingual: [null, null, null],
+    furcation_buccal: null, furcation_lingual: null,
+    plaque: [false, false, false, false],
+  });
+  const patient = store.patientsCreate({ name: '审计', record_no: 'AUD-D1' });
+  const chart = store.chartsCreate(patient.id, {
+    chart_date: '2026-12-20', data: { 16: tooth([5, 4, 3]) },
+  });
+  // Two edits in one session; net diff only 5 -> 6.
+  store.chartsUpdate(chart.id, { data: { 16: tooth([5, 4, 4]) } });
+  store.chartsUpdate(chart.id, { data: { 16: tooth([6, 4, 3]) } });
+  const items = store.auditChart(chart.id).items;
+  const updates = items.filter((e) => e.action === 'chart.update');
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].actor_name, 'local');
+  assert.equal(updates[0].changes.length, 1);
+  assert.equal(updates[0].changes[0].label, '16牙 颊侧 近中PD');
+  assert.ok(items.some((e) => e.action === 'chart.create'));
+  const patientItems = store.auditPatient(patient.id).items;
+  assert.ok(patientItems.some((e) => e.action === 'patient.create'));
+  store.auditRecord(chart.id, 'print');
+  assert.ok(store.auditChart(chart.id).items.some((e) => e.action === 'print'));
+  store.chartsDelete(chart.id);
+  const reasons = store.db
+    .prepare('SELECT reason FROM local_chart_snapshots WHERE chart_id = ?')
+    .all(chart.id)
+    .map((r) => r.reason);
+  assert.ok(reasons.includes('create'));
+  assert.ok(reasons.includes('pre_delete'));
+});

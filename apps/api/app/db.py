@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -19,7 +21,13 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=naming_convention)
 
 
-engine = create_async_engine(settings.DATABASE_URL, pool_pre_ping=True)
+# ensure_ascii=False: asyncpg rejects \uXXXX escapes in JSONB payloads,
+# and audit changes carry Chinese labels.
+engine = create_async_engine(
+    settings.DATABASE_URL,
+    pool_pre_ping=True,
+    json_serializer=lambda obj: json.dumps(obj, ensure_ascii=False),
+)
 async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 
