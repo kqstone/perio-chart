@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.account_kit_host import mount_perio_account
 from app.config import settings
-from app.routers import charts, config, patients
+from app.routers import charts, config, patients, sso
 
 app = FastAPI(title="Perio Chart API", version="0.1.0")
 
@@ -20,6 +20,7 @@ if origins:
     )
 
 mount_perio_account(app)
+app.include_router(sso.router)
 app.include_router(config.router)
 app.include_router(patients.router)
 app.include_router(charts.router)

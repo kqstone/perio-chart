@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str = ""
     CORS_ORIGINS: str = ""
 
+    # SSO relying party (course IdP). All five must be set for SSO to be
+    # enabled; SSO_ENABLED=false (or a missing secret) hides the frontend
+    # button and rejects every SSO endpoint. Local login always stays.
+    SSO_ENABLED: bool = False
+    SSO_ISSUER: str = ""
+    SSO_CLIENT_ID: str = ""
+    SSO_CLIENT_SECRET: str = ""
+    SSO_REDIRECT_URI: str = ""
+
     @model_validator(mode="after")
     def assemble_db_url(self) -> "Settings":
         if not self.DATABASE_URL:

@@ -1,6 +1,9 @@
 """Mount account-kit for perio-chart (minimal host, dental-style).
 
-Avatar / 2FA / WeChat / SSO stay off. Image captcha after repeated login
+Avatar / 2FA / WeChat stay off, and perio is not an SSO IdP. The SSO
+relying party (course IdP) lives host-side in app.sso_service; it reuses
+account-kit's bind tickets and token issuing but never merges accounts
+by email. Image captcha after repeated login
 failures stays on. Registration switches live in app_settings: the
 approval flag is refreshed into the kit config on every account request
 and open/closed registration is enforced in before_register.
@@ -92,6 +95,9 @@ def mount_perio_account(app) -> None:
             supported_locales=("zh-CN", "en"),
             wechat_enabled=False,
             sso_idp_enabled=False,
+            # Host SSO never auto-links by email; keep the kit switch off
+            # too so no future kit path can silently merge accounts.
+            sso_email_auto_link=False,
             approval_emails_enabled=settings.smtp_configured,
             public_base_url=settings.PUBLIC_BASE_URL,
             smtp=SmtpConfig(
