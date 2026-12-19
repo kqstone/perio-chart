@@ -56,6 +56,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !url.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event('perio:unauthorized'));
+    }
     throw new Error(body?.error || `请求失败 (${res.status})`);
   }
   return body as T;
@@ -175,5 +178,113 @@ export function updateChart(
 export function deleteChart(id: number): Promise<{ deleted: boolean }> {
   return requestJson<{ deleted: boolean }>(`/api/charts/${id}`, {
     method: 'DELETE',
+  });
+}
+
+// ---- auth (Docker multi-user mode; desktop reports authMode "none") ----
+
+export interface AuthConfig {
+  authMode: 'none' | 'local';
+  allowRegister: boolean;
+  requireApproval: boolean;
+}
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  email: string;
+  is_admin: boolean;
+  is_active: boolean;
+  approval_status: 'pending' | 'approved' | 'rejected';
+  approved_at: string | null;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export function fetchAuthConfig(): Promise<AuthConfig> {
+  return requestJson<AuthConfig>('/api/config');
+}
+
+export function fetchMe(): Promise<{ authMode: string; user: AuthUser | null }> {
+  return requestJson('/api/auth/me');
+}
+
+export function login(username: string, password: string): Promise<{ user: AuthUser }> {
+  return requestJson('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function register(
+  username: string,
+  email: string,
+  password: string
+): Promise<{ user: AuthUser; pending: boolean; message?: string }> {
+  return requestJson('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, email, password }),
+  });
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return requestJson('/api/auth/logout', { method: 'POST' });
+}
+
+export function changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean }> {
+  return requestJson('/api/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export function fetchAdminUsers(status: string): Promise<{ items: AuthUser[] }> {
+  return requestJson(`/api/admin/users?status=${encodeURIComponent(status)}`);
+}
+
+export function adminApproveUser(id: number): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/admin/users/${id}/approve`, { method: 'POST' });
+}
+
+export function adminRejectUser(id: number): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/admin/users/${id}/reject`, { method: 'POST' });
+}
+
+export function adminPatchUser(
+  id: number,
+  patch: { is_active?: boolean; is_admin?: boolean }
+): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/admin/users/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function adminResetPassword(id: number, password: string): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/admin/users/${id}/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+}
+
+export interface AdminSettings {
+  requireApproval: boolean;
+  allowRegister: boolean;
+}
+
+export function fetchAdminSettings(): Promise<AdminSettings> {
+  return requestJson('/api/admin/settings');
+}
+
+export function updateAdminSettings(settings: Partial<AdminSettings>): Promise<AdminSettings> {
+  return requestJson('/api/admin/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
   });
 }

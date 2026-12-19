@@ -14,6 +14,7 @@
     "@kqstone/perio-chart": "workspace:*",
     "antd": "^6.3.6",
     "jsqr": "^1.4.0",
+    "pg": "^8.23.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
