@@ -4,29 +4,32 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { openStore } from './db/sqlite.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 let mainWindow = null;
-let serverInstance = null;
+let store = null;
 
-async function startBackend() {
-  process.env.PERIO_DATA_DIR = app.getPath('userData');
-
-  const serverEntry = app.isPackaged
-    ? join(process.resourcesPath, 'server', 'index.mjs')
-    : resolve(__dirname, '../web/server/index.mjs');
-
-  const staticDir = app.isPackaged
-    ? join(process.resourcesPath, 'dist')
-    : resolve(__dirname, '../web/dist');
-
-  const { startServer } = await import(pathToFileURL(serverEntry).href);
-  const { server, port } = await startServer({ port: 0, host: '127.0.0.1', staticDir });
-  serverInstance = server;
-  return port;
+function registerIpc() {
+  const handlers = {
+    'perio:configGet': () => store.configGet(),
+    'perio:patientsList': (_e, q, limit, offset) => store.patientsList(q, limit, offset),
+    'perio:patientsGet': (_e, id) => store.patientsGet(id),
+    'perio:patientsCreate': (_e, payload) => store.patientsCreate(payload),
+    'perio:patientsUpdate': (_e, id, payload) => store.patientsUpdate(id, payload),
+    'perio:patientsDelete': (_e, id) => store.patientsDelete(id),
+    'perio:chartsCreate': (_e, patientId, payload) => store.chartsCreate(patientId, payload),
+    'perio:chartsGet': (_e, id) => store.chartsGet(id),
+    'perio:chartsUpdate': (_e, id, payload) => store.chartsUpdate(id, payload),
+    'perio:chartsDelete': (_e, id) => store.chartsDelete(id),
+  };
+  for (const [channel, handler] of Object.entries(handlers)) {
+    ipcMain.handle(channel, handler);
+  }
 }
 
-function createWindow(port) {
+function createWindow() {
   mainWindow = new BrowserWindow({
     title: 'Perio Chart',
     width: 1280,
@@ -41,7 +44,10 @@ function createWindow(port) {
     },
   });
 
-  mainWindow.loadURL(`http://127.0.0.1:${port}`);
+  const indexHtml = app.isPackaged
+    ? join(process.resourcesPath, 'dist', 'index.html')
+    : resolve(__dirname, '../web/dist/index.html');
+  mainWindow.loadURL(pathToFileURL(indexHtml).href);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -77,7 +83,7 @@ async function openPrintPreview(sender) {
   await previewWin.loadURL(pathToFileURL(pdfPath).href);
 }
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   // Grant camera access for QR scanning (USB/UVC scanner cameras included);
   // without a handler Electron denies media permission requests.
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
@@ -89,21 +95,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('print-preview', async (event) => {
     await openPrintPreview(event.sender);
   });
-  const port = await startBackend();
-  createWindow(port);
+  store = openStore({ dataDir: app.getPath('userData') });
+  registerIpc();
+  createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow(port);
+      createWindow();
     }
   });
 });
 
 app.on('window-all-closed', () => {
-  if (serverInstance) {
-    serverInstance.close();
-    serverInstance = null;
-  }
   if (process.platform !== 'darwin') {
     app.quit();
   }
