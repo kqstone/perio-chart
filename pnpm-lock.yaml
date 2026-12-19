@@ -159,6 +159,31 @@ importers:
         specifier: ^8.0.10
         version: 8.4.4(@types/node@24.19.5)(esbuild@0.27.7)
 
+  apps/website:
+    dependencies:
+      react:
+        specifier: ^19.2.5
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.5
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.14
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.4)
+      '@vitejs/plugin-react':
+        specifier: ^6.0.1
+        version: 6.3.1(vite@8.4.4(@types/node@24.19.5)(esbuild@0.27.7))
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.0.10
+        version: 8.4.4(@types/node@24.19.5)(esbuild@0.27.7)
+
   packages/perio-chart:
     dependencies:
       fflate:

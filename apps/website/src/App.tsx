@@ -1,0 +1,215 @@
+const APP_URL = '/app/';
+const RELEASES_URL = 'https://github.com/kqstone/perio-chart/releases';
+const REPO_URL = 'https://github.com/kqstone/perio-chart';
+
+const FEATURES: Array<[string, string, string]> = [
+  ['✎', '快速录入', '点选、键盘与扫码枪录入，自动填规则补齐未提及位点，语音口述生成检查表。'],
+  ['◔', '统计与 PRA', '当次 BOP%、深袋位点、菌斑率自动汇总；Lang & Tonetti PRA 风险与复查间隔一键评估。'],
+  ['↗', '复查趋势', '同一患者历次检查指标趋势对比，治疗效果变化一目了然。'],
+  ['⎙', 'A4 打印', '检查表、统计与 PRA 一页打完，患者信息齐全，空字段显示「未知」。'],
+  ['▦', '二维码交换', '检查表生成二维码，手机扫码带入、桌面扫码枪直接读入。'],
+  ['⚿', '多用户与数据隔离', '网页版账号注册登录，各医生数据互不可见；管理员可控注册审批。'],
+];
+
+const PRA_ROWS: Array<[string, string, string, string]> = [
+  ['BOP', '26%', '高', 'lv-high'],
+  ['残余袋', '28 位点', '高', 'lv-high'],
+  ['失牙', '0 颗', '低', 'lv-low'],
+  ['骨吸收/年龄', '30% / 47 = 0.64', '中', 'lv-mid'],
+  ['全身/遗传', '无', '低', 'lv-low'],
+  ['吸烟', '不吸烟/戒烟>5年', '低', 'lv-low'],
+];
+
+export function App() {
+  return (
+    <>
+      <header>
+        <div className="nav">
+          <div className="logo">
+            <i>牙</i>PerioChart 牙周检查表
+          </div>
+          <a href="#features">功能</a>
+          <a href="#pra">PRA 与趋势</a>
+          <a href="#editions">版本</a>
+          <a href={RELEASES_URL}>下载</a>
+          <div className="sp" />
+          <a href={APP_URL}>登录</a>
+          <a className="btn" href={APP_URL}>
+            进入工作台
+          </a>
+        </div>
+      </header>
+
+      <div className="hero">
+        <div className="hero-in">
+          <div>
+            <span className="tag">为牙周专科医生打造</span>
+            <h1>
+              牙周检查，
+              <br />
+              录得快、<em>看得清</em>
+            </h1>
+            <p className="sub">
+              全口六位点探诊深度、退缩、出血、菌斑、松动度与根分叉，一张表录完；当次统计、PRA
+              风险评估与复查趋势自动生成，A4 一页打印。
+            </p>
+            <div className="cta">
+              <a className="primary" href={APP_URL}>
+                免费开始使用
+              </a>
+              <a className="ghost" href={RELEASES_URL}>
+                下载桌面端
+              </a>
+            </div>
+            <p className="note">网页版注册即用 · 桌面端本地离线、数据不出电脑</p>
+          </div>
+          <div className="shot">
+            <img src="/chart.png" alt="牙周检查表" />
+          </div>
+        </div>
+      </div>
+
+      <div className="strip">
+        <div className="strip-in">
+          <div>
+            <b>192 位点</b>
+            <span>全口六位点完整记录</span>
+          </div>
+          <div>
+            <b>6 参数</b>
+            <span>PRA 风险自动评估</span>
+          </div>
+          <div>
+            <b>4 指标</b>
+            <span>历次变化趋势对比</span>
+          </div>
+          <div>
+            <b>A4 一页</b>
+            <span>检查表+统计+PRA 打印</span>
+          </div>
+        </div>
+      </div>
+
+      <section id="features">
+        <div className="kicker">FEATURES</div>
+        <h2>核心功能</h2>
+        <p className="lead">从录入到复查，一条链走完</p>
+        <div className="grid">
+          {FEATURES.map(([icon, title, desc]) => (
+            <div className="card" key={title}>
+              <i>{icon}</i>
+              <h3>{title}</h3>
+              <p>{desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section id="pra">
+        <div className="kicker">PRA &amp; TRENDS</div>
+        <h2>PRA 风险评估与指标变化</h2>
+        <p className="lead">每次检查自动评估，历次趋势一目了然</p>
+
+        <div className="frame pra-frame">
+          <div className="pra-row">
+            <div>
+              <h3>PRA 雷达图</h3>
+              <p>
+                基于 Lang &amp; Tonetti
+                模型的六参数评估，总体风险等级与复查间隔自动给出，写进病历有据可依。
+              </p>
+              <table className="pra-table">
+                <tbody>
+                  {PRA_ROWS.map(([name, value, level, cls]) => (
+                    <tr key={name}>
+                      <td>{name}</td>
+                      <td>{value}</td>
+                      <td className={`lv ${cls}`}>{level}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="pra-recall">
+                <b>复查间隔建议：3 个月</b>
+                <br />
+                <span>建议下次复查不晚于 2026-04-15</span>
+              </div>
+            </div>
+            <div>
+              <div className="pra-head">
+                <b>PRA 牙周风险评估</b>
+                <span className="pra-badge">高风险</span>
+              </div>
+              <img src="/pra-radar.png" alt="PRA 风险评估蛛网图" style={{ width: '100%', display: 'block' }} />
+            </div>
+          </div>
+        </div>
+
+        <div className="show rev">
+          <div className="frame">
+            <img src="/stats.png" alt="指标变化趋势" />
+          </div>
+          <div>
+            <h3>指标变化趋势</h3>
+            <p>
+              BOP 出血位点、PD≥4mm 与 ≥6mm 位点、菌斑 PCR
+              四项指标历次对比，治疗前后改善多少，一眼看清。
+            </p>
+            <ul>
+              <li>四张趋势图 + 历次对比表</li>
+              <li>较上次变化自动标注</li>
+              <li>示例：BOP 53% → 26%，深袋 57 → 4</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="editions">
+        <div className="kicker">EDITIONS</div>
+        <h2>选择适合你的版本</h2>
+        <p className="lead">同一套检查表，两种部署方式</p>
+        <div className="versions">
+          <div className="ver hot">
+            <h3>网页版</h3>
+            <p>打开浏览器即用，多设备同步。</p>
+            <ul>
+              <li>注册账号，数据云端保存</li>
+              <li>多用户、数据隔离</li>
+              <li>免安装、自动更新</li>
+            </ul>
+            <a href={APP_URL}>进入工作台 →</a>
+          </div>
+          <div className="ver">
+            <h3>桌面端（Windows）</h3>
+            <p>本地离线使用，适合诊室电脑。</p>
+            <ul>
+              <li>SQLite 本地存储，数据不出电脑</li>
+              <li>零登录、开机即用</li>
+              <li>扫码枪与打印优化</li>
+            </ul>
+            <a href={RELEASES_URL}>下载安装包 →</a>
+          </div>
+        </div>
+      </section>
+
+      <div className="banner">
+        <div className="banner-in">
+          <h2>现在就开始记录第一张牙周表</h2>
+          <p>注册即用，无需安装；桌面端离线版同样免费。</p>
+          <a href={APP_URL}>免费开始使用</a>
+        </div>
+      </div>
+
+      <footer>
+        <div className="foot">
+          <span>© 2026 PerioChart</span>
+          <a href={REPO_URL}>使用说明</a>
+          <a href={RELEASES_URL}>更新日志</a>
+          <a href={REPO_URL}>GitHub</a>
+          <div className="sp" />
+          <span>periochart.gingiva.top</span>
+        </div>
+      </footer>
+    </>
+  );
+}

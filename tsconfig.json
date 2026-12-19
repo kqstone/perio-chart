@@ -14,6 +14,8 @@
     "apps/playground/src",
     "apps/playground/vite.config.ts",
     "vitest.config.ts",
-    "eslint.config.js"
+    "eslint.config.js",
+    "apps/website/src",
+    "apps/website/vite.config.ts"
   ]
 }
