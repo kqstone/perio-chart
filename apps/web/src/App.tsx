@@ -696,7 +696,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             <header className="page-head">
               <div>
                 <h1 className="logo">
-                  牙周<span>检查</span>工作台
+                  <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />牙周<span>检查</span>工作台
                 </h1>
                 <p className="page-sub">患者列表 · 按最近更新排序</p>
               </div>
