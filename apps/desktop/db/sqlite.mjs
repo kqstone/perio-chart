@@ -66,6 +66,7 @@ export function createStore(db) {
       bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
       smoking: row.smoking,
       systemic: row.systemic,
+      version: Number(row.version ?? 1),
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -303,6 +304,15 @@ export function createStore(db) {
     chartsUpdate(id, payload) {
       const row = chartRow(id);
       if (!row) throw new Error('未找到');
+      if (
+        payload.expected_version != null &&
+        Number(payload.expected_version) !== Number(row.version ?? 1)
+      ) {
+        const err = new Error('检查表已被其他设备修改');
+        err.code = 'VERSION_CONFLICT';
+        err.version = Number(row.version ?? 1);
+        throw err;
+      }
       const pra = normalizePra(payload, row);
       db.prepare(
         `UPDATE charts SET chart_date = ?, data_json = ?, bone_loss_percent = ?,

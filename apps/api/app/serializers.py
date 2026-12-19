@@ -25,6 +25,7 @@ def chart_summary(chart: Chart) -> dict:
         "bone_loss_percent": chart.bone_loss_percent,
         "smoking": chart.smoking,
         "systemic": chart.systemic,
+        "version": int(chart.version or 1),
         "created_at": chart.created_at.isoformat(),
         "updated_at": chart.updated_at.isoformat(),
     }

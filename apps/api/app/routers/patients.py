@@ -101,7 +101,10 @@ async def create_patient(
             count += 1
             record_no = f"P{datetime.now(timezone.utc):%Y%m%d}-{count + 1:03d}"
     elif await record_no_taken(db, user.id, record_no):
-        raise HTTPException(status_code=400, detail=f'病历号 "{record_no}" 已存在')
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "RECORD_NO_TAKEN", "message": f'病历号 "{record_no}" 已存在'},
+        )
     patient = Patient(
         owner_id=user.id,
         record_no=record_no,
@@ -146,7 +149,10 @@ async def update_patient(
         if record_no != patient.record_no and await record_no_taken(
             db, user.id, record_no, exclude_id=patient.id
         ):
-            raise HTTPException(status_code=400, detail=f'病历号 "{record_no}" 已存在')
+            raise HTTPException(
+            status_code=409,
+            detail={"code": "RECORD_NO_TAKEN", "message": f'病历号 "{record_no}" 已存在'},
+        )
         patient.record_no = record_no
     if "gender" in fields and payload.gender is not None:
         patient.gender = payload.gender

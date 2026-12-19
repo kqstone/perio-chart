@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   App as AntdApp,
   Button,
   Card,
@@ -19,6 +20,7 @@ import {
   CalendarOutlined,
   DeleteOutlined,
   DownOutlined,
+  EditOutlined,
   PlusOutlined,
   PrinterOutlined,
   QrcodeOutlined,
@@ -35,6 +37,8 @@ import {
   type DecodedChartQrResult,
 } from '@kqstone/perio-chart';
 import {
+  ApiError,
+  acquireChartLock,
   createPatient,
   createPatientChart,
   deleteChart,
@@ -44,15 +48,21 @@ import {
   fetchPatientsPage,
   formatAge,
   genderLabel,
+  heartbeatChartLock,
+  isDesktopApp,
+  releaseChartLock,
+  releaseChartLockBeacon,
   updateChart,
   updatePatient,
   type ChartDetail,
-  type Gender,
+  type ChartUpdatePayload,
   type PatientDetail,
   type PatientPayload,
   type PatientSummary,
 } from './api';
 import { NewChartModal } from './NewChartModal';
+import { PatientFormModal } from './components/PatientFormModal';
+import { useAutoSave } from './hooks/useAutoSave';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
@@ -75,6 +85,27 @@ type PatientTab = 'basic' | 'chart' | 'stats';
 interface ChartStats extends ExamStats {
   chartId: string;
   chartDate: string;
+}
+
+interface ChartSnapshot {
+  data: ChartData;
+  boneLossPercent: number | null;
+  smoking: SmokingStatus;
+  systemic: SystemicFactor;
+  chartDate: string;
+}
+
+function lockHolderId(): string {
+  const key = 'perio_lock_holder_id';
+  let id = sessionStorage.getItem(key);
+  if (!id) {
+    id =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `holder-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    sessionStorage.setItem(key, id);
+  }
+  return id;
 }
 
 function computeStats(chartId: string, chartDate: string, data: ChartData): ChartStats {
@@ -163,19 +194,24 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
 
   // Patient page.
   const [activePatient, setActivePatient] = useState<PatientDetail | null>(null);
-  const [isNewDraft, setIsNewDraft] = useState(false);
   const [draft, setDraft] = useState<PatientPayload>({
     name: '',
     record_no: '',
     gender: '',
     birth_date: '',
   });
-  const [savingPatient, setSavingPatient] = useState(false);
+  const [patientModal, setPatientModal] = useState<{ open: boolean; mode: 'create' | 'edit' }>({
+    open: false,
+    mode: 'create',
+  });
+  const [lockMode, setLockMode] = useState<'editor' | 'readonly' | null>(null);
+  const lockRef = useRef<{ chartId: string; mode: 'editor' | 'readonly' } | null>(null);
+  const versionRef = useRef<number>(1);
+  const snapshotRef = useRef<ChartSnapshot | null>(null);
 
   const [activeChart, setActiveChart] = useState<ChartDetail | null>(null);
   const [chartDate, setChartDate] = useState('');
   const [loadingChart, setLoadingChart] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
   const [savedToken, setSavedToken] = useState(0);
   const [workspaceToken, setWorkspaceToken] = useState(0);
   const latestChartDataRef = useRef<ChartData>(createDefaultChartData());
@@ -193,11 +229,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     smoking: '',
     systemic: '',
   });
-  const [savedPraInputs, setSavedPraInputs] = useState<PraInputs>({
-    boneLossPercent: null,
-    smoking: '',
-    systemic: '',
-  });
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
@@ -206,24 +237,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const [loadingStats, setLoadingStats] = useState(false);
   const statsKeyRef = useRef('');
 
-  const patientDirty = useMemo(() => {
-    if (isNewDraft) {
-      return Boolean(draft.name.trim() || draft.record_no.trim() || draft.gender || draft.birth_date);
-    }
-    if (!activePatient) return false;
-    return (
-      draft.name !== activePatient.name ||
-      draft.record_no !== activePatient.record_no ||
-      draft.gender !== activePatient.gender ||
-      draft.birth_date !== activePatient.birth_date
-    );
-  }, [activePatient, draft, isNewDraft]);
-
-  const praDirty =
-    praInputs.boneLossPercent !== savedPraInputs.boneLossPercent ||
-    praInputs.smoking !== savedPraInputs.smoking ||
-    praInputs.systemic !== savedPraInputs.systemic;
-  const chartDirty = isDirty || praDirty;
+  const readOnly = lockMode === 'readonly';
 
   const loadFirstPage = useCallback(
     async (query: string) => {
@@ -295,25 +309,71 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     return () => observer.disconnect();
   }, [loadNextPage, view]);
 
+  // ---- edit lock (web) + auto-save --------------------------------------
+  const releaseCurrentLock = useCallback(async () => {
+    const held = lockRef.current;
+    lockRef.current = null;
+    setLockMode(null);
+    if (held && held.mode === 'editor' && !isDesktopApp) {
+      try {
+        await releaseChartLock(held.chartId, lockHolderId());
+      } catch {
+        // Lease expires on its own; releasing is best-effort.
+      }
+    }
+  }, []);
+
+  const acquireLock = useCallback(async (chartId: string) => {
+    if (isDesktopApp) {
+      lockRef.current = { chartId, mode: 'editor' };
+      setLockMode('editor');
+      return;
+    }
+    try {
+      await acquireChartLock(chartId, lockHolderId());
+      lockRef.current = { chartId, mode: 'editor' };
+      setLockMode('editor');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'CHART_LOCKED') {
+        lockRef.current = { chartId, mode: 'readonly' };
+        setLockMode('readonly');
+      } else {
+        // Lock service unreachable: fall back to optimistic-lock only.
+        lockRef.current = { chartId, mode: 'editor' };
+        setLockMode('editor');
+      }
+    }
+  }, []);
+
   const loadChartDetail = useCallback(
     async (chartId: string) => {
       setLoadingChart(true);
       try {
+        if (lockRef.current && lockRef.current.chartId !== chartId) {
+          await releaseCurrentLock();
+        }
         const detail = await fetchChart(chartId);
         const normalized = buildChartData(detail.data);
-        setActiveChart({ ...detail, data: normalized });
-        setChartDate(detail.chart_date);
-        latestChartDataRef.current = normalized;
-        setCurrentChartData(normalized);
         const inputs: PraInputs = {
           boneLossPercent: detail.bone_loss_percent,
           smoking: detail.smoking ?? '',
           systemic: detail.systemic ?? '',
         };
+        snapshotRef.current = {
+          data: normalized,
+          boneLossPercent: inputs.boneLossPercent,
+          smoking: inputs.smoking,
+          systemic: inputs.systemic,
+          chartDate: detail.chart_date,
+        };
+        versionRef.current = detail.version ?? 1;
+        latestChartDataRef.current = normalized;
+        setCurrentChartData(normalized);
         setPraInputs(inputs);
-        setSavedPraInputs(inputs);
+        setChartDate(detail.chart_date);
         setFloatPanel(null);
-        setIsDirty(false);
+        setActiveChart({ ...detail, data: normalized });
+        await acquireLock(chartId);
         return { ...detail, data: normalized };
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载牙周检查表失败');
@@ -322,15 +382,115 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         setLoadingChart(false);
       }
     },
-    [message]
+    [acquireLock, message, releaseCurrentLock]
   );
+
+  const autoSave = useAutoSave<ChartSnapshot, ChartUpdatePayload>({
+    resourceKey: activeChart?.id ?? null,
+    getSnapshot: () => snapshotRef.current,
+    buildDiff: (baseline, current) => {
+      const diff: ChartUpdatePayload = {};
+      if (JSON.stringify(baseline.data) !== JSON.stringify(current.data)) {
+        diff.data = current.data;
+      }
+      if (baseline.boneLossPercent !== current.boneLossPercent) {
+        diff.bone_loss_percent = current.boneLossPercent;
+      }
+      if (baseline.smoking !== current.smoking) diff.smoking = current.smoking;
+      if (baseline.systemic !== current.systemic) diff.systemic = current.systemic;
+      if (baseline.chartDate !== current.chartDate) diff.chart_date = current.chartDate;
+      return Object.keys(diff).length > 0 ? diff : null;
+    },
+    save: async (diff) => {
+      const chartId = activeChart?.id;
+      if (!chartId) throw new Error('无活动检查表');
+      const updated = await updateChart(chartId, {
+        ...diff,
+        expected_version: versionRef.current,
+        lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
+      });
+      versionRef.current = updated.version ?? versionRef.current + 1;
+      setActiveChart((prev) =>
+        prev && prev.id === chartId ? { ...prev, ...updated, data: prev.data } : prev
+      );
+      setLatestChart((prev) =>
+        prev && prev.id === chartId ? { ...prev, ...updated, data: prev.data } : prev
+      );
+      setActivePatient((prev) =>
+        prev
+          ? {
+              ...prev,
+              charts: prev.charts.map((c) =>
+                c.id === chartId
+                  ? { ...c, chart_date: updated.chart_date, version: updated.version }
+                  : c
+              ),
+            }
+          : prev
+      );
+      setSavedToken((t) => t + 1);
+      statsKeyRef.current = '';
+      return {};
+    },
+  });
+  const chartDirty =
+    autoSave.status === 'dirty' ||
+    autoSave.status === 'saving' ||
+    autoSave.status === 'retrying' ||
+    autoSave.status === 'error' ||
+    autoSave.status === 'conflict';
+
+  // Feed every draft change into the auto-saver.
+  useEffect(() => {
+    if (!activeChart || readOnly) return;
+    snapshotRef.current = {
+      data: currentChartData,
+      boneLossPercent: praInputs.boneLossPercent,
+      smoking: praInputs.smoking,
+      systemic: praInputs.systemic,
+      chartDate,
+    };
+    autoSave.update();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChart?.id, chartDate, currentChartData, praInputs, readOnly]);
+
+  // Heartbeat while holding the edit lock; losing it flips to read-only.
+  useEffect(() => {
+    if (isDesktopApp || lockMode !== 'editor' || !activeChart) return;
+    const chartId = activeChart.id;
+    const timer = window.setInterval(() => {
+      heartbeatChartLock(chartId, lockHolderId()).catch((err) => {
+        if (err instanceof ApiError && err.status === 409) {
+          lockRef.current = { chartId, mode: 'readonly' };
+          setLockMode('readonly');
+          message.warning('编辑锁已失效，当前为只读');
+        }
+      });
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [activeChart, lockMode, message]);
+
+  // Warn on close with unsaved changes; release the lock best-effort.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (autoSave.hasUnsavedChanges()) {
+        e.preventDefault();
+      }
+      const held = lockRef.current;
+      if (held && held.mode === 'editor' && !isDesktopApp) {
+        releaseChartLockBeacon(held.chartId, lockHolderId());
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openPatient = useCallback(
     async (patientId: string, preferredChartId?: string, targetTab: PatientTab = 'chart') => {
       try {
         const detail = await fetchPatient(patientId);
         setActivePatient(detail);
-        setIsNewDraft(false);
         setDraft({
           name: detail.name,
           record_no: detail.record_no,
@@ -353,98 +513,71 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             setLatestChart({ ...latest, data: buildChartData(latest.data) });
           }
         } else {
+          await releaseCurrentLock();
           setActiveChart(null);
           setLatestChart(null);
           setChartDate('');
-          setIsDirty(false);
         }
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载患者信息失败');
       }
     },
-    [loadChartDetail, message]
+    [loadChartDetail, message, releaseCurrentLock]
   );
 
-  const startNewPatient = useCallback(() => {
-    setActivePatient(null);
-    setActiveChart(null);
-    setLatestChart(null);
-    setChartDate('');
-    setIsDirty(false);
-    setIsNewDraft(true);
-    setDraft({ name: '', record_no: '', gender: '', birth_date: '' });
-    setStatsRows([]);
-    statsKeyRef.current = '';
-    setView('patient');
-    setTab('basic');
-  }, []);
-
-  const confirmDiscardIfNeeded = useCallback(
-    (action: () => void | Promise<void>) => {
-      const parts: string[] = [];
-      if (patientDirty) parts.push('患者信息');
-      if (chartDirty) parts.push('检查表');
-      if (parts.length === 0) {
-        void action();
-        return;
+  /** Flush pending auto-save before leaving; block on failure. */
+  const guardLeave = useCallback(
+    async (action: () => void | Promise<void>) => {
+      if (autoSave.hasUnsavedChanges()) {
+        const ok = await autoSave.flushNow();
+        if (!ok) {
+          modal.confirm({
+            title: '检查表保存失败',
+            content: '未保存的修改将丢失，确定继续吗？',
+            okText: '丢弃并继续',
+            okButtonProps: { danger: true },
+            cancelText: '返回编辑',
+            onOk: () => action(),
+          });
+          return;
+        }
       }
-      modal.confirm({
-        title: `${parts.join('和')}有未保存的修改`,
-        content: '继续将丢弃未保存的修改，确定吗？',
-        okText: '丢弃并继续',
-        okButtonProps: { danger: true },
-        cancelText: '返回编辑',
-        onOk: () => action(),
-      });
+      await action();
     },
-    [chartDirty, modal, patientDirty]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modal]
   );
 
-  const handleSavePatient = async () => {
-    if (!draft.name.trim()) {
-      message.warning('请填写患者姓名（必填）');
-      return;
-    }
-    setSavingPatient(true);
-    try {
-      if (isNewDraft || !activePatient) {
-        const created = await createPatient({ ...draft, name: draft.name.trim() });
-        setActivePatient(created);
-        setIsNewDraft(false);
-        setDraft({
-          name: created.name,
-          record_no: created.record_no,
-          gender: created.gender,
-          birth_date: created.birth_date,
-        });
-        message.success(`患者已保存，病历号 ${created.record_no}`);
-        setTab('chart');
-        void loadFirstPage(searchQuery);
-      } else {
-        const updated = await updatePatient(activePatient.id, {
-          ...draft,
-          name: draft.name.trim(),
-        });
-        setActivePatient(updated);
-        setDraft({
-          name: updated.name,
-          record_no: updated.record_no,
-          gender: updated.gender,
-          birth_date: updated.birth_date,
-        });
-        message.success('患者信息已保存');
-        void loadFirstPage(searchQuery);
-      }
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存患者信息失败');
-    } finally {
-      setSavingPatient(false);
+  const handlePatientModalSubmit = async (values: PatientPayload) => {
+    if (patientModal.mode === 'create') {
+      const created = await createPatient(values);
+      const chart = await createPatientChart(created.id, {
+        chart_date: new Date().toISOString().slice(0, 10),
+        data: createDefaultChartData(),
+      });
+      setPatientModal({ open: false, mode: 'create' });
+      message.success(`患者已保存，病历号 ${created.record_no}`);
+      void loadFirstPage(searchQuery);
+      await openPatient(created.id, chart.id, 'chart');
+    } else if (activePatient) {
+      const updated = await updatePatient(activePatient.id, values);
+      setActivePatient(updated);
+      setDraft({
+        name: updated.name,
+        record_no: updated.record_no,
+        gender: updated.gender,
+        birth_date: updated.birth_date,
+      });
+      setPatientModal({ open: false, mode: 'edit' });
+      message.success('患者信息已保存');
+      void loadFirstPage(searchQuery);
     }
   };
 
   const handleDeletePatient = async () => {
     if (!activePatient) return;
     try {
+      await releaseCurrentLock();
       await deletePatient(activePatient.id);
       message.success('已删除患者档案');
       setActivePatient(null);
@@ -456,74 +589,54 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     }
   };
 
-  const handleSaveChart = useCallback(
-    async (data: ChartData) => {
-      if (!activeChart) return;
-      const updated = await updateChart(activeChart.id, {
-        chart_date: chartDate || activeChart.chart_date,
-        data,
-        bone_loss_percent: praInputs.boneLossPercent,
-        smoking: praInputs.smoking,
-        systemic: praInputs.systemic,
-      });
-      setActiveChart((prev) => (prev ? { ...prev, ...updated, data } : null));
-      setLatestChart((prev) =>
-        prev && prev.id === activeChart.id ? { ...prev, ...updated, data } : prev
-      );
-      setSavedPraInputs(praInputs);
-      setIsDirty(false);
-      setSavedToken((t) => t + 1);
-      statsKeyRef.current = '';
-      if (activePatient) {
-        setActivePatient(await fetchPatient(activePatient.id));
-      }
-      void loadFirstPage(searchQuery);
-    },
-    [activeChart, activePatient, chartDate, loadFirstPage, praInputs, searchQuery]
-  );
+  const handleManualSave = useCallback(async () => {
+    const ok = await autoSave.flushNow();
+    if (ok) message.success('牙周检查表已保存');
+    else if (autoSave.status !== 'conflict') message.error('保存失败，请重试');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [message]);
 
-  // Auto-save PRA inputs (bone loss, smoking, systemic) with debounce.
-  useEffect(() => {
-    if (!activeChart || !praDirty) return;
-    const chartId = activeChart.id;
-    const snapshot = praInputs;
-    const timer = window.setTimeout(() => {
-      updateChart(chartId, {
-        bone_loss_percent: snapshot.boneLossPercent,
-        smoking: snapshot.smoking,
-        systemic: snapshot.systemic,
-      })
-        .then((updated) => {
-          setActiveChart((prev) => (prev && prev.id === chartId ? { ...prev, ...updated } : prev));
-          setLatestChart((prev) => (prev && prev.id === chartId ? { ...prev, ...updated } : prev));
-          setSavedPraInputs((prev) =>
-            prev.boneLossPercent === snapshot.boneLossPercent &&
-            prev.smoking === snapshot.smoking &&
-            prev.systemic === snapshot.systemic
-              ? prev
-              : snapshot
-          );
-        })
-        .catch((err) => {
-          message.error(err instanceof Error ? err.message : 'PRA 指标自动保存失败');
-        });
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [activeChart, praDirty, praInputs]);
-
-  // Ctrl+S saves the chart.
+  // Ctrl/Cmd+S flushes the auto-saver immediately.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && activeChart) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && activeChart && !readOnly) {
         e.preventDefault();
-        handleSaveChart(latestChartDataRef.current)
-          .then(() => message.success('牙周检查表已保存'))
-          .catch((err) => message.error(err instanceof Error ? err.message : '保存失败'));
+        void handleManualSave();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeChart, handleSaveChart, message]);
+  }, [activeChart, handleManualSave, readOnly]);
+
+  const handleTakeover = async () => {
+    if (!activeChart) return;
+    try {
+      await acquireChartLock(activeChart.id, lockHolderId());
+      lockRef.current = { chartId: activeChart.id, mode: 'editor' };
+      setLockMode('editor');
+      await loadChartDetail(activeChart.id);
+      message.success('已接管编辑');
+    } catch (err) {
+      message.warning(
+        err instanceof Error ? err.message : '仍被其他设备编辑，请稍后再试'
+      );
+    }
+  };
+
+  const handleConflictReload = async () => {
+    if (!activeChart) return;
+    autoSave.clearConflict();
+    await loadChartDetail(activeChart.id);
+    setWorkspaceToken((t) => t + 1);
+  };
+
+  const handleConflictForce = async () => {
+    const serverVersion = (autoSave.error as ApiError | null)?.detail?.version;
+    if (typeof serverVersion === 'number') versionRef.current = serverVersion;
+    autoSave.clearConflict();
+    const ok = await autoSave.flushNow();
+    if (ok) message.success('已覆盖保存');
+  };
 
   const handleCreateChart = async (values: { chart_date: string; copy_from_chart_id?: string }) => {
     if (!activePatient) return;
@@ -548,6 +661,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const handleDeleteChart = async (chartId: string) => {
     if (!activePatient) return;
     try {
+      if (lockRef.current?.chartId === chartId) await releaseCurrentLock();
       await deleteChart(chartId);
       message.success('已删除该次检查记录');
       void loadFirstPage(searchQuery);
@@ -557,22 +671,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     }
   };
 
-  const handleDateChange = async (nextDate: string) => {
-    setChartDate(nextDate);
-    if (!activeChart || !nextDate) return;
-    try {
-      await updateChart(activeChart.id, { chart_date: nextDate });
-      setActiveChart((prev) => (prev ? { ...prev, chart_date: nextDate } : null));
-      setLatestChart((prev) =>
-        prev && prev.id === activeChart.id ? { ...prev, chart_date: nextDate } : prev
-      );
-      statsKeyRef.current = '';
-      if (activePatient) setActivePatient(await fetchPatient(activePatient.id));
-      void loadFirstPage(searchQuery);
-      message.success('检查日期已更新');
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '更新日期失败');
-    }
+  const handleDateChange = (nextDate: string) => {
+    if (nextDate) setChartDate(nextDate);
   };
 
   const handleImportQrAsNew = useCallback(
@@ -615,9 +715,9 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
       }
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
       latestChartDataRef.current = normalizedData;
+      setCurrentChartData(normalizedData);
       setWorkspaceToken((t) => t + 1);
-      setIsDirty(true);
-      message.success('已将二维码数据填入当前检查表，请核对后点击保存');
+      message.success('已将二维码数据填入当前检查表，将自动保存');
     },
     [activeChart, message]
   );
@@ -658,7 +758,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   ]
     .filter(Boolean)
     .join(' · ');
-  const tabsLocked = isNewDraft || !activePatient;
+  const tabsLocked = !activePatient;
   const latestStats = statsRows[statsRows.length - 1];
   const prevStats = statsRows[statsRows.length - 2];
   const delta = (cur?: number, prev?: number, unit = '') => {
@@ -705,7 +805,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                 <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
                   扫码导入
                 </Button>
-                <Button type="primary" icon={<UserAddOutlined />} onClick={startNewPatient}>
+                <Button type="primary" icon={<UserAddOutlined />} onClick={() => setPatientModal({ open: true, mode: 'create' })}>
                   新建患者
                 </Button>
               </Space>
@@ -729,7 +829,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     key={item.id}
                     type="button"
                     className="patient-row"
-                    onClick={() => void openPatient(item.id)}
+                    onClick={() => void guardLeave(() => openPatient(item.id))}
                   >
                     <span className="avatar">{item.name.slice(0, 1) || '?'}</span>
                     <span className="patient-main">
@@ -778,7 +878,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       className="back-icon-btn"
                       aria-label="返回患者列表"
                       onClick={() =>
-                        confirmDiscardIfNeeded(() => {
+                        void guardLeave(async () => {
+                          await releaseCurrentLock();
                           setView('home');
                           void loadFirstPage(searchQuery);
                         })
@@ -793,7 +894,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       <h1 className="patient-title">{draft.name.trim() || '新建患者'}</h1>
                     </Tooltip>
                     {draft.record_no ? <Tag className="record-tag">{draft.record_no}</Tag> : null}
-                    {patientDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                    {chartDirty ? <span className="dirty-dot">● 未保存</span> : null}
                   </div>
                 </header>
 
@@ -803,7 +904,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                   onChange={(key) => {
                     const next = key as PatientTab;
                     if (next === tab) return;
-                    confirmDiscardIfNeeded(() => setTab(next));
+                    setTab(next);
                   }}
                   items={[
                     { key: 'basic', label: '基本信息' },
@@ -836,48 +937,38 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             {tab === 'basic' ? (
               <div className="basic-layout">
                 <div className="basic-main">
-                <Card className="form-card" title="基本信息">
+                <Card
+                  className="form-card"
+                  title="基本信息"
+                  extra={
+                    <Button
+                      icon={<EditOutlined />}
+                      onClick={() => setPatientModal({ open: true, mode: 'edit' })}
+                    >
+                      修改
+                    </Button>
+                  }
+                >
                   <div className="form-grid">
                     <label>
-                      姓名 <span className="required">*</span>
-                      <Input
-                        size="large"
-                        placeholder="请输入患者姓名"
-                        value={draft.name}
-                        onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-                      />
+                      姓名
+                      <Input size="large" readOnly value={draft.name} />
                     </label>
                     <label>
-                      病历号（留空自动生成）
-                      <Input
-                        size="large"
-                        placeholder="留空自动生成"
-                        value={draft.record_no}
-                        onChange={(e) => setDraft((d) => ({ ...d, record_no: e.target.value }))}
-                      />
+                      病历号
+                      <Input size="large" readOnly value={draft.record_no} />
                     </label>
                     <label>
                       性别
-                      <Select<Gender>
+                      <Input
                         size="large"
-                        style={{ width: '100%' }}
-                        value={draft.gender}
-                        onChange={(gender) => setDraft((d) => ({ ...d, gender }))}
-                        options={[
-                          { value: '', label: '未填写' },
-                          { value: 'male', label: '男' },
-                          { value: 'female', label: '女' },
-                        ]}
+                        readOnly
+                        value={draft.gender ? genderLabel(draft.gender) : '未填写'}
                       />
                     </label>
                     <label>
                       出生日期
-                      <Input
-                        size="large"
-                        type="date"
-                        value={draft.birth_date}
-                        onChange={(e) => setDraft((d) => ({ ...d, birth_date: e.target.value }))}
-                      />
+                      <Input size="large" readOnly value={draft.birth_date || '未填写'} />
                     </label>
                     <label>
                       吸烟（最近一次检查）
@@ -904,30 +995,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       />
                     </label>
                   </div>
-                  <Space style={{ marginTop: 20 }}>
-                    <Button
-                      type="primary"
-                      icon={<SaveOutlined />}
-                      loading={savingPatient}
-                      onClick={() => void handleSavePatient()}
-                    >
-                      {isNewDraft ? '保存并进入检查表' : '保存修改'}
-                    </Button>
-                    {patientDirty && activePatient ? (
-                      <Button
-                        onClick={() =>
-                          setDraft({
-                            name: activePatient.name,
-                            record_no: activePatient.record_no,
-                            gender: activePatient.gender,
-                            birth_date: activePatient.birth_date,
-                          })
-                        }
-                      >
-                        撤销修改
-                      </Button>
-                    ) : null}
-                  </Space>
                 </Card>
                 {activePatient ? (
                   <Card className="form-card danger-card" title="危险区">
@@ -979,7 +1046,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     <button
                       type="button"
                       className="date-item new"
-                      onClick={() => confirmDiscardIfNeeded(() => setNewChartModalOpen(true))}
+                      onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
                     >
                       <PlusOutlined /> 新建检查
                     </button>
@@ -995,7 +1062,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                           className="date-item-main"
                           onClick={() => {
                             if (chart.id === activeChart?.id) return;
-                            confirmDiscardIfNeeded(async () => { await loadChartDetail(chart.id); });
+                            void guardLeave(async () => { await loadChartDetail(chart.id); });
                           }}
                         >
                           <span className="date-item-text">{chart.chart_date}</span>
@@ -1054,13 +1121,36 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         <Input
                           type="date"
                           value={chartDate}
-                          onChange={(e) => void handleDateChange(e.target.value)}
+                          disabled={readOnly}
+                          onChange={(e) => handleDateChange(e.target.value)}
                           style={{ width: 150 }}
                         />
                       </>
                     ) : null}
                     <span className="toolbar-spacer" />
-                    {chartDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                    {readOnly ? (
+                      <span className="autosave-status">只读</span>
+                    ) : autoSave.status === 'dirty' ? (
+                      <span className="dirty-dot">● 未保存</span>
+                    ) : autoSave.status === 'saving' ? (
+                      <span className="autosave-status">保存中…</span>
+                    ) : autoSave.status === 'retrying' ? (
+                      <span className="autosave-status">保存重试中…</span>
+                    ) : autoSave.status === 'error' ? (
+                      <span className="autosave-status error">
+                        保存失败
+                        <Button type="link" size="small" onClick={() => void handleManualSave()}>
+                          重试
+                        </Button>
+                      </span>
+                    ) : autoSave.status === 'conflict' ? (
+                      <span className="autosave-status error">保存冲突</span>
+                    ) : autoSave.lastSavedAt ? (
+                      <span className="autosave-status">
+                        已于 {autoSave.lastSavedAt.toLocaleTimeString('zh-CN', { hour12: false })}{' '}
+                        自动保存
+                      </span>
+                    ) : null}
                     <Button
                       icon={<PrinterOutlined />}
                       disabled={!activeChart}
@@ -1089,19 +1179,49 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     <Button
                       type="primary"
                       icon={<SaveOutlined />}
-                      disabled={!activeChart}
-                      onClick={() =>
-                        handleSaveChart(latestChartDataRef.current)
-                          .then(() => message.success('牙周检查表已保存'))
-                          .catch((err) =>
-                            message.error(err instanceof Error ? err.message : '保存失败')
-                          )
-                      }
+                      disabled={!activeChart || readOnly}
+                      loading={autoSave.status === 'saving'}
+                      onClick={() => void handleManualSave()}
                     >
                       保存
                     </Button>
                   </div>
 
+                  {readOnly && activeChart ? (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      style={{ marginBottom: 12 }}
+                      title="该检查表正在被其他设备编辑，当前为只读"
+                      action={
+                        <Button size="small" onClick={() => void handleTakeover()}>
+                          接管编辑
+                        </Button>
+                      }
+                    />
+                  ) : null}
+                  {autoSave.status === 'conflict' && activeChart ? (
+                    <Alert
+                      type="error"
+                      showIcon
+                      style={{ marginBottom: 12 }}
+                      title="检查表已被其他设备修改，自动保存已暂停"
+                      action={
+                        <Space>
+                          <Button size="small" onClick={() => void handleConflictReload()}>
+                            加载最新
+                          </Button>
+                          <Button
+                            size="small"
+                            danger
+                            onClick={() => void handleConflictForce()}
+                          >
+                            强制覆盖
+                          </Button>
+                        </Space>
+                      }
+                    />
+                  ) : null}
                   {!activeChart ? (
                     <Card>
                       <Empty description="该患者暂无牙周检查表">
@@ -1121,13 +1241,15 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         initialChartData={activeChart.data}
                         hideRecognize
                         hideSave
+                        readOnly={readOnly}
                         savedToken={savedToken}
-                        onDirtyChange={(dirty, data) => {
-                          setIsDirty(dirty);
+                        onDirtyChange={(_dirty, data) => {
                           latestChartDataRef.current = data;
                           setCurrentChartData(data);
                         }}
-                        onSave={handleSaveChart}
+                        onSave={async () => {
+                          await handleManualSave();
+                        }}
                       />
                     </Card>
                   )}
@@ -1189,6 +1311,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                               <Input
                                 size="small"
                                 type="number"
+                                disabled={readOnly}
                                 min={0}
                                 max={100}
                                 suffix="%"
@@ -1206,6 +1329,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                               <span>吸烟</span>
                               <Select<SmokingStatus>
                                 size="small"
+                                disabled={readOnly}
                                 value={praInputs.smoking}
                                 onChange={(smoking) => setPraInputs((v) => ({ ...v, smoking }))}
                                 options={[
@@ -1220,6 +1344,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                               <span>全身因素</span>
                               <Select<SystemicFactor>
                                 size="small"
+                                disabled={readOnly}
                                 value={praInputs.systemic}
                                 onChange={(systemic) => setPraInputs((v) => ({ ...v, systemic }))}
                                 options={[
@@ -1339,6 +1464,22 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         )}
       </div>
 
+      <PatientFormModal
+        open={patientModal.open}
+        mode={patientModal.mode}
+        initialValues={
+          patientModal.mode === 'edit' && activePatient
+            ? {
+                name: activePatient.name,
+                record_no: activePatient.record_no,
+                gender: activePatient.gender,
+                birth_date: activePatient.birth_date,
+              }
+            : undefined
+        }
+        onCancel={() => setPatientModal((m) => ({ ...m, open: false }))}
+        onSubmit={handlePatientModalSubmit}
+      />
       <NewChartModal
         open={newChartModalOpen}
         patientName={activePatient?.name || ''}

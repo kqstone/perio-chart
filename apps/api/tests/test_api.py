@@ -57,7 +57,7 @@ async def test_register_login_and_patient_chart_flow(client, mail_codes):
     res = await client.post(
         "/api/patients", json={"name": "李四", "record_no": "A001"}, headers=headers
     )
-    assert res.status_code == 400
+    assert res.status_code == 409
 
     # Fuzzy substring search on name and record_no.
     for q in ("张", "A00"):
