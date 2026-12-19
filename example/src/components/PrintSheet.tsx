@@ -31,41 +31,75 @@ export const PrintSheet: React.FC<{
     <div className="print-sheet-board">
       <PerioChartBoard chartData={chartData} onToothChange={() => undefined} />
     </div>
-    <div className="print-sheet-stats">
-      <strong>当次统计</strong>
-      <span>在位牙 {stats.probableTeeth}</span>
-      <span>BOP {stats.bopPercent}%</span>
-      <span>PD 均值 {stats.pdMean}mm</span>
-      <span>PD≥4 {stats.pd4Plus} 位点</span>
-      <span>PD≥5 {stats.pd5Plus} 位点</span>
-      <span>PD≥6 {stats.pd6Plus} 位点</span>
-      <span>菌斑 PCR {stats.plaquePercent}%</span>
-      <span>REC 最大 {stats.recMax}mm</span>
-      <span>松动≥I {stats.mobilityTeeth} 颗</span>
-      <span>根分叉≥I {stats.furcationTeeth} 颗</span>
-    </div>
-    <div className="print-sheet-pra">
-      <div className="print-sheet-pra-radar">
-        <PraRadar pra={pra} size={210} />
-      </div>
-      <div className="print-sheet-pra-detail">
-        <div className="print-sheet-pra-title">
-          PRA 牙周风险评估：
-          {pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '部分评估（待补充）'}
+    <div className="print-sheet-summary">
+      <div className="print-sheet-stats">
+        <div className="print-sheet-stats-title">当次统计</div>
+        <div className="print-sheet-stats-grid">
+          <div className="print-sheet-stat-item">
+            <span>在位牙</span>
+            <strong>{stats.probableTeeth}</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>BOP</span>
+            <strong>{stats.bopPercent}%</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>PD 均值</span>
+            <strong>{stats.pdMean}mm</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>菌斑 PCR</span>
+            <strong>{stats.plaquePercent}%</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>PD≥4</span>
+            <strong>{stats.pd4Plus} 位点</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>PD≥5</span>
+            <strong>{stats.pd5Plus} 位点</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>PD≥6</span>
+            <strong>{stats.pd6Plus} 位点</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>REC 最大</span>
+            <strong>{stats.recMax}mm</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>松动≥I</span>
+            <strong>{stats.mobilityTeeth} 颗</strong>
+          </div>
+          <div className="print-sheet-stat-item">
+            <span>根分叉≥I</span>
+            <strong>{stats.furcationTeeth} 颗</strong>
+          </div>
         </div>
-        <table className="pra-table">
-          <tbody>
-            {pra.parameters.map((p) => (
-              <tr key={p.key}>
-                <td>{p.label}</td>
-                <td>{p.value}</td>
-                <td className={p.level ? `pra-level ${p.level}` : 'pra-level missing'}>
-                  {p.level ? RISK_LABELS[p.level] : '待补充'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      </div>
+      <div className="print-sheet-pra">
+        <div className="print-sheet-pra-radar">
+          <PraRadar pra={pra} size={170} />
+        </div>
+        <div className="print-sheet-pra-detail">
+          <div className="print-sheet-pra-title">
+            PRA 牙周风险评估：
+            {pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '部分评估（待补充）'}
+          </div>
+          <table className="pra-table">
+            <tbody>
+              {pra.parameters.map((p) => (
+                <tr key={p.key}>
+                  <td>{p.label}</td>
+                  <td>{p.value}</td>
+                  <td className={p.level ? `pra-level ${p.level}` : 'pra-level missing'}>
+                    {p.level ? RISK_LABELS[p.level] : '待补充'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
