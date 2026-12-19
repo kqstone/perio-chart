@@ -94,6 +94,27 @@ class Chart(SyncColumns, Base):
     systemic: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
 
 
+class ChartEditLock(Base):
+    """Web edit lease for one chart: the holder may edit, other sessions
+    of the same owner open read-only until the lease expires (heartbeat
+    renews it) or is released. holder_id is a per-tab session id."""
+
+    __tablename__ = "chart_edit_locks"
+
+    chart_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("charts.id", ondelete="CASCADE"), primary_key=True
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    holder_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    acquired_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=func.now()
+    )
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class SsoIdentity(Base):
     """Binding between a local user and an IdP identity (issuer + sub).
 

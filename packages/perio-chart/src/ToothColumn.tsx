@@ -338,6 +338,8 @@ export interface ToothRowCellProps {
   isUpper: boolean;
   row: ToothRowKind;
   side?: 'buccal' | 'lingual';
+  /** Read-only board (e.g. another session holds the edit lock). */
+  readOnly?: boolean;
   uncertain?: ToothUncertain;
   onChange: (
     fdi: number,
@@ -346,11 +348,12 @@ export interface ToothRowCellProps {
   ) => void;
 }
 
-export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', uncertain, onChange }: ToothRowCellProps) => {
+export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, uncertain, onChange }: ToothRowCellProps) => {
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
-  const isIndicesDisabled = ['missing', 'bridge', 'removable'].includes(data.tooth_type);
+  const isIndicesDisabled =
+    readOnly || ['missing', 'bridge', 'removable'].includes(data.tooth_type);
   const isFurcationDisabled = isIndicesDisabled || data.tooth_type === 'implant';
 
   const handleToothType = useCallback(
@@ -405,7 +408,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
       const pdField = side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual';
       const gmField = side === 'buccal' ? 'recession_buccal' : 'recession_lingual';
       content = (
-        <CalRow pdValues={data[pdField]} gmValues={data[gmField]} disabled={isIndicesDisabled} />
+        <CalRow pdValues={data[pdField]} gmValues={data[gmField]} disabled={['missing', 'bridge', 'removable'].includes(data.tooth_type)} />
       );
       break;
     }
@@ -488,12 +491,19 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
     }
     case 'svg': {
       content = (
-        <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
+        readOnly ? (
           <div className={`tooth-svg-slot ${cfg.className}`}>
             <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
             {isMissing && <span className="tooth-svg-missing-x">✕</span>}
           </div>
-        </ToothTypePicker>
+        ) : (
+          <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
+            <div className={`tooth-svg-slot ${cfg.className}`}>
+              <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
+              {isMissing && <span className="tooth-svg-missing-x">✕</span>}
+            </div>
+          </ToothTypePicker>
+        )
       );
       break;
     }
@@ -508,18 +518,18 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
         <div
           className={`furcation-btn ${mobVal != null && mobVal > 0 ? `f${mobVal}` : ''}`}
           onClick={() =>
-            !isMissing &&
+            !isMissing && !readOnly &&
             onChange(fdi, 'mobility', mobVal == null ? 0 : mobVal >= 3 ? null : mobVal + 1)
           }
           onKeyDown={e => {
-            if (isMissing) return;
+            if (isMissing || readOnly) return;
             const n = parseInt(e.key);
             if (n >= 0 && n <= 3) {
               onChange(fdi, 'mobility', n);
               focusNextTabIndex(mobTabIndex);
             }
           }}
-          tabIndex={isMissing ? -1 : mobTabIndex}
+          tabIndex={isMissing || readOnly ? -1 : mobTabIndex}
           style={{ userSelect: 'none', cursor: isMissing ? 'not-allowed' : 'pointer' }}
         >
           {mobVal == null ? '' : FURCATION_LABELS[mobVal]}
@@ -537,7 +547,8 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
   prev.side === next.side &&
   prev.onChange === next.onChange &&
   prev.data === next.data &&
-  prev.uncertain === next.uncertain
+  prev.uncertain === next.uncertain &&
+  prev.readOnly === next.readOnly
 ));
 
 // ─── Main ToothColumn ────────────────────────────────────────────────────────

@@ -179,13 +179,14 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0 }: {
   );
 });
 
-const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, uncertainByTooth, onToothChange }: {
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, uncertainByTooth, onToothChange }: {
   rightTeeth: number[];
   leftTeeth: number[];
   chartData: ChartData;
   isUpper: boolean;
   hideRowLabels: boolean;
   showCalRow: boolean;
+  readOnly: boolean;
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
@@ -223,6 +224,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   isUpper={isUpper}
                   row={spec.row}
                   side={spec.side}
+                  readOnly={readOnly}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -238,6 +240,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   isUpper={isUpper}
                   row={spec.row}
                   side={spec.side}
+                  readOnly={readOnly}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -265,9 +268,11 @@ export const PerioChartBoard: React.FC<{
   /** Show derived CAL (= PD + GM) rows. Defaults to false; print sheets opt in. */
   showCalRow?: boolean;
   hideRowLabels?: boolean;
+  /** Disable all editing (values still shown). Defaults to false. */
+  readOnly?: boolean;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, hideRowLabels = false, showCalRow = false, uncertainByTooth = {}, onToothChange }) => (
+}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, uncertainByTooth = {}, onToothChange }) => (
   <>
     <div className="perio-section">
       <div
@@ -292,6 +297,7 @@ export const PerioChartBoard: React.FC<{
           isUpper={true}
           hideRowLabels={hideRowLabels}
           showCalRow={showCalRow}
+          readOnly={readOnly}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />
@@ -303,6 +309,7 @@ export const PerioChartBoard: React.FC<{
           isUpper={false}
           hideRowLabels={hideRowLabels}
           showCalRow={showCalRow}
+          readOnly={readOnly}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />

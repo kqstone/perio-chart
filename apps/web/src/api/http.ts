@@ -5,6 +5,7 @@ import type {
   AuthConfig,
   AuthUser,
   ChartDetail,
+  ChartLockState,
   ChartPayload,
   ChartUpdatePayload,
   PatientDetail,
@@ -29,10 +30,18 @@ function setToken(token: string | null) {
 export class ApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  /** Structured detail object from the backend (e.g. conflict version). */
+  detail?: Record<string, unknown>;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    detail?: Record<string, unknown>
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -43,7 +52,12 @@ function errorFromBody(status: number, body: unknown): ApiError {
   if (typeof detail === 'string') return new ApiError(status, topCode, detail);
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const d = detail as { code?: string; message?: string };
-    return new ApiError(status, d.code || '', d.message || d.code || `请求失败 (${status})`);
+    return new ApiError(
+      status,
+      d.code || '',
+      d.message || d.code || `请求失败 (${status})`,
+      detail as Record<string, unknown>
+    );
   }
   if (Array.isArray(detail) && detail.length > 0) {
     const first = detail[0] as { msg?: string };
@@ -121,6 +135,41 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
 
 export function deleteChart(id: string): Promise<{ deleted: boolean }> {
   return requestJson<{ deleted: boolean }>(`/api/charts/${id}`, { method: 'DELETE' });
+}
+
+export function acquireChartLock(id: string, holderId: string): Promise<ChartLockState> {
+  return requestJson<ChartLockState>(
+    `/api/charts/${id}/lock`,
+    jsonInit('POST', { holder_id: holderId })
+  );
+}
+
+export function heartbeatChartLock(id: string, holderId: string): Promise<ChartLockState> {
+  return requestJson<ChartLockState>(
+    `/api/charts/${id}/lock/heartbeat`,
+    jsonInit('POST', { holder_id: holderId })
+  );
+}
+
+export function releaseChartLock(id: string, holderId: string): Promise<ChartLockState> {
+  return requestJson<ChartLockState>(
+    `/api/charts/${id}/lock/release`,
+    jsonInit('POST', { holder_id: holderId })
+  );
+}
+
+/** Fire-and-forget release on page close (keepalive + auth header). */
+export function releaseChartLockBeacon(id: string, holderId: string): void {
+  const token = getToken();
+  void fetch(`/api/charts/${id}/lock/release`, {
+    method: 'POST',
+    keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ holder_id: holderId }),
+  }).catch(() => undefined);
 }
 
 // ---- auth (account-kit) ---------------------------------------------------

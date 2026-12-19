@@ -51,6 +51,8 @@ export const PerioChartWorkspace: React.FC<{
   compact?: boolean;
   hideRecognize?: boolean;
   hideSave?: boolean;
+  /** Disable all editing (e.g. another session holds the edit lock). */
+  readOnly?: boolean;
   recognitions?: PerioRecognitionRecord[];
   /** 深链：识别记录加载后自动打开该条（如 ?recognitionId=）。 */
   autoOpenRecognitionId?: string | null;
@@ -65,6 +67,7 @@ export const PerioChartWorkspace: React.FC<{
   compact,
   hideRecognize,
   hideSave,
+  readOnly = false,
   recognitions = [],
   autoOpenRecognitionId,
   onSave,
@@ -330,6 +333,7 @@ export const PerioChartWorkspace: React.FC<{
       <PerioChartBoard
         chartData={chartData}
         compact={compact}
+        readOnly={readOnly}
         uncertainByTooth={uncertainByTooth}
         onToothChange={handleToothChange}
       />

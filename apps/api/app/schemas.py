@@ -40,6 +40,16 @@ class ChartUpdatePayload(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None
+    # Optimistic lock: when set, the update only applies if the stored
+    # version still matches; mismatch returns 409 VERSION_CONFLICT.
+    expected_version: Optional[int] = None
+    # Edit-lease holder (per-tab session id); writes are refused while a
+    # different holder's lease is live.
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class ChartLockPayload(BaseModel):
+    holder_id: str = Field(min_length=1, max_length=64)
 
 
 class AdminSettingsPayload(BaseModel):

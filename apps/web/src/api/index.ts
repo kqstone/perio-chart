@@ -30,6 +30,7 @@ export interface ChartSummary {
   bone_loss_percent: number | null;
   smoking: SmokingStatus;
   systemic: SystemicFactor;
+  version: number;
   created_at: string;
   updated_at: string;
 }
@@ -73,6 +74,15 @@ export interface ChartUpdatePayload {
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
+  expected_version?: number;
+  lock_holder_id?: string;
+}
+
+export interface ChartLockState {
+  locked: boolean;
+  holder_id?: string;
+  expires_at?: string;
+  ttl_seconds?: number;
 }
 
 export interface PatientPage {
@@ -171,6 +181,14 @@ export const createPatientChart = impl.createPatientChart;
 export const fetchChart = impl.fetchChart;
 export const updateChart = impl.updateChart;
 export const deleteChart = impl.deleteChart;
+export const acquireChartLock = impl.acquireChartLock;
+export const heartbeatChartLock = impl.heartbeatChartLock;
+export const releaseChartLock = impl.releaseChartLock;
+
+/** Best-effort lock release on page close; no-op on desktop. */
+export function releaseChartLockBeacon(id: string, holderId: string): void {
+  if (impl === http) http.releaseChartLockBeacon(id, holderId);
+}
 
 export const fetchAuthConfig = impl.fetchAuthConfig;
 export const fetchMe = impl.fetchMe;

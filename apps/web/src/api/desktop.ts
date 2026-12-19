@@ -5,6 +5,7 @@ import type {
   AuthConfig,
   AuthUser,
   ChartDetail,
+  ChartLockState,
   ChartPayload,
   ChartUpdatePayload,
   PatientDetail,
@@ -84,6 +85,19 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
 
 export function deleteChart(id: string): Promise<{ deleted: boolean }> {
   return api().chartsDelete(id);
+}
+
+// Desktop is single-user local: no edit lock, always the editor.
+export function acquireChartLock(_id: string, holderId: string): Promise<ChartLockState> {
+  return Promise.resolve({ locked: true, holder_id: holderId });
+}
+
+export function heartbeatChartLock(_id: string, holderId: string): Promise<ChartLockState> {
+  return Promise.resolve({ locked: true, holder_id: holderId });
+}
+
+export function releaseChartLock(): Promise<ChartLockState> {
+  return Promise.resolve({ locked: false });
 }
 
 export function fetchAuthConfig(): Promise<AuthConfig> {
