@@ -55,7 +55,7 @@ export function App() {
               录得快、<em>看得清</em>
             </h1>
             <p className="sub">
-              全口六位点探诊深度、退缩、出血、菌斑、松动度与根分叉，一张表录完；当次统计、PRA 参考分层与历次趋势自动生成，A4 一页打印。
+              全口六位点 PD、GM、BOP、PI、MOB 与 FURC，一张表录完，打印时附 CAL；当次统计、PRA 参考分层与历次趋势自动生成，A4 一页打印。
             </p>
             <div className="cta">
               <a className="primary" href={APP_URL}>
@@ -156,7 +156,7 @@ export function App() {
           <div>
             <h3>指标变化趋势</h3>
             <p>
-              BOP 出血位点、PD≥4mm 与 ≥6mm 位点、菌斑 PCR
+              BOP 出血位点、PD≥4mm 与 ≥6mm 位点、菌斑 PI
               四项指标历次对比，变化多少一眼看清。
             </p>
             <ul>

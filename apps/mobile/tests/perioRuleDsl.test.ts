@@ -323,4 +323,30 @@ describe('perioRuleDsl', () => {
     expect(normalizeAsrText('右上1到7邻面5到8')).toBe('右上1到7邻面5到8');
     expect(buildPerioLlmSystemPrompt()).toContain('语音识别纠错');
   });
+  it('accepts new index names GM/PI/MOB/FURC and keeps old REC/PLQ/TM/FI compatible', () => {
+    const fresh = applyPerioRuleDsl(
+      ['SCOPE_FIELDS: GM,PI,MOB,FURC', 'GM: 16 B = 2', 'PI: 16 B', 'MOB: 46 = 1', 'FURC: 46 B = 2'].join('\n'),
+      { seed: 1 },
+    );
+    expect(fresh.chartData['16'].recession_buccal).toEqual([2, 2, 2]);
+    expect(fresh.chartData['16'].plaque).toEqual([true, true, true, false]);
+    expect(fresh.chartData['46'].mobility).toBe(1);
+    expect(fresh.chartData['46'].furcation_buccal).toEqual([2]);
+
+    const legacy = applyPerioRuleDsl(
+      ['SCOPE_FIELDS: REC,PLQ,TM,FI', 'REC: 16 B = 2', 'PLQ: 16 B', 'TM: 46 = 1', 'FI: 46 B = 2'].join('\n'),
+      { seed: 1 },
+    );
+    expect(legacy.chartData['16'].recession_buccal).toEqual(fresh.chartData['16'].recession_buccal);
+    expect(legacy.chartData['16'].plaque).toEqual(fresh.chartData['16'].plaque);
+    expect(legacy.chartData['46'].mobility).toBe(1);
+    expect(legacy.chartData['46'].furcation_buccal).toEqual([2]);
+
+    const prompt = buildPerioLlmSystemPrompt({ uiScopeFields: ['REC', 'PLQ', 'TM', 'FI'] });
+    expect(prompt).toContain('SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,TYPE>');
+    expect(prompt).toContain('GM,PI,MOB,FURC');
+    expect(prompt).toContain('MOB: 46 = 1');
+    expect(prompt).not.toContain('REC: <');
+    expect(prompt).not.toContain('PLQ: <');
+  });
 });

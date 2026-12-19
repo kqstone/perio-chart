@@ -26,29 +26,50 @@ const LOWER_LEFT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(8);
 interface ArchRowSpec {
   key: string;
   label: string;
+  hint?: string;
   row: ToothRowKind;
   side?: 'buccal' | 'lingual';
   colorRole: 'primary' | 'secondary' | 'neutral';
 }
 
-function getArchRowSpecs(isUpper: boolean): ArchRowSpec[] {
+// Display labels only; underlying data fields keep their original names
+// (recession_* / plaque / mobility / furcation_*).
+const INDEX_HINTS = {
+  PD: 'Probing Depth',
+  GM: 'Gingival Margin',
+  CAL: 'Clinical Attachment Level',
+  BOP: 'Bleeding on Probing',
+  PI: 'Plaque Index',
+  MOB: 'Mobility',
+  FURC: 'Furcation Involvement',
+} as const;
+
+function getArchRowSpecs(isUpper: boolean, showCalRow: boolean): ArchRowSpec[] {
   const topSide: 'buccal' | 'lingual' = isUpper ? 'buccal' : 'lingual';
   const bottomSide: 'buccal' | 'lingual' = isUpper ? 'lingual' : 'buccal';
+  const topCal: ArchRowSpec[] = showCalRow
+    ? [{ key: 'top-cal', label: 'CAL', hint: INDEX_HINTS.CAL, row: 'cal', side: topSide, colorRole: 'primary' }]
+    : [];
+  const bottomCal: ArchRowSpec[] = showCalRow
+    ? [{ key: 'bottom-cal', label: 'CAL', hint: INDEX_HINTS.CAL, row: 'cal', side: bottomSide, colorRole: 'secondary' }]
+    : [];
   return [
-    { key: 'top-pd', label: 'PD', row: 'pd', side: topSide, colorRole: 'primary' },
-    { key: 'top-rec', label: 'REC', row: 'rec', side: topSide, colorRole: 'primary' },
-    { key: 'top-bop', label: 'BOP', row: 'bop', side: topSide, colorRole: 'primary' },
-    { key: 'top-plq', label: 'Plq', row: 'plq', side: topSide, colorRole: 'primary' },
-    { key: 'top-furc', label: 'Furc', row: 'furc', side: topSide, colorRole: 'primary' },
+    { key: 'top-pd', label: 'PD', hint: INDEX_HINTS.PD, row: 'pd', side: topSide, colorRole: 'primary' },
+    { key: 'top-rec', label: 'GM', hint: INDEX_HINTS.GM, row: 'rec', side: topSide, colorRole: 'primary' },
+    ...topCal,
+    { key: 'top-bop', label: 'BOP', hint: INDEX_HINTS.BOP, row: 'bop', side: topSide, colorRole: 'primary' },
+    { key: 'top-plq', label: 'PI', hint: INDEX_HINTS.PI, row: 'plq', side: topSide, colorRole: 'primary' },
+    { key: 'top-furc', label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side: topSide, colorRole: 'primary' },
     { key: 'top-svg', label: isUpper ? 'Buccal' : 'Lingual', row: 'svg', side: topSide, colorRole: 'primary' },
     { key: 'fdi', label: 'FDI', row: 'fdi', colorRole: 'neutral' },
-    { key: 'mob', label: 'Mob', row: 'mob', colorRole: 'neutral' },
+    { key: 'mob', label: 'MOB', hint: INDEX_HINTS.MOB, row: 'mob', colorRole: 'neutral' },
     { key: 'bottom-svg', label: isUpper ? 'Lingual' : 'Buccal', row: 'svg', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-furc', label: 'Furc', row: 'furc', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-plq', label: 'Plq', row: 'plq', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-bop', label: 'BOP', row: 'bop', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-rec', label: 'REC', row: 'rec', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-pd', label: 'PD', row: 'pd', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-furc', label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-plq', label: 'PI', hint: INDEX_HINTS.PI, row: 'plq', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-bop', label: 'BOP', hint: INDEX_HINTS.BOP, row: 'bop', side: bottomSide, colorRole: 'secondary' },
+    ...bottomCal,
+    { key: 'bottom-rec', label: 'GM', hint: INDEX_HINTS.GM, row: 'rec', side: bottomSide, colorRole: 'secondary' },
+    { key: 'bottom-pd', label: 'PD', hint: INDEX_HINTS.PD, row: 'pd', side: bottomSide, colorRole: 'secondary' },
   ];
 }
 
@@ -158,17 +179,18 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0 }: {
   );
 });
 
-const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, uncertainByTooth, onToothChange }: {
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, uncertainByTooth, onToothChange }: {
   rightTeeth: number[];
   leftTeeth: number[];
   chartData: ChartData;
   isUpper: boolean;
   hideRowLabels: boolean;
+  showCalRow: boolean;
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
-  const rows = useMemo(() => getArchRowSpecs(isUpper), [isUpper]);
+  const rows = useMemo(() => getArchRowSpecs(isUpper, showCalRow), [isUpper, showCalRow]);
   const primaryColor = isUpper ? '#1677ff' : '#722ed1';
   const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
 
@@ -183,7 +205,11 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
       {rows.map((spec) => (
         <div key={spec.key} className="perio-arch-row">
           {!hideRowLabels && (
-            <div className="perio-arch-row-label" style={{ color: getLabelColor(spec.colorRole) }}>
+            <div
+              className={`perio-arch-row-label${spec.hint ? ' perio-index-label' : ''}`}
+              style={{ color: getLabelColor(spec.colorRole) }}
+              data-tooltip={spec.hint}
+            >
               {spec.label}
             </div>
           )}
@@ -235,11 +261,13 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
 export const PerioChartBoard: React.FC<{
   chartData: ChartData;
   compact?: boolean;
-  /** Hide the left row-label column (PD/REC/BOP/…). Defaults to false. */
+  /** Hide the left row-label column (PD/GM/BOP/…). Defaults to false. */
+  /** Show derived CAL (= PD + GM) rows. Defaults to false; print sheets opt in. */
+  showCalRow?: boolean;
   hideRowLabels?: boolean;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, hideRowLabels = false, uncertainByTooth = {}, onToothChange }) => (
+}> = ({ chartData, hideRowLabels = false, showCalRow = false, uncertainByTooth = {}, onToothChange }) => (
   <>
     <div className="perio-section">
       <div
@@ -263,6 +291,7 @@ export const PerioChartBoard: React.FC<{
           chartData={chartData}
           isUpper={true}
           hideRowLabels={hideRowLabels}
+          showCalRow={showCalRow}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />
@@ -273,6 +302,7 @@ export const PerioChartBoard: React.FC<{
           chartData={chartData}
           isUpper={false}
           hideRowLabels={hideRowLabels}
+          showCalRow={showCalRow}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />
