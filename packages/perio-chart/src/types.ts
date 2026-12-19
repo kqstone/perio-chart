@@ -132,18 +132,40 @@ const normalizeSiteTriple = (raw: unknown, legacyZeroBlank: boolean): SiteTriple
   }) as SiteTriple;
 };
 
-export const buildChartData = (chartData?: ChartData): ChartData => {
+export interface BuildChartDataOptions {
+  /**
+   * Controls how `0` values in PD/GM site arrays are interpreted:
+   * - `true`: force legacy format and migrate `0` to `null` (blank).
+   * - `false`: force new format and preserve all `0` values (`null` stays blank).
+   * - `undefined` (omitted): auto-detect using the 0.3.0 heuristic (when there is
+   *   at least one tooth entry and no `null` site in PD/GM, treat as legacy and
+   *   migrate `0` -> `null`).
+   */
+  legacyZeroBlank?: boolean;
+}
+
+/**
+ * Normalize raw/partial chart data into a full 32-tooth `ChartData`.
+ *
+ * `options.legacyZeroBlank` selects how PD/GM `0` values are handled:
+ * - `true`: force legacy format and migrate every PD/GM `0` to `null` (blank).
+ * - `false`: force new format and preserve every finite `0` (`null` stays blank).
+ * - omitted / `undefined`: keep the 0.3.0 auto-detection heuristic. Historical
+ *   data used `0` as blank for PD/GM and contained no `null`s in those fields;
+ *   new data uses `null` for blank, so any `null` marks the new format and its
+ *   `0` values survive. (A fully-recorded new chart with no `null` sites is
+ *   indistinguishable from legacy under auto-detection; pass
+ *   `{ legacyZeroBlank: false }` when the source format is known.)
+ */
+export const buildChartData = (
+  chartData?: ChartData,
+  options?: BuildChartDataOptions,
+): ChartData => {
   const data = createDefaultChartData();
-  // Historical data used 0 as blank for PD/GM and contained no nulls in
-  // those fields. New data uses null for blank, so any null marks the
-  // new format and its 0 values are measured zeros that must survive.
-  // A legacy chart is therefore migrated 0 -> null on load. (A new chart
-  // with every PD/GM site recorded has no nulls and is indistinguishable
-  // from legacy; that fully-recorded case is the one ambiguity.)
   const entries = Object.entries(chartData || {});
-  const hasNullSite = entries.some(([, tooth]) =>
+  const hasNullSite = () => entries.some(([, tooth]) =>
     tooth && SITE_FIELDS.some((f) => Array.isArray(tooth[f]) && tooth[f].some((v) => v == null)));
-  const legacyZeroBlank = entries.length > 0 && !hasNullSite;
+  const legacyZeroBlank = options?.legacyZeroBlank ?? (entries.length > 0 && !hasNullSite());
   entries.forEach(([fdi, tooth]) => {
     if (!tooth) {
       return;

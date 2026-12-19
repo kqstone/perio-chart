@@ -578,7 +578,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const handleImportQrAsNew = useCallback(
     async (decoded: DecodedChartQrResult) => {
       const importedDate = decoded.meta?.chart_date?.trim() || new Date().toISOString().slice(0, 10);
-      const normalizedData = buildChartData(decoded.chartData);
+      const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
       try {
         let targetPatientId = activePatient?.id;
         if (!targetPatientId) {
@@ -609,7 +609,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const handleApplyQrToCurrent = useCallback(
     (decoded: DecodedChartQrResult) => {
       if (!activeChart) return;
-      const normalizedData = buildChartData(decoded.chartData);
+      const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
       if (decoded.hasMeta && decoded.meta?.chart_date) {
         setChartDate(decoded.meta.chart_date);
       }
