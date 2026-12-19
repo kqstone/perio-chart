@@ -12,7 +12,7 @@ RUN pnpm install --frozen-lockfile \
 
 # ---- runtime: postgres + node ----
 FROM postgres:17-alpine
-RUN apk add --no-cache nodejs tini su-exec wget
+RUN apk add --no-cache nodejs npm tini su-exec wget
 
 WORKDIR /app
 COPY --from=build /repo/apps/web/dist ./dist
@@ -22,7 +22,7 @@ COPY apps/web/server ./server
 COPY apps/web/package.json /tmp/web-package.json
 RUN PG_RANGE="$(node -e "console.log(require('/tmp/web-package.json').dependencies.pg)")" \
  && npm install --prefix /app --no-save --omit=dev "pg@${PG_RANGE}" \
- && rm -rf /root/.npm /tmp/web-package.json
+ && rm -rf /root/.npm /tmp/web-package.json && apk del npm
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/perio-backup /usr/local/bin/perio-backup
