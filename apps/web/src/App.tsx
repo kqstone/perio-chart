@@ -148,7 +148,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
 
   // Home patient list (paged, newest first, substring search).
   const [patients, setPatients] = useState<PatientSummary[]>([]);
-  const [totalPatients, setTotalPatients] = useState(0);
+  const [, setTotalPatients] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
