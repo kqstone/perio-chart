@@ -49,6 +49,12 @@ jobs:
         run: pnpm run build
       - name: Build playground
         run: pnpm run build:playground
+      - name: Build website
+        run: pnpm run build:website
+      - name: Build web (under /app/)
+        env:
+          VITE_BASE: /app/
+        run: pnpm run build:web
       - name: Verify npm pack contents
         working-directory: packages/perio-chart
         run: |

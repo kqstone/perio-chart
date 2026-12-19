@@ -58,6 +58,9 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
 };
 
+// Serve one static dist directory. Paths with a file extension that do not
+// exist return 404 (never HTML, which would break module/MIME loading);
+// extensionless paths fall back to index.html for SPA routing.
 function tryServeStatic(res, staticDir, pathname) {
   if (!staticDir) return false;
   const safePath = pathname === '/' ? '/index.html' : pathname;
@@ -68,11 +71,22 @@ function tryServeStatic(res, staticDir, pathname) {
     return true;
   }
   if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+    if (extname(safePath)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return true;
+    }
     filePath = join(staticDir, 'index.html');
   }
   if (!existsSync(filePath)) return false;
   const ext = extname(filePath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+  const headers = { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' };
+  if (filePath.endsWith('index.html')) {
+    headers['Cache-Control'] = 'no-cache';
+  } else if (pathname.includes('/assets/')) {
+    headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+  }
+  res.writeHead(200, headers);
   res.end(readFileSync(filePath));
   return true;
 }
@@ -128,8 +142,15 @@ const PUBLIC_API = new Set([
   'POST /api/auth/login',
 ]);
 
-export function createAppServer({ staticDir = process.env.PERIO_STATIC_DIR || '' } = {}) {
+export function createAppServer({
+  staticDir = process.env.PERIO_STATIC_DIR || '',
+  websiteDir = process.env.PERIO_WEBSITE_DIR || '',
+} = {}) {
   const resolvedStaticDir = staticDir ? resolve(staticDir) : '';
+  // Website mode (Docker): / serves the marketing site, /app/ the workbench.
+  // Unset (desktop/local): / serves the workbench exactly as before.
+  const resolvedWebsiteDir =
+    websiteDir && existsSync(resolve(websiteDir)) ? resolve(websiteDir) : '';
   let readyPromise = null;
   const ready = () => {
     if (!readyPromise) {
@@ -412,8 +433,21 @@ export function createAppServer({ staticDir = process.env.PERIO_STATIC_DIR || ''
         }
       }
 
-      if (!path.startsWith('/api/') && tryServeStatic(res, resolvedStaticDir, path)) {
-        return;
+      if (!path.startsWith('/api/')) {
+        if (resolvedWebsiteDir) {
+          if (path === '/app') {
+            res.writeHead(302, { Location: `/app/${url.search}` });
+            res.end();
+            return;
+          }
+          if (path.startsWith('/app/')) {
+            if (tryServeStatic(res, resolvedStaticDir, path.slice(4) || '/')) return;
+          } else if (tryServeStatic(res, resolvedWebsiteDir, path)) {
+            return;
+          }
+        } else if (tryServeStatic(res, resolvedStaticDir, path)) {
+          return;
+        }
       }
       throw new HttpError(404, 'Not found');
     } catch (err) {
@@ -430,10 +464,11 @@ export async function startServer({
   port = DEFAULT_PORT,
   host = process.env.HOST || '127.0.0.1',
   staticDir = process.env.PERIO_STATIC_DIR || '',
+  websiteDir = process.env.PERIO_WEBSITE_DIR || '',
 } = {}) {
   await initDb();
   await bootstrapAdminFromEnv();
-  const server = createAppServer({ staticDir });
+  const server = createAppServer({ staticDir, websiteDir });
   return new Promise((resolvePromise, rejectPromise) => {
     server.once('error', rejectPromise);
     server.listen(port, host, () => {

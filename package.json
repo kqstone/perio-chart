@@ -12,7 +12,9 @@
     "build:playground": "pnpm --filter @kqstone/perio-chart-playground run build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:website": "pnpm --filter @kqstone/perio-chart-website run dev",
+    "build:website": "pnpm --filter @kqstone/perio-chart-website run build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
