@@ -1,5 +1,6 @@
 # perio-chart 单镜像部署：前端 + 后端 + PostgreSQL 在一个容器，
 # 只暴露一个 HTTP 端口。数据在命名卷 perio-data（/data）。
+# 环境变量见 example.env：cp example.env .env 后修改，再 docker compose up -d
 services:
   perio-chart:
     image: ghcr.io/kqstone/perio-chart:latest
@@ -8,16 +9,10 @@ services:
     container_name: perio-chart
     restart: unless-stopped
     ports:
-      - "8080:8080"
-    environment:
-      # 首个管理员（仅 users 表为空时创建，创建后可删除这三行）
-      ADMIN_USERNAME: admin
-      ADMIN_EMAIL: admin@example.com
-      ADMIN_PASSWORD: "change-me-please"
-      # 新注册是否需管理员审批（默认 false；也可在管理界面里改）
-      PERIO_REQUIRE_APPROVAL: "false"
-      # 是否开放自助注册（默认 true；也可在管理界面里改）
-      PERIO_ALLOW_REGISTER: "true"
+      - "${PERIO_HTTP_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - perio-data:/data
     stop_grace_period: 30s
