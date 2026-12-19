@@ -1,0 +1,418 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  App as AntdApp,
+  Button,
+  Card,
+  Dropdown,
+  Form,
+  Input,
+  Modal,
+  Space,
+  Spin,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+} from 'antd';
+import { LogoutOutlined, SettingOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  adminApproveUser,
+  adminPatchUser,
+  adminRejectUser,
+  adminResetPassword,
+  changePassword,
+  fetchAdminSettings,
+  fetchAdminUsers,
+  fetchAuthConfig,
+  fetchMe,
+  login,
+  logout,
+  register,
+  updateAdminSettings,
+  type AdminSettings,
+  type AuthConfig,
+  type AuthUser,
+} from '../api';
+
+const STATUS_TAGS: Record<AuthUser['approval_status'], { color: string; label: string }> = {
+  pending: { color: 'gold', label: '待审批' },
+  approved: { color: 'green', label: '已通过' },
+  rejected: { color: 'red', label: '已拒绝' },
+};
+
+function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { message, modal } = AntdApp.useApp();
+  const [status, setStatus] = useState('pending');
+  const [users, setUsers] = useState<AuthUser[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [settings, setSettings] = useState<AdminSettings | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [list, cfg] = await Promise.all([fetchAdminUsers(status), fetchAdminSettings()]);
+      setUsers(list.items);
+      setSettings(cfg);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '加载用户失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [message, status]);
+
+  useEffect(() => {
+    if (open) void load();
+  }, [load, open]);
+
+  const act = async (fn: () => Promise<unknown>, okText: string) => {
+    try {
+      await fn();
+      message.success(okText);
+      await load();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '操作失败');
+    }
+  };
+
+  const resetPassword = (user: AuthUser) => {
+    let password = '';
+    modal.confirm({
+      title: `重置 ${user.username} 的密码`,
+      content: (
+        <Input.Password
+          placeholder="新密码（至少 8 位）"
+          onChange={(e) => {
+            password = e.target.value;
+          }}
+        />
+      ),
+      onOk: () => act(() => adminResetPassword(user.id, password), '密码已重置'),
+    });
+  };
+
+  const toggleSetting = async (patch: Partial<AdminSettings>) => {
+    try {
+      setSettings(await updateAdminSettings(patch));
+      message.success('设置已保存');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '保存设置失败');
+    }
+  };
+
+  return (
+    <Modal title="用户管理" open={open} onCancel={onClose} footer={null} width={820}>
+      {settings ? (
+        <Space size="large" style={{ marginBottom: 16 }}>
+          <span>
+            开放注册{' '}
+            <Switch
+              checked={settings.allowRegister}
+              onChange={(v) => void toggleSetting({ allowRegister: v })}
+            />
+          </span>
+          <span>
+            新注册需审批{' '}
+            <Switch
+              checked={settings.requireApproval}
+              onChange={(v) => void toggleSetting({ requireApproval: v })}
+            />
+          </span>
+        </Space>
+      ) : null}
+      <Tabs
+        activeKey={status}
+        onChange={setStatus}
+        items={[
+          { key: 'pending', label: '待审批' },
+          { key: 'approved', label: '已通过' },
+          { key: 'rejected', label: '已拒绝' },
+          { key: 'all', label: '全部' },
+        ]}
+      />
+      <Table<AuthUser>
+        rowKey="id"
+        loading={loading}
+        dataSource={users}
+        pagination={false}
+        columns={[
+          { title: '用户名', dataIndex: 'username' },
+          { title: '邮箱', dataIndex: 'email' },
+          {
+            title: '状态',
+            render: (_, u) => (
+              <Space>
+                <Tag color={STATUS_TAGS[u.approval_status].color}>
+                  {STATUS_TAGS[u.approval_status].label}
+                </Tag>
+                {u.is_admin ? <Tag color="teal">管理员</Tag> : null}
+                {!u.is_active ? <Tag color="default">已禁用</Tag> : null}
+              </Space>
+            ),
+          },
+          {
+            title: '操作',
+            render: (_, u) => (
+              <Space wrap>
+                {u.approval_status !== 'approved' ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => void act(() => adminApproveUser(u.id), '已通过审批')}
+                  >
+                    通过
+                  </Button>
+                ) : null}
+                {u.approval_status === 'pending' ? (
+                  <Button
+                    size="small"
+                    danger
+                    onClick={() => void act(() => adminRejectUser(u.id), '已拒绝')}
+                  >
+                    拒绝
+                  </Button>
+                ) : null}
+                <Button
+                  size="small"
+                  onClick={() =>
+                    void act(
+                      () => adminPatchUser(u.id, { is_active: !u.is_active }),
+                      u.is_active ? '已禁用' : '已启用'
+                    )
+                  }
+                >
+                  {u.is_active ? '禁用' : '启用'}
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    void act(
+                      () => adminPatchUser(u.id, { is_admin: !u.is_admin }),
+                      u.is_admin ? '已取消管理员' : '已设为管理员'
+                    )
+                  }
+                >
+                  {u.is_admin ? '取消管理员' : '设为管理员'}
+                </Button>
+                <Button size="small" onClick={() => resetPassword(u)}>
+                  重置密码
+                </Button>
+              </Space>
+            ),
+          },
+        ]}
+      />
+    </Modal>
+  );
+}
+
+function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
+  const { message, modal } = AntdApp.useApp();
+  const [adminOpen, setAdminOpen] = useState(false);
+
+  const openChangePassword = () => {
+    let current = '';
+    let next = '';
+    modal.confirm({
+      title: '修改密码',
+      content: (
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Input.Password
+            placeholder="当前密码"
+            onChange={(e) => {
+              current = e.target.value;
+            }}
+          />
+          <Input.Password
+            placeholder="新密码（至少 8 位）"
+            onChange={(e) => {
+              next = e.target.value;
+            }}
+          />
+        </Space>
+      ),
+      onOk: async () => {
+        await changePassword(current, next);
+        message.success('密码已修改，其他设备已退出登录');
+      },
+    });
+  };
+
+  return (
+    <>
+      <Dropdown
+        menu={{
+          items: [
+            { key: 'change', label: '修改密码', onClick: openChangePassword },
+            ...(user.is_admin
+              ? [
+                  {
+                    key: 'admin',
+                    label: '用户管理',
+                    icon: <SettingOutlined />,
+                    onClick: () => setAdminOpen(true),
+                  },
+                ]
+              : []),
+            { key: 'logout', label: '退出登录', icon: <LogoutOutlined />, onClick: onLogout },
+          ],
+        }}
+      >
+        <Button icon={<UserOutlined />}>{user.username}</Button>
+      </Dropdown>
+      {user.is_admin ? <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} /> : null}
+    </>
+  );
+}
+
+function AuthPage({
+  config,
+  onAuthed,
+}: {
+  config: AuthConfig;
+  onAuthed: (user: AuthUser) => void;
+}) {
+  const { message } = AntdApp.useApp();
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [submitting, setSubmitting] = useState(false);
+  const [pendingNotice, setPendingNotice] = useState(false);
+
+  const submit = async (values: { username: string; email?: string; password: string }) => {
+    setSubmitting(true);
+    try {
+      if (mode === 'login') {
+        const { user } = await login(values.username, values.password);
+        onAuthed(user);
+      } else {
+        const result = await register(values.username, values.email || '', values.password);
+        if (result.pending) {
+          setPendingNotice(true);
+          setMode('login');
+        } else {
+          onAuthed(result.user);
+        }
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="auth-page">
+      <Card className="auth-card">
+        <h1 className="logo" style={{ textAlign: 'center' }}>
+          牙周<span>检查</span>工作台
+        </h1>
+        {pendingNotice ? (
+          <p className="auth-notice">注册已提交，待管理员审批，通过后即可登录。</p>
+        ) : null}
+        <Tabs
+          activeKey={mode}
+          onChange={(k) => setMode(k as 'login' | 'register')}
+          centered
+          items={[
+            { key: 'login', label: '登录' },
+            ...(config.allowRegister ? [{ key: 'register', label: '注册' }] : []),
+          ]}
+        />
+        <Form layout="vertical" onFinish={(v) => void submit(v)}>
+          <Form.Item
+            name="username"
+            label="用户名"
+            rules={[{ required: true, message: '请输入用户名' }]}
+          >
+            <Input size="large" autoComplete="username" />
+          </Form.Item>
+          {mode === 'register' ? (
+            <Form.Item
+              name="email"
+              label="邮箱"
+              rules={[
+                { required: true, message: '请输入邮箱' },
+                { type: 'email', message: '邮箱格式不正确' },
+              ]}
+            >
+              <Input size="large" autoComplete="email" />
+            </Form.Item>
+          ) : null}
+          <Form.Item
+            name="password"
+            label="密码"
+            rules={[
+              { required: true, message: '请输入密码' },
+              ...(mode === 'register' ? [{ min: 8, message: '密码至少 8 位' }] : []),
+            ]}
+          >
+            <Input.Password
+              size="large"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
+            {mode === 'login' ? '登录' : '注册'}
+          </Button>
+        </Form>
+      </Card>
+    </div>
+  );
+}
+
+export default function AuthGate({
+  children,
+}: {
+  children: (headerExtra: React.ReactNode) => React.ReactNode;
+}) {
+  const [config, setConfig] = useState<AuthConfig | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const cfg = await fetchAuthConfig();
+        if (cancelled) return;
+        setConfig(cfg);
+        if (cfg.authMode === 'local') {
+          const me = await fetchMe().catch(() => null);
+          if (!cancelled && me?.user) setUser(me.user);
+        }
+      } catch {
+        // Backend unreachable: fall through to the workbench, which shows
+        // its own connection error (desktop behaviour unchanged).
+        if (!cancelled) setConfig({ authMode: 'none', allowRegister: false, requireApproval: false });
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    })();
+    const onUnauthorized = () => setUser(null);
+    window.addEventListener('perio:unauthorized', onUnauthorized);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('perio:unauthorized', onUnauthorized);
+    };
+  }, []);
+
+  if (!ready || !config) {
+    return (
+      <div className="auth-page">
+        <Spin size="large" />
+      </div>
+    );
+  }
+  if (config.authMode === 'none') return <>{children(null)}</>;
+  if (!user) return <AuthPage config={config} onAuthed={setUser} />;
+  return (
+    <>
+      {children(
+        <UserMenu
+          user={user}
+          onLogout={() => {
+            void logout().finally(() => setUser(null));
+          }}
+        />
+      )}
+    </>
+  );
+}

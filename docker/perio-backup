@@ -1,0 +1,10 @@
+#!/bin/sh
+# Usage: docker exec <container> perio-backup
+# Writes a pg_dump custom-format backup to /data/backups/.
+# Restore into an empty volume with:
+#   pg_restore -h 127.0.0.1 -U perio -d perio /data/backups/<file>
+set -eu
+mkdir -p /data/backups
+FILE="/data/backups/perio-$(date +%Y%m%d-%H%M%S).dump"
+pg_dump -h 127.0.0.1 -U perio -Fc -f "$FILE" perio
+echo "备份完成: $FILE"

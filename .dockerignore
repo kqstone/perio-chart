@@ -1,0 +1,7 @@
+.git
+**/node_modules
+**/dist
+apps/desktop/release
+apps/mobile/android
+apps/web/data
+*.log

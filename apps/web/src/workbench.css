@@ -468,3 +468,14 @@ body { background: #f8fafc; }
   .basic-layout { flex-direction: column; }
   .pra-summary-card { width: 100%; }
 }
+
+/* Auth (Docker multi-user mode only; desktop never renders this). */
+.auth-page {
+  min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  background: #f8fafc; padding: 24px;
+}
+.auth-card { width: 100%; max-width: 400px; border-radius: 12px; }
+.auth-notice {
+  background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+  border-radius: 8px; padding: 10px 12px; font-size: 13px;
+}

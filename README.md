@@ -70,3 +70,28 @@ pnpm build           # tsup 构建 packages/perio-chart/dist/
 - `apps/desktop`：Electron 桌面端（复用 web 构建产物与服务，独立 npm 安装）
 - `apps/mobile`：Capacitor 安卓小工具
 - `apps/playground`：组件调试页
+
+## Docker 部署（多用户）
+
+单镜像内含前端、后端与 PostgreSQL，只暴露一个 HTTP 端口（默认 8080）：
+
+```bash
+docker run -d --name perio-chart \
+  -p 8080:8080 \
+  -v perio-data:/data \
+  -e ADMIN_USERNAME=admin \
+  -e ADMIN_EMAIL=admin@example.com \
+  -e ADMIN_PASSWORD='change-me-please' \
+  ghcr.io/kqstone/perio-chart:latest
+```
+
+或使用仓库根目录的 `docker-compose.yml`（`docker compose up -d`）。浏览器打开 `http://<主机>:8080` 即可注册、登录使用；每个用户只能看到自己的患者数据，管理员在「用户管理」里审批/启停用账号。
+
+- **首个管理员**：`ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` 仅在用户表为空时创建管理员，创建后可删除。忘记密码时在容器内重置：`docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password '新密码'`。
+- **注册审批**：默认新注册不需审批、注册即用。管理员可在「用户管理」里打开「新注册需审批」或关闭「开放注册」，即时生效；也可用环境变量 `PERIO_REQUIRE_APPROVAL=true` / `PERIO_ALLOW_REGISTER=false` 设置首次默认值。
+- **数据卷**：`/data` 卷保存全部数据（PostgreSQL 数据在 `/data/pg`，备份在 `/data/backups`），升级镜像时保留该卷即可。PostgreSQL 只监听容器内 127.0.0.1，不对外暴露。
+- **备份**：`docker exec perio-chart perio-backup` 生成 `pg_dump` 备份到 `/data/backups/`。
+- **公网 HTTPS**：容器本身只提供 HTTP。局域网 / Tailscale 内可直接用；公网域名访问请在前面加一层反向代理做 TLS，例如 Caddy 一行：`perio.example.com { reverse_proxy 127.0.0.1:8080 }`。
+- **镜像标签**：`main` 推送发布 `edge` 与 `sha-<short>`，`v*` tag 发布语义版本与 `latest`（amd64 + arm64）。
+
+桌面端不受影响：仍为本地 SQLite 单用户、无登录。

@@ -140,7 +140,7 @@ function TrendChart({
   );
 }
 
-export default function App() {
+export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) {
   const { message, modal } = AntdApp.useApp();
 
   const [view, setView] = useState<View>('home');
@@ -700,6 +700,7 @@ export default function App() {
                 <p className="page-sub">患者列表 · 按最近更新排序</p>
               </div>
               <Space>
+                {headerExtra}
                 <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
                   扫码导入
                 </Button>
@@ -828,6 +829,7 @@ export default function App() {
                     },
                   ]}
                 />
+                {headerExtra}
               </div>
             </div>
 
