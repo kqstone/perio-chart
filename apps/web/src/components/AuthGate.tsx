@@ -24,10 +24,12 @@ import {
   fetchAdminSettings,
   fetchAdminUsers,
   fetchAuthConfig,
+  fetchCaptcha,
   fetchMe,
   login,
   logout,
   register,
+  sendRegisterCode,
   updateAdminSettings,
   type AdminSettings,
   type AuthConfig,
@@ -182,17 +184,6 @@ function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
                 >
                   {u.is_active ? '禁用' : '启用'}
                 </Button>
-                <Button
-                  size="small"
-                  onClick={() =>
-                    void act(
-                      () => adminPatchUser(u.id, { is_admin: !u.is_admin }),
-                      u.is_admin ? '已取消管理员' : '已设为管理员'
-                    )
-                  }
-                >
-                  {u.is_admin ? '取消管理员' : '设为管理员'}
-                </Button>
                 <Button size="small" onClick={() => resetPassword(u)}>
                   重置密码
                 </Button>
@@ -275,15 +266,66 @@ function AuthPage({
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [submitting, setSubmitting] = useState(false);
   const [pendingNotice, setPendingNotice] = useState(false);
+  const [captcha, setCaptcha] = useState<{ captcha_id: string; image_base64: string } | null>(
+    null
+  );
+  const [codeCooldown, setCodeCooldown] = useState(0);
+  const [form] = Form.useForm();
 
-  const submit = async (values: { username: string; email?: string; password: string }) => {
+  const refreshCaptcha = useCallback(async () => {
+    try {
+      setCaptcha(await fetchCaptcha());
+    } catch {
+      setCaptcha(null);
+    }
+  }, []);
+
+  const sendCode = async () => {
+    const email = form.getFieldValue('email') as string | undefined;
+    if (!email) {
+      message.warning('请先填写邮箱');
+      return;
+    }
+    try {
+      const result = await sendRegisterCode(email);
+      message.success('验证码已发送到邮箱');
+      setCodeCooldown(result.cooldown || 120);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '发送验证码失败');
+    }
+  };
+
+  useEffect(() => {
+    if (codeCooldown <= 0) return;
+    const timer = setTimeout(() => setCodeCooldown((v) => v - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [codeCooldown]);
+
+  const submit = async (values: {
+    username: string;
+    email?: string;
+    password: string;
+    code?: string;
+    captcha_code?: string;
+  }) => {
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        const { user } = await login(values.username, values.password);
+        const { user } = await login(
+          values.username,
+          values.password,
+          captcha && values.captcha_code
+            ? { captcha_id: captcha.captcha_id, captcha_code: values.captcha_code }
+            : undefined
+        );
         onAuthed(user);
       } else {
-        const result = await register(values.username, values.email || '', values.password);
+        const result = await register(
+          values.username,
+          values.email || '',
+          values.password,
+          values.code || ''
+        );
         if (result.pending) {
           setPendingNotice(true);
           setMode('login');
@@ -292,7 +334,14 @@ function AuthPage({
         }
       }
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '操作失败');
+      const code = (err as { code?: string })?.code;
+      if (code === 'CAPTCHA_REQUIRED' || code === 'CAPTCHA_INVALID') {
+        void refreshCaptcha();
+        if (code === 'CAPTCHA_REQUIRED') message.warning('请输入图形验证码');
+        else message.error(err instanceof Error ? err.message : '验证码不正确');
+      } else {
+        message.error(err instanceof Error ? err.message : '操作失败');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -316,7 +365,7 @@ function AuthPage({
             ...(config.allowRegister ? [{ key: 'register', label: '注册' }] : []),
           ]}
         />
-        <Form layout="vertical" onFinish={(v) => void submit(v)}>
+        <Form form={form} layout="vertical" onFinish={(v) => void submit(v)}>
           <Form.Item
             name="username"
             label="用户名"
@@ -325,23 +374,46 @@ function AuthPage({
             <Input size="large" autoComplete="username" />
           </Form.Item>
           {mode === 'register' ? (
-            <Form.Item
-              name="email"
-              label="邮箱"
-              rules={[
-                { required: true, message: '请输入邮箱' },
-                { type: 'email', message: '邮箱格式不正确' },
-              ]}
-            >
-              <Input size="large" autoComplete="email" />
-            </Form.Item>
+            <>
+              <Form.Item
+                name="email"
+                label="邮箱"
+                rules={[
+                  { required: true, message: '请输入邮箱' },
+                  { type: 'email', message: '邮箱格式不正确' },
+                ]}
+              >
+                <Input size="large" autoComplete="email" />
+              </Form.Item>
+              <Form.Item
+                name="code"
+                label="邮箱验证码"
+                rules={[{ required: true, message: '请输入邮箱验证码' }]}
+              >
+                <Space.Compact style={{ width: '100%' }}>
+                  <Input size="large" autoComplete="one-time-code" />
+                  <Button
+                    size="large"
+                    disabled={codeCooldown > 0 || config.emailCodeAvailable === false}
+                    onClick={() => void sendCode()}
+                  >
+                    {codeCooldown > 0 ? `${codeCooldown}s 后重发` : '发送验证码'}
+                  </Button>
+                </Space.Compact>
+              </Form.Item>
+              {config.emailCodeAvailable === false ? (
+                <p className="auth-notice">服务器未配置邮件发送，暂时无法自助注册，请联系管理员。</p>
+              ) : null}
+            </>
           ) : null}
           <Form.Item
             name="password"
             label="密码"
             rules={[
               { required: true, message: '请输入密码' },
-              ...(mode === 'register' ? [{ min: 8, message: '密码至少 8 位' }] : []),
+              ...(mode === 'register'
+                ? [{ min: 8, message: '密码至少 8 位，需含字母、数字和特殊字符' }]
+                : []),
             ]}
           >
             <Input.Password
@@ -349,6 +421,23 @@ function AuthPage({
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             />
           </Form.Item>
+          {mode === 'login' && captcha ? (
+            <Form.Item
+              name="captcha_code"
+              label="图形验证码"
+              rules={[{ required: true, message: '请输入图形验证码' }]}
+            >
+              <Space.Compact style={{ width: '100%' }}>
+                <Input size="large" autoComplete="off" />
+                <img
+                  src={`data:image/png;base64,${captcha.image_base64}`}
+                  alt="验证码"
+                  style={{ height: 40, cursor: 'pointer' }}
+                  onClick={() => void refreshCaptcha()}
+                />
+              </Space.Compact>
+            </Form.Item>
+          ) : null}
           <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
             {mode === 'login' ? '登录' : '注册'}
           </Button>
@@ -381,7 +470,8 @@ export default function AuthGate({
       } catch {
         // Backend unreachable: fall through to the workbench, which shows
         // its own connection error (desktop behaviour unchanged).
-        if (!cancelled) setConfig({ authMode: 'none', allowRegister: false, requireApproval: false });
+        if (!cancelled)
+          setConfig({ authMode: 'none', allowRegister: false, requireApproval: false });
       } finally {
         if (!cancelled) setReady(true);
       }

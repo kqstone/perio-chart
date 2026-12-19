@@ -2,7 +2,7 @@ name: Desktop release (Windows)
 
 # Build the Windows NSIS installer when main changes in ways that affect
 # the desktop app (shared chart UI, web app, desktop wrapper,
-# local server). Docs/mobile-only pushes do not trigger a build.
+# desktop SQLite store). Docs/mobile-only pushes do not trigger a build.
 on:
   push:
     branches:
@@ -16,7 +16,6 @@ on:
       - "apps/web/vite.config.ts"
       - "apps/web/package.json"
       - "apps/desktop/**"
-      - "apps/web/server/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -47,7 +46,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Relative base so assets resolve under file:// in Electron.
       - name: Build web assets
+        env:
+          VITE_BASE: ./
         run: pnpm --filter @kqstone/perio-chart-web run build
 
       - name: Install desktop dependencies

@@ -8,7 +8,7 @@ interface NewChartModalProps {
   existingCharts: ChartSummary[];
   submitting: boolean;
   onCancel: () => void;
-  onSubmit: (values: { chart_date: string; copy_from_chart_id?: number }) => void;
+  onSubmit: (values: { chart_date: string; copy_from_chart_id?: string }) => void;
 }
 
 export const NewChartModal: React.FC<NewChartModalProps> = ({
@@ -21,7 +21,7 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
 }) => {
   const [chartDate, setChartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [mode, setMode] = useState<'blank' | 'copy'>('blank');
-  const [sourceChartId, setSourceChartId] = useState<number | undefined>(undefined);
+  const [sourceChartId, setSourceChartId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) return;

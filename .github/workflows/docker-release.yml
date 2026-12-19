@@ -18,6 +18,18 @@ concurrency:
 jobs:
   docker:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            image: ghcr.io/kqstone/perio-chart-api
+            context: apps/api
+            dockerfile: apps/api/Dockerfile
+          - name: web
+            image: ghcr.io/kqstone/perio-chart-web
+            context: .
+            dockerfile: apps/web/Dockerfile
     steps:
       - uses: actions/checkout@v4
       # Path filter as a step (not a trigger filter) so v* tag pushes
@@ -28,11 +40,10 @@ jobs:
         with:
           filters: |
             app:
+              - "apps/api/**"
               - "apps/web/**"
               - "apps/website/**"
               - "packages/perio-chart/src/**"
-              - "Dockerfile"
-              - "docker/**"
               - ".github/workflows/docker-release.yml"
       - uses: docker/setup-qemu-action@v3
         if: github.ref != 'refs/heads/main' || steps.changes.outputs.app == 'true'
@@ -48,7 +59,7 @@ jobs:
         if: github.ref != 'refs/heads/main' || steps.changes.outputs.app == 'true'
         id: tags
         run: |
-          IMAGE=ghcr.io/kqstone/perio-chart
+          IMAGE=${{ matrix.image }}
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
             echo "tags=${IMAGE}:${VERSION},${IMAGE}:latest" >> "$GITHUB_OUTPUT"
@@ -58,9 +69,10 @@ jobs:
       - uses: docker/build-push-action@v6
         if: github.ref != 'refs/heads/main' || steps.changes.outputs.app == 'true'
         with:
-          context: .
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

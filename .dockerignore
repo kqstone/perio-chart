@@ -3,5 +3,5 @@
 **/dist
 apps/desktop/release
 apps/mobile/android
-apps/web/data
+apps/api/.venv
 *.log

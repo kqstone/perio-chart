@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+Gender = Literal["male", "female", ""]
+Smoking = Literal["", "none", "light", "heavy"]
+Systemic = Literal["", "none", "present"]
+
+
+class PatientPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    gender: Gender = ""
+    birth_date: str = Field(default="", max_length=32)
+    record_no: str = Field(default="", max_length=64)
+
+
+class PatientUpdatePayload(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    gender: Optional[Gender] = None
+    birth_date: Optional[str] = Field(default=None, max_length=32)
+    record_no: Optional[str] = Field(default=None, max_length=64)
+
+
+class ChartCreatePayload(BaseModel):
+    chart_date: Optional[date] = None
+    data: dict[str, Any] = Field(default_factory=dict)
+    copy_from_chart_id: Optional[uuid.UUID] = None
+    bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
+    smoking: Optional[Smoking] = None
+    systemic: Optional[Systemic] = None
+
+
+class ChartUpdatePayload(BaseModel):
+    chart_date: Optional[date] = None
+    data: Optional[dict[str, Any]] = None
+    bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
+    smoking: Optional[Smoking] = None
+    systemic: Optional[Systemic] = None
+
+
+class AdminSettingsPayload(BaseModel):
+    allowRegister: Optional[bool] = None
+    requireApproval: Optional[bool] = None
+
+
+class AdminResetPasswordPayload(BaseModel):
+    password: str = Field(min_length=8)

@@ -1,21 +1,54 @@
-# perio-chart 单镜像部署：前端 + 后端 + PostgreSQL 在一个容器，
-# 只暴露一个 HTTP 端口。数据在命名卷 perio-data（/data）。
+# perio-chart 三服务部署：db (PostgreSQL) + api (FastAPI) + web (nginx)。
+# web 托管官网 / 与工作台 /app/，并把 /api/ 反代到 api；只有 web 暴露端口。
 # 环境变量见 example.env：cp example.env .env 后修改，再 docker compose up -d
 services:
-  perio-chart:
-    image: ghcr.io/kqstone/perio-chart:latest
-    # 本地构建时取消下一行注释并注释掉 image:
-    # build: .
-    container_name: perio-chart
+  db:
+    image: postgres:17-alpine
+    container_name: perio-chart-db
     restart: unless-stopped
-    ports:
-      - "${PERIO_HTTP_PORT:-8080}:8080"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-perio}
+      POSTGRES_USER: ${POSTGRES_USER:-perio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres}
+    volumes:
+      - perio-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-perio} -d ${POSTGRES_DB:-perio}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    image: ghcr.io/kqstone/perio-chart-api:latest
+    # 本地构建时取消下一行注释并注释掉 image:
+    # build: apps/api
+    container_name: perio-chart-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-perio}
+      POSTGRES_USER: ${POSTGRES_USER:-perio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres}
     env_file:
       - path: .env
         required: false
-    volumes:
-      - perio-data:/data
-    stop_grace_period: 30s
+
+  web:
+    image: ghcr.io/kqstone/perio-chart-web:latest
+    # 本地构建时取消下一行注释并注释掉 image:（构建上下文是仓库根）
+    # build:
+    #   context: .
+    #   dockerfile: apps/web/Dockerfile
+    container_name: perio-chart-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${PERIO_HTTP_PORT:-8080}:80"
 
 volumes:
-  perio-data:
+  perio-db:

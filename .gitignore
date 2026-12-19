@@ -8,3 +8,9 @@ dist/
 apps/web/data/
 apps/desktop/release/
 .env
+
+# Python API
+apps/api/.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/

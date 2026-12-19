@@ -46,7 +46,7 @@ The repo ships in a few forms; pick the one that fits:
 
 ### Docker (web version)
 
-One image contains the frontend, the backend and PostgreSQL, and exposes a single HTTP port (8080 by default):
+Three services — `db` (PostgreSQL), `api` (FastAPI + account-kit) and `web` (nginx serving the website and workbench, proxying the API). Only `web` exposes an HTTP port (8080 by default):
 
 ```bash
 git clone https://github.com/kqstone/perio-chart.git
@@ -59,14 +59,14 @@ Open `http://<host>:8080` for the website, then follow the link to the workbench
 
 Things worth knowing:
 
-- **First admin**: `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env` are only used to create an admin while the user table is empty; you can remove those lines afterwards. To reset a forgotten admin password, run inside the container: `docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password 'new-password'`.
+- **First admin**: `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` in `.env` are only used to create an admin while none exists; you can remove those lines afterwards. `JWT_SECRET` / `SECRET_KEY` are required — set them to random strings.
+- **Registration codes**: registration needs an email code, sent via the `SMTP_*` settings in `.env`. Without SMTP the app still starts and existing users can log in, but self-registration cannot receive codes.
 - **Registration approval**: by default new accounts work immediately. An admin can switch to approval-required or close registration in the user management page, effective right away. `PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` only set the initial defaults.
 - **Database variables**: `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` only take effect when the data volume is first initialized. Editing `.env` later does not change the database account.
-- **Data and backups**: everything lives in `/data` on the `perio-data` volume (PostgreSQL data in `/data/pg`). Keep the volume when upgrading the image. For a manual backup: `docker exec perio-chart perio-backup`, which writes to `/data/backups/`. PostgreSQL listens on 127.0.0.1 inside the container only.
+- **Data and backups**: data lives in the `perio-db` volume; keep it when upgrading. The api container runs database migrations on start (two Alembic chains: account-kit and business tables). Manual backup: `docker exec perio-chart-db pg_dump -U perio perio > backup.sql`. PostgreSQL is only on the compose network.
 - **HTTPS**: the container serves plain HTTP. That is fine on a LAN or over Tailscale. For a public domain, put a reverse proxy in front for TLS, e.g. Caddy: `perio.example.com { reverse_proxy 127.0.0.1:8080 }`.
-- **Image tags**: pushes to `main` publish `edge` and `sha-<short>`; a `v*` tag publishes the semver version and `latest` (amd64 + arm64). The bundled `docker-compose.yml` uses `latest`; switch it to `edge` if you want to follow development builds.
+- **Image tags**: two images, `ghcr.io/kqstone/perio-chart-api` and `ghcr.io/kqstone/perio-chart-web`. Pushes to `main` publish `edge` and `sha-<short>`; a `v*` tag publishes the semver version and `latest` (amd64 + arm64). The bundled `docker-compose.yml` uses `latest`; switch to `edge` to follow development builds.
 
-You can also skip compose and use `docker run` with the same variables passed via `-e`, plus `-v perio-data:/data -p 8080:8080`, image `ghcr.io/kqstone/perio-chart:latest`.
 
 ### Desktop and Android downloads
 
@@ -124,7 +124,7 @@ You need Node and pnpm (the repo pins `pnpm@10.34.10`).
 ```bash
 pnpm install
 pnpm dev:web         # patient workbench frontend (http://127.0.0.1:5174)
-pnpm dev:server      # workbench local API (SQLite)
+pnpm dev:api         # FastAPI backend (needs local PostgreSQL, see apps/api/README.md)
 pnpm dev:website     # website (http://127.0.0.1:3030)
 pnpm dev:playground  # component playground (http://127.0.0.1:3020)
 pnpm typecheck
@@ -136,7 +136,8 @@ pnpm build           # build the npm package into packages/perio-chart/dist/
 Repository layout (monorepo):
 
 - `packages/perio-chart` — the npm package
-- `apps/web` — patient workbench (frontend + backend service, shared by the desktop and Docker builds)
+- `apps/web` — patient workbench frontend (shared by the desktop and Docker builds)
+- `apps/api` — FastAPI backend (account-kit accounts + business API + Alembic migrations)
 - `apps/website` — the website (in the Docker deployment, `/` is the website and `/app/` is the workbench)
 - `apps/desktop` — Electron desktop app; reuses the web build, has its own npm install and is not part of the pnpm workspace
 - `apps/mobile` — Capacitor Android app

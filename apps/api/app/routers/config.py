@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import uuid
+
+from account_kit.deps import require_admin
+from account_kit.security import hash_password
+from account_kit.service import get_user_by_id
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.db import get_db
+from app.schemas import AdminResetPasswordPayload, AdminSettingsPayload
+from app.settings_store import get_registration_settings, update_registration_settings
+
+router = APIRouter(tags=["config"])
+
+
+@router.get("/api/health")
+async def health():
+    return {"ok": True}
+
+
+@router.get("/health")
+async def health_root():
+    return {"ok": True}
+
+
+@router.get("/api/config")
+async def public_config(db: AsyncSession = Depends(get_db)):
+    registration = await get_registration_settings(db)
+    return {
+        "authMode": "local",
+        "allowRegister": registration["allowRegister"],
+        "requireApproval": registration["requireApproval"],
+        # Registration needs an email code; without SMTP it cannot be delivered.
+        "emailCodeAvailable": settings.smtp_configured,
+    }
+
+
+@router.get("/api/admin/settings")
+async def admin_settings(_admin=Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    return await get_registration_settings(db)
+
+
+@router.put("/api/admin/settings")
+async def put_admin_settings(
+    payload: AdminSettingsPayload,
+    _admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    return await update_registration_settings(
+        db, allow_register=payload.allowRegister, require_approval=payload.requireApproval
+    )
+
+
+@router.post("/api/admin/users/{user_id}/reset-password")
+async def admin_reset_password(
+    user_id: uuid.UUID,
+    payload: AdminResetPasswordPayload,
+    _admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Host endpoint: account-kit admin API has no password reset."""
+    user = await get_user_by_id(db, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if user.is_admin:
+        raise HTTPException(status_code=400, detail="不能重置管理员密码")
+    user.hashed_password = hash_password(payload.password)
+    user.password_set = True
+    user.password_must_change = False
+    await db.commit()
+    return {"ok": True}

@@ -5,7 +5,7 @@
   "packageManager": "pnpm@10.34.10",
   "scripts": {
     "dev:web": "pnpm --filter @kqstone/perio-chart-web run dev",
-    "dev:server": "pnpm --filter @kqstone/perio-chart-web run server",
+    "dev:api": "cd apps/api && uv run uvicorn app.main:app --reload --port 8000",
     "dev:playground": "pnpm --filter @kqstone/perio-chart-playground run dev",
     "build": "pnpm --filter @kqstone/perio-chart run build",
     "build:web": "pnpm --filter @kqstone/perio-chart-web run build",
