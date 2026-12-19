@@ -16,7 +16,7 @@ export {
   plaqueBuccal,
   plaqueLingual,
 } from './types';
-export type { ChartData, ToothData, ToothFieldValue, ToothType, ToothUncertain } from './types';
+export type { ChartData, SiteTriple, SiteValue, ToothData, ToothFieldValue, ToothType, ToothUncertain } from './types';
 
 export { PerioChartBoard } from './PerioChartBoard';
 export { ToothColumn } from './ToothColumn';

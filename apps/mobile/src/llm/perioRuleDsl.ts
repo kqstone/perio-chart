@@ -690,12 +690,12 @@ function cloneChartData(chart: ChartData): ChartData {
     next[key] = {
       ...createDefaultToothData(),
       ...src,
-      probing_depth_buccal: [...src.probing_depth_buccal] as [number, number, number],
-      probing_depth_lingual: [...src.probing_depth_lingual] as [number, number, number],
+      probing_depth_buccal: [...src.probing_depth_buccal],
+      probing_depth_lingual: [...src.probing_depth_lingual],
       bleeding_buccal: [...src.bleeding_buccal] as [boolean, boolean, boolean],
       bleeding_lingual: [...src.bleeding_lingual] as [boolean, boolean, boolean],
-      recession_buccal: [...src.recession_buccal] as [number, number, number],
-      recession_lingual: [...src.recession_lingual] as [number, number, number],
+      recession_buccal: [...src.recession_buccal],
+      recession_lingual: [...src.recession_lingual],
       furcation_buccal: src.furcation_buccal ? [...src.furcation_buccal] : null,
       furcation_lingual: src.furcation_lingual ? [...src.furcation_lingual] : null,
       plaque: [...normalizePlaque(src.plaque)] as [boolean, boolean, boolean, boolean],
@@ -707,12 +707,12 @@ function cloneChartData(chart: ChartData): ChartData {
 function resetToothField(tooth: ToothData, field: PerioDslField): void {
   switch (field) {
     case 'PD':
-      tooth.probing_depth_buccal = [0, 0, 0];
-      tooth.probing_depth_lingual = [0, 0, 0];
+      tooth.probing_depth_buccal = [null, null, null];
+      tooth.probing_depth_lingual = [null, null, null];
       break;
     case 'REC':
-      tooth.recession_buccal = [0, 0, 0];
-      tooth.recession_lingual = [0, 0, 0];
+      tooth.recession_buccal = [null, null, null];
+      tooth.recession_lingual = [null, null, null];
       break;
     case 'BOP':
       tooth.bleeding_buccal = [false, false, false];
@@ -744,10 +744,10 @@ export function isToothEmpty(tooth: ToothData): boolean {
   const plaque = normalizePlaque(tooth.plaque);
   return (
     !tooth.mobility &&
-    tooth.probing_depth_buccal.every((v) => v === 0) &&
-    tooth.probing_depth_lingual.every((v) => v === 0) &&
-    tooth.recession_buccal.every((v) => v === 0) &&
-    tooth.recession_lingual.every((v) => v === 0) &&
+    tooth.probing_depth_buccal.every((v) => v == null) &&
+    tooth.probing_depth_lingual.every((v) => v == null) &&
+    tooth.recession_buccal.every((v) => v == null) &&
+    tooth.recession_lingual.every((v) => v == null) &&
     tooth.bleeding_buccal.every((v) => !v) &&
     tooth.bleeding_lingual.every((v) => !v) &&
     plaque.every((v) => !v) &&
@@ -838,8 +838,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
 
         if (rule.value.kind === 'six') {
-          tooth.probing_depth_buccal = [...rule.value.buccal] as [number, number, number];
-          tooth.probing_depth_lingual = [...rule.value.lingual] as [number, number, number];
+          tooth.probing_depth_buccal = [...rule.value.buccal];
+          tooth.probing_depth_lingual = [...rule.value.lingual];
           for (const side of ['buccal', 'lingual'] as const) {
             for (const idx of [0, 1, 2] as const) {
               assignedPdSites.add(`${fdi}.${side}.${idx}`);
@@ -847,9 +847,9 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           }
         } else if (rule.value.kind === 'triple') {
           if (rule.value.side === 'buccal') {
-            tooth.probing_depth_buccal = [...rule.value.values] as [number, number, number];
+            tooth.probing_depth_buccal = [...rule.value.values];
           } else {
-            tooth.probing_depth_lingual = [...rule.value.values] as [number, number, number];
+            tooth.probing_depth_lingual = [...rule.value.values];
           }
           for (const idx of [0, 1, 2] as const) {
             assignedPdSites.add(`${fdi}.${rule.value.side}.${idx}`);
@@ -881,13 +881,13 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         const tooth = chartData[String(fdi)];
         if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
         if (rule.value.kind === 'six') {
-          tooth.recession_buccal = [...rule.value.buccal] as [number, number, number];
-          tooth.recession_lingual = [...rule.value.lingual] as [number, number, number];
+          tooth.recession_buccal = [...rule.value.buccal];
+          tooth.recession_lingual = [...rule.value.lingual];
         } else if (rule.value.kind === 'triple') {
           if (rule.value.side === 'buccal') {
-            tooth.recession_buccal = [...rule.value.values] as [number, number, number];
+            tooth.recession_buccal = [...rule.value.values];
           } else {
-            tooth.recession_lingual = [...rule.value.values] as [number, number, number];
+            tooth.recession_lingual = [...rule.value.values];
           }
         } else {
           for (const site of rule.sites) {
@@ -1007,7 +1007,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         const key = `${fdi}.${side}.${idx}`;
         if (assignedPdSites.has(key)) continue;
         const current = side === 'buccal' ? tooth.probing_depth_buccal[idx] : tooth.probing_depth_lingual[idx];
-        if (current !== 0) continue;
+        if (current != null) continue; // measured 0 is not overwritten
         const val = randInt(rng, range.min, range.max);
         if (side === 'buccal') {
           tooth.probing_depth_buccal[idx] = val;
@@ -1108,7 +1108,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         filled += 1;
       }
       if (involvedFields.has('FI') && furcationHasBlankEntrance(fdi)) filled += 1;
-      // REC/BOP/PLQ healthy defaults are already the empty state.
+      // REC/BOP/PLQ healthy defaults stay blank.
       if (filled > 0) {
         unmentionedTeethFilled += 1;
         affectedTeethSet.add(fdi);
@@ -1205,8 +1205,8 @@ export function buildPerioLlmSystemPrompt(options?: {
     '',
     '【省略正常默认值原则（极其重要）】',
     '- 本地 App 会自动填充正常默认值，因此以下常规项目必须省略、不要输出：',
-    '  * PD 在 1-3mm 以内的正常探诊深度（除非用户明确说了“余牙/余位点 X-Ymm”，此时输出 PD_DEFAULT: X-Y）',
-    '  * GM 为 0',
+    '  * PD 在 1-3mm 以内的正常探诊深度（除非用户明确说了“余牙/余位点 X-Ymm”，此时输出 PD_DEFAULT: X-Y；用户明确说 PD 为 0 时输出 PD 规则 = 0）',
+    '  * GM 未提及（用户明确说龈缘位于釉牙骨质界/GM为0时输出 GM 规则 = 0；GM 负值表示龈缘位于釉牙骨质界冠方，如 GM: 11 ALL = -2）',
     '  * BOP 为阴性 (-)',
     '  * PI 为阴性 (-)',
     '  * 松动度 MOB 为 0',

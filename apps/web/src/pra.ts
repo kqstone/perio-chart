@@ -71,6 +71,7 @@ export function computeExamStats(data: ChartData): ExamStats {
     if (tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
     probableTeeth += 1;
     for (const v of [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual]) {
+      if (v == null) continue; // blank is not a measured 0
       pdSum += v;
       pdSites += 1;
       if (v >= 4) pd4Plus += 1;
@@ -84,7 +85,7 @@ export function computeExamStats(data: ChartData): ExamStats {
       if (p) plaqueSurfaces += 1;
     }
     for (const r of [...tooth.recession_buccal, ...tooth.recession_lingual]) {
-      if (r > recMax) recMax = r;
+      if (r != null && r > recMax) recMax = r;
     }
     if ((tooth.mobility ?? 0) >= 1) mobilityTeeth += 1;
     const furcation = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];

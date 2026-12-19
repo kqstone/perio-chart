@@ -4,7 +4,13 @@ import { createDefaultToothData, isMolar, isUpperMolar, normalizePlaque } from '
 
 export const TOOTH_COL_WIDTH = 50;
 export const TOOTH_SVG_HEIGHT = 112;
-export const DEPTH_PX_PER_MM = 3.2;
+/**
+ * Depth line scale, calibrated to the tooth drawings: CEJ to root apex is
+ * ~51 viewBox units, rendered at TOOTH_SVG_HEIGHT/104 px per unit = ~55px,
+ * for a ~13mm root => ~4.2px/mm. (Was 3.2, which drew 10mm as 32px and
+ * read as roughly 7mm against the root.)
+ */
+export const DEPTH_PX_PER_MM = 4.2;
 
 export interface DepthPoint {
   x: number;
@@ -50,7 +56,7 @@ export function isToothSideRecorded(data: ToothData, side: 'buccal' | 'lingual')
   }
   const pd = side === 'buccal' ? data.probing_depth_buccal : data.probing_depth_lingual;
   const rec = side === 'buccal' ? data.recession_buccal : data.recession_lingual;
-  return pd.some((v) => v !== 0) || rec.some((v) => v !== 0);
+  return pd.some((v) => v != null) || rec.some((v) => v != null);
 }
 
 function getSiteHalfSpread(fdi: number): number {
@@ -235,11 +241,15 @@ export function buildQuadrantDepthLines(
     const xs = [centerX - dx, centerX, centerX + dx];
 
     for (let i = 0; i < 3; i++) {
-      const gmY = cejPxY + apicalDir * recVals[i] * DEPTH_PX_PER_MM;
-      const pdY = gmY + apicalDir * pdVals[i] * DEPTH_PX_PER_MM;
+      // Blank (null) sites sit on the CEJ for line continuity; a measured
+      // 0 is recorded, so an all-zero side still draws its lines.
+      const gm = recVals[i] ?? 0;
+      const pd = pdVals[i] ?? 0;
+      const gmY = cejPxY + apicalDir * gm * DEPTH_PX_PER_MM;
+      const pdY = gmY + apicalDir * pd * DEPTH_PX_PER_MM;
       currentRec.push({ x: Number(xs[i].toFixed(2)), y: Number(gmY.toFixed(2)) });
       currentPd.push({ x: Number(xs[i].toFixed(2)), y: Number(pdY.toFixed(2)) });
-      currentPdVals.push(pdVals[i]);
+      currentPdVals.push(pd);
     }
   });
 

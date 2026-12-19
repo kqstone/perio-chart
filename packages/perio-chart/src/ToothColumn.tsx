@@ -1,4 +1,4 @@
-import React, { useCallback, memo } from 'react';
+import React, { useCallback, memo, useState } from 'react';
 import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
 import {
@@ -8,7 +8,7 @@ import {
   TOOTH_TYPE_CONFIG,
   UPPER_TEETH_LEFT_TO_RIGHT,
 } from './types';
-import type { ToothData, ToothType, ToothUncertain } from './types';
+import type { SiteTriple, ToothData, ToothType, ToothUncertain } from './types';
 import { computeCalValue } from './calValue';
 
 interface ToothColumnProps {
@@ -62,8 +62,8 @@ function focusNextTabIndex(currentTabIndex?: number) {
 // ─── Memoized sub-components ─────────────────────────────────────────────────
 
 const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
-  values: [number, number, number];
-  onChange: (idx: number, val: number) => void;
+  values: SiteTriple;
+  onChange: (idx: number, val: number | null) => void;
   disabled?: boolean;
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
@@ -77,13 +77,17 @@ const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: 
         min={0}
         max={20}
         step={1}
-        value={v === 0 ? '' : v}
+        value={v == null ? '' : v}
         tabIndex={tabIndices?.[i]}
-        className={`${v >= 4 ? 'abnormal' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
+        className={`${v != null && v >= 4 ? 'abnormal' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
         disabled={disabled}
         onChange={e => {
-          const n = Math.min(20, Math.max(0, parseInt(e.target.value) || 0));
-          onChange(i, n);
+          if (e.target.value === '') {
+            onChange(i, null);
+            return;
+          }
+          const n = parseInt(e.target.value);
+          onChange(i, isNaN(n) ? null : Math.min(20, Math.max(0, n)));
         }}
         onKeyDown={e => {
           if (disabled || e.altKey || e.metaKey || !/^[0-9]$/.test(e.key)) return;
@@ -168,45 +172,89 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex 
   </div>
 ));
 
+// GM cell: blank (null) is unrecorded, 0 is a measured margin at the CEJ,
+// negative is coronal to the CEJ. Entry: digit = value, Ctrl+digit =
+// negative value, Alt+digit = 10+digit, or type "-" then a digit.
+const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
+  value: number | null;
+  onChange: (val: number | null) => void;
+  disabled?: boolean;
+  uncertain?: boolean;
+  tabIndex?: number;
+}) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = (val: number | null) => {
+    setDraft(null);
+    onChange(val == null ? null : Math.min(20, Math.max(-10, val)));
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      value={draft ?? (value == null ? '' : value)}
+      tabIndex={tabIndex}
+      className={uncertain ? 'uncertain' : ''}
+      disabled={disabled}
+      onChange={e => {
+        const text = e.target.value.trim();
+        if (text === '' || text === '-') {
+          setDraft(text);
+          if (text === '') onChange(null);
+          return;
+        }
+        const n = parseInt(text);
+        if (!isNaN(n)) commit(n);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={e => {
+        if (disabled || e.metaKey) return;
+        if (e.key === '-' && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          setDraft('-');
+          return;
+        }
+        if (!/^[0-9]$/.test(e.key)) return;
+        e.preventDefault();
+        const digit = Number(e.key);
+        if (draft === '-') {
+          commit(-digit);
+        } else if (e.ctrlKey) {
+          commit(-digit);
+        } else if (e.altKey) {
+          commit(10 + digit);
+        } else {
+          commit(digit);
+        }
+        focusNextTabIndex(tabIndex);
+      }}
+      onFocus={e => e.target.select()}
+    />
+  );
+});
+
 const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
-  values: [number, number, number];
-  onChange: (idx: number, val: number) => void;
+  values: SiteTriple;
+  onChange: (idx: number, val: number | null) => void;
   disabled?: boolean;
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
 }) => (
   <div className="three-cell-row">
     {values.map((v, i) => (
-      <input
+      <GmCell
         key={i}
-        type="number"
-        inputMode="numeric"
-        min={-10}
-        max={20}
-        step={1}
-        value={v === 0 ? '' : v}
-        tabIndex={tabIndices?.[i]}
-        className={uncertain?.[i] ? 'uncertain' : ''}
+        value={v}
+        onChange={(val) => onChange(i, val)}
         disabled={disabled}
-        onChange={e => {
-          const n = parseInt(e.target.value);
-          onChange(i, isNaN(n) ? 0 : Math.min(20, Math.max(-10, n)));
-        }}
-        onKeyDown={e => {
-          if (disabled || e.altKey || e.metaKey || !/^[0-9]$/.test(e.key)) return;
-          e.preventDefault();
-          const val = (e.ctrlKey ? 10 : 0) + Number(e.key);
-          onChange(i, val);
-          focusNextTabIndex(tabIndices?.[i]);
-        }}
-        onFocus={e => e.target.select()}
+        uncertain={uncertain?.[i]}
+        tabIndex={tabIndices?.[i]}
       />
     ))}
   </div>
 ));
 
 // Single grade cell: click to cycle blank→0→I→II→III→blank, or press 0/1/2/3 key.
-// Blank (null) means not recorded, same as PD/GM showing blank for 0.
+// Blank (null) means not recorded; explicit 0 is a recorded grade.
 const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
   value: number | null;
   onChange: (val: number | null) => void;
@@ -273,8 +321,8 @@ const ToothTypePicker = memo(({ current, onChange, children }: {
 export type ToothRowKind = 'pd' | 'rec' | 'cal' | 'bop' | 'plq' | 'furc' | 'svg' | 'fdi' | 'mob';
 
 const CalRow = memo(({ pdValues, gmValues, disabled }: {
-  pdValues: [number, number, number];
-  gmValues: [number, number, number];
+  pdValues: SiteTriple;
+  gmValues: SiteTriple;
   disabled?: boolean;
 }) => (
   <div className="three-cell-row cal-row" aria-hidden="true">
@@ -326,7 +374,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
         <ProbingRow
           values={values}
           onChange={(i, v) => {
-            const next = [...values] as [number, number, number];
+            const next = [...values] as SiteTriple;
             next[i] = v;
             onChange(fdi, field, next);
           }}
@@ -345,7 +393,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', un
         <RecessionRow
           values={values}
           onChange={(i, v) => {
-            const next = [...values] as [number, number, number];
+            const next = [...values] as SiteTriple;
             next[i] = v;
             onChange(fdi, field, next);
           }}
@@ -516,8 +564,8 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
 
   // Stable callbacks
   const handleProbingBuccal = useCallback(
-    (i: number, v: number) => {
-      const next = [...data.probing_depth_buccal] as [number, number, number];
+    (i: number, v: number | null) => {
+      const next = [...data.probing_depth_buccal] as SiteTriple;
       next[i] = v;
       onChange(fdi, 'probing_depth_buccal', next);
     }, [fdi, onChange, data.probing_depth_buccal]);
@@ -530,15 +578,15 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
     }, [fdi, onChange, data.bleeding_buccal]);
 
   const handleRecessionBuccal = useCallback(
-    (i: number, v: number) => {
-      const next = [...data.recession_buccal] as [number, number, number];
+    (i: number, v: number | null) => {
+      const next = [...data.recession_buccal] as SiteTriple;
       next[i] = v;
       onChange(fdi, 'recession_buccal', next);
     }, [fdi, onChange, data.recession_buccal]);
 
   const handleProbingLingual = useCallback(
-    (i: number, v: number) => {
-      const next = [...data.probing_depth_lingual] as [number, number, number];
+    (i: number, v: number | null) => {
+      const next = [...data.probing_depth_lingual] as SiteTriple;
       next[i] = v;
       onChange(fdi, 'probing_depth_lingual', next);
     }, [fdi, onChange, data.probing_depth_lingual]);
@@ -551,8 +599,8 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
     }, [fdi, onChange, data.bleeding_lingual]);
 
   const handleRecessionLingual = useCallback(
-    (i: number, v: number) => {
-      const next = [...data.recession_lingual] as [number, number, number];
+    (i: number, v: number | null) => {
+      const next = [...data.recession_lingual] as SiteTriple;
       next[i] = v;
       onChange(fdi, 'recession_lingual', next);
     }, [fdi, onChange, data.recession_lingual]);

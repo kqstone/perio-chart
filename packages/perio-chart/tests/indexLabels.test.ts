@@ -9,7 +9,7 @@ function renderBoard(showCalRow = false): string {
   const chartData = createDefaultChartData();
   chartData['16'] = {
     ...createDefaultToothData(),
-    probing_depth_buccal: [5, 4, 0],
+    probing_depth_buccal: [5, 4, null],
     recession_buccal: [2, -1, 3],
   };
   return renderToString(
@@ -40,6 +40,9 @@ describe('index row labels', () => {
     for (const old of ['REC', 'Plq', 'Mob', 'Furc', 'SUP']) {
       expect(html).not.toContain(`>${old}<`);
     }
+    // Left label column has no FDI word; tooth numbers themselves stay.
+    expect(html).not.toContain('>FDI<');
+    expect(html).toContain('>16<');
     // No native title tooltips reintroduced.
     expect(html).not.toContain(' title=');
   });
@@ -65,11 +68,13 @@ describe('computeCalValue', () => {
     expect(computeCalValue(6, -3)).toBe(3);
   });
 
-  it('leaves CAL blank when either side is blank (0/null/undefined)', () => {
-    expect(computeCalValue(0, 2)).toBeNull();
-    expect(computeCalValue(5, 0)).toBeNull();
+  it('treats measured 0 as a real value and blank as null', () => {
+    expect(computeCalValue(0, 2)).toBe(2);
+    expect(computeCalValue(5, 0)).toBe(5);
+    expect(computeCalValue(0, 0)).toBe(0);
+    expect(computeCalValue(0, -3)).toBe(-3);
     expect(computeCalValue(null, 2)).toBeNull();
     expect(computeCalValue(5, undefined)).toBeNull();
-    expect(computeCalValue(0, 0)).toBeNull();
+    expect(computeCalValue(null, null)).toBeNull();
   });
 });
