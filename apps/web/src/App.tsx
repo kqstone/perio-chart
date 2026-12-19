@@ -154,6 +154,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const [searchQuery, setSearchQuery] = useState('');
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
+  const patientListRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const patientsRef = useRef<PatientSummary[]>([]);
   useEffect(() => {
@@ -288,7 +289,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) void loadNextPage();
       },
-      { rootMargin: '240px' }
+      { root: patientListRef.current, rootMargin: '240px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -719,11 +720,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
-            <p className="list-count">
-              {searchQuery.trim() ? `匹配 ${totalPatients} 位患者` : `共 ${totalPatients} 位患者`}
-            </p>
 
-            <div className="patient-list">
+            <div ref={patientListRef} className="patient-list">
               {patients.map((item) => {
                 const itemAge = formatAge(item.birth_date);
                 return (

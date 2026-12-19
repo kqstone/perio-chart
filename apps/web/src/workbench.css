@@ -128,8 +128,62 @@
 
 /* Modern minimal workbench (example web/desktop only). */
 body { background: #f8fafc; }
+
+/* Minimal narrow scrollbars: hidden until hover to avoid visual clutter and layout shift. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 999px;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.45);
+}
+*:hover::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(100, 116, 139, 0.65);
+}
+
 .app-shell { min-height: 100vh; background: #f8fafc; color: #0f172a; }
 .page { max-width: 1280px; margin: 0 auto; padding: 28px 40px 48px; }
+.home-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+.home-page .page-head,
+.home-page .patient-search {
+  flex: 0 0 auto;
+}
+.home-page .patient-search {
+  margin-bottom: 8px;
+}
+.patient-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 14px;
+  padding-bottom: 32px;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+}
 .page-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
 .logo { font-size: 22px; margin: 0; }
 .logo span { color: #0d9488; }
