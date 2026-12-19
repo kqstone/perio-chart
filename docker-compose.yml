@@ -36,6 +36,11 @@ services:
     env_file:
       - path: .env
         required: false
+    volumes:
+      # Desktop .exe / Android .apk installers, served at /api/downloads.
+      # Create the directory before first up; replace files inside it
+      # afterwards, do not recreate the directory itself.
+      - ${DOWNLOADS_DIR:-./downloads}:/app/downloads:ro
 
   web:
     image: ghcr.io/kqstone/perio-chart-web:latest

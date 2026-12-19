@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = ""
     SMTP_TLS: bool = True
 
+    # Installer packages served by /api/downloads (compose mounts
+    # ./downloads read-only here; drop new .exe/.apk files in, no restart).
+    DOWNLOAD_PATH: str = "/app/downloads"
+
     PUBLIC_BASE_URL: str = ""
     CORS_ORIGINS: str = ""
 

@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+
+from app.config import settings
+
+router = APIRouter(tags=["downloads"])
+
+ALLOWED_SUFFIXES = {".exe": "desktop", ".apk": "android"}
+_VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:-build\.\d+)?)")
+
+
+def _download_dir() -> Path:
+    return Path(settings.DOWNLOAD_PATH).expanduser()
+
+
+def _scan() -> list[dict]:
+    root = _download_dir()
+    items: list[dict] = []
+    if not root.is_dir():
+        return items
+    for entry in root.iterdir():
+        if not entry.is_file():
+            continue
+        kind = ALLOWED_SUFFIXES.get(entry.suffix.lower())
+        if kind is None:
+            continue
+        stat = entry.stat()
+        match = _VERSION_RE.search(entry.name)
+        items.append(
+            {
+                "kind": kind,
+                "filename": entry.name,
+                "version": match.group(1) if match else None,
+                "size": stat.st_size,
+                "modifiedAt": int(stat.st_mtime),
+                "url": f"/api/downloads/{entry.name}",
+            }
+        )
+    # Latest per kind first: newest modification wins, filename as tiebreak.
+    items.sort(key=lambda i: (i["modifiedAt"], i["filename"]), reverse=True)
+    return items
+
+
+@router.get("/api/downloads")
+async def list_downloads():
+    items = _scan()
+    latest: dict[str, dict] = {}
+    for item in items:
+        latest.setdefault(item["kind"], item)
+    return {"items": list(latest.values())}
+
+
+@router.get("/api/downloads/{filename}")
+async def download_file(filename: str):
+    # Only a plain basename with a whitelisted suffix; anything else
+    # (path separators, traversal, other extensions) is rejected.
+    if (
+        filename != os.path.basename(filename)
+        or "/" in filename
+        or "\\" in filename
+        or Path(filename).suffix.lower() not in ALLOWED_SUFFIXES
+    ):
+        raise HTTPException(status_code=404, detail="not found")
+    root = _download_dir().resolve()
+    target = (root / filename).resolve()
+    if target.parent != root or not target.is_file():
+        raise HTTPException(status_code=404, detail="not found")
+    media = (
+        "application/vnd.android.package-archive"
+        if target.suffix.lower() == ".apk"
+        else "application/octet-stream"
+    )
+    return FileResponse(target, media_type=media, filename=target.name)

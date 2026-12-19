@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">PerioChart</string>
-    <string name="title_activity_main">PerioChart</string>
+    <string name="app_name">periochart辅助录入工具</string>
+    <string name="title_activity_main">periochart辅助录入工具</string>
     <string name="package_name">com.kqstone.periochart</string>
     <string name="custom_url_scheme">com.kqstone.periochart</string>
 </resources>
