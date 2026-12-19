@@ -198,13 +198,18 @@
   align-items: center;
 }
 .cal-cell {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
+  /* Same box as PD/GM inputs so the three sites line up column-wise. */
+  width: 15px;
+  height: 17px;
+  border: 1px solid #cbd5e1;
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 10px;
   font-weight: 600;
   color: #334155;
-  line-height: 18px;
+  line-height: 1;
 }
 
 .perio-arch-row-teeth {
