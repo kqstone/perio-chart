@@ -562,7 +562,10 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
     throw new Error('二维码末尾存在多余数据');
   }
 
-  const chartData = buildChartData(rawChart);
+  // v2 decodes blanks explicitly as null and zeros as measured 0, so bypass
+  // legacy auto-detection (which would migrate a fully-recorded chart's 0s).
+  // v1 keeps the existing default behavior unchanged.
+  const chartData = buildChartData(rawChart, version === 2 ? { legacyZeroBlank: false } : undefined);
   return {
     version,
     hasMeta,

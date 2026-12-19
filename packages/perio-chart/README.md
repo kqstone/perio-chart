@@ -48,13 +48,13 @@ export function App() {
 ## 主要导出
 
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
-- 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `ChartData` / `ToothData` 类型。
+- 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `BuildChartDataOptions` / `ChartData` / `ToothData` 类型。
 - 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
 完整清单以仓库的 `packages/perio-chart/src/index.ts` 为准。PRA、统计趋势、患者管理在仓库的 `apps/web` 里，不在这个包内。
 
-未记录的 MOB/FURC 保持空白（`null`），和明确录的 0 区分，宿主存数据时请保留这个区别。界面缩写与数据字段对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。`PerioChartBoard` 可选 prop `showCalRow`（默认关）显示推导行 CAL（= PD + GM，任一为空留空），供打印页使用，录入界面不显示。
+未记录的 MOB/FURC 保持空白（`null`），和明确录的 0 区分，宿主存数据时请保留这个区别。界面缩写与数据字段对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。`PerioChartBoard` 可选 prop `showCalRow`（默认关）显示推导行 CAL（= PD + GM，任一为空留空），供打印页使用，录入界面不显示。`buildChartData(data, { legacyZeroBlank })` 可显式指定 PD/GM 中 `0` 的含义：`true` 强制按旧格式把 `0` 迁为 `null`，`false` 强制按新格式保留所有 `0`（`null` 仍为未录入），不传时保持自动判别（满口无 `null` 时按旧格式迁移）。
 
 ## License
 
@@ -108,13 +108,13 @@ export function App() {
 ## Main exports
 
 - Components: `PerioChartWorkspace` (full workspace with summary stats, save, and image-recognition comparison), `PerioChartBoard` (chart grid), `ToothColumn` (single tooth), `PerioRecognizeCompare`, `PerioTemplatesPage` / `PerioTemplateEditor` (paper-chart recognition templates).
-- Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `ChartData` / `ToothData` types.
+- Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `BuildChartDataOptions` / `ChartData` / `ToothData` types.
 - QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
 - Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, etc.
 
 See `packages/perio-chart/src/index.ts` in the repo for the full list. PRA, trend charts and patient management live in the repo's `apps/web`, not in this package.
 
-Unrecorded MOB/FURC values stay blank (`null`), distinct from an explicitly recorded 0. Keep that distinction when persisting data. Display-to-field mapping (field names unchanged): GM is stored in `recession_buccal/lingual`, PI in `plaque`, MOB in `mobility`, FURC in `furcation_buccal/lingual`. The optional `showCalRow` prop on `PerioChartBoard` (default off) shows the derived CAL row (= PD + GM, blank when either side is blank) for print sheets; entry UIs do not show CAL.
+Unrecorded MOB/FURC values stay blank (`null`), distinct from an explicitly recorded 0. Keep that distinction when persisting data. Display-to-field mapping (field names unchanged): GM is stored in `recession_buccal/lingual`, PI in `plaque`, MOB in `mobility`, FURC in `furcation_buccal/lingual`. The optional `showCalRow` prop on `PerioChartBoard` (default off) shows the derived CAL row (= PD + GM, blank when either side is blank) for print sheets; entry UIs do not show CAL. `buildChartData(data, { legacyZeroBlank })` accepts an explicit format option for PD/GM `0` values: `true` forces legacy migration (`0` → `null`), `false` preserves all `0` values (`null` stays blank), and omitting it keeps auto-detection (no `null` sites triggers legacy migration).
 
 ## License
 

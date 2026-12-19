@@ -112,7 +112,7 @@ export function App() {
 主要导出（完整清单以 `packages/perio-chart/src/index.ts` 为准）：
 
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（32 颗牙检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
-- 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `ChartData` / `ToothData` 类型。
+- 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `BuildChartDataOptions` / `ChartData` / `ToothData` 类型。`buildChartData(data, { legacyZeroBlank })` 支持显式指定 PD/GM 中 `0` 的含义：`true` 强制旧格式迁移（`0` → `null`），`false` 强制新格式保留 `0`（`null` 仍为未录入），不传则保持自动判别。
 - 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 

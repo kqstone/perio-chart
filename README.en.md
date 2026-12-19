@@ -112,7 +112,7 @@ export function App() {
 Main exports (the full list is in `packages/perio-chart/src/index.ts`):
 
 - Components: `PerioChartWorkspace` (entry workspace with summary statistics, save, and recognition review), `PerioChartBoard` (the 32-tooth chart grid), `ToothColumn` (one tooth), `PerioRecognizeCompare` (recognition result review), `PerioTemplatesPage` / `PerioTemplateEditor` (paper-form recognition templates and coordinate adjustment).
-- Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `ChartData` / `ToothData` types.
+- Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `BuildChartDataOptions` / `ChartData` / `ToothData` types. `buildChartData(data, { legacyZeroBlank })` lets callers explicitly control PD/GM `0` handling: `true` forces legacy migration (`0` → `null`), `false` preserves all `0` values (`null` stays blank), and omitting it keeps auto-detection.
 - QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
 - Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, and friends.
 
