@@ -7,14 +7,7 @@ settings:
 importers:
 
   .:
-    dependencies:
-      fflate:
-        specifier: ^0.8.4
-        version: 0.8.4
     devDependencies:
-      '@ant-design/icons':
-        specifier: ^6.1.1
-        version: 6.3.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0)
@@ -27,12 +20,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.3
         version: 19.3.0(@types/react@19.3.4)
-      '@vitejs/plugin-react':
-        specifier: ^6.0.1
-        version: 6.3.1(vite@8.4.4(@types/node@24.19.5)(esbuild@0.27.7))
-      antd:
-        specifier: ^6.3.6
-        version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       eslint:
         specifier: ^10.2.1
         version: 10.17.0
@@ -45,32 +32,17 @@ importers:
       globals:
         specifier: ^17.5.0
         version: 17.15.0
-      jsqr:
-        specifier: ^1.4.0
-        version: 1.4.0
-      react:
-        specifier: ^19.2.5
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.2.5
-        version: 19.3.1(react@19.3.1)
-      tsup:
-        specifier: ^8.5.1
-        version: 8.5.1(postcss@8.5.35)(typescript@5.9.3)
       typescript:
         specifier: ~5.9.3
         version: 5.9.3
       typescript-eslint:
         specifier: ^8.58.2
         version: 8.76.0(eslint@10.17.0)(typescript@5.9.3)
-      vite:
-        specifier: ^8.0.10
-        version: 8.4.4(@types/node@24.19.5)(esbuild@0.27.7)
       vitest:
         specifier: ^4.1.11
         version: 4.1.12(@types/node@24.19.5)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.27.7))
 
-  example/mobile:
+  apps/mobile:
     dependencies:
       '@ant-design/icons':
         specifier: ^6.1.1
@@ -81,6 +53,9 @@ importers:
       '@capacitor/core':
         specifier: ^7.0.0
         version: 7.6.11
+      '@kqstone/perio-chart':
+        specifier: workspace:*
+        version: link:../../packages/perio-chart
       antd:
         specifier: ^6.3.6
         version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -112,6 +87,108 @@ importers:
       vite:
         specifier: ^8.0.10
         version: 8.4.4(@types/node@24.19.5)(esbuild@0.27.7)
+
+  apps/playground:
+    dependencies:
+      '@kqstone/perio-chart':
+        specifier: workspace:*
+        version: link:../../packages/perio-chart
+      antd:
+        specifier: ^6.3.6
+        version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.2.5
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.5
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.14
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.4)
+      '@vitejs/plugin-react':
+        specifier: ^6.0.1
+        version: 6.3.1(vite@8.4.4(@types/node@24.19.5)(esbuild@0.27.7))
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.0.10
+        version: 8.4.4(@types/node@24.19.5)(esbuild@0.27.7)
+
+  apps/web:
+    dependencies:
+      '@ant-design/icons':
+        specifier: ^6.1.1
+        version: 6.3.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@kqstone/perio-chart':
+        specifier: workspace:*
+        version: link:../../packages/perio-chart
+      antd:
+        specifier: ^6.3.6
+        version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      jsqr:
+        specifier: ^1.4.0
+        version: 1.4.0
+      react:
+        specifier: ^19.2.5
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.5
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.14
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.4)
+      '@vitejs/plugin-react':
+        specifier: ^6.0.1
+        version: 6.3.1(vite@8.4.4(@types/node@24.19.5)(esbuild@0.27.7))
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.0.10
+        version: 8.4.4(@types/node@24.19.5)(esbuild@0.27.7)
+
+  packages/perio-chart:
+    dependencies:
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+    devDependencies:
+      '@ant-design/icons':
+        specifier: ^6.1.1
+        version: 6.3.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: ^24.12.2
+        version: 24.19.5
+      '@types/react':
+        specifier: ^19.2.14
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.4)
+      antd:
+        specifier: ^6.3.6
+        version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.2.5
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.5
+        version: 19.3.1(react@19.3.1)
+      tsup:
+        specifier: ^8.5.1
+        version: 8.5.1(postcss@8.5.35)(typescript@5.9.3)
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
 
 packages:
 

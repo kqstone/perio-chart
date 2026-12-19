@@ -1,6 +1,6 @@
 name: Publish to npmjs
 
-# Push a tag `v<version>` (e.g. v0.1.0) matching package.json version to publish
+# Push a tag `v<version>` (e.g. v0.1.0) matching packages/perio-chart/package.json version to publish
 # `@kqstone/perio-chart` to npmjs via npm Trusted Publishing (OIDC + provenance).
 
 on:
@@ -24,8 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -33,7 +31,7 @@ jobs:
       - id: meta
         name: Check tag matches package.json version
         run: |
-          ver=$(node -p "require('./package.json').version")
+          ver=$(node -p "require('./packages/perio-chart/package.json').version")
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             tag="${GITHUB_REF_NAME#v}"
             if [ "$tag" != "$ver" ]; then
@@ -48,6 +46,7 @@ jobs:
       - run: pnpm test
       - run: pnpm run build
       - run: npm pack --dry-run
+        working-directory: packages/perio-chart
 
   publish-npm:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -62,8 +61,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -74,6 +71,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
       - name: Publish package
+        working-directory: packages/perio-chart
         run: |
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")

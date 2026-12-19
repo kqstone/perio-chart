@@ -7,8 +7,9 @@ on:
     branches:
       - main
     paths:
-      - "src/**"
-      - "example/mobile/**"
+      - "packages/perio-chart/src/**"
+      - "packages/perio-chart/package.json"
+      - "apps/mobile/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -48,8 +49,6 @@ jobs:
           done
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -72,13 +71,13 @@ jobs:
       - name: Cache sherpa-onnx AAR
         uses: actions/cache@v4
         with:
-          path: example/mobile/android/app/libs/${{ env.SHERPA_AAR }}
+          path: apps/mobile/android/app/libs/${{ env.SHERPA_AAR }}
           key: sherpa-onnx-2.0.1-aar-${{ env.SHERPA_AAR_SHA256 }}
 
       - name: Fetch sherpa-onnx AAR
         run: |
-          mkdir -p example/mobile/android/app/libs
-          aar="example/mobile/android/app/libs/$SHERPA_AAR"
+          mkdir -p apps/mobile/android/app/libs
+          aar="apps/mobile/android/app/libs/$SHERPA_AAR"
           if [ ! -f "$aar" ]; then
             curl -fL --retry 3 -o "$aar" "$SHERPA_AAR_URL"
           fi
@@ -97,7 +96,7 @@ jobs:
           chmod 600 "$RUNNER_TEMP/perio-chart-release.p12"
 
       - name: Build signed release APK
-        working-directory: example/mobile/android
+        working-directory: apps/mobile/android
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/perio-chart-release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -114,7 +113,7 @@ jobs:
 
       - name: Verify signature and package APK
         run: |
-          src="example/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          src="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
           test -f "$src"
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           "$apksigner" verify --print-certs "$src"

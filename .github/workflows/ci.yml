@@ -17,8 +17,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -36,6 +34,7 @@ jobs:
       - name: Build playground
         run: pnpm run build:playground
       - name: Verify npm pack contents
+        working-directory: packages/perio-chart
         run: |
           npm pack --dry-run --json --ignore-scripts > /tmp/pack.json
           node -e "
@@ -44,7 +43,7 @@ jobs:
             for (const req of ['dist/index.js', 'dist/index.d.ts', 'dist/index.css', 'dist/css.d.ts']) {
               if (!paths.includes(req)) throw new Error('Missing ' + req);
             }
-            for (const bad of paths.filter((p) => p.startsWith('playground/') || p.startsWith('tests/') || p.startsWith('src/'))) {
+            for (const bad of paths.filter((p) => p.startsWith('apps/') || p.startsWith('tests/') || p.startsWith('src/'))) {
               throw new Error('Unexpected file in tarball: ' + bad);
             }
             console.log('Tarball verified:', paths.join(', '));

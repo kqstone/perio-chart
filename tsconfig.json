@@ -1,34 +1,18 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true,
-    "isolatedModules": true,
-    "esModuleInterop": true,
-    "noEmit": true,
-    "types": [
-      "node"
-    ],
-    "paths": {
-      "@kqstone/perio-chart": [
-        "./src/index.ts"
-      ]
-    }
-  },
+  "extends": "./tsconfig.base.json",
   "include": [
-    "src",
-    "playground",
-    "tests",
-    "tsup.config.ts",
-    "vite.config.ts",
+    "packages/perio-chart/src",
+    "packages/perio-chart/tests",
+    "packages/perio-chart/tsup.config.ts",
+    "apps/web/src",
+    "apps/web/tests",
+    "apps/web/vite.config.ts",
+    "apps/mobile/src",
+    "apps/mobile/tests",
+    "apps/mobile/vite.config.ts",
+    "apps/mobile/capacitor.config.ts",
+    "apps/playground/src",
+    "apps/playground/vite.config.ts",
     "vitest.config.ts",
     "eslint.config.js"
   ]
