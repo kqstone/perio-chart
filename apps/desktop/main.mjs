@@ -28,6 +28,7 @@ async function startBackend() {
 
 function createWindow(port) {
   mainWindow = new BrowserWindow({
+    title: 'Perio Chart',
     width: 1280,
     height: 860,
     minWidth: 1024,

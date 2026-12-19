@@ -26,7 +26,7 @@ export function App() {
       <header>
         <div className="nav">
           <div className="logo">
-            <i>牙</i>PerioChart 牙周检查表
+            <img src="/logo.svg" alt="" />PerioChart 牙周检查表
           </div>
           <a href="#features">功能</a>
           <a href="#pra">PRA 与趋势</a>

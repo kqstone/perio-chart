@@ -185,7 +185,8 @@ body { background: #f8fafc; }
   mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
 }
 .page-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
-.logo { font-size: 22px; margin: 0; }
+.logo { font-size: 22px; margin: 0; display: flex; align-items: center; gap: 10px; }
+.logo img { width: 36px; height: 36px; display: block; }
 .logo span { color: #0d9488; }
 .page-sub { color: #64748b; font-size: 13px; margin: 4px 0 0; }
 .patient-search { border-radius: 12px; }

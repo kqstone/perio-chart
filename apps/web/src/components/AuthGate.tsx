@@ -301,8 +301,8 @@ function AuthPage({
   return (
     <div className="auth-page">
       <Card className="auth-card">
-        <h1 className="logo" style={{ textAlign: 'center' }}>
-          牙周<span>检查</span>工作台
+        <h1 className="logo" style={{ justifyContent: 'center' }}>
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />牙周<span>检查</span>工作台
         </h1>
         {pendingNotice ? (
           <p className="auth-notice">注册已提交，待管理员审批，通过后即可登录。</p>
