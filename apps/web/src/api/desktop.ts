@@ -10,6 +10,9 @@ import type {
   PatientDetail,
   PatientPage,
   PatientPayload,
+  SsoBindResult,
+  SsoFinishResult,
+  SsoStatus,
 } from './index';
 
 export interface PerioDesktopApi {
@@ -140,5 +143,26 @@ export function fetchAdminSettings(): Promise<AdminSettings> {
 }
 
 export function updateAdminSettings(): Promise<AdminSettings> {
+  return unsupported();
+}
+
+// SSO is web-only this phase; desktop never shows or triggers it.
+export function fetchSsoStatus(): Promise<SsoStatus> {
+  return Promise.resolve({ enabled: false, provider_name: 'Gingiva' });
+}
+
+export function ssoStart(): Promise<{ url: string }> {
+  return unsupported();
+}
+
+export function ssoFinish(): Promise<SsoFinishResult> {
+  return unsupported();
+}
+
+export function ssoBindExisting(): Promise<SsoBindResult> {
+  return unsupported();
+}
+
+export function ssoCreateAccount(): Promise<SsoBindResult> {
   return unsupported();
 }

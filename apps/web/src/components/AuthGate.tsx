@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   App as AntdApp,
   Button,
   Card,
+  Divider,
   Dropdown,
   Form,
   Input,
@@ -26,15 +27,30 @@ import {
   fetchAuthConfig,
   fetchCaptcha,
   fetchMe,
+  fetchSsoStatus,
+  hasAuthToken,
+  isDesktopApp,
   login,
   logout,
   register,
   sendRegisterCode,
+  ssoBindExisting,
+  ssoCreateAccount,
+  ssoFinish,
+  ssoStart,
   updateAdminSettings,
   type AdminSettings,
   type AuthConfig,
   type AuthUser,
+  type SsoBindRequired,
 } from '../api';
+import {
+  SSO_AUTO_FLAG,
+  isSsoCallbackPath,
+  parseSsoCallback,
+  shouldAutoStartSso,
+  ssoErrorMessage,
+} from './ssoHelpers';
 
 const STATUS_TAGS: Record<AuthUser['approval_status'], { color: string; label: string }> = {
   pending: { color: 'gold', label: '待审批' },
@@ -257,15 +273,47 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
 
 function AuthPage({
   config,
+  notice,
   onAuthed,
 }: {
   config: AuthConfig;
+  notice?: string;
   onAuthed: (user: AuthUser) => void;
 }) {
   const { message } = AntdApp.useApp();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [submitting, setSubmitting] = useState(false);
   const [pendingNotice, setPendingNotice] = useState(false);
+  const [ssoEnabled, setSsoEnabled] = useState(false);
+  const [ssoStarting, setSsoStarting] = useState(false);
+
+  // Desktop never shows SSO; on web the backend status decides.
+  useEffect(() => {
+    if (isDesktopApp) return;
+    let cancelled = false;
+    fetchSsoStatus()
+      .then((status) => {
+        if (!cancelled) setSsoEnabled(status.enabled);
+      })
+      .catch(() => {
+        if (!cancelled) setSsoEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const startSso = async () => {
+    setSsoStarting(true);
+    try {
+      const { url } = await ssoStart();
+      window.location.assign(url);
+    } catch (err) {
+      setSsoStarting(false);
+      const code = (err as { code?: string })?.code;
+      message.error(ssoErrorMessage(code, err instanceof Error ? err.message : undefined));
+    }
+  };
   const [captcha, setCaptcha] = useState<{ captcha_id: string; image_base64: string } | null>(
     null
   );
@@ -353,6 +401,7 @@ function AuthPage({
         <h1 className="logo" style={{ justifyContent: 'center' }}>
           <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />牙周<span>检查</span>工作台
         </h1>
+        {notice ? <p className="auth-notice">{notice}</p> : null}
         {pendingNotice ? (
           <p className="auth-notice">注册已提交，待管理员审批，通过后即可登录。</p>
         ) : null}
@@ -442,10 +491,221 @@ function AuthPage({
             {mode === 'login' ? '登录' : '注册'}
           </Button>
         </Form>
+        {!isDesktopApp && ssoEnabled ? (
+          <>
+            <Divider plain>或</Divider>
+            <Button size="large" block loading={ssoStarting} onClick={() => void startSso()}>
+              使用 Gingiva 账号登录
+            </Button>
+          </>
+        ) : null}
       </Card>
     </div>
   );
 }
+
+function SsoBindPage({
+  data,
+  onAuthed,
+  onPending,
+  onCancel,
+}: {
+  data: SsoBindRequired;
+  onAuthed: (user: AuthUser) => void;
+  onPending: () => void;
+  onCancel: () => void;
+}) {
+  const { message } = AntdApp.useApp();
+  // Same-email local account: default to binding it (email prefilled).
+  const [tab, setTab] = useState<'bind' | 'create'>(
+    data.has_email_conflict ? 'bind' : 'create'
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [captcha, setCaptcha] = useState<{ captcha_id: string; image_base64: string } | null>(
+    null
+  );
+  const [form] = Form.useForm();
+
+  const refreshCaptcha = useCallback(async () => {
+    try {
+      setCaptcha(await fetchCaptcha());
+    } catch {
+      setCaptcha(null);
+    }
+  }, []);
+
+  const finishWithToken = async () => {
+    const me = await fetchMe();
+    if (me.user) onAuthed(me.user);
+    else message.error('登录状态获取失败，请改用本地账号登录。');
+  };
+
+  const handleError = (err: unknown) => {
+    const code = (err as { code?: string })?.code;
+    if (code === 'CAPTCHA_REQUIRED' || code === 'CAPTCHA_INVALID') {
+      void refreshCaptcha();
+      message.warning(code === 'CAPTCHA_REQUIRED' ? '请输入图形验证码' : '图形验证码不正确');
+      return;
+    }
+    if (code === 'SSO_EMAIL_CONFLICT' || code === 'EMAIL_TAKEN') {
+      setTab('bind');
+    }
+    message.error(ssoErrorMessage(code, err instanceof Error ? err.message : undefined));
+  };
+
+  const submitBind = async (values: {
+    username: string;
+    password: string;
+    captcha_code?: string;
+  }) => {
+    setSubmitting(true);
+    try {
+      const result = await ssoBindExisting(
+        data.bind_ticket,
+        values.username,
+        values.password,
+        captcha && values.captcha_code
+          ? { captcha_id: captcha.captcha_id, captcha_code: values.captcha_code }
+          : undefined
+      );
+      if (result.status === 'pending') onPending();
+      else await finishWithToken();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const submitCreate = async () => {
+    setSubmitting(true);
+    try {
+      const result = await ssoCreateAccount(data.bind_ticket);
+      if (result.status === 'pending') onPending();
+      else await finishWithToken();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="auth-page">
+      <Card className="auth-card">
+        <h1 className="logo" style={{ justifyContent: 'center' }}>
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />牙周<span>检查</span>工作台
+        </h1>
+        <p className="auth-notice">
+          Gingiva 账号 {data.identity.email}
+          {data.identity.name ? `（${data.identity.name}）` : ''}
+          尚未与本地账号绑定，请选择绑定已有账号或创建新账号。
+          {data.has_email_conflict ? '该邮箱已有本地账号，绑定时需输入本地密码。' : ''}
+        </p>
+        <Tabs
+          activeKey={tab}
+          onChange={(k) => setTab(k as 'bind' | 'create')}
+          centered
+          items={[
+            { key: 'bind', label: '绑定已有账号' },
+            { key: 'create', label: '创建新账号' },
+          ]}
+        />
+        {tab === 'bind' ? (
+          <Form
+            form={form}
+            layout="vertical"
+            initialValues={{ username: data.identity.email }}
+            onFinish={(v) => void submitBind(v)}
+          >
+            <Form.Item
+              name="username"
+              label="本地账号（用户名或邮箱）"
+              rules={[{ required: true, message: '请输入本地账号' }]}
+            >
+              <Input size="large" autoComplete="username" />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              label="本地密码"
+              rules={[{ required: true, message: '请输入本地密码' }]}
+            >
+              <Input.Password size="large" autoComplete="current-password" />
+            </Form.Item>
+            {captcha ? (
+              <Form.Item
+                name="captcha_code"
+                label="图形验证码"
+                rules={[{ required: true, message: '请输入图形验证码' }]}
+              >
+                <Space.Compact style={{ width: '100%' }}>
+                  <Input size="large" autoComplete="off" />
+                  <img
+                    src={`data:image/png;base64,${captcha.image_base64}`}
+                    alt="验证码"
+                    style={{ height: 40, cursor: 'pointer' }}
+                    onClick={() => void refreshCaptcha()}
+                  />
+                </Space.Compact>
+              </Form.Item>
+            ) : null}
+            <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
+              绑定并登录
+            </Button>
+          </Form>
+        ) : (
+          <>
+            <p style={{ color: '#475569', fontSize: 13 }}>
+              将以 {data.identity.email} 创建本地账号并与 Gingiva
+              账号绑定，无需邮箱验证码；若开启注册审批，需管理员通过后才能登录。
+            </p>
+            <Button
+              type="primary"
+              size="large"
+              block
+              loading={submitting}
+              onClick={() => void submitCreate()}
+            >
+              创建新账号并登录
+            </Button>
+          </>
+        )}
+        <Button type="link" block onClick={onCancel} style={{ marginTop: 8 }}>
+          返回本地账号登录
+        </Button>
+      </Card>
+    </div>
+  );
+}
+
+function SsoNoticePage({
+  text,
+  onBack,
+}: {
+  text: string;
+  onBack: () => void;
+}) {
+  return (
+    <div className="auth-page">
+      <Card className="auth-card">
+        <h1 className="logo" style={{ justifyContent: 'center' }}>
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />牙周<span>检查</span>工作台
+        </h1>
+        <p className="auth-notice">{text}</p>
+        <Button type="primary" size="large" block onClick={onBack}>
+          返回登录
+        </Button>
+      </Card>
+    </div>
+  );
+}
+
+type SsoView =
+  | { kind: 'none' }
+  | { kind: 'processing' }
+  | { kind: 'bind'; data: SsoBindRequired }
+  | { kind: 'pending' }
+  | { kind: 'error'; message: string };
 
 export default function AuthGate({
   children,
@@ -455,6 +715,61 @@ export default function AuthGate({
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [ssoView, setSsoView] = useState<SsoView>({ kind: 'none' });
+  const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
+  const ssoCallbackStarted = useRef(false);
+  const ssoAutoStarted = useRef(false);
+
+  const onAuthed = useCallback((authed: AuthUser) => {
+    sessionStorage.removeItem(SSO_AUTO_FLAG);
+    setSsoView({ kind: 'none' });
+    setAuthNotice(undefined);
+    setUser(authed);
+  }, []);
+
+  // SSO callback: /app/sso/callback?code=..&state=.. (or ?error=..).
+  // Params are scrubbed from the URL before any async work; the state is
+  // one-shot server-side, so this must run exactly once.
+  useEffect(() => {
+    if (isDesktopApp || ssoCallbackStarted.current) return;
+    if (!isSsoCallbackPath(window.location.pathname)) return;
+    ssoCallbackStarted.current = true;
+    const { code, state, error } = parseSsoCallback(window.location.search);
+    window.history.replaceState(null, '', import.meta.env.BASE_URL);
+    if (error) {
+      setSsoView({ kind: 'error', message: ssoErrorMessage(error) });
+      return;
+    }
+    if (!code || !state) {
+      setSsoView({ kind: 'error', message: ssoErrorMessage('SSO_STATE_INVALID') });
+      return;
+    }
+    setSsoView({ kind: 'processing' });
+    (async () => {
+      try {
+        const result = await ssoFinish(code, state);
+        if (result.status === 'bind_required') {
+          setSsoView({ kind: 'bind', data: result });
+          return;
+        }
+        const me = await fetchMe();
+        if (me.user) onAuthed(me.user);
+        else setSsoView({ kind: 'error', message: ssoErrorMessage(undefined) });
+      } catch (err) {
+        const errCode = (err as { code?: string })?.code;
+        if (errCode === 'ACCOUNT_PENDING') setSsoView({ kind: 'pending' });
+        else {
+          setSsoView({
+            kind: 'error',
+            message: ssoErrorMessage(
+              errCode,
+              err instanceof Error ? err.message : undefined
+            ),
+          });
+        }
+      }
+    })();
+  }, [onAuthed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -484,6 +799,74 @@ export default function AuthGate({
     };
   }, []);
 
+  // Portal entry /app/?sso=auto: no local token -> start SSO once.
+  // The sessionStorage flag (plus scrubbing the query) prevents loops
+  // when the IdP round-trip lands back here unauthenticated.
+  useEffect(() => {
+    if (!ready || !config || config.authMode !== 'local' || user) return;
+    if (ssoView.kind !== 'none' || ssoAutoStarted.current) return;
+    const tried = sessionStorage.getItem(SSO_AUTO_FLAG) === '1';
+    if (
+      !shouldAutoStartSso({
+        isDesktop: isDesktopApp,
+        hasToken: hasAuthToken(),
+        search: window.location.search,
+        alreadyTried: tried,
+      })
+    ) {
+      return;
+    }
+    ssoAutoStarted.current = true;
+    sessionStorage.setItem(SSO_AUTO_FLAG, '1');
+    window.history.replaceState(null, '', window.location.pathname);
+    (async () => {
+      try {
+        const status = await fetchSsoStatus();
+        if (!status.enabled) return;
+        const { url } = await ssoStart();
+        window.location.assign(url);
+      } catch {
+        // Stay on the local login page; the button remains available.
+      }
+    })();
+  }, [ready, config, user, ssoView.kind]);
+
+  if (ssoView.kind === 'processing') {
+    return (
+      <div className="auth-page">
+        <Spin size="large" tip="正在使用 Gingiva 账号登录…" />
+      </div>
+    );
+  }
+  if (ssoView.kind === 'bind') {
+    return (
+      <SsoBindPage
+        data={ssoView.data}
+        onAuthed={onAuthed}
+        onPending={() => setSsoView({ kind: 'pending' })}
+        onCancel={() => setSsoView({ kind: 'none' })}
+      />
+    );
+  }
+  if (ssoView.kind === 'pending') {
+    return (
+      <SsoNoticePage
+        text="账号已创建并与 Gingiva 账号绑定，待管理员审批，通过后即可使用 Gingiva 账号登录。"
+        onBack={() => setSsoView({ kind: 'none' })}
+      />
+    );
+  }
+  if (ssoView.kind === 'error') {
+    return (
+      <SsoNoticePage
+        text={ssoView.message}
+        onBack={() => {
+          setAuthNotice(ssoView.message);
+          setSsoView({ kind: 'none' });
+        }}
+      />
+    );
+  }
   if (!ready || !config) {
     return (
       <div className="auth-page">
@@ -492,7 +875,8 @@ export default function AuthGate({
     );
   }
   if (config.authMode === 'none') return <>{children(null)}</>;
-  if (!user) return <AuthPage config={config} onAuthed={setUser} />;
+  if (!user)
+    return <AuthPage config={config} notice={authNotice} onAuthed={onAuthed} />;
   return (
     <>
       {children(
