@@ -46,7 +46,7 @@
 
 ### Docker 自部署（网页版）
 
-单镜像内含前端、后端与 PostgreSQL，只暴露一个 HTTP 端口（默认 8080）：
+三服务：`db`（PostgreSQL）、`api`（FastAPI + account-kit）、`web`（nginx 托管官网与工作台并反代 API），只有 web 暴露一个 HTTP 端口（默认 8080）：
 
 ```bash
 git clone https://github.com/kqstone/perio-chart.git
@@ -59,14 +59,14 @@ docker compose up -d
 
 几个要注意的点：
 
-- **首个管理员**：`.env` 里的 `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` 只在用户表为空时用来创建管理员，创建后可以删掉这三行。忘记管理员密码时在容器内重置：`docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password '新密码'`。
+- **首个管理员**：`.env` 里的 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 只在尚无管理员时用来创建管理员，创建后可以删掉这三行。`JWT_SECRET` / `SECRET_KEY` 必填，改成随机长串。
+- **注册验证码**：注册需要邮箱验证码，靠 `.env` 里的 `SMTP_*` 发送。不配 SMTP 也能启动、已有用户能登录，但自助注册收不到验证码。
 - **注册审批**：默认新注册不需审批、注册即用。管理员可在「用户管理」里改成需审批或关闭开放注册，改完即时生效；`PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` 只是首次启动的默认值。
 - **数据库变量**：`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 只在数据卷首次初始化时生效，之后改 `.env` 不会改库里的账号。
-- **数据与备份**：全部数据在 `perio-data` 卷的 `/data` 下（PostgreSQL 数据在 `/data/pg`），升级镜像保留该卷即可。手动备份：`docker exec perio-chart perio-backup`，备份文件写到 `/data/backups/`。PostgreSQL 只监听容器内 127.0.0.1，不对外。
+- **数据与备份**：数据在 `perio-db` 卷里，升级镜像保留该卷即可；api 启动时自动跑数据库迁移（account-kit 与业务表两条 Alembic 链）。手动备份：`docker exec perio-chart-db pg_dump -U perio perio > backup.sql`。PostgreSQL 只在 compose 内网，不对外。
 - **HTTPS**：容器本身只提供 HTTP。局域网或 Tailscale 内可以直接用；要挂公网域名，在前面加一层反向代理做 TLS，例如 Caddy：`perio.example.com { reverse_proxy 127.0.0.1:8080 }`。
-- **镜像标签**：`main` 分支推送发布 `edge` 和 `sha-<short>`，打 `v*` tag 时发布语义版本和 `latest`（amd64 + arm64）。`docker-compose.yml` 默认用 `latest`；想跟最新开发版就改成 `edge`。
+- **镜像标签**：两个镜像 `ghcr.io/kqstone/perio-chart-api` 与 `ghcr.io/kqstone/perio-chart-web`。`main` 分支推送发布 `edge` 和 `sha-<short>`，打 `v*` tag 时发布语义版本和 `latest`（amd64 + arm64）。`docker-compose.yml` 默认用 `latest`；想跟最新开发版就改成 `edge`。
 
-不用 compose 也可以直接 `docker run`，把上面 `.env` 里的变量用 `-e` 传进去，挂 `-v perio-data:/data -p 8080:8080`，镜像 `ghcr.io/kqstone/perio-chart:latest`。
 
 ### 桌面版 / 安卓版下载
 
@@ -124,7 +124,7 @@ export function App() {
 ```bash
 pnpm install
 pnpm dev:web         # 患者工作台前端（http://127.0.0.1:5174）
-pnpm dev:server      # 工作台本地 API（SQLite）
+pnpm dev:api         # FastAPI 后端（需本地 PostgreSQL，见 apps/api/README.md）
 pnpm dev:website     # 官网（http://127.0.0.1:3030）
 pnpm dev:playground  # 组件调试页（http://127.0.0.1:3020）
 pnpm typecheck
@@ -136,7 +136,8 @@ pnpm build           # 构建 npm 包到 packages/perio-chart/dist/
 仓库结构（monorepo）：
 
 - `packages/perio-chart`：npm 包本体
-- `apps/web`：患者工作台（前端 + 后端服务，桌面版和 Docker 版共用）
+- `apps/web`：患者工作台前端（桌面版和 Docker 版共用）
+- `apps/api`：FastAPI 后端（account-kit 账号 + 业务 API + Alembic 迁移）
 - `apps/website`：官网（Docker 部署时 `/` 是官网、`/app/` 是工作台）
 - `apps/desktop`：Electron 桌面端，复用 web 构建产物，独立 npm 安装、不在 pnpm workspace 里
 - `apps/mobile`：Capacitor 安卓版

@@ -73,11 +73,11 @@ type View = 'home' | 'patient';
 type PatientTab = 'basic' | 'chart' | 'stats';
 
 interface ChartStats extends ExamStats {
-  chartId: number;
+  chartId: string;
   chartDate: string;
 }
 
-function computeStats(chartId: number, chartDate: string, data: ChartData): ChartStats {
+function computeStats(chartId: string, chartDate: string, data: ChartData): ChartStats {
   return { chartId, chartDate, ...computeExamStats(data) };
 }
 
@@ -296,7 +296,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   }, [loadNextPage, view]);
 
   const loadChartDetail = useCallback(
-    async (chartId: number) => {
+    async (chartId: string) => {
       setLoadingChart(true);
       try {
         const detail = await fetchChart(chartId);
@@ -326,7 +326,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   );
 
   const openPatient = useCallback(
-    async (patientId: number, preferredChartId?: number, targetTab: PatientTab = 'chart') => {
+    async (patientId: string, preferredChartId?: string, targetTab: PatientTab = 'chart') => {
       try {
         const detail = await fetchPatient(patientId);
         setActivePatient(detail);
@@ -525,7 +525,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleSaveChart, message]);
 
-  const handleCreateChart = async (values: { chart_date: string; copy_from_chart_id?: number }) => {
+  const handleCreateChart = async (values: { chart_date: string; copy_from_chart_id?: string }) => {
     if (!activePatient) return;
     setSubmittingChart(true);
     try {
@@ -545,7 +545,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     }
   };
 
-  const handleDeleteChart = async (chartId: number) => {
+  const handleDeleteChart = async (chartId: string) => {
     if (!activePatient) return;
     try {
       await deleteChart(chartId);

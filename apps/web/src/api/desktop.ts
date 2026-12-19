@@ -1,0 +1,144 @@
+// Desktop implementation: Electron preload exposes window.perioApi, which
+// talks to the main-process SQLite store over IPC. No login on desktop.
+import type {
+  AdminSettings,
+  AuthConfig,
+  AuthUser,
+  ChartDetail,
+  ChartPayload,
+  ChartUpdatePayload,
+  PatientDetail,
+  PatientPage,
+  PatientPayload,
+} from './index';
+
+export interface PerioDesktopApi {
+  configGet(): Promise<AuthConfig>;
+  patientsList(q: string, limit: number, offset: number): Promise<PatientPage>;
+  patientsGet(id: string): Promise<PatientDetail>;
+  patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
+  patientsUpdate(id: string, payload: PatientPayload): Promise<PatientDetail>;
+  patientsDelete(id: string): Promise<{ deleted: boolean }>;
+  chartsCreate(patientId: string, payload: ChartPayload): Promise<ChartDetail>;
+  chartsGet(id: string): Promise<ChartDetail>;
+  chartsUpdate(id: string, payload: ChartUpdatePayload): Promise<ChartDetail>;
+  chartsDelete(id: string): Promise<{ deleted: boolean }>;
+}
+
+declare global {
+  interface Window {
+    perioApi?: PerioDesktopApi;
+  }
+}
+
+function api(): PerioDesktopApi {
+  if (!window.perioApi) throw new Error('桌面数据接口不可用');
+  return window.perioApi;
+}
+
+function unsupported(): never {
+  throw new Error('桌面端不支持此操作');
+}
+
+export function fetchPatientsPage(
+  q: string,
+  limit: number,
+  offset: number
+): Promise<PatientPage> {
+  return api().patientsList(q, limit, offset);
+}
+
+export function fetchPatient(id: string): Promise<PatientDetail> {
+  return api().patientsGet(id);
+}
+
+export function createPatient(payload: PatientPayload): Promise<PatientDetail> {
+  return api().patientsCreate(payload);
+}
+
+export function updatePatient(id: string, payload: PatientPayload): Promise<PatientDetail> {
+  return api().patientsUpdate(id, payload);
+}
+
+export function deletePatient(id: string): Promise<{ deleted: boolean }> {
+  return api().patientsDelete(id);
+}
+
+export function createPatientChart(
+  patientId: string,
+  payload: ChartPayload
+): Promise<ChartDetail> {
+  return api().chartsCreate(patientId, payload);
+}
+
+export function fetchChart(id: string): Promise<ChartDetail> {
+  return api().chartsGet(id);
+}
+
+export function updateChart(id: string, payload: ChartUpdatePayload): Promise<ChartDetail> {
+  return api().chartsUpdate(id, payload);
+}
+
+export function deleteChart(id: string): Promise<{ deleted: boolean }> {
+  return api().chartsDelete(id);
+}
+
+export function fetchAuthConfig(): Promise<AuthConfig> {
+  return api().configGet();
+}
+
+export function fetchMe(): Promise<{ authMode: string; user: AuthUser | null }> {
+  return Promise.resolve({ authMode: 'none', user: null });
+}
+
+export function login(): Promise<{ user: AuthUser }> {
+  return unsupported();
+}
+
+export function fetchCaptcha(): Promise<{ captcha_id: string; image_base64: string }> {
+  return unsupported();
+}
+
+export function sendRegisterCode(): Promise<{ cooldown?: number }> {
+  return unsupported();
+}
+
+export function register(): Promise<{ user: AuthUser; pending: boolean }> {
+  return unsupported();
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return Promise.resolve({ ok: true });
+}
+
+export function changePassword(): Promise<{ ok: boolean }> {
+  return unsupported();
+}
+
+export function fetchAdminUsers(): Promise<{ items: AuthUser[] }> {
+  return unsupported();
+}
+
+export function adminApproveUser(): Promise<{ user: AuthUser }> {
+  return unsupported();
+}
+
+export function adminRejectUser(): Promise<{ user: AuthUser }> {
+  return unsupported();
+}
+
+export function adminPatchUser(): Promise<{ user: AuthUser }> {
+  return unsupported();
+}
+
+export function adminResetPassword(): Promise<{ ok: boolean }> {
+  return unsupported();
+}
+
+export function fetchAdminSettings(): Promise<AdminSettings> {
+  return unsupported();
+}
+
+export function updateAdminSettings(): Promise<AdminSettings> {
+  return unsupported();
+}

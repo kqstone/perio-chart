@@ -1,0 +1,247 @@
+// HTTP implementation: FastAPI business API + account-kit auth.
+// Access token (Bearer) is kept in localStorage; there is no cookie session.
+import type {
+  AdminSettings,
+  AuthConfig,
+  AuthUser,
+  ChartDetail,
+  ChartPayload,
+  ChartUpdatePayload,
+  PatientDetail,
+  PatientPage,
+  PatientPayload,
+} from './index';
+
+const TOKEN_KEY = 'perio_access_token';
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+function setToken(token: string | null) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function errorFromBody(status: number, body: unknown): ApiError {
+  const detail = (body as { detail?: unknown })?.detail;
+  if (typeof detail === 'string') return new ApiError(status, '', detail);
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    const d = detail as { code?: string; message?: string };
+    return new ApiError(status, d.code || '', d.message || d.code || `请求失败 (${status})`);
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: string };
+    return new ApiError(status, 'VALIDATION', first.msg || `请求失败 (${status})`);
+  }
+  const message = (body as { error?: string })?.error;
+  return new ApiError(status, '', message || `请求失败 (${status})`);
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const res = await fetch(url, { ...init, headers });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && !url.startsWith('/api/v1/auth/')) {
+      setToken(null);
+      window.dispatchEvent(new Event('perio:unauthorized'));
+    }
+    throw errorFromBody(res.status, body);
+  }
+  return body as T;
+}
+
+function jsonInit(method: string, payload: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  };
+}
+
+export function fetchPatientsPage(
+  q: string,
+  limit: number,
+  offset: number,
+  signal?: AbortSignal
+): Promise<PatientPage> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (q.trim()) params.set('q', q.trim());
+  return requestJson<PatientPage>(`/api/patients?${params.toString()}`, { signal });
+}
+
+export function fetchPatient(id: string): Promise<PatientDetail> {
+  return requestJson<PatientDetail>(`/api/patients/${id}`);
+}
+
+export function createPatient(payload: PatientPayload): Promise<PatientDetail> {
+  return requestJson<PatientDetail>('/api/patients', jsonInit('POST', payload));
+}
+
+export function updatePatient(id: string, payload: PatientPayload): Promise<PatientDetail> {
+  return requestJson<PatientDetail>(`/api/patients/${id}`, jsonInit('PUT', payload));
+}
+
+export function deletePatient(id: string): Promise<{ deleted: boolean }> {
+  return requestJson<{ deleted: boolean }>(`/api/patients/${id}`, { method: 'DELETE' });
+}
+
+export function createPatientChart(
+  patientId: string,
+  payload: ChartPayload
+): Promise<ChartDetail> {
+  return requestJson<ChartDetail>(`/api/patients/${patientId}/charts`, jsonInit('POST', payload));
+}
+
+export function fetchChart(id: string): Promise<ChartDetail> {
+  return requestJson<ChartDetail>(`/api/charts/${id}`);
+}
+
+export function updateChart(id: string, payload: ChartUpdatePayload): Promise<ChartDetail> {
+  return requestJson<ChartDetail>(`/api/charts/${id}`, jsonInit('PUT', payload));
+}
+
+export function deleteChart(id: string): Promise<{ deleted: boolean }> {
+  return requestJson<{ deleted: boolean }>(`/api/charts/${id}`, { method: 'DELETE' });
+}
+
+// ---- auth (account-kit) ---------------------------------------------------
+
+export function fetchAuthConfig(): Promise<AuthConfig> {
+  return requestJson<AuthConfig>('/api/config');
+}
+
+export async function fetchMe(): Promise<{ authMode: string; user: AuthUser | null }> {
+  if (!getToken()) return { authMode: 'local', user: null };
+  try {
+    const user = await requestJson<AuthUser>('/api/v1/auth/me');
+    return { authMode: 'local', user };
+  } catch {
+    setToken(null);
+    return { authMode: 'local', user: null };
+  }
+}
+
+export async function login(
+  username: string,
+  password: string,
+  captcha?: { captcha_id: string; captcha_code: string }
+): Promise<{ user: AuthUser }> {
+  const form = new URLSearchParams({ username, password });
+  if (captcha) {
+    form.set('captcha_id', captcha.captcha_id);
+    form.set('captcha_code', captcha.captcha_code);
+  }
+  const body = await requestJson<{ access_token: string }>('/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+  });
+  setToken(body.access_token);
+  const user = await requestJson<AuthUser>('/api/v1/auth/me');
+  return { user };
+}
+
+export function fetchCaptcha(): Promise<{ captcha_id: string; image_base64: string }> {
+  return requestJson('/api/v1/auth/captcha');
+}
+
+export function sendRegisterCode(email: string): Promise<{ cooldown?: number }> {
+  return requestJson('/api/v1/auth/send-code', jsonInit('POST', { email, purpose: 'register' }));
+}
+
+export async function register(
+  username: string,
+  email: string,
+  password: string,
+  code: string
+): Promise<{ user: AuthUser; pending: boolean }> {
+  const user = await requestJson<AuthUser>(
+    '/api/v1/auth/register',
+    jsonInit('POST', { username, email, password, code })
+  );
+  if (user.approval_status === 'pending') return { user, pending: true };
+  // Approved immediately: log in so the workbench opens without a second step.
+  const { user: loggedIn } = await login(username, password);
+  return { user: loggedIn, pending: false };
+}
+
+export async function logout(): Promise<{ ok: boolean }> {
+  try {
+    await requestJson('/api/v1/auth/logout', { method: 'POST' });
+  } catch {
+    // Token may already be expired; local sign-out still proceeds.
+  }
+  setToken(null);
+  return { ok: true };
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: boolean }> {
+  await requestJson(
+    '/api/v1/auth/change-password',
+    jsonInit('POST', { old_password: currentPassword, new_password: newPassword })
+  );
+  return { ok: true };
+}
+
+export async function fetchAdminUsers(status: string): Promise<{ items: AuthUser[] }> {
+  const params =
+    status && status !== 'all' ? `?approval_status=${encodeURIComponent(status)}` : '';
+  const items = await requestJson<AuthUser[]>(`/api/v1/admin/account/users${params}`);
+  return { items };
+}
+
+export function adminApproveUser(id: string): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/v1/admin/account/users/${id}/approval`, jsonInit('PATCH', { status: 'approved' })).then(
+    (user) => ({ user: user as AuthUser })
+  );
+}
+
+export function adminRejectUser(id: string): Promise<{ user: AuthUser }> {
+  return requestJson(
+    `/api/v1/admin/account/users/${id}/approval`,
+    jsonInit('PATCH', { status: 'rejected', reason: '管理员拒绝' })
+  ).then((user) => ({ user: user as AuthUser }));
+}
+
+export function adminPatchUser(
+  id: string,
+  patch: { is_active?: boolean }
+): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/v1/admin/account/users/${id}`, jsonInit('PATCH', patch)).then(
+    (user) => ({ user: user as AuthUser })
+  );
+}
+
+export async function adminResetPassword(
+  id: string,
+  password: string
+): Promise<{ ok: boolean }> {
+  return requestJson(`/api/admin/users/${id}/reset-password`, jsonInit('POST', { password }));
+}
+
+export function fetchAdminSettings(): Promise<AdminSettings> {
+  return requestJson('/api/admin/settings');
+}
+
+export function updateAdminSettings(
+  settings: Partial<AdminSettings>
+): Promise<AdminSettings> {
+  return requestJson('/api/admin/settings', jsonInit('PUT', settings));
+}
