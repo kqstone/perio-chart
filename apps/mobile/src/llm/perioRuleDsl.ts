@@ -606,7 +606,7 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
         const teeth = parseToothSpec(toothSpec, warnings);
         const { sites } = parseSiteSpec(siteSpec, warnings);
         const isRec = cmd === 'REC' || cmd === 'GM';
-        const val = parseDepthValue(rhs, siteSpec, isRec ? -10 : 0, 20, warnings);
+        const val = parseDepthValue(rhs, siteSpec, isRec ? -19 : 0, 20, warnings);
         if (teeth.length > 0 && val) {
           if (isRec) {
             program.recRules.push({ teeth, sites, value: val });

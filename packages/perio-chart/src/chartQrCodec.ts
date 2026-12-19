@@ -14,7 +14,7 @@ import {
 
 export const QR_PAYLOAD_PREFIX = 'PC1:';
 // v2: PD/GM site values are nullable (blank != measured 0).
-// PD 5 bits: 0 = blank, 1..21 = 0..20mm. GM 5 bits: 0 = blank, 1..31 = -10..20mm.
+// PD 5 bits: 0 = blank, 1..21 = 0..20mm. GM 6 bits: 0 = blank, 1..40 = -19..20mm.
 // v1 payloads still decode with legacy semantics (0 = blank).
 const FORMAT_VERSION = 2;
 
@@ -373,7 +373,7 @@ export async function encodeChartQrPayload({
     writer.writeBits(hasRecession ? 1 : 0, 1);
 
     const encodePd = (v: number | null) => (v == null ? 0 : clampInt(v, 0, 20) + 1);
-    const encodeGm = (v: number | null) => (v == null ? 0 : clampInt(v, -10, 20) + 11);
+    const encodeGm = (v: number | null) => (v == null ? 0 : clampInt(v, -19, 20) + 20);
     for (let i = 0; i < 3; i += 1) {
       writer.writeBits(encodePd(tooth.probing_depth_buccal[i]), 5);
     }
@@ -383,10 +383,10 @@ export async function encodeChartQrPayload({
 
     if (hasRecession) {
       for (let i = 0; i < 3; i += 1) {
-        writer.writeBits(encodeGm(tooth.recession_buccal[i]), 5);
+        writer.writeBits(encodeGm(tooth.recession_buccal[i]), 6);
       }
       for (let i = 0; i < 3; i += 1) {
-        writer.writeBits(encodeGm(tooth.recession_lingual[i]), 5);
+        writer.writeBits(encodeGm(tooth.recession_lingual[i]), 6);
       }
     }
 
@@ -503,15 +503,16 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
       tooth.probing_depth_lingual = pdLingual as typeof tooth.probing_depth_lingual;
 
       if (hasRecession) {
+        const gmBits = version === 1 ? 5 : 6;
         const decodeGm = (encoded: number): number | null => {
           if (version === 1) return encoded - 10;
-          return encoded === 0 ? null : encoded - 11;
+          return encoded === 0 ? null : encoded - 20;
         };
-        const recBuccal = [reader.readBits(5), reader.readBits(5), reader.readBits(5)].map(decodeGm);
-        const recLingual = [reader.readBits(5), reader.readBits(5), reader.readBits(5)].map(decodeGm);
+        const recBuccal = [reader.readBits(gmBits), reader.readBits(gmBits), reader.readBits(gmBits)].map(decodeGm);
+        const recLingual = [reader.readBits(gmBits), reader.readBits(gmBits), reader.readBits(gmBits)].map(decodeGm);
         if (
-          recBuccal.some((v) => v != null && (v < -10 || v > 20)) ||
-          recLingual.some((v) => v != null && (v < -10 || v > 20))
+          recBuccal.some((v) => v != null && (v < -19 || v > 20)) ||
+          recLingual.some((v) => v != null && (v < -19 || v > 20))
         ) {
           throw new Error('二维码包含超出范围的牙龈退缩值');
         }

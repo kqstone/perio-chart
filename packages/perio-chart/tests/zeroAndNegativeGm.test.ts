@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { PerioChartBoard } from '../src/PerioChartBoard';
+import { gmShortcutValue } from '../src/gmEntry';
 import { decodeChartQrPayload, encodeChartQrPayload } from '../src/chartQrCodec';
 import { buildQuadrantDepthLines, isToothSideRecorded } from '../src/toothDepthLines';
 import {
@@ -88,14 +89,26 @@ describe('measured zero vs blank', () => {
       ...createDefaultToothData(),
       probing_depth_buccal: [0, 3, null],
       recession_buccal: [0, -3, null],
-      recession_lingual: [-10, 20, 0],
+      recession_lingual: [-19, -13, 20],
     };
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
     expect(decoded.version).toBe(2);
     expect(decoded.chartData['16'].probing_depth_buccal).toEqual([0, 3, null]);
     expect(decoded.chartData['16'].recession_buccal).toEqual([0, -3, null]);
-    expect(decoded.chartData['16'].recession_lingual).toEqual([-10, 20, 0]);
+    expect(decoded.chartData['16'].recession_lingual).toEqual([-19, -13, 20]);
     expect(decoded.chartData['11'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+});
+
+describe('GM shortcut tiers', () => {
+  it('digit = value, Ctrl+digit = 10+digit, Alt+digit = -digit, Alt+Ctrl+digit = -10-digit', () => {
+    expect(gmShortcutValue(3, false, false)).toBe(3);
+    expect(gmShortcutValue(3, true, false)).toBe(13);
+    expect(gmShortcutValue(3, false, true)).toBe(-3);
+    expect(gmShortcutValue(3, true, true)).toBe(-13);
+    expect(gmShortcutValue(0, false, false)).toBe(0);
+    expect(gmShortcutValue(9, true, false)).toBe(19);
+    expect(gmShortcutValue(9, true, true)).toBe(-19);
   });
 });

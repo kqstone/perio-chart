@@ -10,6 +10,7 @@ import {
 } from './types';
 import type { SiteTriple, ToothData, ToothType, ToothUncertain } from './types';
 import { computeCalValue } from './calValue';
+import { gmShortcutValue } from './gmEntry';
 
 interface ToothColumnProps {
   fdi: number;
@@ -173,8 +174,8 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex 
 ));
 
 // GM cell: blank (null) is unrecorded, 0 is a measured margin at the CEJ,
-// negative is coronal to the CEJ. Entry: digit = value, Ctrl+digit =
-// negative value, Alt+digit = 10+digit, or type "-" then a digit.
+// negative is coronal to the CEJ. Entry: see gmShortcutValue tiers,
+// or type "-" then a digit.
 const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
   value: number | null;
   onChange: (val: number | null) => void;
@@ -185,7 +186,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = (val: number | null) => {
     setDraft(null);
-    onChange(val == null ? null : Math.min(20, Math.max(-10, val)));
+    onChange(val == null ? null : Math.min(20, Math.max(-19, val)));
   };
   return (
     <input
@@ -218,12 +219,8 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
         const digit = Number(e.key);
         if (draft === '-') {
           commit(-digit);
-        } else if (e.ctrlKey) {
-          commit(-digit);
-        } else if (e.altKey) {
-          commit(10 + digit);
         } else {
-          commit(digit);
+          commit(gmShortcutValue(digit, e.ctrlKey, e.altKey));
         }
         focusNextTabIndex(tabIndex);
       }}

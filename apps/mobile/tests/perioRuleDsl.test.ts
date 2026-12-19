@@ -364,4 +364,9 @@ describe('zero and negative GM in DSL', () => {
     expect(res.chartData['11'].recession_lingual).toEqual([0, 0, 0]);
     expect(isChartEmpty(res.chartData)).toBe(false);
   });
+
+  it('GM below -10 down to -19 is accepted', () => {
+    const res = applyPerioRuleDsl('GM: 16 B = -13', { seed: 3 });
+    expect(res.chartData['16'].recession_buccal).toEqual([-13, -13, -13]);
+  });
 });
