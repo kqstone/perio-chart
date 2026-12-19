@@ -50,6 +50,7 @@ export function App() {
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
 - 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `BuildChartDataOptions` / `ChartData` / `ToothData` 类型。
 - 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
+- 撤销/重做：`useChartHistory`（快照栈，上限 50 步；同位点连续修改按 `coalesceKey` 合并，扫码/语音批量改用 `transaction: true` 算一步；宿主把 data 与自有输入一起打包成快照，`undo()`/`redo()` 返回快照由宿主应用）。`PerioChartWorkspace` 可选 prop `syncChartData` 供宿主在撤销/导入后同步数据不重挂载。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
 完整清单以仓库的 `packages/perio-chart/src/index.ts` 为准。PRA、统计趋势、患者管理在仓库的 `apps/web` 里，不在这个包内。
@@ -110,6 +111,7 @@ export function App() {
 - Components: `PerioChartWorkspace` (full workspace with summary stats, save, and image-recognition comparison), `PerioChartBoard` (chart grid), `ToothColumn` (single tooth), `PerioRecognizeCompare`, `PerioTemplatesPage` / `PerioTemplateEditor` (paper-chart recognition templates).
 - Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `BuildChartDataOptions` / `ChartData` / `ToothData` types.
 - QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
+- Undo/redo: `useChartHistory` (snapshot stack, 50 steps; same-site edits merge by `coalesceKey`, batch changes such as QR/voice import use `transaction: true` as one step; the host bundles chart data with its own inputs and applies snapshots returned by `undo()`/`redo()`). The optional `syncChartData` prop on `PerioChartWorkspace` lets the host push data back after undo/import without remounting.
 - Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, etc.
 
 See `packages/perio-chart/src/index.ts` in the repo for the full list. PRA, trend charts and patient management live in the repo's `apps/web`, not in this package.

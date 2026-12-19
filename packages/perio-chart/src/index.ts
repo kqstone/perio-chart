@@ -27,6 +27,13 @@ export type {
   ToothUncertain,
 } from './types';
 
+export { ChartHistoryController, useChartHistory } from './useChartHistory';
+export type {
+  ChartHistoryOptions,
+  ChartHistoryPushOptions,
+  ChartHistoryState,
+  UseChartHistoryResult,
+} from './useChartHistory';
 export { PerioChartBoard } from './PerioChartBoard';
 export { ToothColumn } from './ToothColumn';
 export { ToothSvg } from './ToothSvg';
