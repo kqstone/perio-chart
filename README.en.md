@@ -1,0 +1,151 @@
+<p align="center">
+  <img src="apps/website/public/logo.svg" alt="PerioChart logo" width="96" />
+</p>
+
+<h1 align="center">PerioChart</h1>
+
+<p align="center">
+  <a href="README.md">中文</a> | <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@kqstone/perio-chart"><img src="https://img.shields.io/npm/v/@kqstone/perio-chart" alt="npm version" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
+  <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
+A periodontal charting tool. It records probing depth (PD), recession (REC), bleeding on probing (BOP), plaque, mobility and furcation involvement at six sites per tooth for the full dentition, then works out per-exam statistics and a PRA risk grade. Repeat exams show up as trends, and everything prints on one A4 page.
+
+The repo ships in a few forms; pick the one that fits:
+
+- **Web version (self-hosted with Docker)** — multi-user, with registration and login. Each user sees only their own patients. Meant for a department or a few people sharing one server.
+- **Desktop version (Windows)** — single machine, data in a local SQLite file, no account.
+- **Android version** — charting on a phone, with offline voice dictation. Speech recognition runs on the device; turning the transcript into chart entries needs an LLM API you configure yourself (see below).
+- **npm package `@kqstone/perio-chart`** — embed the chart components in your own record system. Storage and accounts are up to the host app; the components make no network requests and have no account system of their own.
+
+![Periodontal chart with six-site PD, REC and BOP recordings](apps/website/public/chart.png)
+
+*Screenshots show a fictional case.*
+
+## Features
+
+- Full dentition, six sites per tooth: PD, REC, BOP, plaque, mobility (TM), furcation (FURC) and tooth type (missing, implant, etc.). An unrecorded TM/FURC stays blank, which is kept distinct from an explicitly recorded 0.
+- Per-exam statistics: BOP %, sites with PD ≥ 4 mm, sites with PD ≥ 6 mm, and plaque control record (PCR).
+- PRA risk assessment (Lang & Tonetti 2003): six parameters graded low/moderate/high, an overall risk grade and a suggested recall interval. Bone loss percentage, smoking and systemic factors are recorded per exam, so an old assessment does not change when newer values are entered. If those three are missing, the PRA result is only partial.
+- Trends across exams: the four indicators above, charted over a patient's visits.
+- Printing: chart, statistics and PRA on a single A4 portrait page. Empty patient fields print as "unknown" rather than being hidden.
+- QR exchange: a chart can be encoded as a QR code, scanned in on a phone, or read on the desktop with a USB barcode scanner in keyboard-wedge mode.
+- Auto-fill: when only part of the chart was dictated or entered, unmentioned sites can be filled with default values. Two separate switches control unmentioned teeth and unmentioned sites on mentioned teeth. It only fills blanks and never overwrites recorded values.
+- Android voice entry: offline Chinese speech recognition (models are downloaded in the app, roughly 199 MB for the streaming preview model and 240 MB for the full-sentence model). The transcript is converted into chart entries by an LLM. You supply an OpenAI-compatible endpoint and API key in the settings; without one, entry is by touch and typed text only.
+
+![PRA risk assessment radar chart](apps/website/public/pra-radar.png)
+
+![Indicator trends across exams](apps/website/public/stats.png)
+
+## Getting started
+
+### Docker (web version)
+
+One image contains the frontend, the backend and PostgreSQL, and exposes a single HTTP port (8080 by default):
+
+```bash
+git clone https://github.com/kqstone/perio-chart.git
+cd perio-chart
+cp example.env .env   # change the passwords in it
+docker compose up -d
+```
+
+Open `http://<host>:8080` for the website, then follow the link to the workbench, or go straight to `http://<host>:8080/app/` to register and log in. Each user only sees their own patients.
+
+Things worth knowing:
+
+- **First admin**: `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env` are only used to create an admin while the user table is empty; you can remove those lines afterwards. To reset a forgotten admin password, run inside the container: `docker exec perio-chart node server/cli/bootstrap-admin.mjs --username admin --email admin@example.com --password 'new-password'`.
+- **Registration approval**: by default new accounts work immediately. An admin can switch to approval-required or close registration in the user management page, effective right away. `PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` only set the initial defaults.
+- **Database variables**: `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` only take effect when the data volume is first initialized. Editing `.env` later does not change the database account.
+- **Data and backups**: everything lives in `/data` on the `perio-data` volume (PostgreSQL data in `/data/pg`). Keep the volume when upgrading the image. For a manual backup: `docker exec perio-chart perio-backup`, which writes to `/data/backups/`. PostgreSQL listens on 127.0.0.1 inside the container only.
+- **HTTPS**: the container serves plain HTTP. That is fine on a LAN or over Tailscale. For a public domain, put a reverse proxy in front for TLS, e.g. Caddy: `perio.example.com { reverse_proxy 127.0.0.1:8080 }`.
+- **Image tags**: pushes to `main` publish `edge` and `sha-<short>`; a `v*` tag publishes the semver version and `latest` (amd64 + arm64). The bundled `docker-compose.yml` uses `latest`; switch it to `edge` if you want to follow development builds.
+
+You can also skip compose and use `docker run` with the same variables passed via `-e`, plus `-v perio-data:/data -p 8080:8080`, image `ghcr.io/kqstone/perio-chart:latest`.
+
+### Desktop and Android downloads
+
+Installers are on the [Releases](https://github.com/kqstone/perio-chart/releases) page as separate prereleases (`desktop-v*` and `mobile-v*`); take the newest of each:
+
+- Windows: `perio-chart-desktop-*-setup.exe`. The installer is not code-signed, so Windows may show a SmartScreen prompt on first run. Data stays on the local machine; single user, no login.
+- Android: `perio-chart-mobile-*.apk`, install directly. The offline speech models and the LLM API are configured in the app settings (see Features).
+
+### Using the npm package
+
+```bash
+pnpm add @kqstone/perio-chart
+# or: npm install @kqstone/perio-chart
+```
+
+Peer dependencies: `react@^19.0.0`, `react-dom@^19.0.0`, `antd@^6.0.0`, `@ant-design/icons@^6.0.0`.
+
+Import the component styles at your app entry, and wrap the tree in Ant Design's `<App>` (the workspace shows messages through `App.useApp()`):
+
+```tsx
+import { App as AntdApp, ConfigProvider } from 'antd';
+import { PerioChartWorkspace, buildChartData } from '@kqstone/perio-chart';
+import '@kqstone/perio-chart/css';
+
+export function App() {
+  return (
+    <ConfigProvider>
+      <AntdApp>
+        <PerioChartWorkspace
+          initialChartData={buildChartData()}
+          onSave={async (data) => {
+            // data is the whole chart; store it in your own backend
+            console.log('saved chart', data);
+          }}
+        />
+      </AntdApp>
+    </ConfigProvider>
+  );
+}
+```
+
+Main exports (the full list is in `packages/perio-chart/src/index.ts`):
+
+- Components: `PerioChartWorkspace` (entry workspace with summary statistics, save, and recognition review), `PerioChartBoard` (the 32-tooth chart grid), `ToothColumn` (one tooth), `PerioRecognizeCompare` (recognition result review), `PerioTemplatesPage` / `PerioTemplateEditor` (paper-form recognition templates and coordinate adjustment).
+- Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `ChartData` / `ToothData` types.
+- QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
+- Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, and friends.
+
+Note that PRA, trend charts and patient management live in `apps/web`, not in the npm package. The package is the chart itself plus its helpers.
+
+## Local development
+
+You need Node and pnpm (the repo pins `pnpm@10.34.10`).
+
+```bash
+pnpm install
+pnpm dev:web         # patient workbench frontend (http://127.0.0.1:5174)
+pnpm dev:server      # workbench local API (SQLite)
+pnpm dev:website     # website (http://127.0.0.1:3030)
+pnpm dev:playground  # component playground (http://127.0.0.1:3020)
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build           # build the npm package into packages/perio-chart/dist/
+```
+
+Repository layout (monorepo):
+
+- `packages/perio-chart` — the npm package
+- `apps/web` — patient workbench (frontend + backend service, shared by the desktop and Docker builds)
+- `apps/website` — the website (in the Docker deployment, `/` is the website and `/app/` is the workbench)
+- `apps/desktop` — Electron desktop app; reuses the web build, has its own npm install and is not part of the pnpm workspace
+- `apps/mobile` — Capacitor Android app
+- `apps/playground` — component playground
+
+## Data and privacy
+
+Desktop data is a SQLite file on your machine. Docker data is in a volume on your own server. Android data stays on the phone. The npm components make no network requests. The one place content leaves the device is the LLM endpoint you configure yourself for Android voice entry — dictated text is sent to that endpoint, so choose it accordingly. Speech recognition itself runs on the device.
+
+## License
+
+[MIT](LICENSE)

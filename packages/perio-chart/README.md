@@ -1,0 +1,117 @@
+# @kqstone/perio-chart
+
+牙周检查表 React 组件：全口 32 颗牙、每牙六个位点的 PD、REC、BOP、菌斑、松动度（TM）和根分叉（FURC）录入。组件是纯前端的，不联网、没有账号体系，数据存到哪里由宿主应用决定。
+
+完整项目（Docker 网页版、Windows 桌面版、安卓版）见仓库：https://github.com/kqstone/perio-chart
+
+![牙周检查表](https://raw.githubusercontent.com/kqstone/perio-chart/main/apps/website/public/chart.png)
+
+*截图为虚拟病例。*
+
+## 安装
+
+```bash
+pnpm add @kqstone/perio-chart
+# 或 npm install @kqstone/perio-chart
+```
+
+Peer dependencies：`react@^19.0.0`、`react-dom@^19.0.0`、`antd@^6.0.0`、`@ant-design/icons@^6.0.0`。
+
+## 用法
+
+引入组件样式，外层包一层 Ant Design 的 `<App>`（工作台内部用 `App.useApp()` 弹提示）：
+
+```tsx
+import { App as AntdApp, ConfigProvider } from 'antd';
+import { PerioChartWorkspace, buildChartData } from '@kqstone/perio-chart';
+import '@kqstone/perio-chart/css';
+
+export function App() {
+  return (
+    <ConfigProvider>
+      <AntdApp>
+        <PerioChartWorkspace
+          initialChartData={buildChartData()}
+          onSave={async (data) => {
+            // data 是整张检查表，存到你自己的后端
+            console.log('saved chart', data);
+          }}
+        />
+      </AntdApp>
+    </ConfigProvider>
+  );
+}
+```
+
+## 主要导出
+
+- 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
+- 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `ChartData` / `ToothData` 类型。
+- 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
+- 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
+
+完整清单以仓库的 `packages/perio-chart/src/index.ts` 为准。PRA、统计趋势、患者管理在仓库的 `apps/web` 里，不在这个包内。
+
+未记录的 TM/FURC 保持空白（`null`），和明确录的 0 区分，宿主存数据时请保留这个区别。
+
+## License
+
+MIT
+
+---
+
+# @kqstone/perio-chart (English)
+
+React components for periodontal charting: probing depth (PD), recession (REC), bleeding on probing (BOP), plaque, mobility (TM) and furcation (FURC) at six sites per tooth, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
+
+The full project (Docker web app, Windows desktop, Android) lives in the repo: https://github.com/kqstone/perio-chart
+
+## Install
+
+```bash
+pnpm add @kqstone/perio-chart
+# or: npm install @kqstone/perio-chart
+```
+
+Peer dependencies: `react@^19.0.0`, `react-dom@^19.0.0`, `antd@^6.0.0`, `@ant-design/icons@^6.0.0`.
+
+## Usage
+
+Import the stylesheet and wrap the chart in Ant Design's `<App>` (the workspace uses `App.useApp()` for messages):
+
+```tsx
+import { App as AntdApp, ConfigProvider } from 'antd';
+import { PerioChartWorkspace, buildChartData } from '@kqstone/perio-chart';
+import '@kqstone/perio-chart/css';
+
+export function App() {
+  return (
+    <ConfigProvider>
+      <AntdApp>
+        <PerioChartWorkspace
+          initialChartData={buildChartData()}
+          onSave={async (data) => {
+            // data is the whole chart; store it in your own backend
+            console.log('saved chart', data);
+          }}
+        />
+      </AntdApp>
+    </ConfigProvider>
+  );
+}
+```
+
+## Main exports
+
+- Components: `PerioChartWorkspace` (full workspace with summary stats, save, and image-recognition comparison), `PerioChartBoard` (chart grid), `ToothColumn` (single tooth), `PerioRecognizeCompare`, `PerioTemplatesPage` / `PerioTemplateEditor` (paper-chart recognition templates).
+- Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `ChartData` / `ToothData` types.
+- QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
+- Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, etc.
+
+See `packages/perio-chart/src/index.ts` in the repo for the full list. PRA, trend charts and patient management live in the repo's `apps/web`, not in this package.
+
+Unrecorded TM/FURC values stay blank (`null`), distinct from an explicitly recorded 0. Keep that distinction when persisting data.
+
+## License
+
+MIT
