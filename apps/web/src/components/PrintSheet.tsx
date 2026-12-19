@@ -83,8 +83,8 @@ export const PrintSheet: React.FC<{
         </div>
         <div className="print-sheet-pra-detail">
           <div className="print-sheet-pra-title">
-            PRA 牙周风险评估：
-            {pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '部分评估（待补充）'}
+            PRA 风险因素参考分层：
+            {pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '参数待补充'}
           </div>
           <table className="pra-table">
             <tbody>
@@ -101,6 +101,9 @@ export const PrintSheet: React.FC<{
           </table>
         </div>
       </div>
+    </div>
+    <div className="print-sheet-disclaimer">
+      统计与 PRA 参考分层（Lang &amp; Tonetti 文献模型）为录入数据的计算结果，不构成诊断或治疗建议，临床决策由医生结合检查判断。
     </div>
   </div>
 );

@@ -475,6 +475,10 @@ body { background: #f8fafc; }
   display: flex; flex-direction: column; gap: 2px;
 }
 .pra-recall span { color: #475569; }
+.print-sheet-disclaimer { color: #94a3b8; font-size: 9px; margin-top: 6px; }
+.pra-disclaimer { color: #94a3b8; font-size: 11px; line-height: 1.6; margin: 10px 0 0; }
+.auth-legal { color: #94a3b8; font-size: 12px; text-align: center; margin-top: 14px; }
+.auth-consent { font-size: 13px; line-height: 1.7; }
 .pra-card-inputs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

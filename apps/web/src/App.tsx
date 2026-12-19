@@ -953,7 +953,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                   className="pra-summary-card"
                   title={
                     <span className="pra-card-title">
-                      PRA 牙周风险评估
+                      PRA 风险因素参考分层
                       {latestChart ? <small>最近一次检查 {latestChart.chart_date}</small> : null}
                       {latestPra ? <PraOverallBadge pra={latestPra} /> : null}
                     </span>
@@ -1177,7 +1177,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       {floatPanel === 'pra' ? (
                         <div className="float-card">
                           <div className="float-card-head">
-                            <strong>PRA 风险评估</strong>
+                            <strong>PRA 风险因素参考分层</strong>
                             <PraOverallBadge pra={currentPra} />
                             <button type="button" onClick={() => setFloatPanel(null)}>
                               ✕
