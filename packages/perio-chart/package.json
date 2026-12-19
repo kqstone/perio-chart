@@ -1,0 +1,75 @@
+{
+  "name": "@kqstone/perio-chart",
+  "version": "0.1.1",
+  "description": "Periodontal chart React UI components: tooth grid, entry workspace, recognition compare, and template editor",
+  "keywords": [
+    "periodontal",
+    "perio-chart",
+    "dental",
+    "react",
+    "antd",
+    "typescript"
+  ],
+  "license": "MIT",
+  "author": "kqstone",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./css": {
+      "types": "./dist/css.d.ts",
+      "style": "./dist/index.css",
+      "default": "./dist/index.css"
+    },
+    "./styles.css": {
+      "types": "./dist/css.d.ts",
+      "style": "./dist/index.css",
+      "default": "./dist/index.css"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup && node -e \"require('node:fs').writeFileSync('dist/css.d.ts', 'export {};\\n')\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kqstone/perio-chart.git"
+  },
+  "peerDependencies": {
+    "@ant-design/icons": "^6.0.0",
+    "antd": "^6.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@ant-design/icons": "^6.1.1",
+    "@types/node": "^24.12.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "antd": "^6.3.6",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "tsup": "^8.5.1",
+    "typescript": "~5.9.3"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "provenance": true,
+    "access": "public"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  }
+}

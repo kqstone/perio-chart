@@ -54,9 +54,19 @@ export function App() {
 
 ```bash
 pnpm install
-pnpm dev          # 启动 playground (http://127.0.0.1:3020)
-pnpm typecheck    # TypeScript 类型检查
-pnpm lint         # ESLint 检查
-pnpm test         # 运行单元测试与 Antd 6 契约检查
-pnpm build        # tsup 构建 dist/
+pnpm dev:playground  # 启动 playground (http://127.0.0.1:3020)
+pnpm dev:web         # 启动患者工作台前端
+pnpm dev:server      # 启动工作台本地 SQLite API
+pnpm typecheck       # TypeScript 类型检查
+pnpm lint            # ESLint 检查
+pnpm test            # 运行单元测试与 Antd 6 契约检查
+pnpm build           # tsup 构建 packages/perio-chart/dist/
 ```
+
+## 仓库结构（monorepo）
+
+- `packages/perio-chart`：npm 包 `@kqstone/perio-chart` 本体
+- `apps/web`：患者工作台（前端 + 本地 SQLite API 服务）
+- `apps/desktop`：Electron 桌面端（复用 web 构建产物与服务，独立 npm 安装）
+- `apps/mobile`：Capacitor 安卓小工具
+- `apps/playground`：组件调试页

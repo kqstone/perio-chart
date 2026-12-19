@@ -1,19 +1,21 @@
 name: Desktop release (Windows)
 
 # Build the Windows NSIS installer when main changes in ways that affect
-# the desktop app (shared chart UI, example web app, desktop wrapper,
+# the desktop app (shared chart UI, web app, desktop wrapper,
 # local server). Docs/mobile-only pushes do not trigger a build.
 on:
   push:
     branches:
       - main
     paths:
-      - "src/**"
-      - "example/src/**"
-      - "example/index.html"
-      - "example/vite.config.ts"
-      - "example/desktop/**"
-      - "example/server/**"
+      - "packages/perio-chart/src/**"
+      - "packages/perio-chart/package.json"
+      - "apps/web/src/**"
+      - "apps/web/index.html"
+      - "apps/web/vite.config.ts"
+      - "apps/web/package.json"
+      - "apps/desktop/**"
+      - "apps/web/server/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -46,15 +48,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build example web assets
-        run: pnpm exec vite build --config example/vite.config.ts
+      - name: Build web assets
+        run: pnpm --filter @kqstone/perio-chart-web run build
 
       - name: Install desktop dependencies
-        working-directory: example/desktop
+        working-directory: apps/desktop
         run: npm ci
 
       - name: Build Windows NSIS installer
-        working-directory: example/desktop
+        working-directory: apps/desktop
         env:
           # Unsigned installer; no code-signing certificate configured.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -70,7 +72,7 @@ jobs:
       - name: Package installer with checksum
         run: |
           mkdir -p dist-desktop
-          exe=$(ls example/desktop/release/*.exe | head -n 1)
+          exe=$(ls apps/desktop/release/*.exe | head -n 1)
           test -n "$exe"
           cp "$exe" dist-desktop/
           cd dist-desktop

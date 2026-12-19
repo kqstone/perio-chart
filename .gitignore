@@ -1,11 +1,9 @@
 node_modules/
 dist/
-dist-playground/
 *.tgz
 .DS_Store
 *.tsbuildinfo
 
-# Example runtime SQLite database & build artifacts
-example/data/
-example/dist/
-example/desktop/release/
+# Web app runtime SQLite database & build artifacts
+apps/web/data/
+apps/desktop/release/
