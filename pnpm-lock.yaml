@@ -125,8 +125,8 @@ importers:
         specifier: ^6.1.1
         version: 6.3.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@kqstone/account-ui-react':
-        specifier: 0.8.1
-        version: 0.8.1(react@19.3.1)
+        specifier: 0.8.3
+        version: 0.8.3(react@19.3.1)
       '@kqstone/perio-chart':
         specifier: workspace:*
         version: link:../../packages/perio-chart
@@ -633,8 +633,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@kqstone/account-ui-react@0.8.1':
-    resolution: {integrity: sha512-wHU1G+MoLvnd5bT8kqbRd0xiERHLzpvqWzjzj5rK9H2NN2qnOMZMS0QbqeXLNljMzSvTjC7YEecDuXLrVU3Aig==}
+  '@kqstone/account-ui-react@0.8.3':
+    resolution: {integrity: sha512-SulOrWLy/xFKrmpW6xyJ3uBbqs0jGZEk7flA8HnYvoFJDJOToUMPB3UWIpCVxZyb5CoFNCtsbFVpomL0IijyiQ==}
     peerDependencies:
       qrcode: ^1.5.0
       react: ^18.0.0 || ^19.0.0
@@ -2803,7 +2803,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@kqstone/account-ui-react@0.8.1(react@19.3.1)':
+  '@kqstone/account-ui-react@0.8.3(react@19.3.1)':
     dependencies:
       react: 19.3.1
 
