@@ -80,6 +80,100 @@ function VideoCard({
   );
 }
 
+// Chapter starts verified from tutorial production segments (work/build.py seg durations, cumulative)
+const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
+  { title: '注册与登录', start: 15.5 },
+  { title: '患者列表与新建', start: 32.2 },
+  { title: '键盘快速录入', start: 48.4 },
+  { title: '触摸键盘录入', start: 68.8 },
+  { title: '自动保存与撤销', start: 87.8 },
+  { title: '指标统计与 PRA', start: 104.9 },
+  { title: '打印检查表', start: 122.8 },
+  { title: '二维码导入', start: 138.3 },
+  { title: '批量导出与导入', start: 153.8 },
+];
+
+function formatTime(seconds: number): string {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function TutorialVideo() {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [active, setActive] = useState(-1);
+  const seek = (index: number) => {
+    const video = ref.current;
+    if (!video) return;
+    const target = TUTORIAL_CHAPTERS[index].start;
+    setActive(index);
+    const apply = () => {
+      video.currentTime = target;
+      void video.play();
+    };
+    if (video.readyState >= 1) apply();
+    else {
+      video.addEventListener('loadedmetadata', apply, { once: true });
+      video.load();
+    }
+  };
+  return (
+    <div className="vcard vcard-large">
+      <div className="vwrap">
+        <video
+          ref={ref}
+          src="/videos/tutorial-full.mp4"
+          poster="/videos/tutorial-full-poster.jpg"
+          preload="none"
+          controls={playing}
+          playsInline
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onTimeUpdate={() => {
+            const cur = ref.current?.currentTime ?? 0;
+            let idx = -1;
+            TUTORIAL_CHAPTERS.forEach((ch, i) => {
+              if (cur >= ch.start) idx = i;
+            });
+            setActive(idx);
+          }}
+        />
+        {!playing && (
+          <button
+            type="button"
+            className="vplay"
+            aria-label="播放：使用指导（完整版）"
+            onClick={() => void ref.current?.play()}
+          >
+            <span>▶</span>
+          </button>
+        )}
+      </div>
+      <div className="vmeta">
+        <b>使用指导（完整版）</b>
+        <span>3 分 06 秒 · 带旁白字幕</span>
+      </div>
+      <div className="chapters" role="tablist" aria-label="使用指导视频章节">
+        {TUTORIAL_CHAPTERS.map((ch, i) => (
+          <button
+            key={ch.title}
+            type="button"
+            role="tab"
+            aria-selected={active === i}
+            className={`chapter-chip${active === i ? ' active' : ''}`}
+            onClick={() => seek(i)}
+          >
+            <span className="chapter-no">{i + 1}</span>
+            {ch.title}
+            <span className="chapter-time">{formatTime(ch.start)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 interface DownloadItem {
   kind: 'desktop' | 'android';
   filename: string;
@@ -284,13 +378,7 @@ export function App() {
         <h2>使用指导与特性演示</h2>
         <p className="lead">完整流程一支看完，特性细节按需点开</p>
         <div className="tutorial-wrap">
-          <VideoCard
-            src="/videos/tutorial-full.mp4"
-            poster="/videos/tutorial-full-poster.jpg"
-            title="使用指导（完整版）"
-            meta="3 分 06 秒 · 带旁白字幕"
-            large
-          />
+          <TutorialVideo />
         </div>
         <div className="vgrid">
           {FEATURE_VIDEOS.map(([slug, title, meta]) => (
@@ -338,6 +426,16 @@ export function App() {
             )}
           </div>
           <div className="ver">
+            <h3>自部署</h3>
+            <p>装在自己的服务器上，数据自己掌控。</p>
+            <ul>
+              <li>Docker Compose 三服务：前端、后端、PostgreSQL</li>
+              <li>GHCR 官方镜像，拉取即用</li>
+              <li>多用户、注册审批、数据隔离</li>
+            </ul>
+            <a href={REPO_URL}>查看仓库与部署文档 →</a>
+          </div>
+          <div className="ver">
             <h3>辅助录入工具（Android）</h3>
             <p>periochart辅助录入工具，所有版本通用。</p>
             <ul>
@@ -353,16 +451,6 @@ export function App() {
             ) : (
               <span className="dl-none">APK 暂未上传</span>
             )}
-          </div>
-          <div className="ver">
-            <h3>自部署</h3>
-            <p>装在自己的服务器上，数据自己掌控。</p>
-            <ul>
-              <li>Docker Compose 三服务：前端、后端、PostgreSQL</li>
-              <li>GHCR 官方镜像，拉取即用</li>
-              <li>多用户、注册审批、数据隔离</li>
-            </ul>
-            <a href={REPO_URL}>查看仓库与部署文档 →</a>
           </div>
         </div>
       </section>

@@ -106,3 +106,12 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 @media(max-width:820px){.promo-row{grid-template-columns:1fr;gap:24px}.promo-kicker,.promo-title{text-align:center}.promo-lead{text-align:center}.promo-link{display:block;text-align:center}}
 @media(max-width:560px){.versions,.vgrid{grid-template-columns:1fr}.vmeta b{font-size:14px}}
 .foot{flex-wrap:wrap}
+/* tutorial chapter chips (dedd guide style, perio teal) */
+.chapters{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:4px 18px 18px}
+.chapter-chip{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;border:1px solid #CBD5E1;background:#F8FAFC;color:#334155;font-size:13px;font-weight:600;cursor:pointer;transition:.18s;white-space:nowrap}
+.chapter-chip:hover{border-color:#0D9488;color:#0F766E}
+.chapter-chip.active{background:#0D9488;border-color:#0D9488;color:#fff;box-shadow:0 6px 16px rgba(13,148,136,.35)}
+.chapter-no{width:20px;height:20px;border-radius:50%;background:rgba(13,148,136,.14);color:#0F766E;font-size:11px;font-weight:800;display:grid;place-items:center;flex-shrink:0}
+.chapter-chip.active .chapter-no{background:rgba(255,255,255,.22);color:#fff}
+.chapter-time{font-size:11px;font-weight:500;opacity:.65}
+@media(max-width:560px){.chapters{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:4px 14px 16px;scrollbar-width:none}.chapters::-webkit-scrollbar{display:none}.chapter-chip{flex-shrink:0}}
