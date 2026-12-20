@@ -591,6 +591,7 @@ function AuthPage({
               >
                 <Input size="large" autoComplete="email" />
               </Form.Item>
+              {config.emailCodeRequired === false ? null : (
               <Form.Item
                 name="code"
                 label="邮箱验证码"
@@ -607,7 +608,8 @@ function AuthPage({
                   </Button>
                 </Space.Compact>
               </Form.Item>
-              {config.emailCodeAvailable === false ? (
+              )}
+              {config.emailCodeRequired !== false && config.emailCodeAvailable === false ? (
                 <p className="auth-notice">服务器未配置邮件发送，暂时无法自助注册，请联系管理员。</p>
               ) : null}
             </>

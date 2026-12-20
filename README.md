@@ -61,7 +61,7 @@ docker compose up -d
 几个要注意的点：
 
 - **首个管理员**：`.env` 里的 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 只在尚无管理员时用来创建管理员，创建后可以删掉这三行。`JWT_SECRET` / `SECRET_KEY` 必填，改成随机长串。
-- **注册验证码**：注册需要邮箱验证码，靠 `.env` 里的 `SMTP_*` 发送。不配 SMTP 也能启动、已有用户能登录，但自助注册收不到验证码。
+- **注册验证码**：默认关闭（`PERIO_REQUIRE_EMAIL_CODE=false`），内网自部署无需外网发信即可注册，邮箱仍必填、只是不验证。公网部署建议改 `true` 并配置 `.env` 里的 `SMTP_*` 发送验证码。忘记密码的邮箱重置同样靠 SMTP；内网没配 SMTP 时由管理员在后台重置密码。
 - **注册审批**：默认新注册不需审批、注册即用。管理员可在「用户管理」里改成需审批或关闭开放注册，改完即时生效；`PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` 只是首次启动的默认值。
 - **数据库变量**：`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 只在数据卷首次初始化时生效，之后改 `.env` 不会改库里的账号。
 - **数据与备份**：数据在 `perio-db` 卷里，升级镜像保留该卷即可；api 启动时自动跑数据库迁移（account-kit 与业务表两条 Alembic 链）。手动备份：`docker exec perio-chart-db pg_dump -U perio perio > backup.sql`。PostgreSQL 只在 compose 内网，不对外。
