@@ -20,7 +20,7 @@ export interface ToothData {
   // Furcation — stored separately by side
   // Upper molars: furcation_buccal=[B] (1 site), furcation_lingual=[ML, DL] (2 sites)
   // Lower molars: furcation_buccal=[B] (1 site), furcation_lingual=[L] (1 site)
-  // Values: 0=none, 1=I, 2=II, 3=III; null entrance = not recorded (blank)
+  // Values: 0=none, 1=I, 2=II, 3=III, 4=IV; null entrance = not recorded (blank)
   furcation_buccal?: Array<number | null> | null;
   furcation_lingual?: Array<number | null> | null;
   // Plaque / PCR: 4 sites [mesial, buccal, distal, lingual]

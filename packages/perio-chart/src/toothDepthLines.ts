@@ -20,7 +20,7 @@ export interface DepthPoint {
 export interface FurcationMarker {
   x: number;
   y: number;
-  grade: 1 | 2 | 3;
+  grade: 1 | 2 | 3 | 4;
   pointing: 'up' | 'down';
 }
 
@@ -196,22 +196,22 @@ export function buildQuadrantDepthLines(
           const offsets = [-11, 11];
           offsets.forEach((off, idx) => {
             const grade = furcVals?.[idx] ?? 0;
-            if (grade >= 1 && grade <= 3) {
+            if (grade >= 1 && grade <= 4) {
               furcationMarkers.push({
                 x: Number((centerX + off).toFixed(2)),
                 y: furcY,
-                grade: grade as 1 | 2 | 3,
+                grade: grade as 1 | 2 | 3 | 4,
                 pointing,
               });
             }
           });
         } else {
           const grade = furcVals?.[0] ?? 0;
-          if (grade >= 1 && grade <= 3) {
+          if (grade >= 1 && grade <= 4) {
             furcationMarkers.push({
               x: Number(centerX.toFixed(2)),
               y: furcY,
-              grade: grade as 1 | 2 | 3,
+              grade: grade as 1 | 2 | 3 | 4,
               pointing,
             });
           }

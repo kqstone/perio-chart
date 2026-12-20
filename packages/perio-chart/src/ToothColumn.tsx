@@ -1,4 +1,4 @@
-import React, { useCallback, memo, useState } from 'react';
+import React, { useCallback, memo, useRef, useState } from 'react';
 import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
 import {
@@ -11,6 +11,8 @@ import {
 import type { SiteTriple, ToothData, ToothType, ToothUncertain } from './types';
 import { computeCalValue } from './calValue';
 import { gmShortcutValue } from './gmEntry';
+import { TouchKeypadProvider } from './TouchKeypad';
+import { isTouchPointer, useTouchKeypad, type EntryTarget } from './touchKeypadLogic';
 
 interface ToothColumnProps {
   fdi: number;
@@ -25,7 +27,30 @@ interface ToothColumnProps {
 }
 
 // Roman numeral display for furcation
-const FURCATION_LABELS = ['0', 'I', 'II', 'III'];
+const FURCATION_LABELS = ['0', 'I', 'II', 'III', 'IV'];
+
+const SITE_NAMES = ['近中', '正中', '远中'];
+
+// Click events carry the pointer type in modern browsers: only touch/pen
+// taps open the touch keypad; mouse clicks keep the original behaviour.
+function clickIsTouch(e: React.MouseEvent): boolean {
+  return isTouchPointer((e.nativeEvent as PointerEvent).pointerType);
+}
+
+function sideName(isUpper: boolean, side: 'buccal' | 'lingual'): string {
+  return side === 'buccal' ? '颊侧' : isUpper ? '腭侧' : '舌侧';
+}
+
+function siteEntryLabels(
+  fdi: number,
+  isUpper: boolean,
+  side: 'buccal' | 'lingual',
+  kindLabel: string,
+): [string, string, string] {
+  return SITE_NAMES.map(
+    (site) => `${fdi} ${sideName(isUpper, side)}${site} ${kindLabel}`,
+  ) as [string, string, string];
+}
 
 function getSiteTabIndex(
   base: number,
@@ -52,138 +77,182 @@ function focusNextTabIndex(currentTabIndex?: number) {
     .filter((el) => el.tabIndex > currentTabIndex && !(el as HTMLInputElement).disabled)
     .sort((a, b) => a.tabIndex - b.tabIndex);
   const next = candidates[0];
-  if (next) {
-    next.focus();
-    if (next instanceof HTMLInputElement) {
-      next.select();
-    }
-  }
+  if (next) next.focus();
 }
 
 // ─── Memoized sub-components ─────────────────────────────────────────────────
 
-const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
+// BOP/PI dot. Tapping Ctrl toggles, but Ctrl as part of a chord
+// (Ctrl+Z undo, Ctrl+digit) must not: toggle only on Ctrl keyup when no
+// other key was pressed while Ctrl was held. Space/Enter also toggle.
+const EntryDot = memo(({ className, active, uncertain, disabled, tabIndex, onToggle, entry }: {
+  className: string;
+  active: boolean;
+  uncertain?: boolean;
+  disabled?: boolean;
+  tabIndex?: number;
+  onToggle: () => void;
+  entry?: EntryTarget;
+}) => {
+  const chordRef = useRef(false);
+  const keypad = useTouchKeypad();
+  return (
+    <div
+      className={`${className} ${active ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
+      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+      data-perio-entry="true"
+      onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
+      onClick={(e) => {
+        if (disabled) return;
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { onToggle(); keypad.close(); }
+      }}
+      onKeyDown={e => {
+        if (disabled) return;
+        if (e.key === 'Control') { chordRef.current = false; return; }
+        if (e.ctrlKey || e.metaKey || e.altKey) { chordRef.current = true; return; }
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.repeat) onToggle();
+        }
+      }}
+      onKeyUp={e => {
+        if (disabled || e.key !== 'Control' || chordRef.current) return;
+        e.preventDefault();
+        onToggle();
+      }}
+    />
+  );
+});
+
+const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices, entryLabels }: {
   values: SiteTriple;
   onChange: (idx: number, val: number | null) => void;
   disabled?: boolean;
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
-}) => (
+  entryLabels?: [string, string, string];
+}) => {
+  const keypad = useTouchKeypad();
+  const entryFor = (i: number): EntryTarget | undefined => (entryLabels ? {
+    kind: 'pd',
+    label: entryLabels[i],
+    value: values[i],
+    tabIndex: tabIndices?.[i],
+    commit: (val) => onChange(i, val as number | null),
+  } : undefined);
+  return (
   <div className="three-cell-row">
     {values.map((v, i) => (
       <input
         key={i}
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={20}
-        step={1}
+        type="text"
+        readOnly
+        inputMode="none"
+        data-perio-entry="true"
         value={v == null ? '' : v}
         tabIndex={tabIndices?.[i]}
-        className={`${v != null && v >= 4 ? 'abnormal' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
+        className={`${v != null && v >= 4 ? 'abnormal' : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
         disabled={disabled}
-        onChange={e => {
-          if (e.target.value === '') {
+        onFocus={(e) => { const entry = entryFor(i); if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
+        onClick={(e) => { const entry = entryFor(i); if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
+        onKeyDown={e => {
+          if (disabled || e.altKey || e.metaKey) return;
+          if (e.key === 'Backspace' || e.key === 'Delete') {
+            e.preventDefault();
             onChange(i, null);
             return;
           }
-          const n = parseInt(e.target.value);
-          onChange(i, isNaN(n) ? null : Math.min(20, Math.max(0, n)));
-        }}
-        onKeyDown={e => {
-          if (disabled || e.altKey || e.metaKey || !/^[0-9]$/.test(e.key)) return;
+          if (!/^[0-9]$/.test(e.key)) return; // Ctrl+Z/Y bubble to host undo/redo
           e.preventDefault();
           const val = (e.ctrlKey ? 10 : 0) + Number(e.key);
           onChange(i, val);
           focusNextTabIndex(tabIndices?.[i]);
         }}
-        onFocus={e => e.target.select()}
       />
     ))}
   </div>
-));
+  );
+});
 
-const BleedingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
+const BleedingRow = memo(({ values, onChange, disabled, uncertain, tabIndices, entryLabels }: {
   values: [boolean, boolean, boolean];
   onChange: (idx: number, val: boolean) => void;
   disabled?: boolean;
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
+  entryLabels?: [string, string, string];
 }) => (
   <div className="bleeding-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
     {values.map((v, i) => (
-      <div key={i}
-        className={`bleed-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
-        tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
-        onClick={() => !disabled && onChange(i, !v)}
-        onKeyDown={e => {
-          if (disabled || e.repeat || e.key !== 'Control') return;
-          e.preventDefault();
-          onChange(i, !v);
-          focusNextTabIndex(tabIndices?.[i]);
-        }}
-      />
+      <EntryDot key={i} className="bleed-dot" active={v} uncertain={uncertain?.[i]}
+        disabled={disabled} tabIndex={tabIndices?.[i]}
+        entry={entryLabels ? {
+          kind: 'bop', label: entryLabels[i], value: v, tabIndex: tabIndices?.[i],
+          commit: (val) => onChange(i, val === true),
+        } : undefined}
+        onToggle={() => { onChange(i, !v); focusNextTabIndex(tabIndices?.[i]); }} />
     ))}
   </div>
 ));
 
-const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
+const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndices, entryLabels }: {
   values: [boolean, boolean, boolean];
   onChange: (idx: number, val: boolean) => void;
   disabled?: boolean;
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
+  entryLabels?: [string, string, string];
 }) => (
   <div className="plaque-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
     {values.map((v, i) => (
-      <div key={i}
-        className={`plaque-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
-        tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
-        onClick={() => !disabled && onChange(i, !v)}
-        onKeyDown={e => {
-          if (disabled || e.repeat || e.key !== 'Control') return;
-          e.preventDefault();
-          onChange(i, !v);
-          focusNextTabIndex(tabIndices?.[i]);
-        }}
-      />
+      <EntryDot key={i} className="plaque-dot" active={v} uncertain={uncertain?.[i]}
+        disabled={disabled} tabIndex={tabIndices?.[i]}
+        entry={entryLabels ? {
+          kind: 'pi', label: entryLabels[i], value: v, tabIndex: tabIndices?.[i],
+          commit: (val) => onChange(i, val === true),
+        } : undefined}
+        onToggle={() => { onChange(i, !v); focusNextTabIndex(tabIndices?.[i]); }} />
     ))}
   </div>
 ));
 
-const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
+const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabel }: {
   value: boolean;
   onChange: (val: boolean) => void;
   disabled?: boolean;
   uncertain?: boolean;
   tabIndex?: number;
+  entryLabel?: string;
 }) => (
   <div className="plaque-row plaque-row-lingual" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
-    <div
-      className={`plaque-dot ${value ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`}
-      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
-      onClick={() => !disabled && onChange(!value)}
-      onKeyDown={e => {
-        if (disabled || e.repeat || e.key !== 'Control') return;
-        e.preventDefault();
-        onChange(!value);
-        focusNextTabIndex(tabIndex);
-      }}
-    />
+    <EntryDot className="plaque-dot" active={value} uncertain={uncertain}
+      disabled={disabled} tabIndex={tabIndex}
+      entry={entryLabel ? {
+        kind: 'pi', label: entryLabel, value, tabIndex,
+        commit: (val) => onChange(val === true),
+      } : undefined}
+      onToggle={() => { onChange(!value); focusNextTabIndex(tabIndex); }} />
   </div>
 ));
 
 // GM cell: blank (null) is unrecorded, 0 is a measured margin at the CEJ,
 // negative is coronal to the CEJ. Entry: see gmShortcutValue tiers,
 // or type "-" then a digit.
-const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
+const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabel }: {
   value: number | null;
   onChange: (val: number | null) => void;
   disabled?: boolean;
   uncertain?: boolean;
   tabIndex?: number;
+  entryLabel?: string;
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
+  const keypad = useTouchKeypad();
+  const entry: EntryTarget | undefined = entryLabel ? {
+    kind: 'gm', label: entryLabel, value, tabIndex,
+    commit: (val) => onChange(val as number | null),
+  } : undefined;
   const commit = (val: number | null) => {
     setDraft(null);
     onChange(val == null ? null : Math.min(20, Math.max(-19, val)));
@@ -191,24 +260,24 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
   return (
     <input
       type="text"
-      inputMode="numeric"
+      readOnly
+      inputMode="none"
+      data-perio-entry="true"
       value={draft ?? (value == null ? '' : value)}
       tabIndex={tabIndex}
-      className={uncertain ? 'uncertain' : ''}
+      className={`${value != null && String(value).length >= 2 ? 'two-digit' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
       disabled={disabled}
-      onChange={e => {
-        const text = e.target.value.trim();
-        if (text === '' || text === '-') {
-          setDraft(text);
-          if (text === '') onChange(null);
-          return;
-        }
-        const n = parseInt(text);
-        if (!isNaN(n)) commit(n);
-      }}
+      onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
+      onClick={(e) => { if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
       onBlur={() => setDraft(null)}
       onKeyDown={e => {
         if (disabled || e.metaKey) return;
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault();
+          setDraft(null);
+          onChange(null);
+          return;
+        }
         if (e.key === '-' && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           setDraft('-');
@@ -224,17 +293,17 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
         }
         focusNextTabIndex(tabIndex);
       }}
-      onFocus={e => e.target.select()}
     />
   );
 });
 
-const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
+const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices, entryLabels }: {
   values: SiteTriple;
   onChange: (idx: number, val: number | null) => void;
   disabled?: boolean;
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
+  entryLabels?: [string, string, string];
 }) => (
   <div className="three-cell-row">
     {values.map((v, i) => (
@@ -245,24 +314,33 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices }
         disabled={disabled}
         uncertain={uncertain?.[i]}
         tabIndex={tabIndices?.[i]}
+        entryLabel={entryLabels?.[i]}
       />
     ))}
   </div>
 ));
 
-// Single grade cell: click to cycle blank→0→I→II→III→blank, or press 0/1/2/3 key.
-// Blank (null) means not recorded; explicit 0 is a recorded grade.
-const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
+// Single grade cell: touch/pen tap opens the touch keypad (0/I/II/III/IV/清空);
+// mouse click cycles blank→0→I→II→III→IV→blank.
+// Press 0-4 keys for direct entry. Blank (null) means not recorded;
+// explicit 0 is a recorded grade.
+const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
   value: number | null;
   onChange: (val: number | null) => void;
   disabled?: boolean;
   tabIndex?: number;
+  entryLabel?: string;
 }) => {
-  const cycle = () => !disabled && onChange(value == null ? 0 : value >= 3 ? null : value + 1);
+  const keypad = useTouchKeypad();
+  const entry: EntryTarget | undefined = entryLabel ? {
+    kind: 'furc', label: entryLabel, value, tabIndex,
+    commit: (val) => onChange(val as number | null),
+  } : undefined;
+  const cycle = () => !disabled && onChange(value == null ? 0 : value >= 4 ? null : value + 1);
   const handleKey = (e: React.KeyboardEvent) => {
-    if (disabled) return;
+    if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
     const n = parseInt(e.key);
-    if (n >= 0 && n <= 3) {
+    if (n >= 0 && n <= 4) {
       onChange(n);
       focusNextTabIndex(tabIndex);
     }
@@ -270,8 +348,54 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
   return (
     <div
       className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
-      onClick={cycle}
+      data-perio-entry="true"
+      onClick={(e) => {
+        if (disabled) return;
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { cycle(); keypad.close(); }
+      }}
+      onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onKeyDown={handleKey}
+      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+      style={{ userSelect: 'none', cursor: disabled ? 'not-allowed' : 'pointer' }}
+    >
+      {value == null ? '' : FURCATION_LABELS[value]}
+    </div>
+  );
+});
+
+// Mobility grade cell: touch/pen tap opens the touch keypad (0/I/II/III/清空);
+// mouse click cycles blank→0→I→II→III→blank.
+const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
+  value: number | null;
+  onChange: (val: number | null) => void;
+  disabled?: boolean;
+  tabIndex?: number;
+  entryLabel?: string;
+}) => {
+  const keypad = useTouchKeypad();
+  const entry: EntryTarget | undefined = entryLabel ? {
+    kind: 'mob', label: entryLabel, value, tabIndex,
+    commit: (val) => onChange(val as number | null),
+  } : undefined;
+  return (
+    <div
+      className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
+      data-perio-entry="true"
+      onClick={(e) => {
+        if (disabled) return;
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { onChange(value == null ? 0 : value >= 3 ? null : value + 1); keypad.close(); }
+      }}
+      onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
+      onKeyDown={e => {
+        if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
+        const n = parseInt(e.key);
+        if (n >= 0 && n <= 3) {
+          onChange(n);
+          focusNextTabIndex(tabIndex);
+        }
+      }}
       tabIndex={disabled ? -1 : (tabIndex ?? 0)}
       style={{ userSelect: 'none', cursor: disabled ? 'not-allowed' : 'pointer' }}
     >
@@ -381,6 +505,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           disabled={isIndicesDisabled}
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, 'PD')}
         />
       );
       break;
@@ -400,6 +525,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           disabled={isIndicesDisabled}
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, 'GM')}
         />
       );
       break;
@@ -427,6 +553,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           disabled={isIndicesDisabled}
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, 'BOP')}
         />
       );
       break;
@@ -446,6 +573,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
             disabled={isIndicesDisabled}
             uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined}
             tabIndices={tabs}
+            entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI')}
           />
         );
       } else {
@@ -461,6 +589,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
             disabled={isIndicesDisabled}
             uncertain={uncertain?.plaque?.[3]}
             tabIndex={tab}
+            entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`}
           />
         );
       }
@@ -483,6 +612,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
               }}
               disabled={isFurcationDisabled}
               tabIndex={getSiteTabIndex(801, fdi, isUpper, side, i, furcVals.length)}
+              entryLabel={`${fdi} ${sideName(isUpper, side)}${furcVals.length > 1 ? (i === 0 ? '近中' : '远中') : ''} FURC`}
             />
           ))}
         </div>
@@ -513,27 +643,14 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     }
     case 'mob': {
       const mobTabIndex = 1001 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
-      const mobVal = data.mobility ?? null;
       content = (
-        <div
-          className={`furcation-btn ${mobVal != null && mobVal > 0 ? `f${mobVal}` : ''}`}
-          onClick={() =>
-            !isMissing && !readOnly &&
-            onChange(fdi, 'mobility', mobVal == null ? 0 : mobVal >= 3 ? null : mobVal + 1)
-          }
-          onKeyDown={e => {
-            if (isMissing || readOnly) return;
-            const n = parseInt(e.key);
-            if (n >= 0 && n <= 3) {
-              onChange(fdi, 'mobility', n);
-              focusNextTabIndex(mobTabIndex);
-            }
-          }}
-          tabIndex={isMissing || readOnly ? -1 : mobTabIndex}
-          style={{ userSelect: 'none', cursor: isMissing ? 'not-allowed' : 'pointer' }}
-        >
-          {mobVal == null ? '' : FURCATION_LABELS[mobVal]}
-        </div>
+        <MobilityCell
+          value={data.mobility ?? null}
+          onChange={(val) => onChange(fdi, 'mobility', val)}
+          disabled={isMissing || readOnly}
+          tabIndex={mobTabIndex}
+          entryLabel={`${fdi} MOB`}
+        />
       );
       break;
     }
@@ -660,25 +777,13 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
   const mobVal = data.mobility ?? null;
 
   const mobilityInput = (
-    <div
-      className={`furcation-btn ${mobVal != null && mobVal > 0 ? `f${mobVal}` : ''}`}
-      onClick={() =>
-        !isMissing &&
-        onChange(fdi, 'mobility', mobVal == null ? 0 : mobVal >= 3 ? null : mobVal + 1)
-      }
-      onKeyDown={e => {
-        if (isMissing) return;
-        const n = parseInt(e.key);
-        if (n >= 0 && n <= 3) {
-          onChange(fdi, 'mobility', n);
-          focusNextTabIndex(mobTabIndex);
-        }
-      }}
-      tabIndex={isMissing ? -1 : mobTabIndex}
-      style={{ userSelect: 'none', cursor: isMissing ? 'not-allowed' : 'pointer' }}
-    >
-      {mobVal == null ? '' : FURCATION_LABELS[mobVal]}
-    </div>
+    <MobilityCell
+      value={mobVal}
+      onChange={(val) => onChange(fdi, 'mobility', val)}
+      disabled={isMissing}
+      tabIndex={mobTabIndex}
+      entryLabel={`${fdi} MOB`}
+    />
   );
 
   const renderToothSide = (side: 'buccal' | 'lingual') => (
@@ -692,18 +797,19 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
 
   // Furcation rendered inline within each side's section
   return (
+    <TouchKeypadProvider>
     <div className={`perio-tooth-col ${data.tooth_type !== 'natural' ? data.tooth_type : ''}`}>
       {isUpper ? (
         <>
           {/* Buccal section (top for upper) */}
-          <ProbingRow values={data.probing_depth_buccal} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} />
-          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} />
-          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} />
-          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} />
+          <ProbingRow values={data.probing_depth_buccal} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PD')} />
+          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'GM')} />
+          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'BOP')} />
+          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI')} />
           {/* Buccal furcation placeholder — fixed height for all teeth */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} />
+              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
             )}
           </div>
           {renderToothSide('buccal')}
@@ -721,27 +827,28 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
                   onChange={val => handleFurcLingual(i, val)}
                   disabled={isFurcationDisabled}
                   tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
+                  entryLabel={`${fdi} ${sideName(isUpper, 'lingual')}${furcLingual.length > 1 ? (i === 0 ? '近中' : '远中') : ''} FURC`}
                 />
               ))
             )}
           </div>
           {/* Lingual section (bottom for upper) */}
-          <PlaqueLingualRow value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} />
-          <BleedingRow values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} />
-          <RecessionRow values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} />
-          <ProbingRow values={data.probing_depth_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} />
+          <PlaqueLingualRow value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`} />
+          <BleedingRow values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP')} />
+          <RecessionRow values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM')} />
+          <ProbingRow values={data.probing_depth_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD')} />
         </>
       ) : (
         <>
           {/* Lingual section (top for lower) */}
-          <ProbingRow values={data.probing_depth_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} />
-          <RecessionRow values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} />
-          <BleedingRow values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} />
-          <PlaqueLingualRow value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} />
+          <ProbingRow values={data.probing_depth_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD')} />
+          <RecessionRow values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM')} />
+          <BleedingRow values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP')} />
+          <PlaqueLingualRow value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`} />
           {/* Lingual furcation placeholder — fixed height */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcLingual[0]} onChange={v => handleFurcLingual(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', 0, 1)} />
+              <FurcationCell value={furcLingual[0]} onChange={v => handleFurcLingual(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', 0, 1)} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} FURC`} />
             )}
           </div>
           {renderToothSide('lingual')}
@@ -752,17 +859,18 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           {/* Buccal furcation placeholder — fixed height */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} />
+              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
             )}
           </div>
           {/* Buccal section (bottom for lower) */}
-          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} />
-          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} />
-          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} />
-          <ProbingRow values={data.probing_depth_buccal} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} />
+          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI')} />
+          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'BOP')} />
+          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'GM')} />
+          <ProbingRow values={data.probing_depth_buccal} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PD')} />
         </>
       )}
     </div>
+    </TouchKeypadProvider>
   );
 }, (prev, next) => {
   return prev.fdi === next.fdi &&
