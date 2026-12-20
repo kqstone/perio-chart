@@ -1694,6 +1694,29 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         自动保存
                       </span>
                     ) : null}
+                    <Dropdown
+                      disabled={!activeChart}
+                      menu={{
+                        items: [
+                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
+                        ],
+                        onClick: ({ key }) => {
+                          if (key === 'qr') {
+                            setExportQrData(latestChartDataRef.current);
+                            setExportQrOpen(true);
+                            if (activeChart) {
+                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
+                                () => undefined
+                              );
+                            }
+                          }
+                        },
+                      }}
+                    >
+                      <Button>
+                        导出 <DownOutlined />
+                      </Button>
+                    </Dropdown>
                     <Tooltip title="打印">
                       <Button
                         icon={<PrinterOutlined />}
@@ -1726,29 +1749,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         }}
                       />
                     </Tooltip>
-                    <Dropdown
-                      disabled={!activeChart}
-                      menu={{
-                        items: [
-                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
-                        ],
-                        onClick: ({ key }) => {
-                          if (key === 'qr') {
-                            setExportQrData(latestChartDataRef.current);
-                            setExportQrOpen(true);
-                            if (activeChart) {
-                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
-                                () => undefined
-                              );
-                            }
-                          }
-                        },
-                      }}
-                    >
-                      <Button>
-                        导出 <DownOutlined />
-                      </Button>
-                    </Dropdown>
                     <Tooltip title="保存">
                       <Button
                         type="primary"
