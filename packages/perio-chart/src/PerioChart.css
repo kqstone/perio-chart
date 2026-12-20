@@ -95,7 +95,8 @@
 }
 
 .tooth-dot-plaque {
-  fill: #9333ea;
+  /* Match the positive PI cell (.plaque-dot.active). */
+  fill: #f59e0b;
 }
 
 .furcation-marker-triangle {
@@ -364,6 +365,15 @@
 .three-cell-row input.shallow {
   background: #f0fdf4;
   color: #15803d;
+}
+
+/* PD = 4 with BOP+ is a residual pocket: yellow, matching the tooth-chart
+   depth fill (getPdSeverityStop). PD = 4 with BOP- is safe and gets no
+   abnormal styling at all. */
+.three-cell-row input.pd-warning {
+  background: #fefce8;
+  color: #a16207;
+  border-color: #fde047;
 }
 
 .three-cell-row input.uncertain {
