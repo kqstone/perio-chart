@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LegalPage } from './Legal';
 
 const APP_URL = '/app/';
@@ -22,6 +22,147 @@ const PRA_ROWS: Array<[string, string, string, string]> = [
   ['全身/遗传', '无', '低', 'lv-low'],
   ['吸烟', '不吸烟/戒烟>5年', '低', 'lv-low'],
 ];
+
+function VideoCard({
+  src,
+  poster,
+  title,
+  meta,
+  large,
+}: {
+  src: string;
+  poster: string;
+  title: string;
+  meta: string;
+  large?: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  return (
+    <div className={`vcard${large ? ' vcard-large' : ''}`}>
+      <div className="vwrap">
+        <video
+          ref={ref}
+          src={src}
+          poster={poster}
+          preload="none"
+          controls={playing}
+          playsInline
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+        />
+        {!playing && (
+          <button
+            type="button"
+            className="vplay"
+            aria-label={`播放：${title}`}
+            onClick={() => void ref.current?.play()}
+          >
+            <span>▶</span>
+          </button>
+        )}
+      </div>
+      <div className="vmeta">
+        <b>{title}</b>
+        <span>{meta}</span>
+      </div>
+    </div>
+  );
+}
+
+// Chapter starts verified from tutorial production segments (work/build.py seg durations, cumulative)
+const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
+  { title: '注册与新建患者', start: 15.5 },
+  { title: '键盘快速录入', start: 48.4 },
+  { title: '触摸键盘录入', start: 68.8 },
+  { title: '自动保存与撤销', start: 87.8 },
+  { title: '指标统计与 PRA', start: 104.9 },
+  { title: '打印检查表', start: 122.8 },
+  { title: '二维码导入', start: 138.3 },
+  { title: '批量导出与导入', start: 153.8 },
+];
+
+function formatTime(seconds: number): string {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function TutorialVideo() {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [active, setActive] = useState(-1);
+  const seek = (index: number) => {
+    const video = ref.current;
+    if (!video) return;
+    const target = TUTORIAL_CHAPTERS[index].start;
+    setActive(index);
+    const apply = () => {
+      video.currentTime = target;
+      void video.play();
+    };
+    if (video.readyState >= 1) apply();
+    else {
+      video.addEventListener('loadedmetadata', apply, { once: true });
+      video.load();
+    }
+  };
+  return (
+    <div className="vcard vcard-large">
+      <div className="vwrap">
+        <video
+          ref={ref}
+          src="/videos/tutorial-full.mp4"
+          poster="/videos/tutorial-full-poster.jpg"
+          preload="none"
+          controls={playing}
+          playsInline
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onTimeUpdate={() => {
+            const cur = ref.current?.currentTime ?? 0;
+            let idx = -1;
+            TUTORIAL_CHAPTERS.forEach((ch, i) => {
+              if (cur >= ch.start) idx = i;
+            });
+            setActive(idx);
+          }}
+        />
+        {!playing && (
+          <button
+            type="button"
+            className="vplay"
+            aria-label="播放：使用指导（完整版）"
+            onClick={() => void ref.current?.play()}
+          >
+            <span>▶</span>
+          </button>
+        )}
+      </div>
+      <div className="vmeta">
+        <b>使用指导（完整版）</b>
+        <span>3 分 06 秒 · 带旁白字幕</span>
+      </div>
+      <div className="chapters" role="tablist" aria-label="使用指导视频章节">
+        {TUTORIAL_CHAPTERS.map((ch, i) => (
+          <button
+            key={ch.title}
+            type="button"
+            role="tab"
+            aria-selected={active === i}
+            className={`chapter-chip${active === i ? ' active' : ''}`}
+            onClick={() => seek(i)}
+          >
+            <span className="chapter-no">{i + 1}</span>
+            <span className="chapter-title">{ch.title}</span>
+            <span className="chapter-time">{formatTime(ch.start)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface DownloadItem {
   kind: 'desktop' | 'android';
@@ -64,6 +205,7 @@ export function App() {
             <img src="/logo.svg" alt="" />PerioChart 牙周检查表
           </div>
           <a href="#features">功能</a>
+          <a href="#videos">视频</a>
           <a href="#pra">PRA 与趋势</a>
           <a href="#editions">版本</a>
           <a href={DOWNLOADS_URL}>下载</a>
@@ -123,6 +265,29 @@ export function App() {
           </div>
         </div>
       </div>
+
+      <section id="promo" className="promo-sec">
+        <div className="promo-row">
+          <div>
+            <div className="kicker promo-kicker">PROMO</div>
+            <h2 className="promo-title">20 秒看懂 PerioChart</h2>
+            <p className="promo-lead">
+              键盘极速录入、触摸点选、自动保存、统计与 PRA
+              分层、一键打印——牙周检查，快人一步。
+            </p>
+            <a className="promo-link" href="#videos">
+              查看使用指导与特性视频 →
+            </a>
+          </div>
+          <VideoCard
+            src="/videos/promo.mp4"
+            poster="/videos/promo-poster.jpg"
+            title="PerioChart 宣传片"
+            meta="20 秒"
+            large
+          />
+        </div>
+      </section>
 
       <section id="features">
         <div className="kicker">FEATURES</div>
@@ -198,10 +363,19 @@ export function App() {
         </div>
       </section>
 
+      <section id="videos">
+        <div className="kicker">VIDEOS</div>
+        <h2>使用指导</h2>
+        <p className="lead">完整流程一支看完，点下方标签直达相应章节</p>
+        <div className="tutorial-wrap">
+          <TutorialVideo />
+        </div>
+      </section>
+
       <section id="editions">
         <div className="kicker">EDITIONS</div>
         <h2>选择适合你的版本</h2>
-        <p className="lead">同一套检查表，三种使用方式</p>
+        <p className="lead">网页、桌面、自部署三种版本，外加全端可用的辅助录入工具</p>
         <div className="versions">
           <div className="ver hot">
             <h3>网页版</h3>
@@ -218,7 +392,7 @@ export function App() {
             <p>本地离线使用，适合诊室电脑。</p>
             <ul>
               <li>SQLite 本地存储，数据不出电脑</li>
-              <li>零登录、开机即用</li>
+              <li>本地多用户，数据按用户隔离</li>
               <li>扫码枪与打印优化</li>
             </ul>
             {downloads.desktop ? (
@@ -229,18 +403,6 @@ export function App() {
             ) : (
               <span className="dl-none">安装包暂未上传</span>
             )}
-            <div className="dl-sub">
-              <b>Android 辅助录入工具</b>
-              <p>periochart辅助录入工具：手机扫码、语音口述快捷录入，与桌面端/网页版联动。</p>
-              {downloads.android ? (
-                <a href={downloads.android.url}>
-                  下载 APK{downloads.android.version ? ` v${downloads.android.version}` : ''}（
-                  {formatSize(downloads.android.size)}）→
-                </a>
-              ) : (
-                <span className="dl-none">APK 暂未上传</span>
-              )}
-            </div>
           </div>
           <div className="ver">
             <h3>自部署</h3>
@@ -251,6 +413,23 @@ export function App() {
               <li>多用户、注册审批、数据隔离</li>
             </ul>
             <a href={REPO_URL}>查看仓库与部署文档 →</a>
+          </div>
+          <div className="ver">
+            <h3>辅助录入工具（Android）</h3>
+            <p>periochart辅助录入工具，所有版本通用。</p>
+            <ul>
+              <li>手机扫码、语音口述快捷录入</li>
+              <li>与网页版、桌面端、自部署联动</li>
+              <li>生成二维码带入检查表</li>
+            </ul>
+            {downloads.android ? (
+              <a href={downloads.android.url}>
+                下载 APK{downloads.android.version ? ` v${downloads.android.version}` : ''}（
+                {formatSize(downloads.android.size)}）→
+              </a>
+            ) : (
+              <span className="dl-none">APK 暂未上传</span>
+            )}
           </div>
         </div>
       </section>
