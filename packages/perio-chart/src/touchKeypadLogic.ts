@@ -5,7 +5,9 @@ import { createContext, useContext } from 'react';
  *
  * PD/GM cells are read-only inputs (no soft keyboard, no caret), so touch
  * devices need an in-app keypad. Tapping any entry cell (PD/GM/BOP/PI/
- * MOB/FURC) opens a fixed panel whose keys follow the field kind; entering
+ * MOB/FURC) with touch or pen opens a fixed panel whose keys follow the
+ * field kind; mouse clicks keep the original behaviour (focus for PD/GM,
+ * toggle for BOP/PI, cycle for MOB/FURC) and never open the panel. Entering
  * a value advances focus to the next cell and the panel follows. The panel
  * docks to the bottom when the active cell is in the upper part of the
  * viewport and to the top when it is in the lower part, so it never covers
@@ -31,12 +33,20 @@ export interface TouchKeypadContextValue {
   activate: (target: EntryTarget, el: HTMLElement) => void;
   /** If the panel is open, retarget it to a newly focused cell (advance). */
   syncIfOpen: (target: EntryTarget, el: HTMLElement) => void;
+  /** Close the panel (mouse click on a cell switches back to mouse entry). */
+  close: () => void;
+}
+
+/** Only touch / pen taps open the keypad; mouse (and keyboard) clicks don't. */
+export function isTouchPointer(pointerType: string | undefined): boolean {
+  return pointerType === 'touch' || pointerType === 'pen';
 }
 
 export const TouchKeypadContext = createContext<TouchKeypadContextValue>({
   enabled: false,
   activate: () => undefined,
   syncIfOpen: () => undefined,
+  close: () => undefined,
 });
 
 export function useTouchKeypad(): TouchKeypadContextValue {

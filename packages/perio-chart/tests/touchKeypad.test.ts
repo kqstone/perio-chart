@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideKeypadPlacement, touchDigitValue } from '../src/touchKeypadLogic';
+import { decideKeypadPlacement, isTouchPointer, touchDigitValue } from '../src/touchKeypadLogic';
 import { createDefaultChartData, createDefaultToothData } from '../src/types';
 import { decodeChartQrPayload, encodeChartQrPayload } from '../src/chartQrCodec';
 
@@ -16,6 +16,16 @@ describe('touchDigitValue', () => {
     expect(touchDigitValue('gm', 3, true, true)).toBe(-13);
     expect(touchDigitValue('gm', 9, true, true)).toBe(-19);
     expect(touchDigitValue('gm', 0, false, true)).toBe(0);
+  });
+});
+
+describe('isTouchPointer', () => {
+  it('only touch and pen open the keypad; mouse/keyboard clicks do not', () => {
+    expect(isTouchPointer('touch')).toBe(true);
+    expect(isTouchPointer('pen')).toBe(true);
+    expect(isTouchPointer('mouse')).toBe(false);
+    expect(isTouchPointer('')).toBe(false);
+    expect(isTouchPointer(undefined)).toBe(false);
   });
 });
 

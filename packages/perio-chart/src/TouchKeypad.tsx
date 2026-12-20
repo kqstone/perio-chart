@@ -177,8 +177,8 @@ export const TouchKeypadProvider: React.FC<{
   }, [target]);
 
   const contextValue = useMemo<TouchKeypadContextValue>(
-    () => ({ enabled, activate, syncIfOpen }),
-    [enabled, activate, syncIfOpen],
+    () => ({ enabled, activate, syncIfOpen, close }),
+    [enabled, activate, syncIfOpen, close],
   );
 
   const keyButton = (

@@ -12,7 +12,7 @@ import type { SiteTriple, ToothData, ToothType, ToothUncertain } from './types';
 import { computeCalValue } from './calValue';
 import { gmShortcutValue } from './gmEntry';
 import { TouchKeypadProvider } from './TouchKeypad';
-import { useTouchKeypad, type EntryTarget } from './touchKeypadLogic';
+import { isTouchPointer, useTouchKeypad, type EntryTarget } from './touchKeypadLogic';
 
 interface ToothColumnProps {
   fdi: number;
@@ -30,6 +30,12 @@ interface ToothColumnProps {
 const FURCATION_LABELS = ['0', 'I', 'II', 'III', 'IV'];
 
 const SITE_NAMES = ['近中', '正中', '远中'];
+
+// Click events carry the pointer type in modern browsers: only touch/pen
+// taps open the touch keypad; mouse clicks keep the original behaviour.
+function clickIsTouch(e: React.MouseEvent): boolean {
+  return isTouchPointer((e.nativeEvent as PointerEvent).pointerType);
+}
 
 function sideName(isUpper: boolean, side: 'buccal' | 'lingual'): string {
   return side === 'buccal' ? '颊侧' : isUpper ? '腭侧' : '舌侧';
@@ -98,8 +104,8 @@ const EntryDot = memo(({ className, active, uncertain, disabled, tabIndex, onTog
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onClick={(e) => {
         if (disabled) return;
-        if (keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else onToggle();
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { onToggle(); keypad.close(); }
       }}
       onKeyDown={e => {
         if (disabled) return;
@@ -149,7 +155,7 @@ const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices, en
         className={`${v != null && v >= 4 ? 'abnormal' : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
         disabled={disabled}
         onFocus={(e) => { const entry = entryFor(i); if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
-        onClick={(e) => { const entry = entryFor(i); if (!disabled && entry) keypad.activate(entry, e.currentTarget); }}
+        onClick={(e) => { const entry = entryFor(i); if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
         onKeyDown={e => {
           if (disabled || e.altKey || e.metaKey) return;
           if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -262,7 +268,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
       className={`${value != null && String(value).length >= 2 ? 'two-digit' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
       disabled={disabled}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
-      onClick={(e) => { if (!disabled && entry) keypad.activate(entry, e.currentTarget); }}
+      onClick={(e) => { if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
       onBlur={() => setDraft(null)}
       onKeyDown={e => {
         if (disabled || e.metaKey) return;
@@ -314,8 +320,8 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices, 
   </div>
 ));
 
-// Single grade cell: tap opens the touch keypad (0/I/II/III/IV/清空);
-// without a keypad provider click cycles blank→0→I→II→III→IV→blank.
+// Single grade cell: touch/pen tap opens the touch keypad (0/I/II/III/IV/清空);
+// mouse click cycles blank→0→I→II→III→IV→blank.
 // Press 0-4 keys for direct entry. Blank (null) means not recorded;
 // explicit 0 is a recorded grade.
 const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
@@ -345,8 +351,8 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
       data-perio-entry="true"
       onClick={(e) => {
         if (disabled) return;
-        if (keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else cycle();
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { cycle(); keypad.close(); }
       }}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onKeyDown={handleKey}
@@ -358,8 +364,8 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
   );
 });
 
-// Mobility grade cell: tap opens the touch keypad (0/I/II/III/清空);
-// without a keypad provider click cycles blank→0→I→II→III→blank.
+// Mobility grade cell: touch/pen tap opens the touch keypad (0/I/II/III/清空);
+// mouse click cycles blank→0→I→II→III→blank.
 const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
   value: number | null;
   onChange: (val: number | null) => void;
@@ -378,8 +384,8 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
       data-perio-entry="true"
       onClick={(e) => {
         if (disabled) return;
-        if (keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else onChange(value == null ? 0 : value >= 3 ? null : value + 1);
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { onChange(value == null ? 0 : value >= 3 ? null : value + 1); keypad.close(); }
       }}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onKeyDown={e => {
