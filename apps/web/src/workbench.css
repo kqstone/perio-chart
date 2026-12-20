@@ -455,12 +455,12 @@ body { background: #f8fafc; }
 .chart-toolbar {
   flex: 0 0 auto;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
-.toolbar-label { color: #64748b; font-size: 13px; }
+.toolbar-label { color: #64748b; font-size: 13px; white-space: nowrap; }
 .toolbar-spacer { flex: 1; }
 .workspace-card {
   flex: 1 1 auto;

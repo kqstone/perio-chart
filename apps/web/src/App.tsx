@@ -1626,55 +1626,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
 
                 <section className="chart-main">
                   <div className="chart-toolbar">
-                    <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
-                      扫码导入
-                    </Button>
-                    <Button
-                      icon={<UndoOutlined />}
-                      disabled={!activeChart || readOnly || !history.canUndo}
-                      onClick={handleUndo}
-                      aria-label="撤销"
-                    >
-                      撤销
-                    </Button>
-                    <Button
-                      icon={<RedoOutlined />}
-                      disabled={!activeChart || readOnly || !history.canRedo}
-                      onClick={handleRedo}
-                      aria-label="重做"
-                    >
-                      重做
-                    </Button>
-                    <Button
-                      icon={<HistoryOutlined />}
-                      disabled={!activeChart}
-                      onClick={() => void openChartAudit()}
-                    >
-                      历史
-                    </Button>
-                    <Dropdown
-                      disabled={!activeChart}
-                      menu={{
-                        items: [
-                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
-                        ],
-                        onClick: ({ key }) => {
-                          if (key === 'qr') {
-                            setExportQrData(latestChartDataRef.current);
-                            setExportQrOpen(true);
-                            if (activeChart) {
-                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
-                                () => undefined
-                              );
-                            }
-                          }
-                        },
-                      }}
-                    >
-                      <Button>
-                        导出 <DownOutlined />
-                      </Button>
-                    </Dropdown>
                     {activeChart ? (
                       <>
                         <span className="toolbar-label">
@@ -1689,6 +1640,36 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         />
                       </>
                     ) : null}
+                    <Tooltip title="扫码导入">
+                      <Button
+                        icon={<ScanOutlined />}
+                        aria-label="扫码导入"
+                        onClick={() => setScanQrOpen(true)}
+                      />
+                    </Tooltip>
+                    <Tooltip title="撤销">
+                      <Button
+                        icon={<UndoOutlined />}
+                        disabled={!activeChart || readOnly || !history.canUndo}
+                        onClick={handleUndo}
+                        aria-label="撤销"
+                      />
+                    </Tooltip>
+                    <Tooltip title="重做">
+                      <Button
+                        icon={<RedoOutlined />}
+                        disabled={!activeChart || readOnly || !history.canRedo}
+                        onClick={handleRedo}
+                        aria-label="重做"
+                      />
+                    </Tooltip>
+                    <Button
+                      icon={<HistoryOutlined />}
+                      disabled={!activeChart}
+                      onClick={() => void openChartAudit()}
+                    >
+                      历史
+                    </Button>
                     <span className="toolbar-spacer" />
                     {readOnly ? (
                       <span className="autosave-status">只读</span>
@@ -1713,46 +1694,71 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         自动保存
                       </span>
                     ) : null}
-                    <Button
-                      icon={<PrinterOutlined />}
-                      disabled={!activeChart}
-                      onClick={() => {
-                        if (activeChart) {
-                          void recordChartAuditEvent(activeChart.id, 'print').catch(
-                            () => undefined
-                          );
-                        }
-                        setPrintSheets(null);
-                        setPrintData(latestChartDataRef.current);
-                        window.setTimeout(() => {
-                          const electronPrint = (
-                            window as Window & {
-                              electronAPI?: { printPreview?: () => Promise<void> };
-                            }
-                          ).electronAPI?.printPreview;
-                          if (electronPrint) {
-                            electronPrint().catch((err) => {
-                              message.error(
-                                err instanceof Error ? err.message : '打开打印预览失败'
-                              );
-                            });
-                          } else {
-                            window.print();
+                    <Tooltip title="打印">
+                      <Button
+                        icon={<PrinterOutlined />}
+                        aria-label="打印"
+                        disabled={!activeChart}
+                        onClick={() => {
+                          if (activeChart) {
+                            void recordChartAuditEvent(activeChart.id, 'print').catch(
+                              () => undefined
+                            );
                           }
-                        }, 50);
+                          setPrintSheets(null);
+                          setPrintData(latestChartDataRef.current);
+                          window.setTimeout(() => {
+                            const electronPrint = (
+                              window as Window & {
+                                electronAPI?: { printPreview?: () => Promise<void> };
+                              }
+                            ).electronAPI?.printPreview;
+                            if (electronPrint) {
+                              electronPrint().catch((err) => {
+                                message.error(
+                                  err instanceof Error ? err.message : '打开打印预览失败'
+                                );
+                              });
+                            } else {
+                              window.print();
+                            }
+                          }, 50);
+                        }}
+                      />
+                    </Tooltip>
+                    <Dropdown
+                      disabled={!activeChart}
+                      menu={{
+                        items: [
+                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
+                        ],
+                        onClick: ({ key }) => {
+                          if (key === 'qr') {
+                            setExportQrData(latestChartDataRef.current);
+                            setExportQrOpen(true);
+                            if (activeChart) {
+                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
+                                () => undefined
+                              );
+                            }
+                          }
+                        },
                       }}
                     >
-                      打印
-                    </Button>
-                    <Button
-                      type="primary"
-                      icon={<SaveOutlined />}
-                      disabled={!activeChart || readOnly}
-                      loading={autoSave.status === 'saving'}
-                      onClick={() => void handleManualSave()}
-                    >
-                      保存
-                    </Button>
+                      <Button>
+                        导出 <DownOutlined />
+                      </Button>
+                    </Dropdown>
+                    <Tooltip title="保存">
+                      <Button
+                        type="primary"
+                        icon={<SaveOutlined />}
+                        aria-label="保存"
+                        disabled={!activeChart || readOnly}
+                        loading={autoSave.status === 'saving'}
+                        onClick={() => void handleManualSave()}
+                      />
+                    </Tooltip>
                   </div>
 
                   {readOnly && activeChart ? (
