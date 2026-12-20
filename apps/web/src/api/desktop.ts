@@ -1,5 +1,8 @@
 // Desktop implementation: Electron preload exposes window.perioApi, which
-// talks to the main-process SQLite store over IPC. No login on desktop.
+// talks to the main-process SQLite store over IPC. Single local account:
+// first launch registers (username + password only), later launches log
+// in; the session lives in main-process memory, so closing the app logs
+// out. Business IPC is rejected by the main process while logged out.
 import type {
   AdminSettings,
   AuditEventItem,
@@ -20,8 +23,20 @@ import type {
   SsoStatus,
 } from './index';
 
+export interface DesktopAuthStatus {
+  hasUser: boolean;
+  authenticated: boolean;
+  user: AuthUser | null;
+  dbPath: string;
+}
+
 export interface PerioDesktopApi {
   configGet(): Promise<AuthConfig>;
+  authStatus(): Promise<DesktopAuthStatus>;
+  authRegister(username: string, password: string): Promise<{ user: AuthUser }>;
+  authLogin(username: string, password: string): Promise<{ user: AuthUser }>;
+  authLogout(): Promise<{ ok: boolean }>;
+  authChangePassword(current: string, next: string): Promise<{ ok: boolean }>;
   patientsList(q: string, limit: number, offset: number): Promise<PatientPage>;
   patientsGet(id: string): Promise<PatientDetail>;
   patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
@@ -147,12 +162,13 @@ export function fetchAuthConfig(): Promise<AuthConfig> {
   return api().configGet();
 }
 
-export function fetchMe(): Promise<{ authMode: string; user: AuthUser | null }> {
-  return Promise.resolve({ authMode: 'none', user: null });
+export async function fetchMe(): Promise<{ authMode: string; user: AuthUser | null }> {
+  const status = await api().authStatus();
+  return { authMode: 'local', user: status.user };
 }
 
-export function login(): Promise<{ user: AuthUser }> {
-  return unsupported();
+export function login(username: string, password: string): Promise<{ user: AuthUser }> {
+  return api().authLogin(username, password);
 }
 
 export function fetchCaptcha(): Promise<{ captcha_id: string; image_base64: string }> {
@@ -163,16 +179,21 @@ export function sendRegisterCode(): Promise<{ cooldown?: number }> {
   return unsupported();
 }
 
-export function register(): Promise<{ user: AuthUser; pending: boolean }> {
-  return unsupported();
+export async function register(
+  username: string,
+  _email: string,
+  password: string
+): Promise<{ user: AuthUser; pending: boolean }> {
+  const { user } = await api().authRegister(username, password);
+  return { user, pending: false };
 }
 
 export function logout(): Promise<{ ok: boolean }> {
-  return Promise.resolve({ ok: true });
+  return api().authLogout();
 }
 
-export function changePassword(): Promise<{ ok: boolean }> {
-  return unsupported();
+export function changePassword(current: string, next: string): Promise<{ ok: boolean }> {
+  return api().authChangePassword(current, next);
 }
 
 export function fetchAdminUsers(): Promise<{ items: AuthUser[] }> {

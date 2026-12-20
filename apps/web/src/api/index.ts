@@ -181,6 +181,10 @@ export interface AuthConfig {
   allowRegister: boolean;
   requireApproval: boolean;
   emailCodeAvailable?: boolean;
+  /** Desktop single-user local account (Electron only). */
+  desktop?: boolean;
+  hasUser?: boolean;
+  dbPath?: string;
 }
 
 export interface AuthUser {

@@ -97,6 +97,24 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Single local account for the desktop login. The CHECK(id = 1)
+    // singleton makes a second account impossible at the schema level.
+    // Existing business data is untouched: registering just adds this row.
+    version: 3,
+    up(db) {
+      db.exec(`
+        CREATE TABLE local_user (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          username TEXT NOT NULL,
+          password_salt TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

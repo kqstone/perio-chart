@@ -8,6 +8,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
 // business methods are exposed, never raw SQL.
 contextBridge.exposeInMainWorld('perioApi', {
   configGet: () => ipcRenderer.invoke('perio:configGet'),
+  authStatus: () => ipcRenderer.invoke('perio:authStatus'),
+  authRegister: (username, password) =>
+    ipcRenderer.invoke('perio:authRegister', username, password),
+  authLogin: (username, password) => ipcRenderer.invoke('perio:authLogin', username, password),
+  authLogout: () => ipcRenderer.invoke('perio:authLogout'),
+  authChangePassword: (current, next) =>
+    ipcRenderer.invoke('perio:authChangePassword', current, next),
   patientsList: (q, limit, offset) => ipcRenderer.invoke('perio:patientsList', q, limit, offset),
   patientsGet: (id) => ipcRenderer.invoke('perio:patientsGet', id),
   patientsCreate: (payload) => ipcRenderer.invoke('perio:patientsCreate', payload),
