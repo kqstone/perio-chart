@@ -242,7 +242,7 @@ def summarize(action: str, changes: list[dict], record_no: str = "") -> str:
     if action == "chart.force_overwrite":
         return f"冲突强制覆盖检查表（{len(changes)} 处变化）"
     if action == "lock.takeover":
-        return "接管检查表编辑"
+        return "接管患者编辑"
     if action == "export.qr":
         return "导出检查表二维码"
     if action == "print":

@@ -15,9 +15,15 @@ def not_found() -> HTTPException:
     return HTTPException(status_code=404, detail="未找到")
 
 
-async def touch(db: AsyncSession, row) -> None:
-    """Bump optimistic-lock version, server_seq and updated_at on a write."""
-    row.version = int(row.version or 1) + 1
+async def touch(db: AsyncSession, row, *, bump_version: bool = True) -> None:
+    """Bump optimistic-lock version, server_seq and updated_at on a write.
+
+    Chart writes also touch the patient row (list ordering), but must
+    not bump the patient version: that version guards basic-info edits
+    only, otherwise every chart autosave would conflict the next
+    basic-info save."""
+    if bump_version:
+        row.version = int(row.version or 1) + 1
     row.server_seq = int((await db.execute(text("SELECT nextval('sync_seq')"))).scalar_one())
     row.updated_at = datetime.now(timezone.utc)
 

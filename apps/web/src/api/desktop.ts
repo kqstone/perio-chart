@@ -10,7 +10,7 @@ import type {
   AuthConfig,
   AuthUser,
   ChartDetail,
-  ChartLockState,
+  PatientLockState,
   ChartPayload,
   ChartUpdatePayload,
   DesktopLocalUser,
@@ -20,6 +20,7 @@ import type {
   PatientExportPackage,
   PatientImportConflictStrategy,
   PatientPayload,
+  PatientUpdatePayload,
   SsoBindResult,
   SsoFinishResult,
   SsoStatus,
@@ -45,7 +46,7 @@ export interface PerioDesktopApi {
   patientsList(q: string, limit: number, offset: number): Promise<PatientPage>;
   patientsGet(id: string): Promise<PatientDetail>;
   patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
-  patientsUpdate(id: string, payload: PatientPayload): Promise<PatientDetail>;
+  patientsUpdate(id: string, payload: PatientUpdatePayload): Promise<PatientDetail>;
   patientsDelete(id: string): Promise<{ deleted: boolean }>;
   patientsBatchExport(ids: string[]): Promise<PatientExportPackage>;
   patientsBatchImport(payload: {
@@ -93,7 +94,7 @@ export function createPatient(payload: PatientPayload): Promise<PatientDetail> {
   return api().patientsCreate(payload);
 }
 
-export function updatePatient(id: string, payload: PatientPayload): Promise<PatientDetail> {
+export function updatePatient(id: string, payload: PatientUpdatePayload): Promise<PatientDetail> {
   return api().patientsUpdate(id, payload);
 }
 
@@ -151,15 +152,15 @@ export function recordChartAuditEvent(
 }
 
 // Desktop is local-only: no edit lock, always the editor.
-export function acquireChartLock(_id: string, holderId: string): Promise<ChartLockState> {
+export function acquirePatientLock(_id: string, holderId: string): Promise<PatientLockState> {
   return Promise.resolve({ locked: true, holder_id: holderId });
 }
 
-export function heartbeatChartLock(_id: string, holderId: string): Promise<ChartLockState> {
+export function heartbeatPatientLock(_id: string, holderId: string): Promise<PatientLockState> {
   return Promise.resolve({ locked: true, holder_id: holderId });
 }
 
-export function releaseChartLock(): Promise<ChartLockState> {
+export function releasePatientLock(): Promise<PatientLockState> {
   return Promise.resolve({ locked: false });
 }
 

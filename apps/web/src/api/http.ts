@@ -8,7 +8,7 @@ import type {
   AuthConfig,
   AuthUser,
   ChartDetail,
-  ChartLockState,
+  PatientLockState,
   ChartPayload,
   ChartUpdatePayload,
   PatientDetail,
@@ -17,6 +17,7 @@ import type {
   PatientExportPackage,
   PatientImportConflictStrategy,
   PatientPayload,
+  PatientUpdatePayload,
   SsoBindResult,
   SsoFinishResult,
   SsoStatus,
@@ -116,12 +117,18 @@ export function createPatient(payload: PatientPayload): Promise<PatientDetail> {
   return requestJson<PatientDetail>('/api/patients', jsonInit('POST', payload));
 }
 
-export function updatePatient(id: string, payload: PatientPayload): Promise<PatientDetail> {
+export function updatePatient(id: string, payload: PatientUpdatePayload): Promise<PatientDetail> {
   return requestJson<PatientDetail>(`/api/patients/${id}`, jsonInit('PUT', payload));
 }
 
-export function deletePatient(id: string): Promise<{ deleted: boolean }> {
-  return requestJson<{ deleted: boolean }>(`/api/patients/${id}`, { method: 'DELETE' });
+export function deletePatient(
+  id: string,
+  holderId?: string
+): Promise<{ deleted: boolean }> {
+  return requestJson<{ deleted: boolean }>(
+    `/api/patients/${id}`,
+    jsonInit('DELETE', { lock_holder_id: holderId })
+  );
 }
 
 export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
@@ -130,16 +137,27 @@ export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
 
 export function importPatients(
   pkg: PatientExportPackage,
-  conflictStrategy: PatientImportConflictStrategy
+  conflictStrategy: PatientImportConflictStrategy,
+  holderId?: string
 ): Promise<PatientBatchImportResult> {
   return requestJson(
     '/api/patients/batch-import',
-    jsonInit('POST', { package: pkg, conflict_strategy: conflictStrategy })
+    jsonInit('POST', {
+      package: pkg,
+      conflict_strategy: conflictStrategy,
+      lock_holder_id: holderId,
+    })
   );
 }
 
-export function deletePatientsBatch(ids: string[]): Promise<{ deleted: number; charts: number }> {
-  return requestJson('/api/patients/batch-delete', jsonInit('POST', { patient_ids: ids }));
+export function deletePatientsBatch(
+  ids: string[],
+  holderId?: string
+): Promise<{ deleted: number; charts: number }> {
+  return requestJson(
+    '/api/patients/batch-delete',
+    jsonInit('POST', { patient_ids: ids, lock_holder_id: holderId })
+  );
 }
 
 export function createPatientChart(
@@ -157,8 +175,14 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
   return requestJson<ChartDetail>(`/api/charts/${id}`, jsonInit('PUT', payload));
 }
 
-export function deleteChart(id: string): Promise<{ deleted: boolean }> {
-  return requestJson<{ deleted: boolean }>(`/api/charts/${id}`, { method: 'DELETE' });
+export function deleteChart(
+  id: string,
+  holderId?: string
+): Promise<{ deleted: boolean }> {
+  return requestJson<{ deleted: boolean }>(
+    `/api/charts/${id}`,
+    jsonInit('DELETE', { lock_holder_id: holderId })
+  );
 }
 
 export function fetchPatientAudit(id: string): Promise<{ items: AuditEventItem[] }> {
@@ -176,31 +200,31 @@ export function recordChartAuditEvent(
   return requestJson(`/api/charts/${id}/audit-events`, jsonInit('POST', { action }));
 }
 
-export function acquireChartLock(id: string, holderId: string): Promise<ChartLockState> {
-  return requestJson<ChartLockState>(
-    `/api/charts/${id}/lock`,
+export function acquirePatientLock(id: string, holderId: string): Promise<PatientLockState> {
+  return requestJson<PatientLockState>(
+    `/api/patients/${id}/lock`,
     jsonInit('POST', { holder_id: holderId })
   );
 }
 
-export function heartbeatChartLock(id: string, holderId: string): Promise<ChartLockState> {
-  return requestJson<ChartLockState>(
-    `/api/charts/${id}/lock/heartbeat`,
+export function heartbeatPatientLock(id: string, holderId: string): Promise<PatientLockState> {
+  return requestJson<PatientLockState>(
+    `/api/patients/${id}/lock/heartbeat`,
     jsonInit('POST', { holder_id: holderId })
   );
 }
 
-export function releaseChartLock(id: string, holderId: string): Promise<ChartLockState> {
-  return requestJson<ChartLockState>(
-    `/api/charts/${id}/lock/release`,
+export function releasePatientLock(id: string, holderId: string): Promise<PatientLockState> {
+  return requestJson<PatientLockState>(
+    `/api/patients/${id}/lock/release`,
     jsonInit('POST', { holder_id: holderId })
   );
 }
 
 /** Fire-and-forget release on page close (keepalive + auth header). */
-export function releaseChartLockBeacon(id: string, holderId: string): void {
+export function releasePatientLockBeacon(id: string, holderId: string): void {
   const token = getToken();
-  void fetch(`/api/charts/${id}/lock/release`, {
+  void fetch(`/api/patients/${id}/lock/release`, {
     method: 'POST',
     keepalive: true,
     headers: {

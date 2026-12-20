@@ -18,7 +18,14 @@ from app.audit import (
     summarize,
 )
 from app.db import get_db
-from app.models import Chart, Patient
+from app.edit_lock import (
+    acquire_lock,
+    assert_lock_holder,
+    heartbeat_lock,
+    lock_body,
+    release_lock,
+)
+from app.models import Chart, Patient, PatientEditLock
 from app.routers.common import (
     get_owned_patient,
     patient_charts,
@@ -26,6 +33,8 @@ from app.routers.common import (
     touch,
 )
 from app.schemas import (
+    DeletePayload,
+    LockPayload,
     PatientBatchIdsPayload,
     PatientBatchImportPayload,
     PatientPayload,
@@ -243,6 +252,8 @@ async def batch_import_patients(
                 patient = None
                 status = "renamed"
             else:
+                # Overwriting a patient another session is editing is refused.
+                await assert_lock_holder(db, existing.id, payload.lock_holder_id)
                 status = "overwritten"
         if patient is None:
             patient = Patient(owner_id=user.id, record_no=record_no)
@@ -302,9 +313,14 @@ async def batch_delete_patients(
     db: AsyncSession = Depends(get_db),
 ):
     patients = await _owned_patients(db, user.id, payload.patient_ids)
+    for patient in patients:
+        await assert_lock_holder(db, patient.id, payload.lock_holder_id)
     now = datetime.now(timezone.utc)
     chart_total = 0
     for patient in patients:
+        lock_row = await db.get(PatientEditLock, patient.id)
+        if lock_row is not None:
+            await db.delete(lock_row)
         charts = await patient_charts(db, user.id, patient.id)
         chart_total += len(charts)
         async with safe_audit(db):
@@ -348,7 +364,22 @@ async def update_patient(
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
+    await assert_lock_holder(db, patient_id, payload.lock_holder_id)
+    if (
+        payload.expected_version is not None
+        and payload.expected_version != int(patient.version or 1)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "VERSION_CONFLICT",
+                "message": "患者信息已被其他设备修改",
+                "version": int(patient.version or 1),
+                "updated_at": patient.updated_at.isoformat(),
+            },
+        )
     before = patient_state(patient)
+    base_version = int(patient.version or 1)
     fields = payload.model_fields_set
     if "name" in fields:
         name = (payload.name or "").strip()
@@ -380,6 +411,7 @@ async def update_patient(
                 entity_id=patient.id, action="patient.update",
                 patient_id=patient.id, changes=changes,
                 summary=summarize("patient.update", changes, patient.record_no),
+                base_version=base_version, new_version=int(patient.version or 1),
                 request=request,
             )
     await db.commit()
@@ -391,10 +423,17 @@ async def update_patient(
 async def delete_patient(
     patient_id: uuid.UUID,
     request: Request,
+    payload: DeletePayload | None = None,
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
+    await assert_lock_holder(
+        db, patient_id, payload.lock_holder_id if payload else None
+    )
+    lock_row = await db.get(PatientEditLock, patient_id)
+    if lock_row is not None:
+        await db.delete(lock_row)
     charts_before = await patient_charts(db, user.id, patient_id)
     async with safe_audit(db):
         await flush_patient_buffers(db, patient_id, user=user, request=request)
@@ -418,3 +457,49 @@ async def delete_patient(
         )
     await db.commit()
     return {"deleted": True}
+
+
+# ---- patient edit lease -------------------------------------------------
+# Opening a patient acquires the lease (click = enter editing); another
+# live session makes the opener read-only with a takeover action.
+
+@router.post("/{patient_id}/lock")
+async def acquire_patient_lock(
+    patient_id: uuid.UUID,
+    payload: LockPayload,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    patient = await get_owned_patient(db, user.id, patient_id)
+    lock = await acquire_lock(
+        db, patient=patient, user=user, holder_id=payload.holder_id, request=request
+    )
+    return lock_body(lock)
+
+
+@router.post("/{patient_id}/lock/heartbeat")
+async def heartbeat_patient_lock(
+    patient_id: uuid.UUID,
+    payload: LockPayload,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await get_owned_patient(db, user.id, patient_id)
+    lock = await heartbeat_lock(db, patient_id=patient_id, holder_id=payload.holder_id)
+    return lock_body(lock)
+
+
+@router.post("/{patient_id}/lock/release")
+async def release_patient_lock(
+    patient_id: uuid.UUID,
+    payload: LockPayload,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await get_owned_patient(db, user.id, patient_id)
+    await release_lock(
+        db, patient_id=patient_id, holder_id=payload.holder_id, user=user, request=request
+    )
+    return {"locked": False}
