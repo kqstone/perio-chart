@@ -2,6 +2,8 @@
 // Access token (Bearer) is kept in localStorage; there is no cookie session.
 import type {
   AdminSettings,
+  AccountAuditItem,
+  AdminAuditPage,
   AuditEventItem,
   AuthConfig,
   AuthUser,
@@ -361,4 +363,35 @@ export async function ssoCreateAccount(bindTicket: string): Promise<SsoBindResul
   );
   if (body.status === 'ok') setToken(body.access_token);
   return body;
+}
+
+export function fetchAdminAudit(params: {
+  actor?: string;
+  action?: string;
+  riskOnly?: boolean;
+  cursorAt?: string;
+  cursorId?: string;
+  limit?: number;
+}): Promise<AdminAuditPage> {
+  const q = new URLSearchParams();
+  if (params.actor) q.set('actor', params.actor);
+  if (params.action) q.set('action', params.action);
+  if (params.riskOnly) q.set('risk_only', 'true');
+  if (params.cursorAt) q.set('cursor_at', params.cursorAt);
+  if (params.cursorId) q.set('cursor_id', params.cursorId);
+  q.set('limit', String(params.limit ?? 50));
+  return requestJson(`/api/admin/audit?${q.toString()}`);
+}
+
+export function purgeAdminAudit(): Promise<{ purged_events: number; purged_snapshots: number }> {
+  return requestJson('/api/admin/audit/purge', jsonInit('POST', {}));
+}
+
+export function fetchAccountAuditLogs(page: number): Promise<{
+  items: AccountAuditItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}> {
+  return requestJson(`/api/v1/admin/account/audit-logs?page=${page}&page_size=50`);
 }

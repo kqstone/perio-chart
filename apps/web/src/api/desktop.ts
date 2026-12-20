@@ -199,3 +199,15 @@ export function ssoBindExisting(): Promise<SsoBindResult> {
 export function ssoCreateAccount(): Promise<SsoBindResult> {
   return unsupported();
 }
+
+export function fetchAdminAudit(): Promise<never> {
+  return unsupported();
+}
+
+export function purgeAdminAudit(): Promise<never> {
+  return unsupported();
+}
+
+export function fetchAccountAuditLogs(): Promise<never> {
+  return unsupported();
+}

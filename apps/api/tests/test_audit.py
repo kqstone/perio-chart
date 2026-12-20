@@ -219,3 +219,74 @@ async def test_owner_isolation_and_append_only(client, mail_codes):
             async with db.begin_nested():
                 await db.execute(text("UPDATE audit_events SET summary = 'x'"))
         await db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
+    headers, patient, chart = await _make(client, "AUD-ADMIN")
+    # Non-admin is rejected.
+    email = "audit-admin-other@example.com"
+    await client.post("/api/v1/auth/send-code", json={"email": email, "purpose": "register"})
+    code = mail_codes.get((email, "register"))
+    res = await client.post(
+        "/api/v1/auth/register",
+        json={"username": "auditadminother", "email": email,
+              "password": "OtherPass1!", "code": code},
+    )
+    assert res.status_code in (200, 201), res.text
+    other = auth(await login(client, "auditadminother", "OtherPass1!"))
+    assert (await client.get("/api/admin/audit", headers=other)).status_code == 403
+    assert (await client.post("/api/admin/audit/purge", json={}, headers=other)).status_code == 403
+
+    # Admin list: env fields present, action filter works.
+    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=headers)
+    assert res.status_code == 200, res.text
+    items = res.json()["items"]
+    assert items and all(e["action"] == "patient.create" for e in items)
+    assert all("ip" in e and "owner_id" in e for e in items)
+    # Actor filter + cursor pagination walks without repeats.
+    seen = []
+    cursor = {}
+    for _ in range(10):
+        res = await client.get(
+            "/api/admin/audit", params={"actor": "admin", "limit": 1, **cursor}, headers=headers
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        seen.extend(e["id"] for e in body["items"])
+        if not body["next_cursor"]:
+            break
+        cursor = body["next_cursor"]
+    assert len(seen) >= 2 and len(seen) == len(set(seen))
+    # Risk-only filter returns only risk actions.
+    res = await client.get("/api/admin/audit", params={"risk_only": True}, headers=headers)
+    assert all(e["action"] in ("lock.takeover", "chart.force_overwrite",
+                               "chart.delete", "patient.delete") for e in res.json()["items"])
+
+    # Purge: backdate one normal event past retention (trigger blocks
+    # UPDATE, so insert an old row directly), keep a recent one.
+    from app.db import async_session_maker as async_session
+    from app.models import AuditEvent
+    import uuid as _uuid
+
+    old_id = _uuid.uuid4()
+    async with async_session() as db:
+        db.add(AuditEvent(
+            id=old_id, occurred_at=datetime.now(timezone.utc) - timedelta(days=1200),
+            owner_id=_uuid.uuid4(), actor_name="admin", entity_type="chart",
+            action="chart.update", summary="old",
+        ))
+        await db.commit()
+    res = await client.post("/api/admin/audit/purge", json={}, headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()["purged_events"] >= 1
+    res = await client.get("/api/admin/audit", params={"action": "audit.purge"}, headers=headers)
+    assert res.status_code == 200 and res.json()["items"], "purge itself is audited"
+    # Recent events survive; append-only trigger is back on.
+    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=headers)
+    assert res.json()["items"]
+    async with async_session() as db:
+        with pytest.raises(Exception):
+            async with db.begin_nested():
+                await db.execute(text("DELETE FROM audit_events"))
+        await db.rollback()
