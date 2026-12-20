@@ -289,7 +289,12 @@ async def heartbeat_lock(
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_chart(db, user.id, chart_id)
-    lock = await _live_lock(db, chart_id)
+    # Revive our own expired lease: background-tab timer throttling or
+    # sleep can stall heartbeats past the TTL while nobody else took over.
+    # Only a missing row or a different holder means the lock is truly lost
+    # (the frontend then re-acquires to tell "nobody holds it" apart from
+    # "another session holds it").
+    lock = await db.get(ChartEditLock, chart_id)
     if lock is None or lock.holder_id != payload.holder_id:
         raise HTTPException(
             status_code=409,

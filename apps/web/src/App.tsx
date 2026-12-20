@@ -276,6 +276,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   });
   const [lockMode, setLockMode] = useState<'editor' | 'readonly' | null>(null);
   const lockRef = useRef<{ chartId: string; mode: 'editor' | 'readonly' } | null>(null);
+  const lockRenewRef = useRef<{ chartId: string; promise: Promise<void> } | null>(null);
   const versionRef = useRef<number>(1);
   const snapshotRef = useRef<ChartSnapshot | null>(null);
 
@@ -554,20 +555,61 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChart?.id, chartDate, currentChartData, praInputs, readOnly]);
 
-  // Heartbeat while holding the edit lock; losing it flips to read-only.
+  // Heartbeat while holding the edit lock. A 409 only means our lease is
+  // gone (expired while the tab was backgrounded/asleep, or taken over);
+  // re-acquire first: success = nobody else holds it, stay editor silently.
+  // Only a conflicting re-acquire means another session is editing.
   useEffect(() => {
     if (isDesktopApp || lockMode !== 'editor' || !activeChart) return;
     const chartId = activeChart.id;
-    const timer = window.setInterval(() => {
-      heartbeatChartLock(chartId, lockHolderId()).catch((err) => {
-        if (err instanceof ApiError && err.status === 409) {
-          lockRef.current = { chartId, mode: 'readonly' };
-          setLockMode('readonly');
-          message.warning('编辑锁已失效，当前为只读');
+    const stillEditing = () =>
+      lockRef.current?.chartId === chartId && lockRef.current.mode === 'editor';
+    const renew = () => {
+      if (lockRenewRef.current?.chartId === chartId) return;
+      const promise = (async () => {
+        try {
+          await heartbeatChartLock(chartId, lockHolderId());
+          return;
+        } catch (err) {
+          if (!(err instanceof ApiError && err.status === 409)) return;
         }
+        try {
+          await acquireChartLock(chartId, lockHolderId());
+          if (!stillEditing()) {
+            // Switched chart/patient mid-flight: don't keep the old lock.
+            releaseChartLock(chartId, lockHolderId()).catch(() => undefined);
+          }
+        } catch (err) {
+          if (
+            err instanceof ApiError &&
+            (err.code === 'CHART_LOCKED' || err.status === 409) &&
+            stillEditing()
+          ) {
+            lockRef.current = { chartId, mode: 'readonly' };
+            setLockMode('readonly');
+            message.warning('该检查表正在被其他设备编辑，当前为只读');
+          }
+          // Network/other errors: keep editing, next heartbeat retries.
+        }
+      })();
+      lockRenewRef.current = { chartId, promise };
+      void promise.finally(() => {
+        if (lockRenewRef.current?.promise === promise) lockRenewRef.current = null;
       });
-    }, 30000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(renew, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') renew();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', renew);
+    window.addEventListener('online', renew);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', renew);
+      window.removeEventListener('online', renew);
+    };
   }, [activeChart, lockMode, message]);
 
   // Warn on close with unsaved changes; release the lock best-effort.
