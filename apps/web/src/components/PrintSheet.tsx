@@ -19,7 +19,10 @@ export const PrintSheet: React.FC<{
   chartData: ChartData;
   stats: ExamStats;
   pra: PraResult;
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra }) => (
+  /** 1-based page position when printing several sheets at once. */
+  pageIndex?: number;
+  pageTotal?: number;
+}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal }) => (
   <div className="print-sheet" aria-hidden="true">
     <div className="print-sheet-title">牙周检查表</div>
     <div className="print-sheet-patient">
@@ -105,5 +108,10 @@ export const PrintSheet: React.FC<{
     <div className="print-sheet-disclaimer">
       统计与 PRA 参考分层（Lang &amp; Tonetti 文献模型）为录入数据的计算结果，不构成诊断或治疗建议，临床决策由医生结合检查判断。
     </div>
+    {pageIndex && pageTotal && pageTotal > 1 ? (
+      <div className="print-sheet-page-number">
+        第 {pageIndex} / {pageTotal} 页
+      </div>
+    ) : null}
   </div>
 );

@@ -22,7 +22,6 @@ import {
 import {
   ArrowLeftOutlined,
   CalendarOutlined,
-  CheckSquareOutlined,
   CloseOutlined,
   DownloadOutlined,
   DeleteOutlined,
@@ -254,6 +253,9 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const patientListRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const patientsRef = useRef<PatientSummary[]>([]);
   useEffect(() => {
@@ -682,6 +684,59 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const exitSelectionMode = () => {
     setSelectionMode(false);
     setSelectedPatientIds([]);
+  };
+
+  // Selection mode is entered by long-press (~500ms) or right-click on a
+  // patient row; there is no visible 选择 button. The row that triggered
+  // entry starts out selected.
+  const enterSelectionMode = (id: string) => {
+    setSelectionMode(true);
+    setSelectedPatientIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  const handleRowPointerDown = (id: string, e: React.PointerEvent) => {
+    if (selectionMode || e.button !== 0) return;
+    cancelLongPress();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressTriggeredRef.current = id;
+      // Expire the click-suppression flag if no click follows the press.
+      window.setTimeout(() => {
+        if (longPressTriggeredRef.current === id) longPressTriggeredRef.current = null;
+      }, 1000);
+      enterSelectionMode(id);
+    }, 500);
+  };
+
+  const handleRowPointerMove = (e: React.PointerEvent) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancelLongPress();
+  };
+
+  const handleRowClick = (id: string) => {
+    // The click that follows a long-press must not toggle/open the row.
+    if (longPressTriggeredRef.current === id) {
+      longPressTriggeredRef.current = null;
+      return;
+    }
+    if (selectionMode) togglePatientSelected(id);
+    else void guardLeave(() => openPatient(id));
+  };
+
+  const handleRowContextMenu = (id: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    cancelLongPress();
+    enterSelectionMode(id);
   };
 
   const handleBatchExport = async () => {
@@ -1259,13 +1314,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                 >
                   新建患者
                 </Button>
-                <Button
-                  size="large"
-                  icon={<CheckSquareOutlined />}
-                  onClick={() => setSelectionMode(true)}
-                >
-                  选择
-                </Button>
                 <input
                   ref={importFileRef}
                   type="file"
@@ -1289,11 +1337,13 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     type="button"
                     className={`patient-row${selectionMode && selectedPatientIds.includes(item.id) ? ' selected' : ''}`}
                     aria-pressed={selectionMode ? selectedPatientIds.includes(item.id) : undefined}
-                    onClick={() =>
-                      selectionMode
-                        ? togglePatientSelected(item.id)
-                        : void guardLeave(() => openPatient(item.id))
-                    }
+                    onClick={() => handleRowClick(item.id)}
+                    onPointerDown={(e) => handleRowPointerDown(item.id, e)}
+                    onPointerMove={handleRowPointerMove}
+                    onPointerUp={cancelLongPress}
+                    onPointerLeave={cancelLongPress}
+                    onPointerCancel={cancelLongPress}
+                    onContextMenu={(e) => handleRowContextMenu(item.id, e)}
                   >
                     {selectionMode ? (
                       <Checkbox
@@ -2083,6 +2133,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             chartData={sheet.data}
             stats={computeExamStats(sheet.data)}
             pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate)}
+            pageIndex={index + 1}
+            pageTotal={printSheets.length}
           />
         ))
       ) : activePatient && activeChart ? (
