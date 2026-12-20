@@ -17,6 +17,7 @@ export interface PatientSummary {
   name: string;
   gender: Gender;
   birth_date: string;
+  version: number;
   created_at: string;
   updated_at: string;
   chart_count: number;
@@ -41,6 +42,8 @@ export interface PatientDetail {
   name: string;
   gender: Gender;
   birth_date: string;
+  /** Basic-info optimistic-lock version (chart saves do not bump it). */
+  version: number;
   created_at: string;
   updated_at: string;
   charts: ChartSummary[];
@@ -57,6 +60,11 @@ export interface PatientPayload {
   gender: Gender;
   birth_date: string;
   record_no: string;
+}
+
+export interface PatientUpdatePayload extends PatientPayload {
+  expected_version?: number;
+  lock_holder_id?: string;
 }
 
 export type PatientImportConflictStrategy = 'skip' | 'overwrite' | 'rename';
@@ -103,6 +111,7 @@ export interface ChartPayload {
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
   audit_source?: string;
+  lock_holder_id?: string;
 }
 
 export interface ChartUpdatePayload {
@@ -163,7 +172,7 @@ export interface AccountAuditItem {
   created_at: string;
 }
 
-export interface ChartLockState {
+export interface PatientLockState {
   locked: boolean;
   holder_id?: string;
   expires_at?: string;
@@ -284,16 +293,16 @@ export const createPatientChart = impl.createPatientChart;
 export const fetchChart = impl.fetchChart;
 export const updateChart = impl.updateChart;
 export const deleteChart = impl.deleteChart;
-export const acquireChartLock = impl.acquireChartLock;
-export const heartbeatChartLock = impl.heartbeatChartLock;
-export const releaseChartLock = impl.releaseChartLock;
+export const acquirePatientLock = impl.acquirePatientLock;
+export const heartbeatPatientLock = impl.heartbeatPatientLock;
+export const releasePatientLock = impl.releasePatientLock;
 export const fetchPatientAudit = impl.fetchPatientAudit;
 export const fetchChartAudit = impl.fetchChartAudit;
 export const recordChartAuditEvent = impl.recordChartAuditEvent;
 
 /** Best-effort lock release on page close; no-op on desktop. */
-export function releaseChartLockBeacon(id: string, holderId: string): void {
-  if (impl === http) http.releaseChartLockBeacon(id, holderId);
+export function releasePatientLockBeacon(id: string, holderId: string): void {
+  if (impl === http) http.releasePatientLockBeacon(id, holderId);
 }
 
 export const fetchAuthConfig = impl.fetchAuthConfig;

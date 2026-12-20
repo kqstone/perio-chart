@@ -49,7 +49,7 @@ import {
 } from '@kqstone/perio-chart';
 import {
   ApiError,
-  acquireChartLock,
+  acquirePatientLock,
   createPatient,
   createPatientChart,
   deleteChart,
@@ -64,11 +64,11 @@ import {
   fetchPatientsPage,
   formatAge,
   genderLabel,
-  heartbeatChartLock,
+  heartbeatPatientLock,
   isDesktopApp,
-  releaseChartLock,
+  releasePatientLock,
   recordChartAuditEvent,
-  releaseChartLockBeacon,
+  releasePatientLockBeacon,
   updateChart,
   updatePatient,
   type AuditEventItem,
@@ -275,8 +275,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     mode: 'create',
   });
   const [lockMode, setLockMode] = useState<'editor' | 'readonly' | null>(null);
-  const lockRef = useRef<{ chartId: string; mode: 'editor' | 'readonly' } | null>(null);
-  const lockRenewRef = useRef<{ chartId: string; promise: Promise<void> } | null>(null);
+  const lockRef = useRef<{ patientId: string; mode: 'editor' | 'readonly' } | null>(null);
+  const lockRenewRef = useRef<{ patientId: string; promise: Promise<void> } | null>(null);
   const versionRef = useRef<number>(1);
   const snapshotRef = useRef<ChartSnapshot | null>(null);
 
@@ -405,37 +405,40 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     return () => observer.disconnect();
   }, [loadNextPage, view]);
 
-  // ---- edit lock (web) + auto-save --------------------------------------
+  // ---- patient edit lock (web) + auto-save -------------------------------
+  // Opening a patient enters editing and acquires the patient lease
+  // (basic info + all charts); leaving releases it. Another live session
+  // holding it makes this one read-only until takeover/expiry.
   const releaseCurrentLock = useCallback(async () => {
     const held = lockRef.current;
     lockRef.current = null;
     setLockMode(null);
     if (held && held.mode === 'editor' && !isDesktopApp) {
       try {
-        await releaseChartLock(held.chartId, lockHolderId());
+        await releasePatientLock(held.patientId, lockHolderId());
       } catch {
         // Lease expires on its own; releasing is best-effort.
       }
     }
   }, []);
 
-  const acquireLock = useCallback(async (chartId: string) => {
+  const acquireLock = useCallback(async (patientId: string) => {
     if (isDesktopApp) {
-      lockRef.current = { chartId, mode: 'editor' };
+      lockRef.current = { patientId, mode: 'editor' };
       setLockMode('editor');
       return;
     }
     try {
-      await acquireChartLock(chartId, lockHolderId());
-      lockRef.current = { chartId, mode: 'editor' };
+      await acquirePatientLock(patientId, lockHolderId());
+      lockRef.current = { patientId, mode: 'editor' };
       setLockMode('editor');
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'CHART_LOCKED') {
-        lockRef.current = { chartId, mode: 'readonly' };
+      if (err instanceof ApiError && err.code === 'PATIENT_LOCKED') {
+        lockRef.current = { patientId, mode: 'readonly' };
         setLockMode('readonly');
       } else {
         // Lock service unreachable: fall back to optimistic-lock only.
-        lockRef.current = { chartId, mode: 'editor' };
+        lockRef.current = { patientId, mode: 'editor' };
         setLockMode('editor');
       }
     }
@@ -445,9 +448,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     async (chartId: string) => {
       setLoadingChart(true);
       try {
-        if (lockRef.current && lockRef.current.chartId !== chartId) {
-          await releaseCurrentLock();
-        }
         const detail = await fetchChart(chartId);
         const normalized = buildChartData(detail.data);
         const inputs: PraInputs = {
@@ -470,7 +470,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         setChartDate(detail.chart_date);
         setFloatPanel(null);
         setActiveChart({ ...detail, data: normalized });
-        await acquireLock(chartId);
         return { ...detail, data: normalized };
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载牙周检查表失败');
@@ -479,7 +478,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         setLoadingChart(false);
       }
     },
-    [acquireLock, historyClear, message, releaseCurrentLock]
+    [historyClear, message]
   );
 
   const autoSave = useAutoSave<ChartSnapshot, ChartUpdatePayload>({
@@ -560,39 +559,39 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   // re-acquire first: success = nobody else holds it, stay editor silently.
   // Only a conflicting re-acquire means another session is editing.
   useEffect(() => {
-    if (isDesktopApp || lockMode !== 'editor' || !activeChart) return;
-    const chartId = activeChart.id;
+    if (isDesktopApp || lockMode !== 'editor' || !activePatient) return;
+    const patientId = activePatient.id;
     const stillEditing = () =>
-      lockRef.current?.chartId === chartId && lockRef.current.mode === 'editor';
+      lockRef.current?.patientId === patientId && lockRef.current.mode === 'editor';
     const renew = () => {
-      if (lockRenewRef.current?.chartId === chartId) return;
+      if (lockRenewRef.current?.patientId === patientId) return;
       const promise = (async () => {
         try {
-          await heartbeatChartLock(chartId, lockHolderId());
+          await heartbeatPatientLock(patientId, lockHolderId());
           return;
         } catch (err) {
           if (!(err instanceof ApiError && err.status === 409)) return;
         }
         try {
-          await acquireChartLock(chartId, lockHolderId());
+          await acquirePatientLock(patientId, lockHolderId());
           if (!stillEditing()) {
-            // Switched chart/patient mid-flight: don't keep the old lock.
-            releaseChartLock(chartId, lockHolderId()).catch(() => undefined);
+            // Switched patient mid-flight: don't keep the old lock.
+            releasePatientLock(patientId, lockHolderId()).catch(() => undefined);
           }
         } catch (err) {
           if (
             err instanceof ApiError &&
-            (err.code === 'CHART_LOCKED' || err.status === 409) &&
+            (err.code === 'PATIENT_LOCKED' || err.status === 409) &&
             stillEditing()
           ) {
-            lockRef.current = { chartId, mode: 'readonly' };
+            lockRef.current = { patientId, mode: 'readonly' };
             setLockMode('readonly');
-            message.warning('该检查表正在被其他设备编辑，当前为只读');
+            message.warning('该患者正在被其他设备编辑，当前为只读');
           }
           // Network/other errors: keep editing, next heartbeat retries.
         }
       })();
-      lockRenewRef.current = { chartId, promise };
+      lockRenewRef.current = { patientId, promise };
       void promise.finally(() => {
         if (lockRenewRef.current?.promise === promise) lockRenewRef.current = null;
       });
@@ -610,7 +609,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
       window.removeEventListener('focus', renew);
       window.removeEventListener('online', renew);
     };
-  }, [activeChart, lockMode, message]);
+  }, [activePatient, lockMode, message]);
 
   // Warn on close with unsaved changes; release the lock best-effort.
   useEffect(() => {
@@ -620,7 +619,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
       }
       const held = lockRef.current;
       if (held && held.mode === 'editor' && !isDesktopApp) {
-        releaseChartLockBeacon(held.chartId, lockHolderId());
+        releasePatientLockBeacon(held.patientId, lockHolderId());
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -631,8 +630,12 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const openPatient = useCallback(
     async (patientId: string, preferredChartId?: string, targetTab: PatientTab = 'chart') => {
       try {
+        if (lockRef.current && lockRef.current.patientId !== patientId) {
+          await releaseCurrentLock();
+        }
         const detail = await fetchPatient(patientId);
         setActivePatient(detail);
+        await acquireLock(patientId);
         setDraft({
           name: detail.name,
           record_no: detail.record_no,
@@ -655,7 +658,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             setLatestChart({ ...latest, data: buildChartData(latest.data) });
           }
         } else {
-          await releaseCurrentLock();
           setActiveChart(null);
           setLatestChart(null);
           setChartDate('');
@@ -664,7 +666,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         message.error(err instanceof Error ? err.message : '加载患者信息失败');
       }
     },
-    [loadChartDetail, message, releaseCurrentLock]
+    [acquireLock, loadChartDetail, message, releaseCurrentLock]
   );
 
   /** Flush pending auto-save before leaving; block on failure. */
@@ -696,13 +698,36 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
       const chart = await createPatientChart(created.id, {
         chart_date: new Date().toISOString().slice(0, 10),
         data: createDefaultChartData(),
+        lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       setPatientModal({ open: false, mode: 'create' });
       message.success(`患者已保存，病历号 ${created.record_no}`);
       void loadFirstPage(searchQuery);
       await openPatient(created.id, chart.id, 'chart');
     } else if (activePatient) {
-      const updated = await updatePatient(activePatient.id, values);
+      let updated;
+      try {
+        updated = await updatePatient(activePatient.id, {
+          ...values,
+          expected_version: activePatient.version,
+          lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
+          const fresh = await fetchPatient(activePatient.id);
+          setActivePatient(fresh);
+          setDraft({
+            name: fresh.name,
+            record_no: fresh.record_no,
+            gender: fresh.gender,
+            birth_date: fresh.birth_date,
+          });
+          throw new Error('患者信息已被其他设备修改，已刷新为最新，请核对后重新保存', {
+            cause: err,
+          });
+        }
+        throw err;
+      }
       setActivePatient(updated);
       setDraft({
         name: updated.name,
@@ -825,7 +850,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     if (!importState) return;
     setBatchBusy(true);
     try {
-      const result = await importPatients(importState.pkg, importState.strategy);
+      const result = await importPatients(importState.pkg, importState.strategy, isDesktopApp ? undefined : lockHolderId());
       setImportState(null);
       void loadFirstPage(searchQuery);
       modal.info({
@@ -864,7 +889,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     const doDelete = async () => {
       setBatchBusy(true);
       try {
-        const result = await deletePatientsBatch(selectedPatientIds);
+        const result = await deletePatientsBatch(selectedPatientIds, isDesktopApp ? undefined : lockHolderId());
         message.success(`已删除 ${result.deleted} 位患者（${result.charts} 张检查表）`);
         exitSelectionMode();
         void loadFirstPage(searchQuery);
@@ -948,8 +973,9 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const handleDeletePatient = async () => {
     if (!activePatient) return;
     try {
-      await releaseCurrentLock();
-      await deletePatient(activePatient.id);
+      await deletePatient(activePatient.id, isDesktopApp ? undefined : lockHolderId());
+      lockRef.current = null;
+      setLockMode(null);
       message.success('已删除患者档案');
       setActivePatient(null);
       setActiveChart(null);
@@ -1061,12 +1087,12 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   }, [activeChart, handleRedo, handleUndo, readOnly]);
 
   const handleTakeover = async () => {
-    if (!activeChart) return;
+    if (!activePatient) return;
     try {
-      await acquireChartLock(activeChart.id, lockHolderId());
-      lockRef.current = { chartId: activeChart.id, mode: 'editor' };
+      await acquirePatientLock(activePatient.id, lockHolderId());
+      lockRef.current = { patientId: activePatient.id, mode: 'editor' };
       setLockMode('editor');
-      await loadChartDetail(activeChart.id);
+      await openPatient(activePatient.id, activeChart?.id, tab);
       message.success('已接管编辑');
     } catch (err) {
       message.warning(
@@ -1099,6 +1125,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         chart_date: values.chart_date,
         data: values.copy_from_chart_id ? undefined : createDefaultChartData(),
         copy_from_chart_id: values.copy_from_chart_id,
+        lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       message.success('已新建牙周检查表');
       setNewChartModalOpen(false);
@@ -1114,8 +1141,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const handleDeleteChart = async (chartId: string) => {
     if (!activePatient) return;
     try {
-      if (lockRef.current?.chartId === chartId) await releaseCurrentLock();
-      await deleteChart(chartId);
+      await deleteChart(chartId, isDesktopApp ? undefined : lockHolderId());
       message.success('已删除该次检查记录');
       void loadFirstPage(searchQuery);
       await openPatient(activePatient.id, undefined, 'chart');
@@ -1148,6 +1174,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
           chart_date: importedDate,
           data: normalizedData,
           audit_source: 'qr_scan',
+          lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
         });
         void loadFirstPage(searchQuery);
         await openPatient(targetPatientId, createdChart.id, 'chart');
@@ -1498,6 +1525,19 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
 
             <div className={`patient-body${tab === 'chart' && activePatient ? ' is-chart' : ''}`}>
               <div className="patient-body-inner">
+            {readOnly && activePatient ? (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                title="该患者正在被其他设备编辑，当前为只读"
+                action={
+                  <Button size="small" onClick={() => void handleTakeover()}>
+                    接管编辑
+                  </Button>
+                }
+              />
+            ) : null}
             {tab === 'basic' ? (
               <div className="basic-layout">
                 <div className="basic-main">
@@ -1507,6 +1547,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                   extra={
                     <Button
                       icon={<EditOutlined />}
+                      disabled={readOnly}
                       onClick={() => setPatientModal({ open: true, mode: 'edit' })}
                     >
                       修改
@@ -1572,7 +1613,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         cancelText="取消"
                         onConfirm={() => void handleDeletePatient()}
                       >
-                        <Button danger icon={<DeleteOutlined />}>
+                        <Button danger icon={<DeleteOutlined />} disabled={readOnly}>
                           删除患者
                         </Button>
                       </Popconfirm>
@@ -1615,6 +1656,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     <button
                       type="button"
                       className="date-item new"
+                      disabled={readOnly}
                       onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
                     >
                       <PlusOutlined /> 新建检查
@@ -1647,6 +1689,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                           <button
                             type="button"
                             className="date-del-btn"
+                            disabled={readOnly}
                             aria-label={`删除 ${chart.chart_date} 检查记录`}
                             title="删除本次检查"
                             onClick={(e) => e.stopPropagation()}
@@ -1687,6 +1730,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       <Button
                         icon={<ScanOutlined />}
                         aria-label="扫码导入"
+                        disabled={readOnly}
                         onClick={() => setScanQrOpen(true)}
                       />
                     </Tooltip>
@@ -1804,19 +1848,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     </Tooltip>
                   </div>
 
-                  {readOnly && activeChart ? (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      style={{ marginBottom: 12 }}
-                      title="该检查表正在被其他设备编辑，当前为只读"
-                      action={
-                        <Button size="small" onClick={() => void handleTakeover()}>
-                          接管编辑
-                        </Button>
-                      }
-                    />
-                  ) : null}
                   {autoSave.status === 'conflict' && activeChart ? (
                     <Alert
                       type="error"
@@ -1845,6 +1876,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         <Button
                           type="primary"
                           icon={<PlusOutlined />}
+                          disabled={readOnly}
                           onClick={() => setNewChartModalOpen(true)}
                         >
                           立即新建检查表

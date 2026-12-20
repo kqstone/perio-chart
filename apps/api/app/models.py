@@ -94,15 +94,16 @@ class Chart(SyncColumns, Base):
     systemic: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
 
 
-class ChartEditLock(Base):
-    """Web edit lease for one chart: the holder may edit, other sessions
-    of the same owner open read-only until the lease expires (heartbeat
-    renews it) or is released. holder_id is a per-tab session id."""
+class PatientEditLock(Base):
+    """Web edit lease for one patient (basic info + all charts): opening
+    the patient acquires it, the holder may edit, other sessions of the
+    same owner open read-only until the lease expires (heartbeat renews
+    it) or is released. holder_id is a per-tab session id."""
 
-    __tablename__ = "chart_edit_locks"
+    __tablename__ = "patient_edit_locks"
 
-    chart_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("charts.id", ondelete="CASCADE"), primary_key=True
+    patient_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True
     )
     owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     holder_id: Mapped[str] = mapped_column(String(64), nullable=False)

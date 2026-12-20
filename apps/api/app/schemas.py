@@ -23,6 +23,10 @@ class PatientUpdatePayload(BaseModel):
     gender: Optional[Gender] = None
     birth_date: Optional[str] = Field(default=None, max_length=32)
     record_no: Optional[str] = Field(default=None, max_length=64)
+    # Optimistic lock for basic info, same contract as chart updates.
+    expected_version: Optional[int] = None
+    # Patient edit-lease holder (per-tab session id).
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ChartCreatePayload(BaseModel):
@@ -34,6 +38,7 @@ class ChartCreatePayload(BaseModel):
     systemic: Optional[Systemic] = None
     # Audit provenance, e.g. "qr_scan" for QR-code import.
     audit_source: Optional[str] = Field(default=None, max_length=32)
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ChartUpdatePayload(BaseModel):
@@ -45,16 +50,20 @@ class ChartUpdatePayload(BaseModel):
     # Optimistic lock: when set, the update only applies if the stored
     # version still matches; mismatch returns 409 VERSION_CONFLICT.
     expected_version: Optional[int] = None
-    # Edit-lease holder (per-tab session id); writes are refused while a
-    # different holder's lease is live.
+    # Patient edit-lease holder (per-tab session id); writes are refused
+    # while a different holder's lease is live.
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
     audit_source: Optional[str] = Field(default=None, max_length=32)
     # True when the user chose "force overwrite" after a version conflict.
     force_overwrite: bool = False
 
 
-class ChartLockPayload(BaseModel):
+class LockPayload(BaseModel):
     holder_id: str = Field(min_length=1, max_length=64)
+
+
+class DeletePayload(BaseModel):
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class AdminSettingsPayload(BaseModel):
@@ -82,6 +91,7 @@ class AuditPurgePayload(BaseModel):
 
 class PatientBatchIdsPayload(BaseModel):
     patient_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ExportedChart(BaseModel):
@@ -110,3 +120,4 @@ class PatientExportPackage(BaseModel):
 class PatientBatchImportPayload(BaseModel):
     package: PatientExportPackage
     conflict_strategy: Literal["skip", "overwrite", "rename"] = "skip"
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)

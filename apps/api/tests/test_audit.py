@@ -64,7 +64,7 @@ async def _make(client, record_no="AUD-1"):
 async def test_session_coalescing_net_diff_and_timeline(client):
     headers, patient, chart = await _make(client)
     cid = chart["id"]
-    await client.post(f"/api/charts/{cid}/lock", json={"holder_id": "tab-a"}, headers=headers)
+    await client.post(f"/api/patients/{patient['id']}/lock", json={"holder_id": "tab-a"}, headers=headers)
     # Two autosaves in one session: 3 -> 4 -> back to 3 (undo cancels),
     # plus a real change 5 -> 6. Net diff must contain only the latter.
     for pd in ([5, 4, 4], [6, 4, 3]):
@@ -81,7 +81,7 @@ async def test_session_coalescing_net_diff_and_timeline(client):
     assert "chart.create" in actions and "chart.update" not in actions
     # Release flushes one merged event.
     res = await client.post(
-        f"/api/charts/{cid}/lock/release", json={"holder_id": "tab-a"}, headers=headers
+        f"/api/patients/{patient['id']}/lock/release", json={"holder_id": "tab-a"}, headers=headers
     )
     assert res.status_code == 200
     res = await client.get(f"/api/charts/{cid}/audit", headers=headers)
@@ -139,19 +139,19 @@ async def test_patient_update_delete_and_snapshots(client):
 async def test_takeover_force_overwrite_and_export(client):
     headers, patient, chart = await _make(client, "AUD-3")
     cid = chart["id"]
-    await client.post(f"/api/charts/{cid}/lock", json={"holder_id": "tab-a"}, headers=headers)
+    await client.post(f"/api/patients/{patient['id']}/lock", json={"holder_id": "tab-a"}, headers=headers)
     # Expire the lease in DB, then another session takes over.
     from app.db import async_session_maker as async_session
-    from app.models import ChartEditLock
+    from app.models import PatientEditLock
 
     async with async_session() as db:
         await db.execute(
-            update(ChartEditLock)
-            .where(ChartEditLock.chart_id == cid)
+            update(PatientEditLock)
+            .where(PatientEditLock.patient_id == patient["id"])
             .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
         )
         await db.commit()
-    res = await client.post(f"/api/charts/{cid}/lock", json={"holder_id": "tab-b"}, headers=headers)
+    res = await client.post(f"/api/patients/{patient['id']}/lock", json={"holder_id": "tab-b"}, headers=headers)
     assert res.status_code == 200, res.text
     # Force overwrite records pre-overwrite snapshot + event.
     res = await client.put(
@@ -167,9 +167,13 @@ async def test_takeover_force_overwrite_and_export(client):
     assert res.status_code == 200, res.text
     res = await client.get(f"/api/charts/{cid}/audit", headers=headers)
     actions = [e["action"] for e in res.json()["items"]]
-    assert "lock.takeover" in actions
     assert "chart.force_overwrite" in actions
     assert "print" in actions
+    res = await client.get(f"/api/patients/{patient['id']}/audit", headers=headers)
+    takeover = [e for e in res.json()["items"] if e["action"] == "lock.takeover"]
+    assert len(takeover) == 1
+    assert takeover[0]["entity_type"] == "lock"
+    assert takeover[0]["chart_id"] is None
     async with async_session() as db:
         reasons = (
             await db.execute(
