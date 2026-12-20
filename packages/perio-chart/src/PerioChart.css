@@ -330,6 +330,9 @@
   outline: none;
   transition: all 0.15s ease;
   -moz-appearance: textfield;
+  caret-color: transparent;
+  cursor: pointer;
+  user-select: none;
 }
 
 .three-cell-row input::-webkit-outer-spin-button,
@@ -341,6 +344,11 @@
 .three-cell-row input:focus {
   border-color: #4f46e5;
   box-shadow: 0 0 0 1px #4f46e5;
+}
+
+.bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #4f46e5;
 }
 
 .three-cell-row input.abnormal {

@@ -1,4 +1,4 @@
-import React, { useCallback, memo, useState } from 'react';
+import React, { useCallback, memo, useRef, useState } from 'react';
 import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
 import {
@@ -52,15 +52,46 @@ function focusNextTabIndex(currentTabIndex?: number) {
     .filter((el) => el.tabIndex > currentTabIndex && !(el as HTMLInputElement).disabled)
     .sort((a, b) => a.tabIndex - b.tabIndex);
   const next = candidates[0];
-  if (next) {
-    next.focus();
-    if (next instanceof HTMLInputElement) {
-      next.select();
-    }
-  }
+  if (next) next.focus();
 }
 
 // ─── Memoized sub-components ─────────────────────────────────────────────────
+
+// BOP/PI dot. Tapping Ctrl toggles, but Ctrl as part of a chord
+// (Ctrl+Z undo, Ctrl+digit) must not: toggle only on Ctrl keyup when no
+// other key was pressed while Ctrl was held. Space/Enter also toggle.
+const EntryDot = memo(({ className, active, uncertain, disabled, tabIndex, onToggle }: {
+  className: string;
+  active: boolean;
+  uncertain?: boolean;
+  disabled?: boolean;
+  tabIndex?: number;
+  onToggle: () => void;
+}) => {
+  const chordRef = useRef(false);
+  return (
+    <div
+      className={`${className} ${active ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
+      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+      data-perio-entry="true"
+      onClick={() => !disabled && onToggle()}
+      onKeyDown={e => {
+        if (disabled) return;
+        if (e.key === 'Control') { chordRef.current = false; return; }
+        if (e.ctrlKey || e.metaKey || e.altKey) { chordRef.current = true; return; }
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.repeat) onToggle();
+        }
+      }}
+      onKeyUp={e => {
+        if (disabled || e.key !== 'Control' || chordRef.current) return;
+        e.preventDefault();
+        onToggle();
+      }}
+    />
+  );
+});
 
 const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: {
   values: SiteTriple;
@@ -73,31 +104,27 @@ const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: 
     {values.map((v, i) => (
       <input
         key={i}
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={20}
-        step={1}
+        type="text"
+        readOnly
+        inputMode="none"
+        data-perio-entry="true"
         value={v == null ? '' : v}
         tabIndex={tabIndices?.[i]}
         className={`${v != null && v >= 4 ? 'abnormal' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
         disabled={disabled}
-        onChange={e => {
-          if (e.target.value === '') {
+        onKeyDown={e => {
+          if (disabled || e.altKey || e.metaKey) return;
+          if (e.key === 'Backspace' || e.key === 'Delete') {
+            e.preventDefault();
             onChange(i, null);
             return;
           }
-          const n = parseInt(e.target.value);
-          onChange(i, isNaN(n) ? null : Math.min(20, Math.max(0, n)));
-        }}
-        onKeyDown={e => {
-          if (disabled || e.altKey || e.metaKey || !/^[0-9]$/.test(e.key)) return;
+          if (!/^[0-9]$/.test(e.key)) return; // Ctrl+Z/Y bubble to host undo/redo
           e.preventDefault();
           const val = (e.ctrlKey ? 10 : 0) + Number(e.key);
           onChange(i, val);
           focusNextTabIndex(tabIndices?.[i]);
         }}
-        onFocus={e => e.target.select()}
       />
     ))}
   </div>
@@ -112,17 +139,9 @@ const BleedingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }:
 }) => (
   <div className="bleeding-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
     {values.map((v, i) => (
-      <div key={i}
-        className={`bleed-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
-        tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
-        onClick={() => !disabled && onChange(i, !v)}
-        onKeyDown={e => {
-          if (disabled || e.repeat || e.key !== 'Control') return;
-          e.preventDefault();
-          onChange(i, !v);
-          focusNextTabIndex(tabIndices?.[i]);
-        }}
-      />
+      <EntryDot key={i} className="bleed-dot" active={v} uncertain={uncertain?.[i]}
+        disabled={disabled} tabIndex={tabIndices?.[i]}
+        onToggle={() => { onChange(i, !v); focusNextTabIndex(tabIndices?.[i]); }} />
     ))}
   </div>
 ));
@@ -136,17 +155,9 @@ const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndice
 }) => (
   <div className="plaque-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
     {values.map((v, i) => (
-      <div key={i}
-        className={`plaque-dot ${v ? 'active' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`}
-        tabIndex={disabled ? -1 : (tabIndices?.[i] ?? 0)}
-        onClick={() => !disabled && onChange(i, !v)}
-        onKeyDown={e => {
-          if (disabled || e.repeat || e.key !== 'Control') return;
-          e.preventDefault();
-          onChange(i, !v);
-          focusNextTabIndex(tabIndices?.[i]);
-        }}
-      />
+      <EntryDot key={i} className="plaque-dot" active={v} uncertain={uncertain?.[i]}
+        disabled={disabled} tabIndex={tabIndices?.[i]}
+        onToggle={() => { onChange(i, !v); focusNextTabIndex(tabIndices?.[i]); }} />
     ))}
   </div>
 ));
@@ -159,17 +170,9 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex 
   tabIndex?: number;
 }) => (
   <div className="plaque-row plaque-row-lingual" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
-    <div
-      className={`plaque-dot ${value ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`}
-      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
-      onClick={() => !disabled && onChange(!value)}
-      onKeyDown={e => {
-        if (disabled || e.repeat || e.key !== 'Control') return;
-        e.preventDefault();
-        onChange(!value);
-        focusNextTabIndex(tabIndex);
-      }}
-    />
+    <EntryDot className="plaque-dot" active={value} uncertain={uncertain}
+      disabled={disabled} tabIndex={tabIndex}
+      onToggle={() => { onChange(!value); focusNextTabIndex(tabIndex); }} />
   </div>
 ));
 
@@ -191,24 +194,22 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
   return (
     <input
       type="text"
-      inputMode="numeric"
+      readOnly
+      inputMode="none"
+      data-perio-entry="true"
       value={draft ?? (value == null ? '' : value)}
       tabIndex={tabIndex}
       className={uncertain ? 'uncertain' : ''}
       disabled={disabled}
-      onChange={e => {
-        const text = e.target.value.trim();
-        if (text === '' || text === '-') {
-          setDraft(text);
-          if (text === '') onChange(null);
-          return;
-        }
-        const n = parseInt(text);
-        if (!isNaN(n)) commit(n);
-      }}
       onBlur={() => setDraft(null)}
       onKeyDown={e => {
         if (disabled || e.metaKey) return;
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault();
+          setDraft(null);
+          onChange(null);
+          return;
+        }
         if (e.key === '-' && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           setDraft('-');
@@ -224,7 +225,6 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
         }
         focusNextTabIndex(tabIndex);
       }}
-      onFocus={e => e.target.select()}
     />
   );
 });
@@ -260,7 +260,7 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex }: {
 }) => {
   const cycle = () => !disabled && onChange(value == null ? 0 : value >= 3 ? null : value + 1);
   const handleKey = (e: React.KeyboardEvent) => {
-    if (disabled) return;
+    if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
     const n = parseInt(e.key);
     if (n >= 0 && n <= 3) {
       onChange(n);
@@ -522,7 +522,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
             onChange(fdi, 'mobility', mobVal == null ? 0 : mobVal >= 3 ? null : mobVal + 1)
           }
           onKeyDown={e => {
-            if (isMissing || readOnly) return;
+            if (isMissing || readOnly || e.ctrlKey || e.metaKey || e.altKey) return;
             const n = parseInt(e.key);
             if (n >= 0 && n <= 3) {
               onChange(fdi, 'mobility', n);
@@ -667,7 +667,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
         onChange(fdi, 'mobility', mobVal == null ? 0 : mobVal >= 3 ? null : mobVal + 1)
       }
       onKeyDown={e => {
-        if (isMissing) return;
+        if (isMissing || e.ctrlKey || e.metaKey || e.altKey) return;
         const n = parseInt(e.key);
         if (n >= 0 && n <= 3) {
           onChange(fdi, 'mobility', n);

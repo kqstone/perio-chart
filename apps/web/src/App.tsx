@@ -997,12 +997,13 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
       const target = e.target as HTMLElement | null;
       if (
         target &&
+        target.dataset.perioEntry !== 'true' &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
-        return; // keep native text undo inside form fields
+        return; // keep native text undo inside form fields; chart entry cells use chart undo
       }
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
