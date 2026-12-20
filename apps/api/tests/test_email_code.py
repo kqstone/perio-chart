@@ -1,5 +1,5 @@
-"""PERIO_REQUIRE_EMAIL_CODE: Docker/intranet default off (no code needed,
-email still required); public deployment on (code enforced)."""
+"""PERIO_REQUIRE_EMAIL_CODE: default on (code enforced); intranet off
+(no code needed, email still required)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def email_code_required():
         settings.PERIO_REQUIRE_EMAIL_CODE = value
 
     yield set_required
-    set_required(False)
+    set_required(True)
 
 
 async def test_register_without_code_when_not_required(client, email_code_required):

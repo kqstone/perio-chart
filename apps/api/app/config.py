@@ -32,10 +32,10 @@ class Settings(BaseSettings):
     # editable from the admin panel. Env only seeds the first value.
     PERIO_ALLOW_REGISTER: bool = True
     PERIO_REQUIRE_APPROVAL: bool = False
-    # Registration email-code verification. Docker/intranet default off
-    # (no outbound mail needed); public deployments set true + SMTP_*.
-    # Email stays required either way, just unverified when off.
-    PERIO_REQUIRE_EMAIL_CODE: bool = False
+    # Registration email-code verification, on by default (needs SMTP_*).
+    # Intranet deployments without outbound mail set false; email stays
+    # required either way, just unverified when off.
+    PERIO_REQUIRE_EMAIL_CODE: bool = True
 
     # SMTP for account-kit email codes (only needed when
     # PERIO_REQUIRE_EMAIL_CODE=true, and for password reset by email).
