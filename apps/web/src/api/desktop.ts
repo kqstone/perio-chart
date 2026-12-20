@@ -11,6 +11,9 @@ import type {
   ChartUpdatePayload,
   PatientDetail,
   PatientPage,
+  PatientBatchImportResult,
+  PatientExportPackage,
+  PatientImportConflictStrategy,
   PatientPayload,
   SsoBindResult,
   SsoFinishResult,
@@ -24,6 +27,12 @@ export interface PerioDesktopApi {
   patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
   patientsUpdate(id: string, payload: PatientPayload): Promise<PatientDetail>;
   patientsDelete(id: string): Promise<{ deleted: boolean }>;
+  patientsBatchExport(ids: string[]): Promise<PatientExportPackage>;
+  patientsBatchImport(payload: {
+    package: PatientExportPackage;
+    conflict_strategy: PatientImportConflictStrategy;
+  }): Promise<PatientBatchImportResult>;
+  patientsBatchDelete(ids: string[]): Promise<{ deleted: number; charts: number }>;
   chartsCreate(patientId: string, payload: ChartPayload): Promise<ChartDetail>;
   chartsGet(id: string): Promise<ChartDetail>;
   chartsUpdate(id: string, payload: ChartUpdatePayload): Promise<ChartDetail>;
@@ -70,6 +79,21 @@ export function updatePatient(id: string, payload: PatientPayload): Promise<Pati
 
 export function deletePatient(id: string): Promise<{ deleted: boolean }> {
   return api().patientsDelete(id);
+}
+
+export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
+  return api().patientsBatchExport(ids);
+}
+
+export function importPatients(
+  pkg: PatientExportPackage,
+  conflictStrategy: PatientImportConflictStrategy
+): Promise<PatientBatchImportResult> {
+  return api().patientsBatchImport({ package: pkg, conflict_strategy: conflictStrategy });
+}
+
+export function deletePatientsBatch(ids: string[]): Promise<{ deleted: number; charts: number }> {
+  return api().patientsBatchDelete(ids);
 }
 
 export function createPatientChart(

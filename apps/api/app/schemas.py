@@ -78,3 +78,35 @@ class AuditPurgePayload(BaseModel):
     audit_days: int = Field(default=1095, ge=30, le=36500)
     risk_days: int = Field(default=1825, ge=30, le=36500)
     snapshot_days: int = Field(default=365, ge=30, le=36500)
+
+
+class PatientBatchIdsPayload(BaseModel):
+    patient_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+class ExportedChart(BaseModel):
+    chart_date: date
+    data: dict[str, Any] = Field(default_factory=dict)
+    bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
+    smoking: Smoking = ""
+    systemic: Systemic = ""
+
+
+class ExportedPatient(BaseModel):
+    record_no: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=128)
+    gender: Gender = ""
+    birth_date: str = Field(default="", max_length=32)
+    charts: list[ExportedChart] = Field(default_factory=list, max_length=1000)
+
+
+class PatientExportPackage(BaseModel):
+    format: Literal["perio-chart-patient-export"] = "perio-chart-patient-export"
+    schema_version: Literal[1] = 1
+    exported_at: Optional[str] = None
+    patients: list[ExportedPatient] = Field(min_length=1, max_length=500)
+
+
+class PatientBatchImportPayload(BaseModel):
+    package: PatientExportPackage
+    conflict_strategy: Literal["skip", "overwrite", "rename"] = "skip"

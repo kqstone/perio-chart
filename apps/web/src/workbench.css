@@ -16,6 +16,8 @@
 
   .print-sheet {
     display: block;
+    break-after: page;
+    page-break-after: always;
     color: #000;
     font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
     /* Keep BOP/plaque/depth colours on paper. */
@@ -168,11 +170,32 @@ body { background: #f8fafc; }
   overflow: hidden;
 }
 .home-page .page-head,
-.home-page .patient-search {
+.home-page .patient-search-row,
+.home-page .patient-batch-bar {
   flex: 0 0 auto;
 }
-.home-page .patient-search {
+.home-page .patient-search-row,
+.home-page .patient-batch-bar {
   margin-bottom: 8px;
+}
+.patient-search-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.patient-search-row .patient-search { flex: 1 1 auto; min-width: 0; }
+.patient-batch-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 4px;
+}
+.batch-count { font-weight: 600; color: #0f766e; white-space: nowrap; }
+.patient-row.selected {
+  border-color: #14b8a6;
+  background: #f0fdfa;
+  box-shadow: 0 0 0 1px #14b8a6 inset;
 }
 .patient-list {
   flex: 1 1 auto;
@@ -251,7 +274,7 @@ body { background: #f8fafc; }
 }
 .back-icon-btn:hover { color: #0d9488; border-color: #99f6e4; background: #f0fdfa; }
 .back-icon-btn:focus-visible { outline: 2px solid #0d9488; outline-offset: 2px; }
-.patient-tabs { flex-shrink: 0; }
+.patient-tabs { flex-shrink: 0; margin-left: auto; }
 .patient-tabs .ant-tabs-nav { margin-bottom: 0; }
 .patient-tabs .ant-tabs-nav::before { border-bottom-color: transparent; }
 .patient-body {
@@ -316,9 +339,10 @@ body { background: #f8fafc; }
   flex-direction: column;
 }
 .date-list-head { flex: 0 0 auto; }
+.date-list > .ant-btn { flex: 0 0 auto; margin-top: 8px; }
 .date-list h4 { font-size: 13px; color: #64748b; letter-spacing: 1px; margin: 0 0 8px; }
 .date-list-scroll {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -555,3 +579,5 @@ body { background: #f8fafc; }
 .audit-summary { font-size: 14px; color: #0f172a; }
 .audit-meta { margin-top: 4px; font-size: 12px; color: #94a3b8; display: flex; align-items: center; gap: 4px; }
 .audit-changes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }
+
+@media print { .print-sheet:last-child { break-after: auto; page-break-after: auto; } }

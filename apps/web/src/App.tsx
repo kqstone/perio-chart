@@ -4,11 +4,14 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Dropdown,
   Empty,
   Input,
+  Modal,
   Popconfirm,
+  Radio,
   Select,
   Space,
   Spin,
@@ -19,6 +22,9 @@ import {
 import {
   ArrowLeftOutlined,
   CalendarOutlined,
+  CheckSquareOutlined,
+  CloseOutlined,
+  DownloadOutlined,
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
@@ -31,6 +37,7 @@ import {
   ScanOutlined,
   SearchOutlined,
   UndoOutlined,
+  UploadOutlined,
   UserAddOutlined,
 } from '@ant-design/icons';
 import {
@@ -48,6 +55,9 @@ import {
   createPatientChart,
   deleteChart,
   deletePatient,
+  deletePatientsBatch,
+  exportPatients,
+  importPatients,
   fetchChart,
   fetchChartAudit,
   fetchPatient,
@@ -67,6 +77,8 @@ import {
   type ChartUpdatePayload,
   type PatientDetail,
   type PatientPayload,
+  type PatientExportPackage,
+  type PatientImportConflictStrategy,
   type PatientSummary,
 } from './api';
 import { NewChartModal } from './NewChartModal';
@@ -230,6 +242,15 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const [hasMore, setHasMore] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedPatientIds, setSelectedPatientIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [importState, setImportState] = useState<{
+    pkg: PatientExportPackage;
+    fileName: string;
+    strategy: PatientImportConflictStrategy;
+  } | null>(null);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const patientListRef = useRef<HTMLDivElement | null>(null);
@@ -268,6 +289,11 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
   const [exportQrOpen, setExportQrOpen] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
   const [printData, setPrintData] = useState<ChartData | null>(null);
+  const [printSheets, setPrintSheets] = useState<Array<{
+    chartDate: string;
+    data: ChartData;
+    pra: PraInputs;
+  }> | null>(null);
   const [currentChartData, setCurrentChartData] = useState<ChartData>(() =>
     createDefaultChartData()
   );
@@ -646,6 +672,182 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
     }
   };
 
+
+  const togglePatientSelected = (id: string) => {
+    setSelectedPatientIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedPatientIds([]);
+  };
+
+  const handleBatchExport = async () => {
+    if (!selectedPatientIds.length) return;
+    setBatchBusy(true);
+    try {
+      const pkg = await exportPatients(selectedPatientIds);
+      const blob = new Blob([JSON.stringify(pkg, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+      a.href = url;
+      a.download = `perio-patients-${stamp}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      message.success(`已导出 ${pkg.patients.length} 位患者`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '批量导出失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleImportFile = async (file: File) => {
+    try {
+      const pkg = JSON.parse(await file.text()) as PatientExportPackage;
+      if (
+        pkg.format !== 'perio-chart-patient-export' ||
+        pkg.schema_version !== 1 ||
+        !Array.isArray(pkg.patients) ||
+        pkg.patients.length === 0
+      ) {
+        throw new Error('不是有效的 perio-chart 患者导出文件');
+      }
+      setImportState({ pkg, fileName: file.name, strategy: 'skip' });
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '读取导入文件失败');
+    }
+  };
+
+  const handleBatchImport = async () => {
+    if (!importState) return;
+    setBatchBusy(true);
+    try {
+      const result = await importPatients(importState.pkg, importState.strategy);
+      setImportState(null);
+      void loadFirstPage(searchQuery);
+      modal.info({
+        title: '批量导入完成',
+        content: (
+          <div>
+            <p>
+              新导入 {result.imported} 位，覆盖 {result.overwritten} 位，改号导入{' '}
+              {result.renamed} 位，跳过 {result.skipped} 位，共 {result.charts} 张检查表。
+            </p>
+            {result.details.filter((d) => d.status !== 'imported').length ? (
+              <ul style={{ paddingLeft: 18, marginBottom: 0 }}>
+                {result.details
+                  .filter((d) => d.status !== 'imported')
+                  .map((d, i) => (
+                    <li key={`${d.record_no}-${i}`}>
+                      {d.record_no}：{d.message || (d.saved_record_no ? `已保存为 ${d.saved_record_no}` : d.status)}
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
+          </div>
+        ),
+        okText: '知道了',
+      });
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '批量导入失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchDelete = () => {
+    const selected = patients.filter((item) => selectedPatientIds.includes(item.id));
+    const chartCount = selected.reduce((sum, item) => sum + item.chart_count, 0);
+    const doDelete = async () => {
+      setBatchBusy(true);
+      try {
+        const result = await deletePatientsBatch(selectedPatientIds);
+        message.success(`已删除 ${result.deleted} 位患者（${result.charts} 张检查表）`);
+        exitSelectionMode();
+        void loadFirstPage(searchQuery);
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '批量删除失败');
+      } finally {
+        setBatchBusy(false);
+      }
+    };
+    modal.confirm({
+      title: `删除选中的 ${selected.length} 位患者？`,
+      content: `将同时删除其全部 ${chartCount} 张牙周检查表。`,
+      okText: '继续',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        modal.confirm({
+          title: '再次确认删除',
+          content: '删除后患者档案与检查表均不可恢复，请确认已导出备份（如需保留）。',
+          okText: '我已确认',
+          okButtonProps: { danger: true },
+          cancelText: '取消',
+          onOk: () => {
+            modal.confirm({
+              title: '最后一次确认',
+              content: `确定永久删除这 ${selected.length} 位患者吗？此操作不可撤销。`,
+              okText: '确定删除',
+              okButtonProps: { danger: true },
+              cancelText: '取消',
+              onOk: doDelete,
+            });
+          },
+        });
+      },
+    });
+  };
+
+  const handlePrintAll = async () => {
+    if (!activePatient || activePatient.charts.length === 0) return;
+    try {
+      if (!readOnly && autoSave.hasUnsavedChanges()) {
+        const ok = await autoSave.flushNow();
+        if (!ok) {
+          message.error('当前检查表保存失败，未开始打印全部');
+          return;
+        }
+      }
+      const details = await Promise.all(activePatient.charts.map((c) => fetchChart(c.id)));
+      const sheets = details
+        .map((d) => ({
+          chartDate: d.chart_date,
+          data: d.id === activeChart?.id ? latestChartDataRef.current : buildChartData(d.data),
+          pra: {
+            boneLossPercent: d.bone_loss_percent,
+            smoking: d.smoking ?? '',
+            systemic: d.systemic ?? '',
+          } as PraInputs,
+        }))
+        .sort((a, b) => a.chartDate.localeCompare(b.chartDate));
+      setPrintSheets(sheets);
+      details.forEach((d) => {
+        void recordChartAuditEvent(d.id, 'print').catch(() => undefined);
+      });
+      window.setTimeout(() => {
+        const electronPrint = (
+          window as Window & { electronAPI?: { printPreview?: () => Promise<void> } }
+        ).electronAPI?.printPreview;
+        if (electronPrint) {
+          electronPrint().catch((err) => {
+            message.error(err instanceof Error ? err.message : '打开打印预览失败');
+          });
+        } else {
+          window.print();
+        }
+      }, 80);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '打印全部失败');
+    }
+  };
+
   const handleDeletePatient = async () => {
     if (!activePatient) return;
     try {
@@ -997,26 +1199,86 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                 </h1>
                 <p className="page-sub">患者列表 · 按最近更新排序</p>
               </div>
-              <Space>
-                {headerExtra}
-                <Button icon={<ScanOutlined />} onClick={() => setScanQrOpen(true)}>
-                  扫码导入
-                </Button>
-                <Button type="primary" icon={<UserAddOutlined />} onClick={() => setPatientModal({ open: true, mode: 'create' })}>
-                  新建患者
-                </Button>
-              </Space>
+              <Space>{headerExtra}</Space>
             </header>
 
-            <Input
-              className="patient-search"
-              size="large"
-              allowClear
-              prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-              placeholder="按姓名或病历号搜索（模糊匹配）…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+            {selectionMode ? (
+              <div className="patient-batch-bar">
+                <span className="batch-count">已选 {selectedPatientIds.length} 位</span>
+                <Button
+                  onClick={() => setSelectedPatientIds(patients.map((item) => item.id))}
+                  disabled={patients.length === 0}
+                >
+                  全选
+                </Button>
+                <Button
+                  icon={<DownloadOutlined />}
+                  loading={batchBusy}
+                  disabled={selectedPatientIds.length === 0}
+                  onClick={() => void handleBatchExport()}
+                >
+                  导出
+                </Button>
+                <Button
+                  danger
+                  icon={<DeleteOutlined />}
+                  loading={batchBusy}
+                  disabled={selectedPatientIds.length === 0}
+                  onClick={handleBatchDelete}
+                >
+                  删除
+                </Button>
+                <span className="toolbar-spacer" />
+                <Button icon={<CloseOutlined />} onClick={exitSelectionMode}>
+                  取消选择
+                </Button>
+              </div>
+            ) : (
+              <div className="patient-search-row">
+                <Input
+                  className="patient-search"
+                  size="large"
+                  allowClear
+                  prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
+                  placeholder="按姓名或病历号搜索（模糊匹配）…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <Button
+                  size="large"
+                  icon={<UploadOutlined />}
+                  onClick={() => importFileRef.current?.click()}
+                >
+                  批量导入
+                </Button>
+                <Button
+                  size="large"
+                  type="primary"
+                  icon={<UserAddOutlined />}
+                  onClick={() => setPatientModal({ open: true, mode: 'create' })}
+                >
+                  新建患者
+                </Button>
+                <Button
+                  size="large"
+                  icon={<CheckSquareOutlined />}
+                  onClick={() => setSelectionMode(true)}
+                >
+                  选择
+                </Button>
+                <input
+                  ref={importFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void handleImportFile(file);
+                  }}
+                />
+              </div>
+            )}
 
             <div ref={patientListRef} className="patient-list">
               {patients.map((item) => {
@@ -1025,9 +1287,22 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                   <button
                     key={item.id}
                     type="button"
-                    className="patient-row"
-                    onClick={() => void guardLeave(() => openPatient(item.id))}
+                    className={`patient-row${selectionMode && selectedPatientIds.includes(item.id) ? ' selected' : ''}`}
+                    aria-pressed={selectionMode ? selectedPatientIds.includes(item.id) : undefined}
+                    onClick={() =>
+                      selectionMode
+                        ? togglePatientSelected(item.id)
+                        : void guardLeave(() => openPatient(item.id))
+                    }
                   >
+                    {selectionMode ? (
+                      <Checkbox
+                        checked={selectedPatientIds.includes(item.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => togglePatientSelected(item.id)}
+                        aria-label={`选择患者 ${item.name}`}
+                      />
+                    ) : null}
                     <span className="avatar">{item.name.slice(0, 1) || '?'}</span>
                     <span className="patient-main">
                       <span className="patient-name">{item.name}</span>
@@ -1055,7 +1330,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
               {!loadingList && patients.length === 0 ? (
                 <Card>
                   <Empty
-                    description={searchQuery ? '未找到匹配患者' : '暂无患者，点击右上角新建'}
+                    description={searchQuery ? '未找到匹配患者' : '暂无患者，点击新建患者'}
                   />
                 </Card>
               ) : null}
@@ -1125,7 +1400,6 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     },
                   ]}
                 />
-                {headerExtra}
               </div>
             </div>
 
@@ -1290,6 +1564,14 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                       </div>
                     ))}
                   </div>
+                  <Button
+                    block
+                    icon={<PrinterOutlined />}
+                    disabled={activePatient.charts.length === 0}
+                    onClick={() => void handlePrintAll()}
+                  >
+                    打印全部（{activePatient.charts.length} 张）
+                  </Button>
                 </aside>
 
                 <section className="chart-main">
@@ -1390,6 +1672,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                             () => undefined
                           );
                         }
+                        setPrintSheets(null);
                         setPrintData(latestChartDataRef.current);
                         window.setTimeout(() => {
                           const electronPrint = (
@@ -1707,6 +1990,41 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         )}
       </div>
 
+
+      <Modal
+        open={importState !== null}
+        title="批量导入患者"
+        okText="开始导入"
+        cancelText="取消"
+        confirmLoading={batchBusy}
+        onCancel={() => setImportState(null)}
+        onOk={() => void handleBatchImport()}
+      >
+        {importState ? (
+          <div>
+            <p>
+              文件 {importState.fileName}：共 {importState.pkg.patients.length} 位患者、
+              {importState.pkg.patients.reduce((sum, item) => sum + item.charts.length, 0)}{' '}
+              张检查表。
+            </p>
+            <p>病历号已存在时：</p>
+            <Radio.Group
+              value={importState.strategy}
+              onChange={(e) =>
+                setImportState((prev) =>
+                  prev ? { ...prev, strategy: e.target.value as PatientImportConflictStrategy } : prev
+                )
+              }
+            >
+              <Space direction="vertical">
+                <Radio value="skip">跳过该患者（默认）</Radio>
+                <Radio value="overwrite">覆盖现有患者及其全部检查表</Radio>
+                <Radio value="rename">改病历号后导入（加“-导入”后缀）</Radio>
+              </Space>
+            </Radio.Group>
+          </div>
+        ) : null}
+      </Modal>
       <PatientFormModal
         open={patientModal.open}
         mode={patientModal.mode}
@@ -1754,7 +2072,20 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />
-      {activePatient && activeChart ? (
+      {activePatient && printSheets ? (
+        printSheets.map((sheet, index) => (
+          <PrintSheet
+            key={`${sheet.chartDate}-${index}`}
+            patientName={draft.name || activePatient.name}
+            gender={draft.gender}
+            birthDate={draft.birth_date}
+            chartDate={sheet.chartDate}
+            chartData={sheet.data}
+            stats={computeExamStats(sheet.data)}
+            pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate)}
+          />
+        ))
+      ) : activePatient && activeChart ? (
         <PrintSheet
           patientName={draft.name || activePatient.name}
           gender={draft.gender}
