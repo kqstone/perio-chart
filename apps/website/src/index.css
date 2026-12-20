@@ -107,10 +107,11 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 .foot{flex-wrap:wrap}
 /* tutorial chapter chips (dedd guide style, perio teal) */
 .chapters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:4px 18px 18px}
-.chapter-chip{display:flex;width:100%;min-width:0;box-sizing:border-box;align-items:center;justify-content:center;gap:7px;padding:7px 13px;border-radius:999px;border:1px solid #CBD5E1;background:#F8FAFC;color:#334155;font-size:13px;font-weight:600;cursor:pointer;transition:.18s;white-space:nowrap}
+.chapter-chip{display:grid;grid-template-columns:20px minmax(0,1fr) 30px;width:100%;min-width:0;box-sizing:border-box;align-items:center;column-gap:7px;padding:7px 13px;border-radius:999px;border:1px solid #CBD5E1;background:#F8FAFC;color:#334155;font-size:13px;font-weight:600;cursor:pointer;transition:.18s;white-space:nowrap;text-align:left}
+.chapter-title{min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left}
 .chapter-chip:hover{border-color:#0D9488;color:#0F766E}
 .chapter-chip.active{background:#0D9488;border-color:#0D9488;color:#fff;box-shadow:0 6px 16px rgba(13,148,136,.35)}
 .chapter-no{width:20px;height:20px;border-radius:50%;background:rgba(13,148,136,.14);color:#0F766E;font-size:11px;font-weight:800;display:grid;place-items:center;flex-shrink:0}
 .chapter-chip.active .chapter-no{background:rgba(255,255,255,.22);color:#fff}
-.chapter-time{font-size:11px;font-weight:500;opacity:.65}
+.chapter-time{width:30px;text-align:right;font-size:11px;font-weight:500;opacity:.65;font-variant-numeric:tabular-nums}
 @media(max-width:560px){.chapters{grid-template-columns:repeat(2,minmax(0,1fr));padding:4px 14px 16px}.chapter-chip{font-size:12px;padding:7px 8px}}

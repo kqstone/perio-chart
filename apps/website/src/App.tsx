@@ -155,7 +155,7 @@ function TutorialVideo() {
             onClick={() => seek(i)}
           >
             <span className="chapter-no">{i + 1}</span>
-            {ch.title}
+            <span className="chapter-title">{ch.title}</span>
             <span className="chapter-time">{formatTime(ch.start)}</span>
           </button>
         ))}
