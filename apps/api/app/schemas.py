@@ -70,3 +70,11 @@ class AuditEventPayload(BaseModel):
     """Best-effort client-side audit markers (export / print)."""
 
     action: Literal["export.qr", "print"]
+
+
+class AuditPurgePayload(BaseModel):
+    """Controlled retention purge (admin only, manual trigger)."""
+
+    audit_days: int = Field(default=1095, ge=30, le=36500)
+    risk_days: int = Field(default=1825, ge=30, le=36500)
+    snapshot_days: int = Field(default=365, ge=30, le=36500)

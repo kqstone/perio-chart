@@ -105,6 +105,28 @@ export interface AuditEventItem {
   snapshot_id: string | null;
 }
 
+export interface AdminAuditEventItem extends AuditEventItem {
+  owner_id: string;
+  actor_user_id: string | null;
+  ip: string | null;
+  user_agent: string | null;
+}
+
+export interface AdminAuditPage {
+  items: AdminAuditEventItem[];
+  next_cursor: { cursor_at: string; cursor_id: string } | null;
+}
+
+export interface AccountAuditItem {
+  id: string;
+  user_id: string | null;
+  event: string;
+  ip: string | null;
+  device_name: string | null;
+  meta: unknown;
+  created_at: string;
+}
+
 export interface ChartLockState {
   locked: boolean;
   holder_id?: string;
@@ -235,6 +257,9 @@ export const adminPatchUser = impl.adminPatchUser;
 export const adminResetPassword = impl.adminResetPassword;
 export const fetchAdminSettings = impl.fetchAdminSettings;
 export const updateAdminSettings = impl.updateAdminSettings;
+export const fetchAdminAudit = impl.fetchAdminAudit;
+export const purgeAdminAudit = impl.purgeAdminAudit;
+export const fetchAccountAuditLogs = impl.fetchAccountAuditLogs;
 export const fetchSsoStatus = impl.fetchSsoStatus;
 export const ssoStart = impl.ssoStart;
 export const ssoFinish = impl.ssoFinish;

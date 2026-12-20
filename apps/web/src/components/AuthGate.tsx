@@ -52,6 +52,7 @@ import {
   shouldAutoStartSso,
   ssoErrorMessage,
 } from './ssoHelpers';
+import { AdminAuditTabs } from './AdminAudit';
 
 const CONSENT_TEXT = (
   <>
@@ -146,7 +147,14 @@ function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   };
 
   return (
-    <Modal title="用户管理" open={open} onCancel={onClose} footer={null} width={820}>
+    <Modal title="管理" open={open} onCancel={onClose} footer={null} width={960}>
+      <Tabs
+        items={[
+          {
+            key: 'users',
+            label: '用户管理',
+            children: (
+              <>
       {settings ? (
         <Space size="large" style={{ marginBottom: 16 }}>
           <span>
@@ -234,6 +242,12 @@ function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
               </Space>
             ),
           },
+        ]}
+      />
+              </>
+            ),
+          },
+          { key: 'audit', label: '审计日志', children: <AdminAuditTabs /> },
         ]}
       />
     </Modal>
