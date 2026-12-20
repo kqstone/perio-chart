@@ -126,6 +126,70 @@ async def test_edit_lock_expires(client):
 
 
 @pytest.mark.asyncio
+async def test_expired_lock_heartbeat_revives_same_holder(client):
+    """Background-tab throttling/sleep stalls heartbeats past the TTL; the
+    same holder's next heartbeat revives its own expired lease instead of
+    being flipped to read-only when nobody else took over."""
+    headers, _patient, chart = await _make_chart(client)
+    cid = chart["id"]
+    res = await client.post(
+        f"/api/charts/{cid}/lock", json={"holder_id": "tab-a"}, headers=headers
+    )
+    assert res.status_code == 200
+
+    from app.db import async_session_maker as async_session
+    from app.models import ChartEditLock
+
+    async def force_expire():
+        async with async_session() as db:
+            await db.execute(
+                update(ChartEditLock)
+                .where(ChartEditLock.chart_id == chart["id"])
+                .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+            )
+            await db.commit()
+
+    await force_expire()
+    # Same holder heartbeat revives the expired lease.
+    res = await client.post(
+        f"/api/charts/{cid}/lock/heartbeat",
+        json={"holder_id": "tab-a"},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["locked"] is True
+    # Revived lease is live again: another session is still refused.
+    res = await client.post(
+        f"/api/charts/{cid}/lock", json={"holder_id": "tab-b"}, headers=headers
+    )
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "CHART_LOCKED"
+
+    # Expire again: a different holder's heartbeat does not revive it, but
+    # that holder can acquire (takeover); the original holder then loses.
+    await force_expire()
+    res = await client.post(
+        f"/api/charts/{cid}/lock/heartbeat",
+        json={"holder_id": "tab-b"},
+        headers=headers,
+    )
+    assert res.status_code == 409
+    res = await client.post(
+        f"/api/charts/{cid}/lock", json={"holder_id": "tab-b"}, headers=headers
+    )
+    assert res.status_code == 200, res.text
+    res = await client.post(
+        f"/api/charts/{cid}/lock/heartbeat",
+        json={"holder_id": "tab-a"},
+        headers=headers,
+    )
+    assert res.status_code == 409
+    await client.post(
+        f"/api/charts/{cid}/lock/release", json={"holder_id": "tab-b"}, headers=headers
+    )
+
+
+@pytest.mark.asyncio
 async def test_version_conflict_and_record_no_conflict(client):
     headers, patient, chart = await _make_chart(client)
     cid = chart["id"]
