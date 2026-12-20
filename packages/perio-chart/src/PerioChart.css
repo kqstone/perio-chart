@@ -341,6 +341,13 @@
   margin: 0;
 }
 
+/* Values shown with 2+ characters (two digits, negative one/two digits)
+   shrink slightly to fit the 15px cell; positive single digits keep 12px.
+   Print shares this stylesheet. */
+.three-cell-row input.two-digit {
+  font-size: 10px;
+}
+
 .three-cell-row input:focus {
   border-color: #4f46e5;
   box-shadow: 0 0 0 1px #4f46e5;

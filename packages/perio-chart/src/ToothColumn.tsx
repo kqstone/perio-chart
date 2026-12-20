@@ -110,7 +110,7 @@ const ProbingRow = memo(({ values, onChange, disabled, uncertain, tabIndices }: 
         data-perio-entry="true"
         value={v == null ? '' : v}
         tabIndex={tabIndices?.[i]}
-        className={`${v != null && v >= 4 ? 'abnormal' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
+        className={`${v != null && v >= 4 ? 'abnormal' : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
         disabled={disabled}
         onKeyDown={e => {
           if (disabled || e.altKey || e.metaKey) return;
@@ -199,7 +199,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex }: {
       data-perio-entry="true"
       value={draft ?? (value == null ? '' : value)}
       tabIndex={tabIndex}
-      className={uncertain ? 'uncertain' : ''}
+      className={`${value != null && String(value).length >= 2 ? 'two-digit' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
       disabled={disabled}
       onBlur={() => setDraft(null)}
       onKeyDown={e => {
