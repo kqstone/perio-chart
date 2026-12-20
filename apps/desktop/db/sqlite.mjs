@@ -418,6 +418,169 @@ export function createStore(db) {
       return { deleted: true };
     },
 
+
+    patientsBatchExport(patientIds) {
+      const ids = [...new Set(patientIds || [])];
+      if (!ids.length) throw new Error('未选择患者');
+      const patients = ids.map((id) => {
+        const row = patientRow(id);
+        if (!row) throw new Error('部分患者不存在');
+        const charts = db.prepare(
+          `SELECT * FROM charts WHERE patient_id = ? AND deleted_at IS NULL
+           ORDER BY chart_date ASC, created_at ASC`
+        ).all(id);
+        auditSafe(() => recordEvent({
+          patientId: id, entityType: 'patient', entityId: id, action: 'patient.export',
+          summary: `患者 ${row.record_no} 批量导出（含 ${charts.length} 张检查表）`,
+          metadata: { chart_count: charts.length, batch_size: ids.length },
+        }));
+        return {
+          record_no: row.record_no, name: row.name, gender: row.gender,
+          birth_date: row.birth_date,
+          charts: charts.map((c) => ({
+            chart_date: c.chart_date, data: JSON.parse(c.data_json || '{}'),
+            bone_loss_percent: c.bone_loss_percent == null ? null : Number(c.bone_loss_percent),
+            smoking: c.smoking || '', systemic: c.systemic || '',
+          })),
+        };
+      });
+      return {
+        format: 'perio-chart-patient-export', schema_version: 1,
+        exported_at: nowIso(), patients,
+      };
+    },
+
+    patientsBatchImport(payload) {
+      const pkg = payload?.package;
+      const strategy = payload?.conflict_strategy || 'skip';
+      if (!pkg || pkg.format !== 'perio-chart-patient-export' || pkg.schema_version !== 1
+          || !Array.isArray(pkg.patients) || !pkg.patients.length) {
+        throw new Error('导入文件格式不正确');
+      }
+      if (!['skip', 'overwrite', 'rename'].includes(strategy)) throw new Error('冲突处理方式不合法');
+      const result = { imported: 0, overwritten: 0, renamed: 0, skipped: 0, charts: 0, details: [] };
+      db.exec('BEGIN');
+      try {
+        for (const item of pkg.patients) {
+          const originalRecordNo = String(item.record_no || '').trim();
+          const name = String(item.name || '').trim();
+          if (!originalRecordNo || !name) throw new Error('导入患者缺少姓名或病历号');
+          let recordNo = originalRecordNo;
+          let row = db.prepare(
+            'SELECT * FROM patients WHERE record_no = ? AND deleted_at IS NULL'
+          ).get(recordNo);
+          let status = 'imported';
+          if (row) {
+            if (strategy === 'skip') {
+              result.skipped += 1;
+              result.details.push({ record_no: recordNo, status: 'skipped', message: '病历号已存在，已跳过' });
+              continue;
+            }
+            if (strategy === 'rename') {
+              const base = recordNo.slice(0, 58);
+              recordNo = `${base}-导入`;
+              let seq = 2;
+              while (recordNoTaken(recordNo)) { recordNo = `${base}-导入${seq}`; seq += 1; }
+              row = null;
+              status = 'renamed';
+            } else {
+              status = 'overwritten';
+              auditSafe(() => {
+                flushPatientBuffers(row.id);
+                const old = db.prepare(
+                  'SELECT * FROM charts WHERE patient_id = ? AND deleted_at IS NULL'
+                ).all(row.id);
+                for (const c of old) saveSnapshot(c, 'pre_overwrite');
+              });
+              const ts = nowIso();
+              db.prepare(
+                `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+                 WHERE patient_id = ? AND deleted_at IS NULL`
+              ).run(ts, ts, row.id);
+            }
+          }
+          const patientId = row ? row.id : randomUUID();
+          const ts = nowIso();
+          if (row) {
+            db.prepare(
+              `UPDATE patients SET name = ?, gender = ?, birth_date = ?, updated_at = ?,
+                 version = version + 1, dirty = 1 WHERE id = ?`
+            ).run(name, item.gender || '', item.birth_date || '', ts, patientId);
+          } else {
+            db.prepare(
+              `INSERT INTO patients (id, record_no, name, gender, birth_date, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`
+            ).run(patientId, recordNo, name, item.gender || '', item.birth_date || '', ts, ts);
+          }
+          const charts = Array.isArray(item.charts) ? item.charts : [];
+          for (const c of charts) {
+            const pra = normalizePra(c, {});
+            db.prepare(
+              `INSERT INTO charts (id, patient_id, chart_date, data_json, bone_loss_percent,
+                 smoking, systemic, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(randomUUID(), patientId, c.chart_date || ts.slice(0, 10),
+              JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking,
+              pra.systemic, ts, ts);
+          }
+          result[status] += 1;
+          result.charts += charts.length;
+          result.details.push({ record_no: originalRecordNo, status, saved_record_no: recordNo, charts: charts.length });
+          auditSafe(() => recordEvent({
+            patientId, entityType: 'patient', entityId: patientId, action: 'patient.import',
+            summary: `患者 ${recordNo} 批量导入（${status}，${charts.length} 张检查表）`,
+            metadata: { status, chart_count: charts.length, conflict_strategy: strategy },
+          }));
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return result;
+    },
+
+    patientsBatchDelete(patientIds) {
+      const ids = [...new Set(patientIds || [])];
+      if (!ids.length) throw new Error('未选择患者');
+      const rows = ids.map((id) => {
+        const row = patientRow(id);
+        if (!row) throw new Error('部分患者不存在');
+        return row;
+      });
+      let chartTotal = 0;
+      db.exec('BEGIN');
+      try {
+        for (const row of rows) {
+          const charts = db.prepare(
+            'SELECT * FROM charts WHERE patient_id = ? AND deleted_at IS NULL'
+          ).all(row.id);
+          chartTotal += charts.length;
+          auditSafe(() => {
+            flushPatientBuffers(row.id);
+            for (const c of charts) saveSnapshot(c, 'pre_delete');
+          });
+          const ts = nowIso();
+          db.prepare(
+            'UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
+          ).run(ts, ts, row.id);
+          db.prepare(
+            `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+             WHERE patient_id = ? AND deleted_at IS NULL`
+          ).run(ts, ts, row.id);
+          auditSafe(() => recordEvent({
+            patientId: row.id, entityType: 'patient', entityId: row.id, action: 'patient.delete',
+            summary: summarize('patient.delete', [], row.record_no),
+            metadata: { chart_count: charts.length, batch_size: rows.length },
+          }));
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return { deleted: rows.length, charts: chartTotal };
+    },
+
     chartsCreate(patientId, payload) {
       const patient = patientRow(patientId);
       if (!patient) throw new Error('未找到');

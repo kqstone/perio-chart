@@ -59,6 +59,42 @@ export interface PatientPayload {
   record_no: string;
 }
 
+export type PatientImportConflictStrategy = 'skip' | 'overwrite' | 'rename';
+
+export interface PatientExportPackage {
+  format: 'perio-chart-patient-export';
+  schema_version: 1;
+  exported_at?: string;
+  patients: Array<{
+    record_no: string;
+    name: string;
+    gender: Gender;
+    birth_date: string;
+    charts: Array<{
+      chart_date: string;
+      data: ChartData;
+      bone_loss_percent: number | null;
+      smoking: SmokingStatus;
+      systemic: SystemicFactor;
+    }>;
+  }>;
+}
+
+export interface PatientBatchImportResult {
+  imported: number;
+  overwritten: number;
+  renamed: number;
+  skipped: number;
+  charts: number;
+  details: Array<{
+    record_no: string;
+    status: string;
+    saved_record_no?: string;
+    charts?: number;
+    message?: string;
+  }>;
+}
+
 export interface ChartPayload {
   chart_date: string;
   data?: ChartData;
@@ -226,6 +262,9 @@ export const fetchPatient = impl.fetchPatient;
 export const createPatient = impl.createPatient;
 export const updatePatient = impl.updatePatient;
 export const deletePatient = impl.deletePatient;
+export const exportPatients = impl.exportPatients;
+export const importPatients = impl.importPatients;
+export const deletePatientsBatch = impl.deletePatientsBatch;
 export const createPatientChart = impl.createPatientChart;
 export const fetchChart = impl.fetchChart;
 export const updateChart = impl.updateChart;

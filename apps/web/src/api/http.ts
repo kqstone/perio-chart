@@ -13,6 +13,9 @@ import type {
   ChartUpdatePayload,
   PatientDetail,
   PatientPage,
+  PatientBatchImportResult,
+  PatientExportPackage,
+  PatientImportConflictStrategy,
   PatientPayload,
   SsoBindResult,
   SsoFinishResult,
@@ -119,6 +122,24 @@ export function updatePatient(id: string, payload: PatientPayload): Promise<Pati
 
 export function deletePatient(id: string): Promise<{ deleted: boolean }> {
   return requestJson<{ deleted: boolean }>(`/api/patients/${id}`, { method: 'DELETE' });
+}
+
+export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
+  return requestJson('/api/patients/batch-export', jsonInit('POST', { patient_ids: ids }));
+}
+
+export function importPatients(
+  pkg: PatientExportPackage,
+  conflictStrategy: PatientImportConflictStrategy
+): Promise<PatientBatchImportResult> {
+  return requestJson(
+    '/api/patients/batch-import',
+    jsonInit('POST', { package: pkg, conflict_strategy: conflictStrategy })
+  );
+}
+
+export function deletePatientsBatch(ids: string[]): Promise<{ deleted: number; charts: number }> {
+  return requestJson('/api/patients/batch-delete', jsonInit('POST', { patient_ids: ids }));
 }
 
 export function createPatientChart(

@@ -25,7 +25,12 @@ from app.routers.common import (
     record_no_taken,
     touch,
 )
-from app.schemas import PatientPayload, PatientUpdatePayload
+from app.schemas import (
+    PatientBatchIdsPayload,
+    PatientBatchImportPayload,
+    PatientPayload,
+    PatientUpdatePayload,
+)
 from app.serializers import patient_detail, patient_summary
 
 router = APIRouter(prefix="/api/patients", tags=["patients"])
@@ -135,6 +140,193 @@ async def create_patient(
     await db.commit()
     await db.refresh(patient)
     return patient_detail(patient, [])
+
+
+async def _owned_patients(db, owner_id, patient_ids):
+    unique_ids = list(dict.fromkeys(patient_ids))
+    rows = (
+        await db.execute(
+            select(Patient).where(
+                Patient.id.in_(unique_ids),
+                Patient.owner_id == owner_id,
+                Patient.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    by_id = {row.id: row for row in rows}
+    if len(by_id) != len(unique_ids):
+        raise HTTPException(status_code=404, detail="部分患者不存在或无权访问")
+    return [by_id[patient_id] for patient_id in unique_ids]
+
+
+@router.post("/batch-export")
+async def batch_export_patients(
+    payload: PatientBatchIdsPayload,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    patients = await _owned_patients(db, user.id, payload.patient_ids)
+    exported = []
+    for patient in patients:
+        charts = await patient_charts(db, user.id, patient.id)
+        exported.append({
+            "record_no": patient.record_no,
+            "name": patient.name,
+            "gender": patient.gender,
+            "birth_date": patient.birth_date,
+            "charts": [
+                {
+                    "chart_date": chart.chart_date.isoformat(),
+                    "data": chart.data or {},
+                    "bone_loss_percent": chart.bone_loss_percent,
+                    "smoking": chart.smoking or "",
+                    "systemic": chart.systemic or "",
+                }
+                for chart in reversed(charts)
+            ],
+        })
+        async with safe_audit(db):
+            await record_event(
+                db, owner_id=user.id, user=user, entity_type="patient",
+                entity_id=patient.id, action="patient.export",
+                patient_id=patient.id,
+                summary=f"患者 {patient.record_no} 批量导出（含 {len(charts)} 张检查表）",
+                metadata={"chart_count": len(charts), "batch_size": len(patients)},
+                request=request,
+            )
+    await db.commit()
+    return {
+        "format": "perio-chart-patient-export",
+        "schema_version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "patients": exported,
+    }
+
+
+@router.post("/batch-import")
+async def batch_import_patients(
+    payload: PatientBatchImportPayload,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = {"imported": 0, "overwritten": 0, "renamed": 0, "skipped": 0,
+              "charts": 0, "details": []}
+    for item in payload.package.patients:
+        record_no = item.record_no.strip()
+        existing = await db.scalar(
+            select(Patient).where(
+                Patient.owner_id == user.id,
+                Patient.record_no == record_no,
+                Patient.deleted_at.is_(None),
+            )
+        )
+        status = "imported"
+        patient = existing
+        if existing is not None:
+            if payload.conflict_strategy == "skip":
+                result["skipped"] += 1
+                result["details"].append({
+                    "record_no": record_no, "status": "skipped",
+                    "message": "病历号已存在，已跳过",
+                })
+                continue
+            if payload.conflict_strategy == "rename":
+                base = record_no[:58]
+                candidate = f"{base}-导入"
+                seq = 2
+                while await record_no_taken(db, user.id, candidate):
+                    candidate = f"{base}-导入{seq}"
+                    seq += 1
+                record_no = candidate
+                patient = None
+                status = "renamed"
+            else:
+                status = "overwritten"
+        if patient is None:
+            patient = Patient(owner_id=user.id, record_no=record_no)
+            db.add(patient)
+        else:
+            # Overwrite keeps the patient identity; old charts are soft-deleted
+            # after snapshots so the replacement remains auditable/recoverable.
+            async with safe_audit(db):
+                await flush_patient_buffers(db, patient.id, user=user, request=request)
+                for old_chart in await patient_charts(db, user.id, patient.id):
+                    await save_snapshot(db, chart=old_chart, user=user, reason="pre_overwrite")
+                    old_chart.deleted_at = datetime.now(timezone.utc)
+                    await touch(db, old_chart)
+        patient.name = item.name.strip()
+        patient.gender = item.gender
+        patient.birth_date = item.birth_date
+        await db.flush()
+        for exported_chart in item.charts:
+            db.add(Chart(
+                owner_id=user.id,
+                patient_id=patient.id,
+                chart_date=exported_chart.chart_date,
+                data=exported_chart.data or {},
+                bone_loss_percent=exported_chart.bone_loss_percent,
+                smoking=exported_chart.smoking,
+                systemic=exported_chart.systemic,
+            ))
+        await touch(db, patient)
+        await db.flush()
+        result[status] += 1
+        result["charts"] += len(item.charts)
+        result["details"].append({
+            "record_no": item.record_no,
+            "status": status,
+            "saved_record_no": record_no,
+            "charts": len(item.charts),
+        })
+        async with safe_audit(db):
+            await record_event(
+                db, owner_id=user.id, user=user, entity_type="patient",
+                entity_id=patient.id, action="patient.import",
+                patient_id=patient.id,
+                summary=f"患者 {record_no} 批量导入（{status}，{len(item.charts)} 张检查表）",
+                metadata={"status": status, "chart_count": len(item.charts),
+                          "conflict_strategy": payload.conflict_strategy},
+                request=request,
+            )
+    await db.commit()
+    return result
+
+
+@router.post("/batch-delete")
+async def batch_delete_patients(
+    payload: PatientBatchIdsPayload,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    patients = await _owned_patients(db, user.id, payload.patient_ids)
+    now = datetime.now(timezone.utc)
+    chart_total = 0
+    for patient in patients:
+        charts = await patient_charts(db, user.id, patient.id)
+        chart_total += len(charts)
+        async with safe_audit(db):
+            await flush_patient_buffers(db, patient.id, user=user, request=request)
+            for chart in charts:
+                await save_snapshot(db, chart=chart, user=user, reason="pre_delete")
+        patient.deleted_at = now
+        await touch(db, patient)
+        for chart in charts:
+            chart.deleted_at = now
+            await touch(db, chart)
+        async with safe_audit(db):
+            await record_event(
+                db, owner_id=user.id, user=user, entity_type="patient",
+                entity_id=patient.id, action="patient.delete",
+                patient_id=patient.id,
+                summary=summarize("patient.delete", [], patient.record_no),
+                metadata={"chart_count": len(charts), "batch_size": len(patients)},
+                request=request,
+            )
+    await db.commit()
+    return {"deleted": len(patients), "charts": chart_total}
 
 
 @router.get("/{patient_id}")

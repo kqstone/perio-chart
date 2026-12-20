@@ -135,3 +135,33 @@ test('local audit: session coalescing, snapshots, cap tables exist', (t) => {
   assert.ok(reasons.includes('create'));
   assert.ok(reasons.includes('pre_delete'));
 });
+
+test('patient batch export/import conflicts and delete', (t) => {
+  const store = openStore({ dataDir: tempDir(t) });
+  const a = store.patientsCreate({ name: '甲', record_no: 'B001' });
+  const b = store.patientsCreate({ name: '乙', record_no: 'B002' });
+  store.chartsCreate(a.id, {
+    chart_date: '2026-12-20', data: { teeth: {} },
+    bone_loss_percent: 30, smoking: 'light', systemic: 'none',
+  });
+  const pkg = store.patientsBatchExport([a.id, b.id]);
+  assert.equal(pkg.format, 'perio-chart-patient-export');
+  assert.equal(pkg.patients.length, 2);
+  assert.equal(pkg.patients[0].charts[0].smoking, 'light');
+
+  assert.equal(store.patientsBatchImport({ package: pkg }).skipped, 2);
+  const renamed = store.patientsBatchImport({ package: pkg, conflict_strategy: 'rename' });
+  assert.equal(renamed.renamed, 2);
+  assert.equal(store.patientsList('B001-导入', 20, 0).total, 1);
+
+  pkg.patients[0].name = '甲改';
+  const overwritten = store.patientsBatchImport({
+    package: { ...pkg, patients: [pkg.patients[0]] }, conflict_strategy: 'overwrite',
+  });
+  assert.equal(overwritten.overwritten, 1);
+  assert.equal(store.patientsGet(a.id).name, '甲改');
+  assert.equal(store.patientsGet(a.id).charts.length, 1);
+
+  assert.deepEqual(store.patientsBatchDelete([a.id, b.id]), { deleted: 2, charts: 1 });
+  assert.equal(store.patientsList('B00', 20, 0).total, 2);
+});

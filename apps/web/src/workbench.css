@@ -9,6 +9,10 @@
 }
 
 @media print {
+  body {
+    margin: 0;
+  }
+
   .app-shell,
   .no-print {
     display: none !important;
@@ -16,6 +20,16 @@
 
   .print-sheet {
     display: block;
+    /* One sheet = one A4 page: fixed printable height (297mm - 2x10mm
+       margins, shaved 1mm against rounding spill) so multi-sheet print
+       preview shows clear page separation, not a continuous strip. */
+    position: relative;
+    box-sizing: border-box;
+    height: 276mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
     color: #000;
     font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
     /* Keep BOP/plaque/depth colours on paper. */
@@ -168,11 +182,32 @@ body { background: #f8fafc; }
   overflow: hidden;
 }
 .home-page .page-head,
-.home-page .patient-search {
+.home-page .patient-search-row,
+.home-page .patient-batch-bar {
   flex: 0 0 auto;
 }
-.home-page .patient-search {
+.home-page .patient-search-row,
+.home-page .patient-batch-bar {
   margin-bottom: 8px;
+}
+.patient-search-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.patient-search-row .patient-search { flex: 1 1 auto; min-width: 0; }
+.patient-batch-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 4px;
+}
+.batch-count { font-weight: 600; color: #0f766e; white-space: nowrap; }
+.patient-row.selected {
+  border-color: #14b8a6;
+  background: #f0fdfa;
+  box-shadow: 0 0 0 1px #14b8a6 inset;
 }
 .patient-list {
   flex: 1 1 auto;
@@ -196,6 +231,12 @@ body { background: #f8fafc; }
   background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
   padding: 16px 20px; margin-bottom: 10px; cursor: pointer; font: inherit; color: inherit;
   transition: border-color 0.15s, box-shadow 0.15s;
+  /* Long-press enters selection mode: no text selection / touch callout,
+     vertical scrolling still cancels the press via pointercancel. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: pan-y;
 }
 .patient-row:hover { border-color: #5eead4; box-shadow: 0 2px 10px rgba(13, 148, 136, 0.08); }
 .avatar {
@@ -251,7 +292,7 @@ body { background: #f8fafc; }
 }
 .back-icon-btn:hover { color: #0d9488; border-color: #99f6e4; background: #f0fdfa; }
 .back-icon-btn:focus-visible { outline: 2px solid #0d9488; outline-offset: 2px; }
-.patient-tabs { flex-shrink: 0; }
+.patient-tabs { flex-shrink: 0; margin-left: auto; }
 .patient-tabs .ant-tabs-nav { margin-bottom: 0; }
 .patient-tabs .ant-tabs-nav::before { border-bottom-color: transparent; }
 .patient-body {
@@ -316,9 +357,10 @@ body { background: #f8fafc; }
   flex-direction: column;
 }
 .date-list-head { flex: 0 0 auto; }
+.date-list > .ant-btn { flex: 0 0 auto; margin-top: 8px; }
 .date-list h4 { font-size: 13px; color: #64748b; letter-spacing: 1px; margin: 0 0 8px; }
 .date-list-scroll {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -413,12 +455,12 @@ body { background: #f8fafc; }
 .chart-toolbar {
   flex: 0 0 auto;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
-.toolbar-label { color: #64748b; font-size: 13px; }
+.toolbar-label { color: #64748b; font-size: 13px; white-space: nowrap; }
 .toolbar-spacer { flex: 1; }
 .workspace-card {
   flex: 1 1 auto;
@@ -476,6 +518,10 @@ body { background: #f8fafc; }
 }
 .pra-recall span { color: #475569; }
 .print-sheet-disclaimer { color: #94a3b8; font-size: 9px; margin-top: 6px; }
+.print-sheet-page-number {
+  position: absolute; right: 0; bottom: 0;
+  color: #94a3b8; font-size: 10px;
+}
 .pra-disclaimer { color: #94a3b8; font-size: 11px; line-height: 1.6; margin: 10px 0 0; }
 .auth-legal { color: #94a3b8; font-size: 12px; text-align: center; margin-top: 14px; }
 .auth-consent { font-size: 13px; line-height: 1.7; }
@@ -555,3 +601,5 @@ body { background: #f8fafc; }
 .audit-summary { font-size: 14px; color: #0f172a; }
 .audit-meta { margin-top: 4px; font-size: 12px; color: #94a3b8; display: flex; align-items: center; gap: 4px; }
 .audit-changes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }
+
+@media print { .print-sheet:last-child { break-after: auto; page-break-after: auto; } }
