@@ -22,7 +22,7 @@
       "output": "release"
     },
     "files": [
-      "main.mjs",
+      "*.mjs",
       "preload.cjs",
       "db/**",
       "package.json"

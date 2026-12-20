@@ -70,6 +70,25 @@ jobs:
             -c.extraMetadata.version="$DESKTOP_VERSION" \
             -c.nsis.artifactName='perio-chart-desktop-${version}-setup.${ext}'
 
+      # Guard against packaging omissions (e.g. ipc.mjs missing from
+      # build.files shipped a desktop build that crashed on launch):
+      # every main-process source file must be inside app.asar.
+      - name: Verify app.asar contents
+        working-directory: apps/desktop
+        run: |
+          asar_file="release/win-unpacked/resources/app.asar"
+          test -f "$asar_file"
+          listing=$(npx asar list "$asar_file" | tr '\\' '/')
+          echo "$listing"
+          missing=0
+          for f in *.mjs preload.cjs package.json db/*.mjs; do
+            if ! echo "$listing" | grep -qx "/$f"; then
+              echo "::error::Missing from app.asar: $f"
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+
       - name: Package installer with checksum
         run: |
           mkdir -p dist-desktop
