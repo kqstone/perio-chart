@@ -23,15 +23,6 @@ const PRA_ROWS: Array<[string, string, string, string]> = [
   ['吸烟', '不吸烟/戒烟>5年', '低', 'lv-low'],
 ];
 
-const FEATURE_VIDEOS: Array<[string, string, string]> = [
-  ['demo-keyboard', '键盘快速录入', '25 秒'],
-  ['demo-touch', '触摸键盘录入', '16 秒'],
-  ['demo-autosave', '自动保存 · 撤销 · 审计', '18 秒'],
-  ['demo-stats-pra', '统计与 PRA 分层', '22 秒'],
-  ['demo-print', 'A4 打印预览', '15 秒'],
-  ['demo-qr-batch', '二维码导入 · 患者批量', '25 秒'],
-];
-
 function VideoCard({
   src,
   poster,
@@ -82,8 +73,7 @@ function VideoCard({
 
 // Chapter starts verified from tutorial production segments (work/build.py seg durations, cumulative)
 const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
-  { title: '注册与登录', start: 15.5 },
-  { title: '患者列表与新建', start: 32.2 },
+  { title: '注册与新建患者', start: 15.5 },
   { title: '键盘快速录入', start: 48.4 },
   { title: '触摸键盘录入', start: 68.8 },
   { title: '自动保存与撤销', start: 87.8 },
@@ -375,21 +365,10 @@ export function App() {
 
       <section id="videos">
         <div className="kicker">VIDEOS</div>
-        <h2>使用指导与特性演示</h2>
-        <p className="lead">完整流程一支看完，特性细节按需点开</p>
+        <h2>使用指导</h2>
+        <p className="lead">完整流程一支看完，点下方标签直达相应章节</p>
         <div className="tutorial-wrap">
           <TutorialVideo />
-        </div>
-        <div className="vgrid">
-          {FEATURE_VIDEOS.map(([slug, title, meta]) => (
-            <VideoCard
-              key={slug}
-              src={`/videos/${slug}.mp4`}
-              poster={`/videos/${slug}-poster.jpg`}
-              title={title}
-              meta={meta}
-            />
-          ))}
         </div>
       </section>
 
