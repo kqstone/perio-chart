@@ -1,8 +1,9 @@
 // Desktop implementation: Electron preload exposes window.perioApi, which
-// talks to the main-process SQLite store over IPC. Single local account:
-// first launch registers (username + password only), later launches log
-// in; the session lives in main-process memory, so closing the app logs
-// out. Business IPC is rejected by the main process while logged out.
+// talks to the main-process SQLite store over IPC. Local multi-user:
+// startup shows the user list (password optional, empty = click to log
+// in), each user sees only their own data; the session lives in
+// main-process memory, so closing the app logs out. Business IPC is
+// rejected by the main process while logged out.
 import type {
   AdminSettings,
   AuditEventItem,
@@ -12,6 +13,7 @@ import type {
   ChartLockState,
   ChartPayload,
   ChartUpdatePayload,
+  DesktopLocalUser,
   PatientDetail,
   PatientPage,
   PatientBatchImportResult,
@@ -25,6 +27,7 @@ import type {
 
 export interface DesktopAuthStatus {
   hasUser: boolean;
+  users: DesktopLocalUser[];
   authenticated: boolean;
   user: AuthUser | null;
   dbPath: string;
@@ -34,9 +37,11 @@ export interface PerioDesktopApi {
   configGet(): Promise<AuthConfig>;
   authStatus(): Promise<DesktopAuthStatus>;
   authRegister(username: string, password: string): Promise<{ user: AuthUser }>;
-  authLogin(username: string, password: string): Promise<{ user: AuthUser }>;
+  authCreateUser(username: string, password: string): Promise<{ user: AuthUser }>;
+  authLogin(idOrUsername: string, password: string): Promise<{ user: AuthUser }>;
   authLogout(): Promise<{ ok: boolean }>;
   authChangePassword(current: string, next: string): Promise<{ ok: boolean }>;
+  authDeleteUser(password: string): Promise<{ ok: boolean }>;
   patientsList(q: string, limit: number, offset: number): Promise<PatientPage>;
   patientsGet(id: string): Promise<PatientDetail>;
   patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
@@ -145,7 +150,7 @@ export function recordChartAuditEvent(
   return api().auditRecord(id, action);
 }
 
-// Desktop is single-user local: no edit lock, always the editor.
+// Desktop is local-only: no edit lock, always the editor.
 export function acquireChartLock(_id: string, holderId: string): Promise<ChartLockState> {
   return Promise.resolve({ locked: true, holder_id: holderId });
 }
@@ -194,6 +199,30 @@ export function logout(): Promise<{ ok: boolean }> {
 
 export function changePassword(current: string, next: string): Promise<{ ok: boolean }> {
   return api().authChangePassword(current, next);
+}
+
+export async function fetchDesktopUsers(): Promise<DesktopLocalUser[]> {
+  return (await api().authStatus()).users;
+}
+
+/** Create a local user (password may be empty) and log in as them. */
+export function createDesktopUser(
+  username: string,
+  password: string
+): Promise<{ user: AuthUser }> {
+  return api().authCreateUser(username, password);
+}
+
+/** Log in from the user list; empty-password users need no password. */
+export function loginDesktopUser(
+  userId: string,
+  password: string
+): Promise<{ user: AuthUser }> {
+  return api().authLogin(userId, password);
+}
+
+export function deleteDesktopUser(password: string): Promise<{ ok: boolean }> {
+  return api().authDeleteUser(password);
 }
 
 export function fetchAdminUsers(): Promise<{ items: AuthUser[] }> {

@@ -14,12 +14,16 @@ export function createIpcHandlers(store, { printPreview } = {}) {
     'perio:configGet': () => store.configGet(),
     'perio:authStatus': () => store.authStatus(),
     'perio:authRegister': (_e, username, password) => store.authRegister(username, password),
-    'perio:authLogin': (_e, username, password) => store.authLogin(username, password),
+    'perio:authCreateUser': (_e, username, password) =>
+      store.authCreateUser(username, password),
+    'perio:authLogin': (_e, idOrUsername, password) =>
+      store.authLogin(idOrUsername, password),
 
     'perio:authLogout': guarded(() => store.authLogout()),
     'perio:authChangePassword': guarded((_e, current, next) =>
       store.authChangePassword(current, next)
     ),
+    'perio:authDeleteUser': guarded((_e, password) => store.authDeleteUser(password)),
     'perio:patientsList': guarded((_e, q, limit, offset) => store.patientsList(q, limit, offset)),
     'perio:patientsGet': guarded((_e, id) => store.patientsGet(id)),
     'perio:patientsCreate': guarded((_e, payload) => store.patientsCreate(payload)),

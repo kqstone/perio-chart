@@ -416,3 +416,18 @@ export function fetchAccountAuditLogs(page: number): Promise<{
 }> {
   return requestJson(`/api/v1/admin/account/audit-logs?page=${page}&page_size=50`);
 }
+
+
+// Desktop local multi-user is Electron-only; web never calls these.
+export function fetchDesktopUsers(): Promise<never> {
+  throw new Error('桌面端专用');
+}
+export function createDesktopUser(): Promise<never> {
+  throw new Error('桌面端专用');
+}
+export function loginDesktopUser(): Promise<never> {
+  throw new Error('桌面端专用');
+}
+export function deleteDesktopUser(): Promise<never> {
+  throw new Error('桌面端专用');
+}

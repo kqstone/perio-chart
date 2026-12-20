@@ -603,3 +603,64 @@ body { background: #f8fafc; }
 .audit-changes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }
 
 @media print { .print-sheet:last-child { break-after: auto; page-break-after: auto; } }
+
+/* Desktop startup: local multi-user picker. Teal gradient to match the
+   website / logo visual language. */
+.desktop-auth-page {
+  min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  padding: 32px 20px; box-sizing: border-box;
+  background:
+    radial-gradient(900px 480px at 85% -10%, #ccfbf1 0, transparent 60%),
+    radial-gradient(700px 420px at -10% 20%, #e0f2fe 0, transparent 55%),
+    linear-gradient(180deg, #f0fdfa, #f8fafc);
+}
+.desktop-auth-panel {
+  width: 100%; max-width: 640px; background: rgba(255,255,255,.92);
+  border: 1px solid #e2e8f0; border-radius: 20px; padding: 36px 40px 28px;
+  box-shadow: 0 24px 60px rgba(13,148,136,.14), 0 4px 16px rgba(15,23,42,.06);
+  backdrop-filter: blur(6px);
+}
+.desktop-auth-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+.desktop-auth-brand img { width: 52px; height: 52px; display: block; }
+.desktop-auth-brand h1 { font-size: 26px; margin: 0; letter-spacing: .5px; color: #0f172a; }
+.desktop-auth-brand h1 span { color: #0d9488; }
+.desktop-auth-brand p { margin: 2px 0 0; color: #94a3b8; font-size: 13px; }
+.desktop-auth-subtitle { color: #64748b; font-size: 14px; margin: 10px 0 18px; line-height: 1.7; }
+.desktop-auth-loading { display: flex; justify-content: center; padding: 48px 0; }
+.desktop-user-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px;
+}
+.desktop-user-card {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 22px 12px 16px; border-radius: 16px; cursor: pointer;
+  background: #fff; border: 1px solid #e2e8f0; font: inherit; text-align: center;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.desktop-user-card:hover:not(:disabled) {
+  transform: translateY(-3px); border-color: #5eead4;
+  box-shadow: 0 14px 30px rgba(13,148,136,.16);
+}
+.desktop-user-card:disabled { opacity: .6; cursor: wait; }
+.desktop-user-avatar {
+  width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center;
+  color: #fff; font-size: 24px; font-weight: 700;
+  box-shadow: 0 8px 18px rgba(15,23,42,.18);
+}
+.desktop-user-avatar-lg { width: 68px; height: 68px; font-size: 28px; }
+.desktop-user-avatar-create {
+  background: #f0fdfa; color: #0d9488; border: 2px dashed #5eead4; box-shadow: none;
+  font-size: 22px;
+}
+.desktop-user-create { background: #f8fafc; border-style: dashed; }
+.desktop-user-name {
+  font-size: 16px; font-weight: 600; color: #0f172a; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.desktop-user-lock { color: #0d9488; font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.desktop-user-open { color: #d97706; font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.desktop-user-meta { color: #94a3b8; font-size: 12px; }
+.desktop-auth-footnote { color: #94a3b8; font-size: 12px; line-height: 1.7; margin: 20px 0 0; }
+.desktop-auth-footnote code { background: #f1f5f9; padding: 0 4px; border-radius: 4px; word-break: break-all; }
+.desktop-create-actions { display: flex; gap: 12px; justify-content: flex-end; }
+.desktop-create-actions .ant-btn-primary { min-width: 160px; }
+.desktop-password-login { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 8px 4px 4px; }
