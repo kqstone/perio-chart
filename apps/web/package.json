@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.1.1",
+    "@kqstone/account-ui-react": "0.8.3",
     "@kqstone/perio-chart": "workspace:*",
     "antd": "^6.3.6",
     "jsqr": "^1.4.0",

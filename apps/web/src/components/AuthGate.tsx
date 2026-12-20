@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   App as AntdApp,
   Button,
@@ -6,7 +6,6 @@ import {
   Checkbox,
   Divider,
   Dropdown,
-  Form,
   Input,
   Modal,
   Space,
@@ -27,16 +26,12 @@ import {
   fetchAdminSettings,
   fetchAdminUsers,
   fetchAuthConfig,
-  fetchCaptcha,
   fetchMe,
   fetchSsoStatus,
   hasAuthToken,
   isDesktopApp,
   login,
   logout,
-  register,
-  sendRegisterCode,
-  ssoBindExisting,
   ssoCreateAccount,
   ssoFinish,
   ssoStart,
@@ -53,6 +48,15 @@ import {
   shouldAutoStartSso,
   ssoErrorMessage,
 } from './ssoHelpers';
+import {
+  BindExistingAccountForm,
+  LoginForm,
+  ProfileFields,
+  RegisterForm,
+  ResetPasswordForm,
+  type AccountUser,
+} from '@kqstone/account-ui-react';
+import { accountClient, getAuthToken, setAuthToken } from '../api/accountClient';
 import { AdminAuditTabs } from './AdminAudit';
 import DesktopUserGate from './DesktopUserGate';
 
@@ -256,9 +260,18 @@ function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
+function UserMenu({
+  user,
+  onLogout,
+  onUserChange,
+}: {
+  user: AuthUser;
+  onLogout: () => void;
+  onUserChange: (user: AuthUser) => void;
+}) {
   const { message, modal } = AntdApp.useApp();
   const [adminOpen, setAdminOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const openChangePassword = () => {
     let current = '';
@@ -338,8 +351,8 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
                 ? user.has_password
                   ? '修改密码'
                   : '设置密码'
-                : '修改密码',
-              onClick: openChangePassword,
+                : '个人资料与密码',
+              onClick: isDesktopApp ? openChangePassword : () => setProfileOpen(true),
             },
             ...(isDesktopApp
               ? [
@@ -411,7 +424,54 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
         <Button icon={<UserOutlined />}>{user.username}</Button>
       </Dropdown>
       {user.is_admin ? <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} /> : null}
+      {!isDesktopApp ? (
+        <Modal
+          title="个人资料与密码"
+          open={profileOpen}
+          onCancel={() => setProfileOpen(false)}
+          footer={null}
+          width={520}
+        >
+          <ProfileFields
+            client={accountClient}
+            token={getAuthToken() || ''}
+            user={user as unknown as AccountUser}
+            language="zh-CN"
+            onSaved={(result) => {
+              if (result.access_token) setAuthToken(result.access_token);
+              onUserChange({
+                ...user,
+                ...result.user,
+                approval_status: result.user.approval_status as AuthUser['approval_status'],
+              });
+            }}
+            onPasswordChanged={() => message.success('密码已修改，其他设备已退出登录')}
+          />
+        </Modal>
+      ) : null}
     </>
+  );
+}
+
+function ConsentGate({ children }: { children: React.ReactNode }) {
+  const [agree, setAgree] = useState(false);
+  return (
+    <div>
+      <Checkbox
+        className="auth-consent"
+        checked={agree}
+        onChange={(e) => setAgree(e.target.checked)}
+        style={{ marginBottom: 12 }}
+      >
+        {CONSENT_TEXT}
+      </Checkbox>
+      <div className="auth-consent-wrap">
+        {agree ? null : <div className="auth-consent-overlay">请先阅读并勾选同意后再注册</div>}
+        <div style={{ pointerEvents: agree ? 'auto' : 'none' }} aria-hidden={!agree}>
+          {children}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -425,20 +485,15 @@ function AuthPage({
   onAuthed: (user: AuthUser) => void;
 }) {
   const { message } = AntdApp.useApp();
-  // Desktop: first launch (no local account yet) is register-only, every
-  // later launch is login-only; there is no tab to switch between them.
-  const desktop = isDesktopApp;
-  const [mode, setMode] = useState<'login' | 'register'>(
-    desktop && config.allowRegister ? 'register' : 'login'
-  );
-  const [submitting, setSubmitting] = useState(false);
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [pendingNotice, setPendingNotice] = useState(false);
   const [ssoEnabled, setSsoEnabled] = useState(false);
   const [ssoStarting, setSsoStarting] = useState(false);
+  // Captured by the register wrapper so an immediately-approved account
+  // can log straight in, as before the account-ui switch.
+  const registerPassword = useRef('');
 
-  // Desktop never shows SSO; on web the backend status decides.
   useEffect(() => {
-    if (isDesktopApp) return;
     let cancelled = false;
     fetchSsoStatus()
       .then((status) => {
@@ -463,86 +518,28 @@ function AuthPage({
       message.error(ssoErrorMessage(code, err instanceof Error ? err.message : undefined));
     }
   };
-  const [captcha, setCaptcha] = useState<{ captcha_id: string; image_base64: string } | null>(
-    null
+
+  const finishLogin = async (token: string) => {
+    setAuthToken(token);
+    const me = await fetchMe();
+    if (me.user) onAuthed(me.user);
+    else message.error('登录状态获取失败，请重试。');
+  };
+
+  const registerClient = useMemo(
+    () =>
+      ({
+        ...accountClient,
+        register: (payload: Record<string, unknown>) => {
+          registerPassword.current = String(payload.password || '');
+          return accountClient.register(payload);
+        },
+        roles: () => accountClient.roles(),
+        sendCode: (...args: Parameters<typeof accountClient.sendCode>) =>
+          accountClient.sendCode(...args),
+      }) as typeof accountClient,
+    []
   );
-  const [codeCooldown, setCodeCooldown] = useState(0);
-  const [form] = Form.useForm();
-
-  const refreshCaptcha = useCallback(async () => {
-    try {
-      setCaptcha(await fetchCaptcha());
-    } catch {
-      setCaptcha(null);
-    }
-  }, []);
-
-  const sendCode = async () => {
-    const email = form.getFieldValue('email') as string | undefined;
-    if (!email) {
-      message.warning('请先填写邮箱');
-      return;
-    }
-    try {
-      const result = await sendRegisterCode(email);
-      message.success('验证码已发送到邮箱');
-      setCodeCooldown(result.cooldown || 120);
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '发送验证码失败');
-    }
-  };
-
-  useEffect(() => {
-    if (codeCooldown <= 0) return;
-    const timer = setTimeout(() => setCodeCooldown((v) => v - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [codeCooldown]);
-
-  const submit = async (values: {
-    username: string;
-    email?: string;
-    password: string;
-    code?: string;
-    captcha_code?: string;
-  }) => {
-    setSubmitting(true);
-    try {
-      if (mode === 'login') {
-        const { user } = await login(
-          values.username,
-          values.password,
-          captcha && values.captcha_code
-            ? { captcha_id: captcha.captcha_id, captcha_code: values.captcha_code }
-            : undefined
-        );
-        onAuthed(user);
-      } else {
-        const result = await register(
-          values.username,
-          values.email || '',
-          values.password,
-          values.code || ''
-        );
-        if (result.pending) {
-          setPendingNotice(true);
-          setMode('login');
-        } else {
-          onAuthed(result.user);
-        }
-      }
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'CAPTCHA_REQUIRED' || code === 'CAPTCHA_INVALID') {
-        void refreshCaptcha();
-        if (code === 'CAPTCHA_REQUIRED') message.warning('请输入图形验证码');
-        else message.error(err instanceof Error ? err.message : '验证码不正确');
-      } else {
-        message.error(err instanceof Error ? err.message : '操作失败');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <div className="auth-page">
@@ -554,15 +551,8 @@ function AuthPage({
         {pendingNotice ? (
           <p className="auth-notice">注册已提交，待管理员审批，通过后即可登录。</p>
         ) : null}
-        {desktop && mode === 'register' ? (
-          <p className="auth-notice">
-            首次使用，请为本机创建账号（仅用户名和密码）。已有患者数据会原样保留。
-            请牢记密码：本地单机没有找回功能，忘记后只能凭文件系统权限重置。
-          </p>
-        ) : null}
-        {desktop ? null : (
         <Tabs
-          activeKey={mode}
+          activeKey={mode === 'reset' ? 'login' : mode}
           onChange={(k) => setMode(k as 'login' | 'register')}
           centered
           items={[
@@ -570,137 +560,59 @@ function AuthPage({
             ...(config.allowRegister ? [{ key: 'register', label: '注册' }] : []),
           ]}
         />
-        )}
-        <Form form={form} layout="vertical" onFinish={(v) => void submit(v)}>
-          <Form.Item
-            name="username"
-            label="用户名"
-            rules={[{ required: true, message: '请输入用户名' }]}
-          >
-            <Input size="large" autoComplete="username" />
-          </Form.Item>
-          {mode === 'register' && !desktop ? (
-            <>
-              <Form.Item
-                name="email"
-                label="邮箱"
-                rules={[
-                  { required: true, message: '请输入邮箱' },
-                  { type: 'email', message: '邮箱格式不正确' },
-                ]}
-              >
-                <Input size="large" autoComplete="email" />
-              </Form.Item>
-              {config.emailCodeRequired === false ? null : (
-              <Form.Item
-                name="code"
-                label="邮箱验证码"
-                rules={[{ required: true, message: '请输入邮箱验证码' }]}
-              >
-                <Space.Compact style={{ width: '100%' }}>
-                  <Input size="large" autoComplete="one-time-code" />
-                  <Button
-                    size="large"
-                    disabled={codeCooldown > 0 || config.emailCodeAvailable === false}
-                    onClick={() => void sendCode()}
-                  >
-                    {codeCooldown > 0 ? `${codeCooldown}s 后重发` : '发送验证码'}
-                  </Button>
-                </Space.Compact>
-              </Form.Item>
-              )}
-              {config.emailCodeRequired !== false && config.emailCodeAvailable === false ? (
-                <p className="auth-notice">服务器未配置邮件发送，暂时无法自助注册，请联系管理员。</p>
-              ) : null}
-            </>
-          ) : null}
-          <Form.Item
-            name="password"
-            label="密码"
-            rules={[
-              { required: true, message: '请输入密码' },
-              ...(mode === 'register'
-                ? [
-                    {
-                      min: 8,
-                      message: desktop
-                        ? '密码至少 8 位'
-                        : '密码至少 8 位，需含字母、数字和特殊字符',
-                    },
-                  ]
-                : []),
-            ]}
-          >
-            <Input.Password
-              size="large"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+        {mode === 'login' ? (
+          <>
+            <LoginForm
+              client={accountClient}
+              language="zh-CN"
+              onSuccess={(token) => void finishLogin(token)}
             />
-          </Form.Item>
-          {desktop && mode === 'register' ? (
-            <Form.Item
-              name="confirm"
-              label="确认密码"
-              dependencies={['password']}
-              rules={[
-                { required: true, message: '请再次输入密码' },
-                ({ getFieldValue }) => ({
-                  validator: (_, value) =>
-                    !value || getFieldValue('password') === value
-                      ? Promise.resolve()
-                      : Promise.reject(new Error('两次输入的密码不一致')),
-                }),
-              ]}
-            >
-              <Input.Password size="large" autoComplete="new-password" />
-            </Form.Item>
-          ) : null}
-          {mode === 'login' && captcha ? (
-            <Form.Item
-              name="captcha_code"
-              label="图形验证码"
-              rules={[{ required: true, message: '请输入图形验证码' }]}
-            >
-              <Space.Compact style={{ width: '100%' }}>
-                <Input size="large" autoComplete="off" />
-                <img
-                  src={`data:image/png;base64,${captcha.image_base64}`}
-                  alt="验证码"
-                  style={{ height: 40, cursor: 'pointer' }}
-                  onClick={() => void refreshCaptcha()}
-                />
-              </Space.Compact>
-            </Form.Item>
-          ) : null}
-          {mode === 'register' && !desktop ? (
-            <Form.Item
-              name="agree"
-              valuePropName="checked"
-              rules={[
-                {
-                  validator: (_, value) =>
-                    value
-                      ? Promise.resolve()
-                      : Promise.reject(new Error('请先阅读并同意用户协议与隐私政策')),
-                },
-              ]}
-            >
-              <Checkbox className="auth-consent">{CONSENT_TEXT}</Checkbox>
-            </Form.Item>
-          ) : null}
-          <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
-            {mode === 'login' ? '登录' : desktop ? '创建账号并进入' : '注册'}
-          </Button>
-        </Form>
-        {desktop && mode === 'login' ? (
-          <p className="auth-notice" style={{ marginTop: 16, textAlign: 'left' }}>
-            忘记密码：本地单机没有找回功能。受控重置路径：关闭本应用后，用有文件系统权限的
-            账号打开数据库文件{config.dbPath ? <> <code>{config.dbPath}</code></> : null}
-            ，删除 <code>local_user</code> 表中的记录（
-            <code>DELETE FROM local_user;</code>
-            ），再重新打开应用即可重新注册；患者与检查表数据不会被删除。
-          </p>
-        ) : null}
-        {!isDesktopApp && ssoEnabled ? (
+            <Button type="link" block onClick={() => setMode('reset')}>
+              忘记密码
+            </Button>
+          </>
+        ) : mode === 'reset' ? (
+          <>
+            <ResetPasswordForm
+              client={accountClient}
+              language="zh-CN"
+              onSuccess={() => {
+                message.success('密码已重置，请登录');
+                setMode('login');
+              }}
+            />
+            <Button type="link" block onClick={() => setMode('login')}>
+              返回登录
+            </Button>
+          </>
+        ) : (
+          <>
+            {config.emailCodeRequired !== false && config.emailCodeAvailable === false ? (
+              <p className="auth-notice">服务器未配置邮件发送，暂时无法自助注册，请联系管理员。</p>
+            ) : null}
+            <ConsentGate>
+              <RegisterForm
+                client={registerClient}
+                language="zh-CN"
+                emailCodeRequired={config.emailCodeRequired !== false}
+                onSuccess={(user) => {
+                  if (user.approval_status === 'pending') {
+                    setPendingNotice(true);
+                    setMode('login');
+                  } else {
+                    void login(user.username, registerPassword.current)
+                      .then(({ user: loggedIn }) => onAuthed(loggedIn))
+                      .catch(() => {
+                        message.success('注册成功，请登录');
+                        setMode('login');
+                      });
+                  }
+                }}
+              />
+            </ConsentGate>
+          </>
+        )}
+        {ssoEnabled ? (
           <>
             <Divider plain>或</Divider>
             <Button size="large" block loading={ssoStarting} onClick={() => void startSso()}>
@@ -708,7 +620,7 @@ function AuthPage({
             </Button>
           </>
         ) : null}
-        {desktop ? null : <LegalLinks />}
+        <LegalLinks />
       </Card>
     </div>
   );
@@ -732,60 +644,12 @@ function SsoBindPage({
   );
   const [submitting, setSubmitting] = useState(false);
   const [agree, setAgree] = useState(false);
-  const [captcha, setCaptcha] = useState<{ captcha_id: string; image_base64: string } | null>(
-    null
-  );
-  const [form] = Form.useForm();
 
-  const refreshCaptcha = useCallback(async () => {
-    try {
-      setCaptcha(await fetchCaptcha());
-    } catch {
-      setCaptcha(null);
-    }
-  }, []);
-
-  const finishWithToken = async () => {
+  const finishWithToken = async (token: string) => {
+    setAuthToken(token);
     const me = await fetchMe();
     if (me.user) onAuthed(me.user);
     else message.error('登录状态获取失败，请改用本地账号登录。');
-  };
-
-  const handleError = (err: unknown) => {
-    const code = (err as { code?: string })?.code;
-    if (code === 'CAPTCHA_REQUIRED' || code === 'CAPTCHA_INVALID') {
-      void refreshCaptcha();
-      message.warning(code === 'CAPTCHA_REQUIRED' ? '请输入图形验证码' : '图形验证码不正确');
-      return;
-    }
-    if (code === 'SSO_EMAIL_CONFLICT' || code === 'EMAIL_TAKEN') {
-      setTab('bind');
-    }
-    message.error(ssoErrorMessage(code, err instanceof Error ? err.message : undefined));
-  };
-
-  const submitBind = async (values: {
-    username: string;
-    password: string;
-    captcha_code?: string;
-  }) => {
-    setSubmitting(true);
-    try {
-      const result = await ssoBindExisting(
-        data.bind_ticket,
-        values.username,
-        values.password,
-        captcha && values.captcha_code
-          ? { captcha_id: captcha.captcha_id, captcha_code: values.captcha_code }
-          : undefined
-      );
-      if (result.status === 'pending') onPending();
-      else await finishWithToken();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   const submitCreate = async () => {
@@ -793,9 +657,11 @@ function SsoBindPage({
     try {
       const result = await ssoCreateAccount(data.bind_ticket);
       if (result.status === 'pending') onPending();
-      else await finishWithToken();
+      else await finishWithToken(result.access_token);
     } catch (err) {
-      handleError(err);
+      const code = (err as { code?: string })?.code;
+      if (code === 'SSO_EMAIL_CONFLICT' || code === 'EMAIL_TAKEN') setTab('bind');
+      message.error(ssoErrorMessage(code, err instanceof Error ? err.message : undefined));
     } finally {
       setSubmitting(false);
     }
@@ -823,47 +689,20 @@ function SsoBindPage({
           ]}
         />
         {tab === 'bind' ? (
-          <Form
-            form={form}
-            layout="vertical"
-            initialValues={{ username: data.identity.email }}
-            onFinish={(v) => void submitBind(v)}
-          >
-            <Form.Item
-              name="username"
-              label="本地账号（用户名或邮箱）"
-              rules={[{ required: true, message: '请输入本地账号' }]}
-            >
-              <Input size="large" autoComplete="username" />
-            </Form.Item>
-            <Form.Item
-              name="password"
-              label="本地密码"
-              rules={[{ required: true, message: '请输入本地密码' }]}
-            >
-              <Input.Password size="large" autoComplete="current-password" />
-            </Form.Item>
-            {captcha ? (
-              <Form.Item
-                name="captcha_code"
-                label="图形验证码"
-                rules={[{ required: true, message: '请输入图形验证码' }]}
-              >
-                <Space.Compact style={{ width: '100%' }}>
-                  <Input size="large" autoComplete="off" />
-                  <img
-                    src={`data:image/png;base64,${captcha.image_base64}`}
-                    alt="验证码"
-                    style={{ height: 40, cursor: 'pointer' }}
-                    onClick={() => void refreshCaptcha()}
-                  />
-                </Space.Compact>
-              </Form.Item>
-            ) : null}
-            <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
-              绑定并登录
-            </Button>
-          </Form>
+          <BindExistingAccountForm
+            client={accountClient}
+            bindTicket={data.bind_ticket}
+            bindExisting={(payload) => accountClient.ssoBindExisting(payload)}
+            language="zh-CN"
+            defaultUsername={data.identity.email}
+            usernameLabel="本地账号（用户名或邮箱）"
+            submitLabel="绑定并登录"
+            onSuccess={(token) => void finishWithToken(token)}
+            onConflict={(err) => {
+              const code = (err as { code?: string })?.code;
+              if (code === 'SSO_EMAIL_CONFLICT' || code === 'EMAIL_TAKEN') setTab('bind');
+            }}
+          />
         ) : (
           <>
             <p style={{ color: '#475569', fontSize: 13 }}>
@@ -1123,6 +962,7 @@ export default function AuthGate({
       {children(
         <UserMenu
           user={user}
+          onUserChange={setUser}
           onLogout={() => {
             void logout().finally(() => setUser(null));
           }}
