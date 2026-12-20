@@ -189,6 +189,7 @@ export interface AuthConfig {
   authMode: 'none' | 'local';
   allowRegister: boolean;
   requireApproval: boolean;
+  emailCodeRequired?: boolean;
   emailCodeAvailable?: boolean;
   /** Desktop local multi-user accounts (Electron only). */
   desktop?: boolean;

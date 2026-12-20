@@ -33,7 +33,8 @@ async def public_config(db: AsyncSession = Depends(get_db)):
         "authMode": "local",
         "allowRegister": registration["allowRegister"],
         "requireApproval": registration["requireApproval"],
-        # Registration needs an email code; without SMTP it cannot be delivered.
+        "emailCodeRequired": settings.PERIO_REQUIRE_EMAIL_CODE,
+        # When a code is required it needs SMTP to be delivered.
         "emailCodeAvailable": settings.smtp_configured,
     }
 

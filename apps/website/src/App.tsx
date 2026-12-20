@@ -411,6 +411,7 @@ export function App() {
               <li>Docker Compose 三服务：前端、后端、PostgreSQL</li>
               <li>GHCR 官方镜像，拉取即用</li>
               <li>多用户、注册审批、数据隔离</li>
+              <li>内网无外网发信时可关闭注册邮箱验证码（见部署文档）</li>
             </ul>
             <a href={REPO_URL}>查看仓库与部署文档 →</a>
           </div>

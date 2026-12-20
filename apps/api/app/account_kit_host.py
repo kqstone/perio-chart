@@ -75,6 +75,7 @@ def mount_perio_account(app) -> None:
             avatar_enabled=False,
             change_password_require_email_code=False,
             require_approval=settings.PERIO_REQUIRE_APPROVAL,
+            register_email_code_required=settings.PERIO_REQUIRE_EMAIL_CODE,
             # Off so the bootstrap admin may literally be named "admin";
             # the single-admin unique index still prevents a second admin.
             forbid_admin_like_usernames=False,
