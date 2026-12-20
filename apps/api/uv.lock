@@ -9,7 +9,7 @@ resolution-markers = [
 
 [[package]]
 name = "account-kit"
-version = "0.8.1"
+version = "0.8.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asyncpg" },
@@ -24,9 +24,9 @@ dependencies = [
     { name = "python-multipart" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/69/ab/7e72d8fe8f48b63600702cb3147a725a561bbb678327bc8d9302147bfa22/account_kit-0.8.1.tar.gz", hash = "sha256:21690b57b51fb71edba74222a28224b88113c9abb05359e8c85ada19f2b7b61f", size = 159888, upload-time = "2026-11-28T22:52:19.629Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/cc/3baf781193774112ffbc86165e15fcbec1538d41a5750b00ae9948b17e10/account_kit-0.8.2.tar.gz", hash = "sha256:441f6c5d2ddb928d64a7f4e3c11d9c2bd3cc7cb856f8ea1c748b729a689599c6", size = 161257, upload-time = "2026-12-20T08:08:04.085Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/80/3f442413f34e21512383b69a30f32fd8380d33fb2b684801cb2ce0b32e3c/account_kit-0.8.1-py3-none-any.whl", hash = "sha256:273698d3e8b0421ae8c8096898c0027c2bfb0f085deb47e59565660fbf754288", size = 129686, upload-time = "2026-11-28T22:52:18.415Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/5e/111118274caf749ee76d59cf2fb92730b0a982e0f0d746c323e1e2c97be9/account_kit-0.8.2-py3-none-any.whl", hash = "sha256:71acfc3c67e79ecaab5a550a7b3a639ca8855f37ed4745f6213143128fd3a85c", size = 130196, upload-time = "2026-12-20T08:08:03.147Z" },
 ]
 
 [package.optional-dependencies]
@@ -821,7 +821,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "account-kit", extras = ["captcha"], specifier = "==0.8.1" },
+    { name = "account-kit", extras = ["captcha"], specifier = "==0.8.2" },
     { name = "alembic", specifier = ">=1.14" },
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
