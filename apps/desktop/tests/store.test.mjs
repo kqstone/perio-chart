@@ -19,7 +19,7 @@ function tempDir(t) {
 test('crud, search, soft delete, pra inheritance', (t) => {
   const store = openStore({ dataDir: tempDir(t) });
   assert.equal(store.configGet().authMode, 'local');
-  assert.equal(store.configGet().allowRegister, true);
+  assert.equal(store.configGet().allowRegister, true); // create-user always open on desktop
   assert.equal(currentVersion(store.db), LATEST_VERSION);
 
   const patient = store.patientsCreate({ name: '张三', gender: 'male', record_no: 'A001' });

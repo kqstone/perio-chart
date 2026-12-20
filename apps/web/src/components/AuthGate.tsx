@@ -23,6 +23,7 @@ import {
   adminRejectUser,
   adminResetPassword,
   changePassword,
+  deleteDesktopUser,
   fetchAdminSettings,
   fetchAdminUsers,
   fetchAuthConfig,
@@ -53,6 +54,7 @@ import {
   ssoErrorMessage,
 } from './ssoHelpers';
 import { AdminAuditTabs } from './AdminAudit';
+import DesktopUserGate from './DesktopUserGate';
 
 const CONSENT_TEXT = (
   <>
@@ -263,18 +265,24 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
     let next = '';
     let confirm = '';
     modal.confirm({
-      title: '修改密码',
+      title: isDesktopApp
+        ? user.has_password
+          ? '修改密码（新密码留空则清空为无密码）'
+          : '设置密码（留空保持无密码）'
+        : '修改密码',
       content: (
         <Space direction="vertical" style={{ width: '100%' }}>
+          {!isDesktopApp || user.has_password ? (
+            <Input.Password
+              placeholder="当前密码"
+              autoComplete="current-password"
+              onChange={(e) => {
+                current = e.target.value;
+              }}
+            />
+          ) : null}
           <Input.Password
-            placeholder="当前密码"
-            autoComplete="current-password"
-            onChange={(e) => {
-              current = e.target.value;
-            }}
-          />
-          <Input.Password
-            placeholder="新密码（至少 8 位）"
+            placeholder={isDesktopApp ? '新密码（至少 8 位，可留空）' : '新密码（至少 8 位）'}
             autoComplete="new-password"
             onChange={(e) => {
               next = e.target.value;
@@ -291,10 +299,30 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
       ),
       onOk: async () => {
         if (next !== confirm) throw new Error('两次输入的新密码不一致');
+        if (isDesktopApp && !next && user.has_password) {
+          // Clearing the password: explicit security warning first.
+          await new Promise<void>((resolve, reject) => {
+            modal.confirm({
+              title: '安全警告：清空密码',
+              content:
+                '清空后任何人都能点击该用户直接登录，该用户的患者数据没有任何保护。确定清空吗？',
+              okText: '确定清空',
+              cancelText: '取消',
+              okButtonProps: { danger: true },
+              onOk: () => resolve(),
+              onCancel: () => reject(new Error('已取消')),
+            });
+          });
+        }
         await changePassword(current, next);
         message.success(
-          isDesktopApp ? '密码已修改' : '密码已修改，其他设备已退出登录'
+          isDesktopApp
+            ? next
+              ? '密码已设置'
+              : '密码已清空'
+            : '密码已修改，其他设备已退出登录'
         );
+        if (isDesktopApp) window.location.reload();
       },
     });
   };
@@ -304,7 +332,59 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
       <Dropdown
         menu={{
           items: [
-            { key: 'change', label: '修改密码', onClick: openChangePassword },
+            {
+              key: 'change',
+              label: isDesktopApp
+                ? user.has_password
+                  ? '修改密码'
+                  : '设置密码'
+                : '修改密码',
+              onClick: openChangePassword,
+            },
+            ...(isDesktopApp
+              ? [
+                  {
+                    key: 'switch',
+                    label: '切换用户',
+                    onClick: onLogout,
+                  },
+                  {
+                    key: 'delete-user',
+                    label: '删除当前用户',
+                    danger: true,
+                    onClick: () => {
+                      let pwd = '';
+                      modal.confirm({
+                        title: `删除用户「${user.username}」？`,
+                        content: (
+                          <Space direction="vertical" style={{ width: '100%' }}>
+                            <span>
+                              该用户的全部患者与检查表将一并删除（软删除），且不能删除最后一个用户。
+                              此操作不可恢复，请先导出需要保留的数据。
+                            </span>
+                            {user.has_password ? (
+                              <Input.Password
+                                placeholder="输入当前密码确认"
+                                autoComplete="current-password"
+                                onChange={(e) => {
+                                  pwd = e.target.value;
+                                }}
+                              />
+                            ) : null}
+                          </Space>
+                        ),
+                        okText: '确认删除',
+                        okButtonProps: { danger: true },
+                        onOk: async () => {
+                          await deleteDesktopUser(pwd);
+                          message.success('用户已删除');
+                          onLogout();
+                        },
+                      });
+                    },
+                  },
+                ]
+              : []),
             ...(user.is_admin
               ? [
                   {
@@ -315,7 +395,16 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
                   },
                 ]
               : []),
-            { key: 'logout', label: '退出登录', icon: <LogoutOutlined />, onClick: onLogout },
+            ...(isDesktopApp
+              ? []
+              : [
+                  {
+                    key: 'logout',
+                    label: '退出登录',
+                    icon: <LogoutOutlined />,
+                    onClick: onLogout,
+                  },
+                ]),
           ],
         }}
       >
@@ -855,12 +944,8 @@ export default function AuthGate({
     setSsoView({ kind: 'none' });
     setAuthNotice(undefined);
     setUser(authed);
-    // Desktop first-run registration consumes the only account: a later
-    // logout must land on the login page, not register again.
     if (isDesktopApp) {
-      setConfig((prev) =>
-        prev ? { ...prev, allowRegister: false, hasUser: true } : prev
-      );
+      setConfig((prev) => (prev ? { ...prev, hasUser: true } : prev));
     }
   }, []);
 
@@ -1025,8 +1110,12 @@ export default function AuthGate({
     );
   }
   if (config.authMode === 'none') return <>{children(null)}</>;
-  if (!user)
+  if (!user) {
+    if (isDesktopApp) {
+      return <DesktopUserGate config={config} notice={authNotice} onAuthed={onAuthed} />;
+    }
     return <AuthPage config={config} notice={authNotice} onAuthed={onAuthed} />;
+  }
   return (
     <>
       {children(

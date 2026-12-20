@@ -181,7 +181,7 @@ export interface AuthConfig {
   allowRegister: boolean;
   requireApproval: boolean;
   emailCodeAvailable?: boolean;
-  /** Desktop single-user local account (Electron only). */
+  /** Desktop local multi-user accounts (Electron only). */
   desktop?: boolean;
   hasUser?: boolean;
   dbPath?: string;
@@ -194,6 +194,17 @@ export interface AuthUser {
   is_admin: boolean;
   is_active: boolean;
   approval_status: 'pending' | 'approved' | 'rejected';
+  /** Desktop local user: whether a password is set (empty = click login). */
+  has_password?: boolean;
+}
+
+/** One entry on the desktop startup user list. */
+export interface DesktopLocalUser {
+  id: string;
+  username: string;
+  hasPassword: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
 }
 
 export interface AdminSettings {
@@ -293,6 +304,10 @@ export const sendRegisterCode = impl.sendRegisterCode;
 export const register = impl.register;
 export const logout = impl.logout;
 export const changePassword = impl.changePassword;
+export const fetchDesktopUsers = impl.fetchDesktopUsers;
+export const createDesktopUser = impl.createDesktopUser;
+export const loginDesktopUser = impl.loginDesktopUser;
+export const deleteDesktopUser = impl.deleteDesktopUser;
 export const fetchAdminUsers = impl.fetchAdminUsers;
 export const adminApproveUser = impl.adminApproveUser;
 export const adminRejectUser = impl.adminRejectUser;

@@ -1,9 +1,11 @@
 // Desktop local store: Electron main process talks to SQLite directly
 // (node:sqlite). Business methods mirror the FastAPI shapes so the shared
-// frontend cannot tell the transports apart. A single local account gates
-// the app (see auth.mjs); the IPC layer enforces the login, these store
-// methods stay callable for tests/migrations. owner_id stays NULL until
-// a future sync login assigns one.
+// frontend cannot tell the transports apart. Local multi-user accounts
+// gate the app (see auth.mjs); the IPC layer enforces the login, these
+// store methods stay callable for tests/migrations. Every business row
+// is scoped to the logged-in user via owner_id (the user id as text);
+// with no session (tests / pre-first-user legacy data) the scope is the
+// ownerless NULL bucket, which the first created user claims.
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -52,14 +54,25 @@ export function openStore({ dataDir, loginDelayMs } = {}) {
 
 export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
   const auth = createDesktopAuth(db, { getDbPath: () => dbPath, loginDelayMs });
+
+  // Current data scope: logged-in user's id as text, or null for the
+  // ownerless bucket. `owner_id IS ?` matches both (SQLite IS is
+  // equality for non-null, IS NULL for null).
+  function ownerId() {
+    const user = auth.currentUser();
+    return user ? String(user.id) : null;
+  }
+
   function patientRow(id) {
     return db
-      .prepare('SELECT * FROM patients WHERE id = ? AND deleted_at IS NULL')
-      .get(id);
+      .prepare('SELECT * FROM patients WHERE id = ? AND owner_id IS ? AND deleted_at IS NULL')
+      .get(id, ownerId());
   }
 
   function chartRow(id) {
-    return db.prepare('SELECT * FROM charts WHERE id = ? AND deleted_at IS NULL').get(id);
+    return db
+      .prepare('SELECT * FROM charts WHERE id = ? AND owner_id IS ? AND deleted_at IS NULL')
+      .get(id, ownerId());
   }
 
   function chartSummary(row) {
@@ -115,14 +128,14 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     const row = excludeId
       ? db
           .prepare(
-            'SELECT COUNT(*) AS c FROM patients WHERE record_no = ? AND deleted_at IS NULL AND id != ?'
+            'SELECT COUNT(*) AS c FROM patients WHERE record_no = ? AND owner_id IS ? AND deleted_at IS NULL AND id != ?'
           )
-          .get(recordNo, excludeId)
+          .get(recordNo, ownerId(), excludeId)
       : db
           .prepare(
-            'SELECT COUNT(*) AS c FROM patients WHERE record_no = ? AND deleted_at IS NULL'
+            'SELECT COUNT(*) AS c FROM patients WHERE record_no = ? AND owner_id IS ? AND deleted_at IS NULL'
           )
-          .get(recordNo);
+          .get(recordNo, ownerId());
     return Number(row.c) > 0;
   }
 
@@ -173,38 +186,38 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     newVersion = null, snapshotId = null }) {
     const truncated = changes.length > MAX_CHANGES;
     db.prepare(
-      `INSERT INTO local_audit_events (id, occurred_at, actor_name, patient_id, chart_id,
+      `INSERT INTO local_audit_events (id, occurred_at, actor_name, owner_id, patient_id, chart_id,
          entity_type, entity_id, action, summary, changes_json, metadata_json,
          base_version, new_version, snapshot_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      randomUUID(), nowIso(), auth.currentUser()?.username ?? 'local',
+      randomUUID(), nowIso(), auth.currentUser()?.username ?? 'local', ownerId(),
       patientId, chartId, entityType, entityId, action,
       summary ?? summarize(action, changes),
       JSON.stringify(changes.slice(0, MAX_CHANGES)),
       JSON.stringify(truncated ? { ...metadata, truncated: true } : metadata),
       baseVersion, newVersion, snapshotId
     );
-    // Cap: keep the newest AUDIT_CAP events/snapshots.
+    // Cap per owner: keep the newest AUDIT_CAP events/snapshots each.
     db.prepare(
-      `DELETE FROM local_audit_events WHERE id IN
-         (SELECT id FROM local_audit_events ORDER BY occurred_at DESC, rowid DESC
-          LIMIT -1 OFFSET ?)`
-    ).run(AUDIT_CAP);
+      `DELETE FROM local_audit_events WHERE owner_id IS ? AND id IN
+         (SELECT id FROM local_audit_events WHERE owner_id IS ?
+          ORDER BY occurred_at DESC, rowid DESC LIMIT -1 OFFSET ?)`
+    ).run(ownerId(), ownerId(), AUDIT_CAP);
   }
 
   function saveSnapshot(row, reason, state = null) {
     const id = randomUUID();
     db.prepare(
-      `INSERT INTO local_chart_snapshots (id, patient_id, chart_id, version, reason, state_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, row.patient_id, row.id, Number(row.version ?? 1), reason,
+      `INSERT INTO local_chart_snapshots (id, owner_id, patient_id, chart_id, version, reason, state_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, ownerId(), row.patient_id, row.id, Number(row.version ?? 1), reason,
       JSON.stringify(state ?? chartState(row)), nowIso());
     db.prepare(
-      `DELETE FROM local_chart_snapshots WHERE id IN
-         (SELECT id FROM local_chart_snapshots ORDER BY created_at DESC, rowid DESC
-          LIMIT -1 OFFSET ?)`
-    ).run(AUDIT_CAP);
+      `DELETE FROM local_chart_snapshots WHERE owner_id IS ? AND id IN
+         (SELECT id FROM local_chart_snapshots WHERE owner_id IS ?
+          ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`
+    ).run(ownerId(), ownerId(), AUDIT_CAP);
     return id;
   }
 
@@ -215,10 +228,10 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     const ts = nowIso();
     if (!existing) {
       db.prepare(
-        `INSERT INTO local_edit_audit_buffer (chart_id, patient_id, base_version,
+        `INSERT INTO local_edit_audit_buffer (chart_id, owner_id, patient_id, base_version,
            base_state_json, latest_state_json, latest_version, source, first_saved_at, last_saved_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(row.id, row.patient_id, baseVersion, JSON.stringify(before),
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(row.id, ownerId(), row.patient_id, baseVersion, JSON.stringify(before),
         JSON.stringify(after), Number(row.version ?? 1), source || '', ts, ts);
     } else {
       db.prepare(
@@ -258,9 +271,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
 
   function auditItems(where, id, limit) {
     const rows = db.prepare(
-      `SELECT * FROM local_audit_events WHERE ${where} = ?
+      `SELECT * FROM local_audit_events WHERE ${where} = ? AND owner_id IS ?
        ORDER BY occurred_at DESC, rowid DESC LIMIT ?`
-    ).all(id, Math.max(1, Math.min(500, Number(limit) || 100)));
+    ).all(id, ownerId(), Math.max(1, Math.min(500, Number(limit) || 100)));
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -287,11 +300,11 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     auth,
 
     configGet() {
-      // Desktop is always local-auth: register is only open until the
-      // single account exists, then it is login-only.
+      // Desktop is always local-auth: startup picks/creates a local
+      // user; creating more users stays open from the user list.
       return {
         authMode: 'local',
-        allowRegister: !auth.hasUser(),
+        allowRegister: true,
         requireApproval: false,
         desktop: true,
         hasUser: auth.hasUser(),
@@ -300,10 +313,57 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     },
 
     authStatus: () => auth.status(),
-    authRegister: (username, password) => auth.register(username, password),
-    authLogin: (username, password) => auth.login(username, password),
+
+    authCreateUser(username, password) {
+      const result = auth.createUser(username, password);
+      if (result.isFirst) {
+        // First user ever: claim the ownerless legacy data (zero-login
+        // era / pre-multi-user) so nothing is stranded.
+        const owner = String(result.user.id);
+        for (const table of [
+          'patients', 'charts', 'local_audit_events',
+          'local_chart_snapshots', 'local_edit_audit_buffer',
+        ]) {
+          db.prepare(`UPDATE ${table} SET owner_id = ? WHERE owner_id IS NULL`).run(owner);
+        }
+      }
+      return result;
+    },
+
+    authRegister(username, password) {
+      return this.authCreateUser(username, password);
+    },
+    authLogin: (idOrUsername, password) => auth.login(idOrUsername, password),
     authLogout: () => auth.logout(),
     authChangePassword: (current, next) => auth.changePassword(current, next),
+
+    /** Delete the current user and soft-delete all their data. The
+     *  last remaining user cannot be deleted. Password (if set) must
+     *  be re-entered. */
+    async authDeleteUser(password) {
+      const session = auth.requireAuth();
+      if (auth.userCount() <= 1) throw new Error('不能删除最后一个用户');
+      await auth.verifyCurrent(password);
+      const owner = String(session.id);
+      const ts = nowIso();
+      db.exec('BEGIN');
+      try {
+        db.prepare(
+          `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+           WHERE owner_id = ? AND deleted_at IS NULL`
+        ).run(ts, ts, owner);
+        db.prepare(
+          `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+           WHERE owner_id = ? AND deleted_at IS NULL`
+        ).run(ts, ts, owner);
+        db.prepare('DELETE FROM local_edit_audit_buffer WHERE owner_id = ?').run(owner);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return auth.removeCurrentUser();
+    },
 
     patientsList(q = '', limit = 20, offset = 0) {
       const query = String(q || '').trim();
@@ -314,8 +374,11 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const params = query ? [like, like] : [];
       const total = Number(
         db
-          .prepare(`SELECT COUNT(*) AS c FROM patients p WHERE p.deleted_at IS NULL ${search}`)
-          .get(...params).c
+          .prepare(
+            `SELECT COUNT(*) AS c FROM patients p
+             WHERE p.owner_id IS ? AND p.deleted_at IS NULL ${search}`
+          )
+          .get(ownerId(), ...params).c
       );
       const pageLimit = Math.max(1, Math.min(100, Number(limit) || 20));
       const pageOffset = Math.max(0, Number(offset) || 0);
@@ -324,12 +387,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           `SELECT p.*, COUNT(c.id) AS chart_count, MAX(c.chart_date) AS last_chart_date
            FROM patients p
            LEFT JOIN charts c ON c.patient_id = p.id AND c.deleted_at IS NULL
-           WHERE p.deleted_at IS NULL ${search}
+           WHERE p.owner_id IS ? AND p.deleted_at IS NULL ${search}
            GROUP BY p.id
            ORDER BY COALESCE(MAX(c.updated_at), p.updated_at) DESC, p.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .all(...params, pageLimit, pageOffset);
+        .all(ownerId(), ...params, pageLimit, pageOffset);
       const items = rows.map((row) => ({
         id: row.id,
         record_no: row.record_no,
@@ -369,9 +432,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const id = randomUUID();
       const ts = nowIso();
       db.prepare(
-        `INSERT INTO patients (id, record_no, name, gender, birth_date, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, recordNo, name, payload.gender || '', payload.birth_date || '', ts, ts);
+        `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, ownerId(), recordNo, name, payload.gender || '', payload.birth_date || '', ts, ts);
       auditSafe(() => recordEvent({
         patientId: id, entityType: 'patient', entityId: id, action: 'patient.create',
         summary: summarize('patient.create', [], recordNo),
@@ -488,8 +551,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           if (!originalRecordNo || !name) throw new Error('导入患者缺少姓名或病历号');
           let recordNo = originalRecordNo;
           let row = db.prepare(
-            'SELECT * FROM patients WHERE record_no = ? AND deleted_at IS NULL'
-          ).get(recordNo);
+            'SELECT * FROM patients WHERE record_no = ? AND owner_id IS ? AND deleted_at IS NULL'
+          ).get(recordNo, ownerId());
           let status = 'imported';
           if (row) {
             if (strategy === 'skip') {
@@ -529,17 +592,17 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             ).run(name, item.gender || '', item.birth_date || '', ts, patientId);
           } else {
             db.prepare(
-              `INSERT INTO patients (id, record_no, name, gender, birth_date, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`
-            ).run(patientId, recordNo, name, item.gender || '', item.birth_date || '', ts, ts);
+              `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(patientId, ownerId(), recordNo, name, item.gender || '', item.birth_date || '', ts, ts);
           }
           const charts = Array.isArray(item.charts) ? item.charts : [];
           for (const c of charts) {
             const pra = normalizePra(c, {});
             db.prepare(
-              `INSERT INTO charts (id, patient_id, chart_date, data_json, bone_loss_percent,
-                 smoking, systemic, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            ).run(randomUUID(), patientId, c.chart_date || ts.slice(0, 10),
+              `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
+                 smoking, systemic, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(randomUUID(), ownerId(), patientId, c.chart_date || ts.slice(0, 10),
               JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking,
               pra.systemic, ts, ts);
           }
@@ -622,11 +685,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const id = randomUUID();
       const ts = nowIso();
       db.prepare(
-        `INSERT INTO charts (id, patient_id, chart_date, data_json, bone_loss_percent,
+        `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
            smoking, systemic, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
+        ownerId(),
         patientId,
         payload.chart_date || new Date().toISOString().slice(0, 10),
         JSON.stringify(data),

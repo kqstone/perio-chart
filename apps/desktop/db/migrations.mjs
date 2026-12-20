@@ -115,6 +115,53 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Multi-user desktop: local_user becomes a real user table (username
+    // unique, password optional — NULL salt/hash means "no password,
+    // click to log in"). Business rows gain per-user ownership via the
+    // existing owner_id columns (stored as the user id as text); audit
+    // tables gain owner_id too. Existing data is assigned to the single
+    // pre-existing user (id 1) when there is one; with no user yet it
+    // stays ownerless and the first created user claims it (auth/store).
+    version: 4,
+    up(db) {
+      db.exec(`
+        CREATE TABLE local_user_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL,
+          password_salt TEXT,
+          password_hash TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          last_login_at TEXT
+        );
+        INSERT INTO local_user_new (id, username, password_salt, password_hash, created_at, updated_at)
+          SELECT id, username, password_salt, password_hash, created_at, updated_at FROM local_user;
+        DROP TABLE local_user;
+        ALTER TABLE local_user_new RENAME TO local_user;
+        CREATE UNIQUE INDEX uq_local_user_username ON local_user(username COLLATE NOCASE);
+        ALTER TABLE local_audit_events ADD COLUMN owner_id TEXT;
+        ALTER TABLE local_chart_snapshots ADD COLUMN owner_id TEXT;
+        ALTER TABLE local_edit_audit_buffer ADD COLUMN owner_id TEXT;
+        DROP INDEX IF EXISTS uq_patients_record_no;
+        CREATE UNIQUE INDEX uq_patients_owner_record_no
+          ON patients(owner_id, record_no) WHERE deleted_at IS NULL;
+      `);
+      const existing = db.prepare('SELECT id FROM local_user ORDER BY id LIMIT 1').get();
+      if (existing) {
+        const owner = String(existing.id);
+        for (const table of [
+          'patients',
+          'charts',
+          'local_audit_events',
+          'local_chart_snapshots',
+          'local_edit_audit_buffer',
+        ]) {
+          db.prepare(`UPDATE ${table} SET owner_id = ? WHERE owner_id IS NULL`).run(owner);
+        }
+      }
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

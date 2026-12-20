@@ -11,10 +11,14 @@ contextBridge.exposeInMainWorld('perioApi', {
   authStatus: () => ipcRenderer.invoke('perio:authStatus'),
   authRegister: (username, password) =>
     ipcRenderer.invoke('perio:authRegister', username, password),
-  authLogin: (username, password) => ipcRenderer.invoke('perio:authLogin', username, password),
+  authCreateUser: (username, password) =>
+    ipcRenderer.invoke('perio:authCreateUser', username, password),
+  authLogin: (idOrUsername, password) =>
+    ipcRenderer.invoke('perio:authLogin', idOrUsername, password),
   authLogout: () => ipcRenderer.invoke('perio:authLogout'),
   authChangePassword: (current, next) =>
     ipcRenderer.invoke('perio:authChangePassword', current, next),
+  authDeleteUser: (password) => ipcRenderer.invoke('perio:authDeleteUser', password),
   patientsList: (q, limit, offset) => ipcRenderer.invoke('perio:patientsList', q, limit, offset),
   patientsGet: (id) => ipcRenderer.invoke('perio:patientsGet', id),
   patientsCreate: (payload) => ipcRenderer.invoke('perio:patientsCreate', payload),
