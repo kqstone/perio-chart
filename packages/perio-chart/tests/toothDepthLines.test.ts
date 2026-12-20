@@ -141,11 +141,44 @@ describe('REC and PD depth lines', () => {
     const fill = result.depthFills[0];
     // 6 REC points + 6 reversed PD points
     expect(fill.points).toHaveLength(12);
-    // 2->4 (green->yellow), 4->6 (yellow->red), 6->2 (red->yellow->green), 2->6 (green->yellow->red), 6->3 (red->yellow->green)
+    expect(fill.stops).toHaveLength(6);
     expect(fill.stops[0].color).toBe(getPdSeverityStop(2).color);
-    expect(fill.stops[1].color).toBe(getPdSeverityStop(4).color);
+    // PD=4 without BOP stays green
+    expect(fill.stops[1].color).toBe(getPdSeverityStop(3).color);
     expect(fill.stops[2].color).toBe(getPdSeverityStop(6).color);
     // Midline gap of 1px applied to second tooth (21)
     expect(fill.points[3].x - fill.points[0].x).toBe(51);
+  });
+});
+
+describe('getPdSeverityStop colour scale', () => {
+  it('maps PD boundaries, with PD=4 split by BOP', () => {
+    const green = getPdSeverityStop(3).color;
+    const yellow = getPdSeverityStop(4, true).color;
+    const lightRed = getPdSeverityStop(5).color;
+    const darkRed = getPdSeverityStop(6).color;
+    expect(getPdSeverityStop(0).color).toBe(green);
+    expect(getPdSeverityStop(4, false).color).toBe(green);
+    expect(getPdSeverityStop(4, true).color).toBe(yellow);
+    expect(getPdSeverityStop(5, false).color).toBe(lightRed);
+    expect(getPdSeverityStop(5, true).color).toBe(lightRed);
+    expect(getPdSeverityStop(6).color).toBe(darkRed);
+    expect(getPdSeverityStop(7).color).toBe(darkRed);
+    expect(new Set([green, yellow, lightRed, darkRed]).size).toBe(4);
+  });
+
+  it('uses BOP of the same site for the PD=4 fill stop', () => {
+    const chart = createDefaultChartData();
+    chart['11'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [4, 4, 4],
+      bleeding_buccal: [false, true, false],
+    };
+    const fill = buildQuadrantDepthLines([11], chart, 'buccal').depthFills[0];
+    expect(fill.stops.map((s) => s.color)).toEqual([
+      getPdSeverityStop(4, false).color,
+      getPdSeverityStop(4, true).color,
+      getPdSeverityStop(4, false).color,
+    ]);
   });
 });

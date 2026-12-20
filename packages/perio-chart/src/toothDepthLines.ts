@@ -74,16 +74,23 @@ export function svgYToPixelY(fdi: number, svgY: number): number {
   return ((svgY - viewY) / viewH) * TOOTH_SVG_HEIGHT;
 }
 
-export function getPdSeverityStop(pd: number): { color: string; opacity: number } {
-  if (pd < 4) return { color: '#4ade80', opacity: 0.28 };
-  if (pd < 5) return { color: '#facc15', opacity: 0.32 };
-  return { color: '#f87171', opacity: 0.32 };
+/**
+ * PD depth colour scale (aligned with the 2017 AAP/EFP thresholds):
+ * PD <= 4 green, except PD = 4 with BOP+ is yellow (residual pocket
+ * with inflammation); PD = 5 light red; PD >= 6 dark red.
+ */
+export function getPdSeverityStop(pd: number, bop = false): { color: string; opacity: number } {
+  if (pd < 4 || (pd === 4 && !bop)) return { color: '#4ade80', opacity: 0.28 };
+  if (pd === 4) return { color: '#facc15', opacity: 0.32 };
+  if (pd === 5) return { color: '#f87171', opacity: 0.32 };
+  return { color: '#dc2626', opacity: 0.38 };
 }
 
 function buildDepthFillSegment(
   recSeg: DepthPoint[],
   pdSeg: DepthPoint[],
   pdVals: number[],
+  bopVals: boolean[],
 ): DepthFillSegment | null {
   if (recSeg.length < 2 || recSeg.length !== pdSeg.length || recSeg.length !== pdVals.length) {
     return null;
@@ -96,19 +103,7 @@ function buildDepthFillSegment(
   const stops: DepthFillStop[] = [];
   for (let i = 0; i < recSeg.length; i++) {
     const offset = Number(((recSeg[i].x - xStart) / span).toFixed(4));
-    stops.push({ offset, ...getPdSeverityStop(pdVals[i]) });
-
-    if (i < recSeg.length - 1) {
-      const a = pdVals[i];
-      const b = pdVals[i + 1];
-      // Insert yellow midpoint when jumping directly between <4mm (green) and >=5mm (red)
-      if ((a < 4 && b >= 5) || (a >= 5 && b < 4)) {
-        const t = (4.5 - a) / (b - a);
-        const midX = recSeg[i].x + t * (recSeg[i + 1].x - recSeg[i].x);
-        const midOffset = Number(((midX - xStart) / span).toFixed(4));
-        stops.push({ offset: midOffset, ...getPdSeverityStop(4.5) });
-      }
-    }
+    stops.push({ offset, ...getPdSeverityStop(pdVals[i], bopVals[i]) });
   }
 
   return {
@@ -139,16 +134,18 @@ export function buildQuadrantDepthLines(
   let currentRec: DepthPoint[] = [];
   let currentPd: DepthPoint[] = [];
   let currentPdVals: number[] = [];
+  let currentBopVals: boolean[] = [];
 
   const flushSegment = () => {
     if (currentRec.length > 0) {
       recSegments.push(currentRec);
       pdSegments.push(currentPd);
-      const fill = buildDepthFillSegment(currentRec, currentPd, currentPdVals);
+      const fill = buildDepthFillSegment(currentRec, currentPd, currentPdVals, currentBopVals);
       if (fill) depthFills.push(fill);
       currentRec = [];
       currentPd = [];
       currentPdVals = [];
+      currentBopVals = [];
     }
   };
 
@@ -250,6 +247,7 @@ export function buildQuadrantDepthLines(
       currentRec.push({ x: Number(xs[i].toFixed(2)), y: Number(gmY.toFixed(2)) });
       currentPd.push({ x: Number(xs[i].toFixed(2)), y: Number(pdY.toFixed(2)) });
       currentPdVals.push(pd);
+      currentBopVals.push(Boolean((side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual)[i]));
     }
   });
 
