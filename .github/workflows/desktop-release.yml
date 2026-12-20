@@ -50,6 +50,7 @@ jobs:
       - name: Build web assets
         env:
           VITE_BASE: ./
+          VITE_DESKTOP: "1"
         run: pnpm --filter @kqstone/perio-chart-web run build
 
       - name: Install desktop dependencies

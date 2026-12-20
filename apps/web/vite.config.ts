@@ -10,6 +10,16 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: [
+      // Desktop (Electron) build: keep account-ui out of the bundle; the
+      // local multi-user gate never renders web auth forms.
+      ...(process.env.VITE_DESKTOP === '1'
+        ? [
+            {
+              find: /^@kqstone\/account-ui-react$/,
+              replacement: resolve(__dirname, 'src/accountUiStub.tsx'),
+            },
+          ]
+        : []),
       {
         find: '@kqstone/perio-chart/css',
         replacement: resolve(__dirname, '../../packages/perio-chart/src/PerioChart.css'),

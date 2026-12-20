@@ -194,6 +194,11 @@ export interface AuthUser {
   is_admin: boolean;
   is_active: boolean;
   approval_status: 'pending' | 'approved' | 'rejected';
+  full_name?: string | null;
+  institution?: string | null;
+  gender?: string | null;
+  birth_year_month?: string | null;
+  password_set?: boolean;
   /** Desktop local user: whether a password is set (empty = click login). */
   has_password?: boolean;
 }
