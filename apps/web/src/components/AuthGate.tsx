@@ -261,27 +261,40 @@ function UserMenu({ user, onLogout }: { user: AuthUser; onLogout: () => void }) 
   const openChangePassword = () => {
     let current = '';
     let next = '';
+    let confirm = '';
     modal.confirm({
       title: '修改密码',
       content: (
         <Space direction="vertical" style={{ width: '100%' }}>
           <Input.Password
             placeholder="当前密码"
+            autoComplete="current-password"
             onChange={(e) => {
               current = e.target.value;
             }}
           />
           <Input.Password
             placeholder="新密码（至少 8 位）"
+            autoComplete="new-password"
             onChange={(e) => {
               next = e.target.value;
+            }}
+          />
+          <Input.Password
+            placeholder="确认新密码"
+            autoComplete="new-password"
+            onChange={(e) => {
+              confirm = e.target.value;
             }}
           />
         </Space>
       ),
       onOk: async () => {
+        if (next !== confirm) throw new Error('两次输入的新密码不一致');
         await changePassword(current, next);
-        message.success('密码已修改，其他设备已退出登录');
+        message.success(
+          isDesktopApp ? '密码已修改' : '密码已修改，其他设备已退出登录'
+        );
       },
     });
   };
@@ -323,7 +336,12 @@ function AuthPage({
   onAuthed: (user: AuthUser) => void;
 }) {
   const { message } = AntdApp.useApp();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  // Desktop: first launch (no local account yet) is register-only, every
+  // later launch is login-only; there is no tab to switch between them.
+  const desktop = isDesktopApp;
+  const [mode, setMode] = useState<'login' | 'register'>(
+    desktop && config.allowRegister ? 'register' : 'login'
+  );
   const [submitting, setSubmitting] = useState(false);
   const [pendingNotice, setPendingNotice] = useState(false);
   const [ssoEnabled, setSsoEnabled] = useState(false);
@@ -447,6 +465,13 @@ function AuthPage({
         {pendingNotice ? (
           <p className="auth-notice">注册已提交，待管理员审批，通过后即可登录。</p>
         ) : null}
+        {desktop && mode === 'register' ? (
+          <p className="auth-notice">
+            首次使用，请为本机创建账号（仅用户名和密码）。已有患者数据会原样保留。
+            请牢记密码：本地单机没有找回功能，忘记后只能凭文件系统权限重置。
+          </p>
+        ) : null}
+        {desktop ? null : (
         <Tabs
           activeKey={mode}
           onChange={(k) => setMode(k as 'login' | 'register')}
@@ -456,6 +481,7 @@ function AuthPage({
             ...(config.allowRegister ? [{ key: 'register', label: '注册' }] : []),
           ]}
         />
+        )}
         <Form form={form} layout="vertical" onFinish={(v) => void submit(v)}>
           <Form.Item
             name="username"
@@ -464,7 +490,7 @@ function AuthPage({
           >
             <Input size="large" autoComplete="username" />
           </Form.Item>
-          {mode === 'register' ? (
+          {mode === 'register' && !desktop ? (
             <>
               <Form.Item
                 name="email"
@@ -503,7 +529,14 @@ function AuthPage({
             rules={[
               { required: true, message: '请输入密码' },
               ...(mode === 'register'
-                ? [{ min: 8, message: '密码至少 8 位，需含字母、数字和特殊字符' }]
+                ? [
+                    {
+                      min: 8,
+                      message: desktop
+                        ? '密码至少 8 位'
+                        : '密码至少 8 位，需含字母、数字和特殊字符',
+                    },
+                  ]
                 : []),
             ]}
           >
@@ -512,6 +545,24 @@ function AuthPage({
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             />
           </Form.Item>
+          {desktop && mode === 'register' ? (
+            <Form.Item
+              name="confirm"
+              label="确认密码"
+              dependencies={['password']}
+              rules={[
+                { required: true, message: '请再次输入密码' },
+                ({ getFieldValue }) => ({
+                  validator: (_, value) =>
+                    !value || getFieldValue('password') === value
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('两次输入的密码不一致')),
+                }),
+              ]}
+            >
+              <Input.Password size="large" autoComplete="new-password" />
+            </Form.Item>
+          ) : null}
           {mode === 'login' && captcha ? (
             <Form.Item
               name="captcha_code"
@@ -529,7 +580,7 @@ function AuthPage({
               </Space.Compact>
             </Form.Item>
           ) : null}
-          {mode === 'register' ? (
+          {mode === 'register' && !desktop ? (
             <Form.Item
               name="agree"
               valuePropName="checked"
@@ -546,9 +597,18 @@ function AuthPage({
             </Form.Item>
           ) : null}
           <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
-            {mode === 'login' ? '登录' : '注册'}
+            {mode === 'login' ? '登录' : desktop ? '创建账号并进入' : '注册'}
           </Button>
         </Form>
+        {desktop && mode === 'login' ? (
+          <p className="auth-notice" style={{ marginTop: 16, textAlign: 'left' }}>
+            忘记密码：本地单机没有找回功能。受控重置路径：关闭本应用后，用有文件系统权限的
+            账号打开数据库文件{config.dbPath ? <> <code>{config.dbPath}</code></> : null}
+            ，删除 <code>local_user</code> 表中的记录（
+            <code>DELETE FROM local_user;</code>
+            ），再重新打开应用即可重新注册；患者与检查表数据不会被删除。
+          </p>
+        ) : null}
         {!isDesktopApp && ssoEnabled ? (
           <>
             <Divider plain>或</Divider>
@@ -557,7 +617,7 @@ function AuthPage({
             </Button>
           </>
         ) : null}
-        <LegalLinks />
+        {desktop ? null : <LegalLinks />}
       </Card>
     </div>
   );
@@ -795,6 +855,13 @@ export default function AuthGate({
     setSsoView({ kind: 'none' });
     setAuthNotice(undefined);
     setUser(authed);
+    // Desktop first-run registration consumes the only account: a later
+    // logout must land on the login page, not register again.
+    if (isDesktopApp) {
+      setConfig((prev) =>
+        prev ? { ...prev, allowRegister: false, hasUser: true } : prev
+      );
+    }
   }, []);
 
   // SSO callback: /app/sso/callback?code=..&state=.. (or ?error=..).
@@ -853,10 +920,23 @@ export default function AuthGate({
           if (!cancelled && me?.user) setUser(me.user);
         }
       } catch {
-        // Backend unreachable: fall through to the workbench, which shows
-        // its own connection error (desktop behaviour unchanged).
-        if (!cancelled)
-          setConfig({ authMode: 'none', allowRegister: false, requireApproval: false });
+        if (!cancelled) {
+          if (isDesktopApp) {
+            // Never fall through to the workbench on desktop: stay on the
+            // login page (business IPC is gated in the main process too).
+            setConfig({
+              authMode: 'local',
+              allowRegister: false,
+              requireApproval: false,
+              desktop: true,
+            });
+            setAuthNotice('无法读取本机账号状态，请重启应用后重试。');
+          } else {
+            // Backend unreachable: fall through to the workbench, which
+            // shows its own connection error.
+            setConfig({ authMode: 'none', allowRegister: false, requireApproval: false });
+          }
+        }
       } finally {
         if (!cancelled) setReady(true);
       }

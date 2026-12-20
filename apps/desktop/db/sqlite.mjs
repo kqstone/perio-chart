@@ -1,13 +1,16 @@
 // Desktop local store: Electron main process talks to SQLite directly
 // (node:sqlite). Business methods mirror the FastAPI shapes so the shared
-// frontend cannot tell the transports apart. No login locally; owner_id
-// stays NULL until a future sync login assigns one.
+// frontend cannot tell the transports apart. A single local account gates
+// the app (see auth.mjs); the IPC layer enforces the login, these store
+// methods stay callable for tests/migrations. owner_id stays NULL until
+// a future sync login assigns one.
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import { currentVersion, LATEST_VERSION, runMigrations } from './migrations.mjs';
+import { createDesktopAuth } from './auth.mjs';
 import { AUDIT_CAP, MAX_CHANGES, diffChartStates, diffPatient, summarize } from './audit.mjs';
 
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
@@ -21,7 +24,7 @@ function escapeLike(q) {
   return q.replace(/[\\%_]/g, '\\$&');
 }
 
-export function openStore({ dataDir }) {
+export function openStore({ dataDir, loginDelayMs } = {}) {
   mkdirSync(dataDir, { recursive: true });
   const dbPath = join(dataDir, 'perio-v2.sqlite');
   const isNew = !existsSync(dbPath);
@@ -40,15 +43,15 @@ export function openStore({ dataDir }) {
   }
   runMigrations(db);
 
-  const store = createStore(db);
+  const store = createStore(db, { dbPath, loginDelayMs });
   if (isNew) {
     store.importLegacyIfPresent(join(dataDir, 'perio.db'));
   }
-  store.dbPath = dbPath;
   return store;
 }
 
-export function createStore(db) {
+export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
+  const auth = createDesktopAuth(db, { getDbPath: () => dbPath, loginDelayMs });
   function patientRow(id) {
     return db
       .prepare('SELECT * FROM patients WHERE id = ? AND deleted_at IS NULL')
@@ -173,9 +176,10 @@ export function createStore(db) {
       `INSERT INTO local_audit_events (id, occurred_at, actor_name, patient_id, chart_id,
          entity_type, entity_id, action, summary, changes_json, metadata_json,
          base_version, new_version, snapshot_id)
-       VALUES (?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      randomUUID(), nowIso(), patientId, chartId, entityType, entityId, action,
+      randomUUID(), nowIso(), auth.currentUser()?.username ?? 'local',
+      patientId, chartId, entityType, entityId, action,
       summary ?? summarize(action, changes),
       JSON.stringify(changes.slice(0, MAX_CHANGES)),
       JSON.stringify(truncated ? { ...metadata, truncated: true } : metadata),
@@ -279,10 +283,27 @@ export function createStore(db) {
 
   return {
     db,
+    dbPath,
+    auth,
 
     configGet() {
-      return { authMode: 'none', allowRegister: false, requireApproval: false };
+      // Desktop is always local-auth: register is only open until the
+      // single account exists, then it is login-only.
+      return {
+        authMode: 'local',
+        allowRegister: !auth.hasUser(),
+        requireApproval: false,
+        desktop: true,
+        hasUser: auth.hasUser(),
+        dbPath,
+      };
     },
+
+    authStatus: () => auth.status(),
+    authRegister: (username, password) => auth.register(username, password),
+    authLogin: (username, password) => auth.login(username, password),
+    authLogout: () => auth.logout(),
+    authChangePassword: (current, next) => auth.changePassword(current, next),
 
     patientsList(q = '', limit = 20, offset = 0) {
       const query = String(q || '').trim();

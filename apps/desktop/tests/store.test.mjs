@@ -1,5 +1,5 @@
 // Node-level tests for the desktop SQLite store (Electron GUI not needed).
-// Run: node --test apps/desktop/tests/
+// Run: node --test "apps/desktop/tests/*.test.mjs"
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,8 @@ function tempDir(t) {
 
 test('crud, search, soft delete, pra inheritance', (t) => {
   const store = openStore({ dataDir: tempDir(t) });
-  assert.equal(store.configGet().authMode, 'none');
+  assert.equal(store.configGet().authMode, 'local');
+  assert.equal(store.configGet().allowRegister, true);
   assert.equal(currentVersion(store.db), LATEST_VERSION);
 
   const patient = store.patientsCreate({ name: '张三', gender: 'male', record_no: 'A001' });

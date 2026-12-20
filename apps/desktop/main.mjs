@@ -5,35 +5,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { openStore } from './db/sqlite.mjs';
+import { registerIpc } from './ipc.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 let mainWindow = null;
 let store = null;
-
-function registerIpc() {
-  const handlers = {
-    'perio:configGet': () => store.configGet(),
-    'perio:patientsList': (_e, q, limit, offset) => store.patientsList(q, limit, offset),
-    'perio:patientsGet': (_e, id) => store.patientsGet(id),
-    'perio:patientsCreate': (_e, payload) => store.patientsCreate(payload),
-    'perio:patientsUpdate': (_e, id, payload) => store.patientsUpdate(id, payload),
-    'perio:patientsDelete': (_e, id) => store.patientsDelete(id),
-    'perio:patientsBatchExport': (_e, ids) => store.patientsBatchExport(ids),
-    'perio:patientsBatchImport': (_e, payload) => store.patientsBatchImport(payload),
-    'perio:patientsBatchDelete': (_e, ids) => store.patientsBatchDelete(ids),
-    'perio:chartsCreate': (_e, patientId, payload) => store.chartsCreate(patientId, payload),
-    'perio:chartsGet': (_e, id) => store.chartsGet(id),
-    'perio:chartsUpdate': (_e, id, payload) => store.chartsUpdate(id, payload),
-    'perio:chartsDelete': (_e, id) => store.chartsDelete(id),
-    'perio:auditPatient': (_e, id, limit) => store.auditPatient(id, limit),
-    'perio:auditChart': (_e, id, limit) => store.auditChart(id, limit),
-    'perio:auditRecord': (_e, id, action) => store.auditRecord(id, action),
-  };
-  for (const [channel, handler] of Object.entries(handlers)) {
-    ipcMain.handle(channel, handler);
-  }
-}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -98,11 +75,11 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
     return permission === 'media';
   });
-  ipcMain.handle('print-preview', async (event) => {
-    await openPrintPreview(event.sender);
-  });
   store = openStore({ dataDir: app.getPath('userData') });
-  registerIpc();
+  // Business + print channels are login-gated inside registerIpc.
+  registerIpc(ipcMain, store, {
+    printPreview: (event) => openPrintPreview(event.sender),
+  });
   createWindow();
 
   app.on('activate', () => {
