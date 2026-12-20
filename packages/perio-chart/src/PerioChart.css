@@ -95,7 +95,8 @@
 }
 
 .tooth-dot-plaque {
-  fill: #9333ea;
+  /* Match the positive PI cell (.plaque-dot.active). */
+  fill: #f59e0b;
 }
 
 .furcation-marker-triangle {
@@ -350,25 +351,22 @@
   font-size: 9px;
 }
 
+/* PD entry-cell colours come from pdSeverity.ts (single source shared
+   with the tooth-chart depth fill): safe green, PD=4 BOP+ yellow,
+   PD=5 light red, PD>=6 deep red. */
+.three-cell-row input.pd-severity {
+  background: var(--pd-bg);
+  color: var(--pd-text);
+  border-color: var(--pd-border);
+}
+
+.three-cell-row input.pd-severity-deep {
+  font-weight: 700;
+}
+
 .three-cell-row input:focus {
   border-color: #4f46e5;
   box-shadow: 0 0 0 1px #4f46e5;
-}
-
-.bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px #4f46e5;
-}
-
-.three-cell-row input.abnormal {
-  background: #fef2f2;
-  color: #ef4444;
-  border-color: #fca5a5;
-}
-
-.three-cell-row input.shallow {
-  background: #f0fdf4;
-  color: #15803d;
 }
 
 .three-cell-row input.uncertain {
@@ -445,6 +443,22 @@
 
 .plaque-dot.uncertain {
   box-shadow: 0 0 0 2px #fadb14;
+}
+
+/* Focus ring must come after .active/.uncertain: same specificity, so the
+   positive fill's drop shadow would otherwise override the ring and a
+   focused positive BOP/PI dot showed no focus frame (unlike PD cells). */
+.bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #4f46e5;
+}
+
+@media print {
+  .three-cell-row input:focus,
+  .bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus,
+  .mobility-input:focus {
+    box-shadow: none;
+  }
 }
 
 /* Tooth SVG morphology slot (buccal / lingual) */

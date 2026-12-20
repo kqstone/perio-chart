@@ -54,6 +54,13 @@ export {
   svgYToPixelY,
 } from './toothDepthLines';
 export type { DepthPoint, FurcationMarker, QuadrantDepthLines } from './toothDepthLines';
+export {
+  getPdSeverity,
+  getPdSeverityLevel,
+  getPdSeverityStop,
+  pdSeverityCellStyle,
+} from './pdSeverity';
+export type { PdSeverity, PdSeverityLevel } from './pdSeverity';
 export { PerioRecognizeCompare } from './PerioRecognizeCompare';
 export { PerioChartWorkspace } from './PerioChartWorkspace';
 export type {
