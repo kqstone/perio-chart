@@ -1,5 +1,6 @@
 import React, { memo, useId, useMemo } from 'react';
 import { ToothRowCell, type ToothRowKind } from './ToothColumn';
+import { TouchKeypadProvider } from './TouchKeypad';
 import {
   TOOTH_COL_WIDTH,
   TOOTH_SVG_HEIGHT,
@@ -75,7 +76,7 @@ function getArchRowSpecs(isUpper: boolean, showCalRow: boolean): ArchRowSpec[] {
 
 const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
 
-const FURCATION_ROMAN: Record<1 | 2 | 3, string> = { 1: 'I', 2: 'II', 3: 'III' };
+const FURCATION_ROMAN: Record<1 | 2 | 3 | 4, string> = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV' };
 
 const furcationTrianglePoints = (m: FurcationMarker): string => {
   const hw = 7.5;
@@ -273,7 +274,7 @@ export const PerioChartBoard: React.FC<{
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, uncertainByTooth = {}, onToothChange }) => (
-  <>
+  <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
     <div className="perio-section">
       <div
         style={{
@@ -315,5 +316,5 @@ export const PerioChartBoard: React.FC<{
         />
       </div>
     </div>
-  </>
+  </TouchKeypadProvider>
 );

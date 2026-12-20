@@ -190,12 +190,12 @@ function clampInt(value: number | null | undefined, min: number, max: number): n
 
 function encodeNullableGrade(value: number | null | undefined): number {
   if (value == null) return 0;
-  return clampInt(value, 0, 3) + 1;
+  return clampInt(value, 0, 4) + 1;
 }
 
 function decodeNullableGrade(encoded: number): number | null {
   if (encoded === 0) return null;
-  if (encoded >= 1 && encoded <= 4) return encoded - 1;
+  if (encoded >= 1 && encoded <= 5) return encoded - 1;
   throw new Error('二维码包含无效的等级值');
 }
 
