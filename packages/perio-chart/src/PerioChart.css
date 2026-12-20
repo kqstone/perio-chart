@@ -355,11 +355,6 @@
   box-shadow: 0 0 0 1px #4f46e5;
 }
 
-.bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px #4f46e5;
-}
-
 .three-cell-row input.abnormal {
   background: #fef2f2;
   color: #ef4444;
@@ -445,6 +440,22 @@
 
 .plaque-dot.uncertain {
   box-shadow: 0 0 0 2px #fadb14;
+}
+
+/* Focus ring must come after .active/.uncertain: same specificity, so the
+   positive fill's drop shadow would otherwise override the ring and a
+   focused positive BOP/PI dot showed no focus frame (unlike PD cells). */
+.bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #4f46e5;
+}
+
+@media print {
+  .three-cell-row input:focus,
+  .bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus,
+  .mobility-input:focus {
+    box-shadow: none;
+  }
 }
 
 /* Tooth SVG morphology slot (buccal / lingual) */
