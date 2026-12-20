@@ -351,29 +351,22 @@
   font-size: 9px;
 }
 
+/* PD entry-cell colours come from pdSeverity.ts (single source shared
+   with the tooth-chart depth fill): safe green, PD=4 BOP+ yellow,
+   PD=5 light red, PD>=6 deep red. */
+.three-cell-row input.pd-severity {
+  background: var(--pd-bg);
+  color: var(--pd-text);
+  border-color: var(--pd-border);
+}
+
+.three-cell-row input.pd-severity-deep {
+  font-weight: 700;
+}
+
 .three-cell-row input:focus {
   border-color: #4f46e5;
   box-shadow: 0 0 0 1px #4f46e5;
-}
-
-.three-cell-row input.abnormal {
-  background: #fef2f2;
-  color: #ef4444;
-  border-color: #fca5a5;
-}
-
-.three-cell-row input.shallow {
-  background: #f0fdf4;
-  color: #15803d;
-}
-
-/* PD = 4 with BOP+ is a residual pocket: yellow, matching the tooth-chart
-   depth fill (getPdSeverityStop). PD = 4 with BOP- is safe and gets no
-   abnormal styling at all. */
-.three-cell-row input.pd-warning {
-  background: #fefce8;
-  color: #a16207;
-  border-color: #fde047;
 }
 
 .three-cell-row input.uncertain {

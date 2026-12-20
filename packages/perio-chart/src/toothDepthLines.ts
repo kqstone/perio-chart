@@ -1,4 +1,8 @@
+import { getPdSeverityStop } from './pdSeverity';
 import { getToothSvgViewBox, TOOTH_SVG_SPECS } from './toothSvgPaths';
+
+export { getPdSeverity, getPdSeverityLevel, getPdSeverityStop, pdSeverityCellStyle } from './pdSeverity';
+export type { PdSeverity, PdSeverityLevel } from './pdSeverity';
 import type { ChartData, ToothData } from './types';
 import { createDefaultToothData, isMolar, isUpperMolar, normalizePlaque } from './types';
 
@@ -72,18 +76,6 @@ export function svgYToPixelY(fdi: number, svgY: number): number {
   const viewY = parts[1] ?? 3;
   const viewH = parts[3] ?? 104;
   return ((svgY - viewY) / viewH) * TOOTH_SVG_HEIGHT;
-}
-
-/**
- * PD depth colour scale (aligned with the 2017 AAP/EFP thresholds):
- * PD <= 4 green, except PD = 4 with BOP+ is yellow (residual pocket
- * with inflammation); PD = 5 light red; PD >= 6 dark red.
- */
-export function getPdSeverityStop(pd: number, bop = false): { color: string; opacity: number } {
-  if (pd < 4 || (pd === 4 && !bop)) return { color: '#4ade80', opacity: 0.28 };
-  if (pd === 4) return { color: '#facc15', opacity: 0.32 };
-  if (pd === 5) return { color: '#f87171', opacity: 0.32 };
-  return { color: '#dc2626', opacity: 0.38 };
 }
 
 function buildDepthFillSegment(

@@ -10,6 +10,7 @@ import {
 } from './types';
 import type { SiteTriple, ToothData, ToothType, ToothUncertain } from './types';
 import { computeCalValue } from './calValue';
+import { getPdSeverityLevel, pdSeverityCellStyle } from './pdSeverity';
 import { gmShortcutValue } from './gmEntry';
 import { TouchKeypadProvider } from './TouchKeypad';
 import { isTouchPointer, useTouchKeypad, type EntryTarget } from './touchKeypadLogic';
@@ -154,7 +155,8 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
         data-perio-entry="true"
         value={v == null ? '' : v}
         tabIndex={tabIndices?.[i]}
-        className={`${v != null && v >= 5 ? 'abnormal' : v === 4 && bopValues?.[i] ? 'pd-warning' : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
+        className={`${v != null ? `pd-severity pd-severity-${getPdSeverityLevel(v, bopValues?.[i])}` : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
+        style={v != null ? (pdSeverityCellStyle(v, bopValues?.[i]) as React.CSSProperties) : undefined}
         disabled={disabled}
         onFocus={(e) => { const entry = entryFor(i); if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
         onClick={(e) => { const entry = entryFor(i); if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
