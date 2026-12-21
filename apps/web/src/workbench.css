@@ -208,6 +208,11 @@ body { background: #f8fafc; }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  /* Cap the table width so columns stay close together on wide screens
+     instead of stretching across the full page. */
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
   margin-top: 6px;
   padding-bottom: 32px;
   -webkit-overflow-scrolling: touch;
@@ -218,8 +223,12 @@ body { background: #f8fafc; }
 .patient-table-head,
 .patient-row {
   display: grid;
-  grid-template-columns: 36px minmax(170px, 1.5fr) minmax(130px, 1fr) 64px 64px 128px 84px 20px;
-  column-gap: 12px;
+  /* Columns sized to content (name = avatar + ~6 chars, record tag hugs
+     its text); leftover width spreads between columns instead of
+     stretching the name / record columns. */
+  grid-template-columns: 36px minmax(118px, 168px) minmax(92px, 120px) minmax(44px, 52px) minmax(44px, 52px) minmax(100px, 108px) minmax(72px, 80px) 20px;
+  justify-content: space-between;
+  column-gap: 16px;
   align-items: center;
   box-sizing: border-box;
   width: 100%;
@@ -281,7 +290,12 @@ body { background: #f8fafc; }
   overflow: hidden; text-overflow: ellipsis;
 }
 .patient-meta-mobile, .patient-record-mobile { display: none; }
-.record-tag { font-family: ui-monospace, monospace; margin: 0; }
+.patient-cell-record { min-width: 0; }
+.record-tag {
+  font-family: ui-monospace, monospace; margin: 0;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  vertical-align: middle;
+}
 .patient-cell-gender, .patient-cell-age { color: #475569; }
 .patient-cell-recent { color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .patient-recent-short { display: none; }
