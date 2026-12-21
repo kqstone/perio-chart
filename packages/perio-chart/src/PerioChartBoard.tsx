@@ -1,5 +1,6 @@
 import React, { memo, useId, useMemo } from 'react';
-import { ToothRowCell, type ToothRowKind } from './ToothColumn';
+import { ToothRowCell } from './ToothColumn';
+import { getArchRowSpecs, type ArchRowSpec } from './boardRows';
 import { TouchKeypadProvider } from './TouchKeypad';
 import {
   TOOTH_COL_WIDTH,
@@ -24,56 +25,6 @@ const UPPER_LEFT_TEETH = UPPER_TEETH_LEFT_TO_RIGHT.slice(8);
 const LOWER_RIGHT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(0, 8);
 const LOWER_LEFT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(8);
 
-interface ArchRowSpec {
-  key: string;
-  label: string;
-  hint?: string;
-  row: ToothRowKind;
-  side?: 'buccal' | 'lingual';
-  colorRole: 'primary' | 'secondary' | 'neutral';
-}
-
-// Display labels only; underlying data fields keep their original names
-// (recession_* / plaque / mobility / furcation_*).
-const INDEX_HINTS = {
-  PD: 'Probing Depth',
-  GM: 'Gingival Margin',
-  CAL: 'Clinical Attachment Level',
-  BOP: 'Bleeding on Probing',
-  PI: 'Plaque Index',
-  MOB: 'Mobility',
-  FURC: 'Furcation Involvement',
-} as const;
-
-function getArchRowSpecs(isUpper: boolean, showCalRow: boolean): ArchRowSpec[] {
-  const topSide: 'buccal' | 'lingual' = isUpper ? 'buccal' : 'lingual';
-  const bottomSide: 'buccal' | 'lingual' = isUpper ? 'lingual' : 'buccal';
-  const topCal: ArchRowSpec[] = showCalRow
-    ? [{ key: 'top-cal', label: 'CAL', hint: INDEX_HINTS.CAL, row: 'cal', side: topSide, colorRole: 'primary' }]
-    : [];
-  const bottomCal: ArchRowSpec[] = showCalRow
-    ? [{ key: 'bottom-cal', label: 'CAL', hint: INDEX_HINTS.CAL, row: 'cal', side: bottomSide, colorRole: 'secondary' }]
-    : [];
-  return [
-    { key: 'top-pd', label: 'PD', hint: INDEX_HINTS.PD, row: 'pd', side: topSide, colorRole: 'primary' },
-    { key: 'top-rec', label: 'GM', hint: INDEX_HINTS.GM, row: 'rec', side: topSide, colorRole: 'primary' },
-    ...topCal,
-    { key: 'top-bop', label: 'BOP', hint: INDEX_HINTS.BOP, row: 'bop', side: topSide, colorRole: 'primary' },
-    { key: 'top-plq', label: 'PI', hint: INDEX_HINTS.PI, row: 'plq', side: topSide, colorRole: 'primary' },
-    { key: 'top-furc', label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side: topSide, colorRole: 'primary' },
-    { key: 'top-svg', label: isUpper ? 'Buccal' : 'Lingual', row: 'svg', side: topSide, colorRole: 'primary' },
-    { key: 'fdi', label: '', row: 'fdi', colorRole: 'neutral' },
-    { key: 'mob', label: 'MOB', hint: INDEX_HINTS.MOB, row: 'mob', colorRole: 'neutral' },
-    { key: 'bottom-svg', label: isUpper ? 'Lingual' : 'Buccal', row: 'svg', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-furc', label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-plq', label: 'PI', hint: INDEX_HINTS.PI, row: 'plq', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-bop', label: 'BOP', hint: INDEX_HINTS.BOP, row: 'bop', side: bottomSide, colorRole: 'secondary' },
-    ...bottomCal,
-    { key: 'bottom-rec', label: 'GM', hint: INDEX_HINTS.GM, row: 'rec', side: bottomSide, colorRole: 'secondary' },
-    { key: 'bottom-pd', label: 'PD', hint: INDEX_HINTS.PD, row: 'pd', side: bottomSide, colorRole: 'secondary' },
-  ];
-}
-
 const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
 
 const FURCATION_ROMAN: Record<1 | 2 | 3 | 4, string> = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV' };
@@ -87,16 +38,17 @@ const furcationTrianglePoints = (m: FurcationMarker): string => {
   return `${m.x - hw},${m.y - hh} ${m.x + hw},${m.y - hh} ${m.x},${m.y + hh}`;
 };
 
-const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0 }: {
+const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingual = false }: {
   teeth: number[];
   chartData: ChartData;
   side: 'buccal' | 'lingual';
   midlineGap?: number;
+  invertLingual?: boolean;
 }) => {
   const gradientBaseId = useId();
   const { recSegments, pdSegments, depthFills, bopDots, plaqueDots, furcationMarkers } = useMemo(
-    () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap),
-    [teeth, chartData, side, midlineGap],
+    () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap, invertLingual),
+    [teeth, chartData, side, midlineGap, invertLingual],
   );
   if (
     recSegments.length === 0 &&
@@ -180,7 +132,7 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0 }: {
   );
 });
 
-const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, uncertainByTooth, onToothChange }: {
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, invertLingual, hideToothChart, uncertainByTooth, onToothChange }: {
   rightTeeth: number[];
   leftTeeth: number[];
   chartData: ChartData;
@@ -188,11 +140,16 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
   hideRowLabels: boolean;
   showCalRow: boolean;
   readOnly: boolean;
+  invertLingual: boolean;
+  hideToothChart: boolean;
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
-  const rows = useMemo(() => getArchRowSpecs(isUpper, showCalRow), [isUpper, showCalRow]);
+  const rows = useMemo(
+    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart),
+    [isUpper, showCalRow, invertLingual, hideToothChart],
+  );
   const primaryColor = isUpper ? '#1677ff' : '#722ed1';
   const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
 
@@ -226,6 +183,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   row={spec.row}
                   side={spec.side}
                   readOnly={readOnly}
+                  invertLingual={invertLingual}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -242,6 +200,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   row={spec.row}
                   side={spec.side}
                   readOnly={readOnly}
+                  invertLingual={invertLingual}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -253,6 +212,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                 chartData={chartData}
                 side={spec.side}
                 midlineGap={1}
+                invertLingual={invertLingual}
               />
             )}
           </div>
@@ -271,9 +231,17 @@ export const PerioChartBoard: React.FC<{
   hideRowLabels?: boolean;
   /** Disable all editing (values still shown). Defaults to false. */
   readOnly?: boolean;
+  /**
+   * Legacy inverted lingual display: lingual tooth chart flipped back
+   * (upper palatal crown up, lower lingual crown down) and lingual entry
+   * rows mirrored. Defaults to false (lingual order matches buccal).
+   */
+  invertLingual?: boolean;
+  /** Hide the tooth-chart (SVG) rows, entry rows only. Defaults to false. */
+  hideToothChart?: boolean;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, uncertainByTooth = {}, onToothChange }) => (
+}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, uncertainByTooth = {}, onToothChange }) => (
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
     <div className="perio-section">
       <div
@@ -299,6 +267,8 @@ export const PerioChartBoard: React.FC<{
           hideRowLabels={hideRowLabels}
           showCalRow={showCalRow}
           readOnly={readOnly}
+          invertLingual={invertLingual}
+          hideToothChart={hideToothChart}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />
@@ -311,6 +281,8 @@ export const PerioChartBoard: React.FC<{
           hideRowLabels={hideRowLabels}
           showCalRow={showCalRow}
           readOnly={readOnly}
+          invertLingual={invertLingual}
+          hideToothChart={hideToothChart}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />

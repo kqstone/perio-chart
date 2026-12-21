@@ -48,6 +48,7 @@ export const PerioRecognizeCompare: React.FC<{
   fileName?: string;
   fileType?: string | null;
   compact?: boolean;
+  invertLingual?: boolean;
   warnings?: string[];
   footer?: React.ReactNode;
   sourceLabel?: string;
@@ -61,6 +62,7 @@ export const PerioRecognizeCompare: React.FC<{
   fileName,
   fileType,
   compact,
+  invertLingual = false,
   warnings,
   footer,
   sourceLabel = '原图',
@@ -85,6 +87,7 @@ export const PerioRecognizeCompare: React.FC<{
           <PerioChartBoard
             chartData={chartData}
             compact={compact}
+            invertLingual={invertLingual}
             uncertainByTooth={uncertainByTooth}
             onToothChange={onToothChange}
           />

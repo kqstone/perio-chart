@@ -116,6 +116,8 @@ export function buildQuadrantDepthLines(
   chartData: ChartData,
   side: 'buccal' | 'lingual',
   midlineGap = 0,
+  /** Legacy inverted lingual display (see getToothSideSvg). Defaults false. */
+  invertLingual = false,
 ): QuadrantDepthLines {
   const recSegments: DepthPoint[][] = [];
   const pdSegments: DepthPoint[][] = [];
@@ -143,7 +145,13 @@ export function buildQuadrantDepthLines(
 
   teeth.forEach((fdi, colIdx) => {
     const data = chartData[String(fdi)] ?? createDefaultToothData();
-    const spec = TOOTH_SVG_SPECS[fdi]?.[side];
+    const baseSpec = TOOTH_SVG_SPECS[fdi]?.[side];
+    // Inverted lingual display flips cejY (62 <-> 48); every direction in
+    // this builder derives from cejY, so lines/dots/markers follow.
+    const spec =
+      baseSpec && invertLingual && side === 'lingual'
+        ? { ...baseSpec, cejY: 110 - baseSpec.cejY }
+        : baseSpec;
     const isExcluded =
       !spec ||
       data.tooth_type === 'missing' ||

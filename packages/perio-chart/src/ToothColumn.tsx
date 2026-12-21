@@ -19,6 +19,10 @@ interface ToothColumnProps {
   fdi: number;
   data: ToothData;
   isUpper: boolean;
+  /** Legacy inverted lingual display. Defaults to false. */
+  invertLingual?: boolean;
+  /** Hide tooth-chart SVGs, entry rows only. Defaults to false. */
+  hideToothChart?: boolean;
   uncertain?: ToothUncertain;
   onChange: (
     fdi: number,
@@ -468,6 +472,8 @@ export interface ToothRowCellProps {
   side?: 'buccal' | 'lingual';
   /** Read-only board (e.g. another session holds the edit lock). */
   readOnly?: boolean;
+  /** Legacy inverted lingual display. Defaults to false. */
+  invertLingual?: boolean;
   uncertain?: ToothUncertain;
   onChange: (
     fdi: number,
@@ -476,7 +482,7 @@ export interface ToothRowCellProps {
   ) => void;
 }
 
-export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, uncertain, onChange }: ToothRowCellProps) => {
+export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, uncertain, onChange }: ToothRowCellProps) => {
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
@@ -628,13 +634,13 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
       content = (
         readOnly ? (
           <div className={`tooth-svg-slot ${cfg.className}`}>
-            <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
+            <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} invertLingual={invertLingual} />
             {isMissing && <span className="tooth-svg-missing-x">✕</span>}
           </div>
         ) : (
           <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
             <div className={`tooth-svg-slot ${cfg.className}`}>
-              <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
+              <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} invertLingual={invertLingual} />
               {isMissing && <span className="tooth-svg-missing-x">✕</span>}
             </div>
           </ToothTypePicker>
@@ -670,12 +676,13 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
   prev.onChange === next.onChange &&
   prev.data === next.data &&
   prev.uncertain === next.uncertain &&
-  prev.readOnly === next.readOnly
+  prev.readOnly === next.readOnly &&
+  prev.invertLingual === next.invertLingual
 ));
 
 // ─── Main ToothColumn ────────────────────────────────────────────────────────
 
-export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: ToothColumnProps) => {
+export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hideToothChart = false, uncertain, onChange }: ToothColumnProps) => {
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
@@ -791,14 +798,42 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
     />
   );
 
-  const renderToothSide = (side: 'buccal' | 'lingual') => (
+  const renderToothSide = (side: 'buccal' | 'lingual') =>
+    hideToothChart ? null : (
     <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
       <div className={`tooth-svg-slot ${cfg.className}`}>
-        <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} />
+        <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} invertLingual={invertLingual} />
         {isMissing && <span className="tooth-svg-missing-x">✕</span>}
       </div>
     </ToothTypePicker>
+    );
+
+  // Lingual entry rows: normal display matches the buccal order of the same
+  // arch (upper PD first, lower FURC first); inverted display mirrors it.
+  const lingualFurcation = (
+    <div className="furcation-placeholder" key="furc">
+      {hasFurcation &&
+        furcLingual.map((v, i) => (
+          <FurcationCell
+            key={i}
+            value={v}
+            onChange={(val) => handleFurcLingual(i, val)}
+            disabled={isFurcationDisabled}
+            tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
+            entryLabel={`${fdi} ${sideName(isUpper, 'lingual')}${furcLingual.length > 1 ? (i === 0 ? '近中' : '远中') : ''} FURC`}
+          />
+        ))}
+    </div>
   );
+  const lingualPdFirstRows = [
+    <ProbingRow key="pd" values={data.probing_depth_lingual} bopValues={data.bleeding_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD')} />,
+    <RecessionRow key="gm" values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM')} />,
+    <BleedingRow key="bop" values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP')} />,
+    <PlaqueLingualRow key="pi" value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`} />,
+    lingualFurcation,
+  ];
+  const lingualPdFirst = isUpper !== invertLingual;
+  const lingualRows = lingualPdFirst ? lingualPdFirstRows : [...lingualPdFirstRows].reverse();
 
   // Furcation rendered inline within each side's section
   return (
@@ -822,40 +857,11 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
           <div className="tooth-fdi">{fdi}</div>
           {mobilityInput}
           {renderToothSide('lingual')}
-          {/* Lingual furcation placeholder — fixed height for all teeth */}
-          <div className="furcation-placeholder">
-            {hasFurcation && (
-              furcLingual.map((v, i) => (
-                <FurcationCell
-                  key={i}
-                  value={v}
-                  onChange={val => handleFurcLingual(i, val)}
-                  disabled={isFurcationDisabled}
-                  tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
-                  entryLabel={`${fdi} ${sideName(isUpper, 'lingual')}${furcLingual.length > 1 ? (i === 0 ? '近中' : '远中') : ''} FURC`}
-                />
-              ))
-            )}
-          </div>
-          {/* Lingual section (bottom for upper) */}
-          <PlaqueLingualRow value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`} />
-          <BleedingRow values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP')} />
-          <RecessionRow values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM')} />
-          <ProbingRow values={data.probing_depth_lingual} bopValues={data.bleeding_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD')} />
+          {lingualRows}
         </>
       ) : (
         <>
-          {/* Lingual section (top for lower) */}
-          <ProbingRow values={data.probing_depth_lingual} bopValues={data.bleeding_lingual} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD')} />
-          <RecessionRow values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM')} />
-          <BleedingRow values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP')} />
-          <PlaqueLingualRow value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`} />
-          {/* Lingual furcation placeholder — fixed height */}
-          <div className="furcation-placeholder">
-            {hasFurcation && (
-              <FurcationCell value={furcLingual[0]} onChange={v => handleFurcLingual(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', 0, 1)} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} FURC`} />
-            )}
-          </div>
+          {lingualRows}
           {renderToothSide('lingual')}
           {/* Center: FDI + type badge + mobility */}
           <div className="tooth-fdi">{fdi}</div>
@@ -882,5 +888,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, uncertain, onChange }: To
     prev.isUpper === next.isUpper &&
     prev.onChange === next.onChange &&
     prev.data === next.data &&
-    prev.uncertain === next.uncertain;
+    prev.uncertain === next.uncertain &&
+    prev.invertLingual === next.invertLingual &&
+    prev.hideToothChart === next.hideToothChart;
 });

@@ -22,7 +22,9 @@ export const PrintSheet: React.FC<{
   /** 1-based page position when printing several sheets at once. */
   pageIndex?: number;
   pageTotal?: number;
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal }) => (
+  /** Print follows the inverted-lingual preference (never the hide one). */
+  invertLingual?: boolean;
+}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false }) => (
   <div className="print-sheet" aria-hidden="true">
     <div className="print-sheet-title">牙周检查表</div>
     <div className="print-sheet-patient">
@@ -32,7 +34,7 @@ export const PrintSheet: React.FC<{
     </div>
     <div className="print-sheet-date">检查日期：{chartDate.trim() || '未知'}</div>
     <div className="print-sheet-board">
-      <PerioChartBoard chartData={chartData} showCalRow onToothChange={() => undefined} />
+      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} onToothChange={() => undefined} />
     </div>
     <div className="print-sheet-summary">
       <div className="print-sheet-stats">

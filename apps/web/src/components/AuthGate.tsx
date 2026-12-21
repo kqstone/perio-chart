@@ -59,6 +59,13 @@ import {
 import { accountClient, getAuthToken, setAuthToken } from '../api/accountClient';
 import { AdminAuditTabs } from './AdminAudit';
 import DesktopUserGate from './DesktopUserGate';
+import SettingsPage from './SettingsPage';
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences,
+  type DisplayPreferences,
+} from '../preferences';
 
 const CONSENT_TEXT = (
   <>
@@ -262,16 +269,20 @@ function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
 
 function UserMenu({
   user,
+  preferences,
+  onPreferencesChange,
   onLogout,
   onUserChange,
 }: {
   user: AuthUser;
+  preferences: DisplayPreferences;
+  onPreferencesChange: (prefs: DisplayPreferences) => void;
   onLogout: () => void;
   onUserChange: (user: AuthUser) => void;
 }) {
   const { message, modal } = AntdApp.useApp();
   const [adminOpen, setAdminOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const openChangePassword = () => {
     let current = '';
@@ -346,13 +357,10 @@ function UserMenu({
         menu={{
           items: [
             {
-              key: 'change',
-              label: isDesktopApp
-                ? user.has_password
-                  ? '修改密码'
-                  : '设置密码'
-                : '个人资料与密码',
-              onClick: isDesktopApp ? openChangePassword : () => setProfileOpen(true),
+              key: 'settings',
+              label: '设置',
+              icon: <SettingOutlined />,
+              onClick: () => setSettingsOpen(true),
             },
             ...(isDesktopApp
               ? [
@@ -424,30 +432,42 @@ function UserMenu({
         <Button icon={<UserOutlined />}>{user.username}</Button>
       </Dropdown>
       {user.is_admin ? <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} /> : null}
-      {!isDesktopApp ? (
-        <Modal
-          title="个人资料与密码"
-          open={profileOpen}
-          onCancel={() => setProfileOpen(false)}
-          footer={null}
-          width={520}
-        >
-          <ProfileFields
-            client={accountClient}
-            token={getAuthToken() || ''}
-            user={user as unknown as AccountUser}
-            language="zh-CN"
-            onSaved={(result) => {
-              if (result.access_token) setAuthToken(result.access_token);
-              onUserChange({
-                ...user,
-                ...result.user,
-                approval_status: result.user.approval_status as AuthUser['approval_status'],
-              });
-            }}
-            onPasswordChanged={() => message.success('密码已修改，其他设备已退出登录')}
-          />
-        </Modal>
+      {settingsOpen ? (
+        <SettingsPage
+          username={user.username}
+          preferences={preferences}
+          onPreferencesChange={onPreferencesChange}
+          onClose={() => setSettingsOpen(false)}
+          accountContent={
+            isDesktopApp ? (
+              <Space direction="vertical" size="middle">
+                <span style={{ color: '#475569', fontSize: 13 }}>
+                  本地用户「{user.username}」
+                  {user.has_password ? '已设置密码，登录时需输入密码。' : '未设置密码，点击即可登录。'}
+                </span>
+                <Button onClick={openChangePassword}>
+                  {user.has_password ? '修改密码' : '设置密码'}
+                </Button>
+              </Space>
+            ) : (
+              <ProfileFields
+                client={accountClient}
+                token={getAuthToken() || ''}
+                user={user as unknown as AccountUser}
+                language="zh-CN"
+                onSaved={(result) => {
+                  if (result.access_token) setAuthToken(result.access_token);
+                  onUserChange({
+                    ...user,
+                    ...result.user,
+                    approval_status: result.user.approval_status as AuthUser['approval_status'],
+                  });
+                }}
+                onPasswordChanged={() => message.success('密码已修改，其他设备已退出登录')}
+              />
+            )
+          }
+        />
       ) : null}
     </>
   );
@@ -770,13 +790,35 @@ type SsoView =
 export default function AuthGate({
   children,
 }: {
-  children: (headerExtra: React.ReactNode) => React.ReactNode;
+  children: (headerExtra: React.ReactNode, preferences: DisplayPreferences) => React.ReactNode;
 }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
   const [ssoView, setSsoView] = useState<SsoView>({ kind: 'none' });
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
+  // Display preferences are per user (web account / desktop local user):
+  // loaded from storage for the current user, overrides kept per user id.
+  const [prefOverride, setPrefOverride] = useState<{
+    userId: string;
+    prefs: DisplayPreferences;
+  } | null>(null);
+  const preferences = useMemo(
+    () =>
+      user && prefOverride?.userId === user.id
+        ? prefOverride.prefs
+        : loadPreferences(user?.id),
+    [user, prefOverride],
+  );
+
+  const updatePreferences = useCallback(
+    (prefs: DisplayPreferences) => {
+      if (!user) return;
+      setPrefOverride({ userId: user.id, prefs });
+      savePreferences(user.id, prefs);
+    },
+    [user],
+  );
   const ssoCallbackStarted = useRef(false);
   const ssoAutoStarted = useRef(false);
 
@@ -950,7 +992,7 @@ export default function AuthGate({
       </div>
     );
   }
-  if (config.authMode === 'none') return <>{children(null)}</>;
+  if (config.authMode === 'none') return <>{children(null, DEFAULT_PREFERENCES)}</>;
   if (!user) {
     if (isDesktopApp) {
       return <DesktopUserGate config={config} notice={authNotice} onAuthed={onAuthed} />;
@@ -962,11 +1004,14 @@ export default function AuthGate({
       {children(
         <UserMenu
           user={user}
+          preferences={preferences}
+          onPreferencesChange={updatePreferences}
           onUserChange={setUser}
           onLogout={() => {
             void logout().finally(() => setUser(null));
           }}
-        />
+        />,
+        preferences,
       )}
     </>
   );
