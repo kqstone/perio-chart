@@ -115,20 +115,20 @@ describe('REC and PD depth lines', () => {
 
     const upperBuccal = buildQuadrantDepthLines([16], chart, 'buccal');
     expect(upperBuccal.furcationMarkers).toHaveLength(1);
-    expect(upperBuccal.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'up' });
+    expect(upperBuccal.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'down' });
 
     const upperLingual = buildQuadrantDepthLines([16], chart, 'lingual');
     expect(upperLingual.furcationMarkers).toHaveLength(2);
-    expect(upperLingual.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'up' });
-    expect(upperLingual.furcationMarkers[1]).toMatchObject({ grade: 3, pointing: 'up' });
+    expect(upperLingual.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'down' });
+    expect(upperLingual.furcationMarkers[1]).toMatchObject({ grade: 3, pointing: 'down' });
 
     const lowerBuccal = buildQuadrantDepthLines([46], chart, 'buccal');
     expect(lowerBuccal.furcationMarkers).toHaveLength(1);
-    expect(lowerBuccal.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'down' });
+    expect(lowerBuccal.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'up' });
 
     const lowerLingual = buildQuadrantDepthLines([46], chart, 'lingual');
     expect(lowerLingual.furcationMarkers).toHaveLength(1);
-    expect(lowerLingual.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'down' });
+    expect(lowerLingual.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'up' });
   });
 
   it('builds semi-transparent severity gradient fills between REC and PD lines', () => {

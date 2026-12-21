@@ -181,7 +181,9 @@ export function buildQuadrantDepthLines(
       if (isMolar(fdi)) {
         const furcSvgY = spec.cejY > 55 ? 33 : 77;
         const furcY = Number(svgYToPixelY(fdi, furcSvgY).toFixed(2));
-        const pointing: 'up' | 'down' = spec.cejY > 55 ? 'up' : 'down';
+        // Triangle apex points coronally: upper arch (cejY > 55, crown down)
+        // apex down; lower arch (crown up) apex up.
+        const pointing: 'up' | 'down' = spec.cejY > 55 ? 'down' : 'up';
         const furcVals = side === 'buccal' ? data.furcation_buccal : data.furcation_lingual;
 
         if (isUpperMolar(fdi) && side === 'lingual') {
