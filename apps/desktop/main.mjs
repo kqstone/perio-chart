@@ -75,7 +75,20 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
     return permission === 'media';
   });
-  store = openStore({ dataDir: app.getPath('userData') });
+  // Pre-monorepo builds kept data in appData/perio-chart-desktop (the old
+  // package name); the scoped rename moved userData, stranding perio.db
+  // there. Pass it as a legacy candidate so startup detects and imports
+  // it while the new database is still empty (see db/sqlite.mjs).
+  store = openStore({
+    dataDir: app.getPath('userData'),
+    legacyPaths: [join(app.getPath('appData'), 'perio-chart-desktop', 'perio.db')],
+  });
+  const legacy = store.legacyImportResult;
+  if (legacy?.imported > 0) {
+    console.log(`[perio] 已从旧库导入 ${legacy.imported} 名患者：${legacy.source}`);
+  } else if (legacy?.error) {
+    console.warn(`[perio] 旧库导入失败，下次启动重试：${legacy.source} ${legacy.error}`);
+  }
   // Business + print channels are login-gated inside registerIpc.
   registerIpc(ipcMain, store, {
     printPreview: (event) => openPrintPreview(event.sender),

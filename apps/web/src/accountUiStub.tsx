@@ -13,6 +13,19 @@ export const ResetPasswordForm = Null;
 export const BindExistingAccountForm = Null;
 export const ProfileFields = Null;
 
-export function createAccountClient(): never {
+// accountClient.ts creates the client at module top level, and AuthGate
+// imports it statically even on desktop. Creating the stub client must
+// therefore be harmless; only actually calling a web-auth method (which
+// the desktop local gate never does) may fail.
+const unavailable = (): never => {
   throw new Error('桌面端不使用该模块');
+};
+
+export function createAccountClient() {
+  return {
+    register: unavailable,
+    roles: unavailable,
+    sendCode: unavailable,
+    ssoBindExisting: unavailable,
+  };
 }

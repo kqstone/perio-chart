@@ -26,7 +26,7 @@ function escapeLike(q) {
   return q.replace(/[\\%_]/g, '\\$&');
 }
 
-export function openStore({ dataDir, loginDelayMs } = {}) {
+export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
   mkdirSync(dataDir, { recursive: true });
   const dbPath = join(dataDir, 'perio-v2.sqlite');
   const isNew = !existsSync(dbPath);
@@ -46,8 +46,21 @@ export function openStore({ dataDir, loginDelayMs } = {}) {
   runMigrations(db);
 
   const store = createStore(db, { dbPath, loginDelayMs });
-  if (isNew) {
-    store.importLegacyIfPresent(join(dataDir, 'perio.db'));
+  // Legacy import is retried on every startup until it succeeds, not only
+  // when perio-v2.sqlite is first created: an empty new database may have
+  // been created by a build that never saw the old directory (the
+  // monorepo rename moved userData from Roaming/perio-chart-desktop to
+  // Roaming/@kqstone/perio-chart-desktop), and a failed import must not
+  // strand the old data forever. The retry is bounded inside
+  // importLegacyIfPresent: it only runs while the new database has no
+  // patients at all and no successful-import marker exists, so existing
+  // data is never duplicated or merged into.
+  const candidates = [join(dataDir, 'perio.db'), ...legacyPaths];
+  store.legacyImportResult = { imported: 0 };
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    store.legacyImportResult = store.importLegacyIfPresent(candidate);
+    break;
   }
   return store;
 }
@@ -310,6 +323,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         desktop: true,
         hasUser: auth.hasUser(),
         dbPath,
+        legacyImport: this.legacyImportResult ?? null,
       };
     },
 
@@ -819,12 +833,26 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       return { recorded: true };
     },
 
-    // One-time read-only import of the pre-refactor desktop database
-    // (perio.db, integer ids). The old file is backed up first and never
-    // modified; on any failure the import is rolled back and the error is
-    // recorded in sync_meta for the UI/log instead of blocking startup.
+    // Read-only import of the pre-refactor desktop database (perio.db,
+    // integer ids), retried at startup until it succeeds. Guards: a
+    // successful-import marker in sync_meta, or any existing patient row
+    // (including soft-deleted), means never import again -- no duplicates,
+    // no merging into data the user already entered in the new database.
+    // The old file is backed up (.bak beside it) and never modified; on
+    // failure the import rolls back, the reason is recorded in sync_meta
+    // (legacy_import_error) and returned for the log/UI, and the next
+    // startup retries. Imported rows go to the earliest local user when
+    // one already exists (e.g. created in the empty new database before
+    // the old directory was detected), otherwise they stay ownerless and
+    // the first created user claims them.
     importLegacyIfPresent(legacyPath) {
       if (!existsSync(legacyPath)) return { imported: 0 };
+      const marker = db
+        .prepare("SELECT value FROM sync_meta WHERE key = 'legacy_import'")
+        .get();
+      if (marker) return { imported: 0, skipped: 'already-imported' };
+      const existing = db.prepare('SELECT COUNT(*) AS c FROM patients').get();
+      if (Number(existing.c) > 0) return { imported: 0, skipped: 'has-patients' };
       try {
         copyFileSync(legacyPath, `${legacyPath}.bak`);
         const legacy = new DatabaseSync(legacyPath, { readOnly: true });
@@ -832,24 +860,37 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           const hasPatients = legacy
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='patients'")
             .get();
-          if (!hasPatients) return { imported: 0 };
-          const patients = legacy.prepare('SELECT * FROM patients ORDER BY id').all();
-          const charts = legacy.prepare('SELECT * FROM charts ORDER BY id').all();
+          const patients = hasPatients
+            ? legacy.prepare('SELECT * FROM patients ORDER BY id').all()
+            : [];
+          const hasCharts = legacy
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='charts'")
+            .get();
+          const charts = hasCharts
+            ? legacy.prepare('SELECT * FROM charts ORDER BY id').all()
+            : [];
+          const firstUser = db
+            .prepare('SELECT id FROM local_user ORDER BY id LIMIT 1')
+            .get();
+          const targetOwner = firstUser ? String(firstUser.id) : null;
           const idMap = new Map();
+          const takenRecordNos = new Set();
           db.exec('BEGIN');
           try {
             for (const p of patients) {
               const id = randomUUID();
               idMap.set(p.id, id);
               let recordNo = String(p.record_no || '').trim();
-              if (!recordNo || recordNoTaken(recordNo)) {
+              if (!recordNo || takenRecordNos.has(recordNo)) {
                 recordNo = `P-legacy-${p.id}`;
               }
+              takenRecordNos.add(recordNo);
               db.prepare(
-                `INSERT INTO patients (id, record_no, name, gender, birth_date, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+                `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
               ).run(
                 id,
+                targetOwner,
                 recordNo,
                 p.name || '未命名患者',
                 p.gender || '',
@@ -862,11 +903,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               const patientId = idMap.get(c.patient_id);
               if (!patientId) continue;
               db.prepare(
-                `INSERT INTO charts (id, patient_id, chart_date, data_json, bone_loss_percent,
+                `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
                    smoking, systemic, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
               ).run(
                 randomUUID(),
+                targetOwner,
                 patientId,
                 c.chart_date || new Date().toISOString().slice(0, 10),
                 c.data_json || '{}',
@@ -879,25 +921,30 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             }
             db.prepare(
               "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('legacy_import', ?)"
-            ).run(JSON.stringify({ at: nowIso(), patients: patients.length }));
+            ).run(JSON.stringify({
+              at: nowIso(), patients: patients.length, source: legacyPath,
+              owner: targetOwner,
+            }));
+            db.prepare("DELETE FROM sync_meta WHERE key = 'legacy_import_error'").run();
             db.exec('COMMIT');
           } catch (err) {
             db.exec('ROLLBACK');
             throw err;
           }
-          return { imported: patients.length };
+          return { imported: patients.length, source: legacyPath };
         } finally {
           legacy.close();
         }
       } catch (err) {
+        const message = String(err && err.message ? err.message : err);
         try {
           db.prepare(
             "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('legacy_import_error', ?)"
-          ).run(String(err && err.message ? err.message : err));
+          ).run(JSON.stringify({ at: nowIso(), source: legacyPath, error: message }));
         } catch {
           // Recording the failure must not block startup either.
         }
-        return { imported: 0, error: String(err && err.message ? err.message : err) };
+        return { imported: 0, source: legacyPath, error: message };
       }
     },
   };
