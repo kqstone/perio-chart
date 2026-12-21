@@ -204,21 +204,40 @@ body { background: #f8fafc; }
   padding: 0 4px;
 }
 .batch-count { font-weight: 600; color: #0f766e; white-space: nowrap; }
-.patient-row.selected {
-  border-color: #14b8a6;
-  background: #f0fdfa;
-  box-shadow: 0 0 0 1px #14b8a6 inset;
-}
 .patient-list {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding-top: 14px;
+  margin-top: 6px;
   padding-bottom: 32px;
   -webkit-overflow-scrolling: touch;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
 }
+/* Patient list, scheme A: compact table rows, columns aligned with the
+   header. The first column width is always reserved for the selection
+   checkbox so entering multi-select does not shift the columns. */
+.patient-table-head,
+.patient-row {
+  display: grid;
+  grid-template-columns: 36px minmax(170px, 1.5fr) minmax(130px, 1fr) 64px 64px 128px 84px 20px;
+  column-gap: 12px;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 16px;
+}
+.patient-table-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 36px;
+  background: #f0fdfa;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px 12px 0 0;
+  color: #64748b;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.patient-head-name { padding-left: 42px; }
 .page-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
 .logo { font-size: 22px; margin: 0; display: flex; align-items: center; gap: 10px; }
 .logo img { width: 36px; height: 36px; display: block; }
@@ -227,10 +246,10 @@ body { background: #f8fafc; }
 .patient-search { border-radius: 12px; }
 .list-count { color: #64748b; font-size: 13px; margin: 12px 2px; }
 .patient-row {
-  display: flex; align-items: center; gap: 18px; width: 100%; text-align: left;
-  background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
-  padding: 16px 20px; margin-bottom: 10px; cursor: pointer; font: inherit; color: inherit;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  height: 48px; text-align: left;
+  background: #fff; border: 1px solid #e2e8f0; border-top: 0;
+  cursor: pointer; font: inherit; color: inherit; font-size: 14px;
+  transition: background 0.15s;
   /* Long-press enters selection mode: no text selection / touch callout,
      vertical scrolling still cancels the press via pointercancel. */
   user-select: none;
@@ -238,20 +257,79 @@ body { background: #f8fafc; }
   -webkit-touch-callout: none;
   touch-action: pan-y;
 }
-.patient-row:hover { border-color: #5eead4; box-shadow: 0 2px 10px rgba(13, 148, 136, 0.08); }
+.patient-row:last-of-type { border-radius: 0 0 12px 12px; }
+.patient-row:hover { background: #f8fafc; }
+.patient-row.selected {
+  background: #f0fdfa;
+  box-shadow: inset 3px 0 0 #0d9488;
+}
+.patient-cell-check { display: flex; align-items: center; justify-content: center; }
+.patient-cell-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.patient-row .avatar {
+  width: 32px; height: 32px; font-size: 14px;
+}
 .avatar {
   width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
   background: #ccfbf1; color: #0f766e; display: flex; align-items: center;
   justify-content: center; font-weight: 700; font-size: 17px;
 }
 .avatar.large { width: 52px; height: 52px; font-size: 20px; }
-.patient-main { display: flex; flex-direction: column; min-width: 140px; }
-.patient-name { font-size: 16px; font-weight: 600; }
-.patient-meta { color: #64748b; font-size: 13px; margin-top: 3px; }
-.record-tag { font-family: ui-monospace, monospace; }
-.patient-recent { margin-left: auto; text-align: right; color: #64748b; font-size: 13px; display: flex; flex-direction: column; }
-.patient-recent small { color: #94a3b8; }
-.row-arrow { color: #cbd5e1; font-size: 20px; }
+.patient-main { display: flex; flex-direction: column; min-width: 0; }
+.patient-name-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.patient-name {
+  font-size: 15px; font-weight: 600; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.patient-meta-mobile, .patient-record-mobile { display: none; }
+.record-tag { font-family: ui-monospace, monospace; margin: 0; }
+.patient-cell-gender, .patient-cell-age { color: #475569; }
+.patient-cell-recent { color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.patient-recent-short { display: none; }
+.patient-count-pill {
+  display: inline-block; min-width: 44px; text-align: center;
+  padding: 2px 10px; border-radius: 999px;
+  background: #ccfbf1; color: #0f766e; font-size: 12.5px; font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.patient-count-pill.empty { background: #f1f5f9; color: #94a3b8; font-weight: 400; }
+.row-arrow { color: #cbd5e1; font-size: 18px; text-align: right; }
+@media (max-width: 640px) {
+  .patient-table-head { display: none; }
+  .patient-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto 16px;
+    column-gap: 8px;
+    height: 56px;
+    padding: 0 12px;
+    border-top: 1px solid #e2e8f0;
+    border-radius: 12px;
+    margin-bottom: 8px;
+  }
+  .patient-row:last-of-type { border-radius: 12px; }
+  .patient-cell-record, .patient-cell-gender, .patient-cell-age { display: none; }
+  .patient-meta-mobile {
+    display: inline; color: #64748b; font-size: 12.5px; white-space: nowrap;
+  }
+  .patient-record-mobile {
+    display: inline-block; align-self: flex-start; margin-top: 2px;
+    padding: 0 6px; border-radius: 4px; background: #f1f5f9;
+    color: #64748b; font-family: ui-monospace, monospace; font-size: 11.5px;
+    line-height: 18px; white-space: nowrap;
+  }
+  .patient-cell-recent {
+    grid-column: 3; grid-row: 1;
+    align-self: start; padding-top: 10px;
+    color: #64748b; font-size: 12.5px; text-align: right;
+  }
+  .patient-recent-full { display: none; }
+  .patient-recent-short { display: inline; }
+  .patient-cell-count {
+    grid-column: 3; grid-row: 1;
+    align-self: end; padding-bottom: 9px; text-align: right;
+  }
+  .patient-count-pill { min-width: 0; padding: 0; background: none; color: #64748b; font-weight: 400; font-size: 12.5px; }
+  .patient-count-pill.empty { background: none; }
+  .row-arrow { grid-column: 4; grid-row: 1; }
+}
 .list-sentinel { text-align: center; color: #94a3b8; font-size: 13px; padding: 16px; min-height: 48px; }
 .avatar.small { width: 32px; height: 32px; font-size: 14px; }
 .patient-page {

@@ -1399,8 +1399,21 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             )}
 
             <div ref={patientListRef} className="patient-list">
+              {patients.length > 0 ? (
+                <div className="patient-table-head" aria-hidden="true">
+                  <span className="patient-cell-check" />
+                  <span className="patient-head-name">姓名</span>
+                  <span>病历号</span>
+                  <span>性别</span>
+                  <span>年龄</span>
+                  <span>最近检查</span>
+                  <span>检查次数</span>
+                  <span />
+                </div>
+              ) : null}
               {patients.map((item) => {
                 const itemAge = formatAge(item.birth_date);
+                const itemGender = item.gender ? genderLabel(item.gender) : null;
                 return (
                   <button
                     key={item.id}
@@ -1415,32 +1428,52 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                     onPointerCancel={cancelLongPress}
                     onContextMenu={(e) => handleRowContextMenu(item.id, e)}
                   >
-                    {selectionMode ? (
-                      <Checkbox
-                        checked={selectedPatientIds.includes(item.id)}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={() => togglePatientSelected(item.id)}
-                        aria-label={`选择患者 ${item.name}`}
-                      />
-                    ) : null}
-                    <span className="avatar">{item.name.slice(0, 1) || '?'}</span>
-                    <span className="patient-main">
-                      <span className="patient-name">{item.name}</span>
-                      <span className="patient-meta">
-                        {[item.gender ? genderLabel(item.gender) : null, itemAge]
-                          .filter(Boolean)
-                          .join(' · ') || '—'}
+                    <span className="patient-cell-check">
+                      {selectionMode ? (
+                        <Checkbox
+                          checked={selectedPatientIds.includes(item.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => togglePatientSelected(item.id)}
+                          aria-label={`选择患者 ${item.name}`}
+                        />
+                      ) : null}
+                    </span>
+                    <span className="patient-cell-name">
+                      <span className="avatar">{item.name.slice(0, 1) || '?'}</span>
+                      <span className="patient-main">
+                        <span className="patient-name-line">
+                          <span className="patient-name">{item.name}</span>
+                          <span className="patient-meta-mobile">
+                            {[itemGender, itemAge?.replace('岁', '')]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
+                          </span>
+                        </span>
+                        <span className="patient-record-mobile">{item.record_no}</span>
                       </span>
                     </span>
-                    <Tag className="record-tag">{item.record_no}</Tag>
-                    <span className="patient-recent">
+                    <span className="patient-cell-record">
+                      <Tag className="record-tag">{item.record_no}</Tag>
+                    </span>
+                    <span className="patient-cell-gender">{itemGender || '—'}</span>
+                    <span className="patient-cell-age">{itemAge || '—'}</span>
+                    <span className="patient-cell-recent">
                       {item.last_chart_date ? (
                         <>
-                          最近检查 <strong>{item.last_chart_date}</strong>
-                          <small>{item.chart_count} 次检查</small>
+                          <span className="patient-recent-full">{item.last_chart_date}</span>
+                          <span className="patient-recent-short">
+                            {item.last_chart_date.slice(5)} 检查
+                          </span>
                         </>
                       ) : (
-                        <small>暂无检查</small>
+                        '—'
+                      )}
+                    </span>
+                    <span className="patient-cell-count">
+                      {item.last_chart_date ? (
+                        <span className="patient-count-pill">{item.chart_count} 次</span>
+                      ) : (
+                        <span className="patient-count-pill empty">暂无</span>
                       )}
                     </span>
                     <span className="row-arrow">›</span>
