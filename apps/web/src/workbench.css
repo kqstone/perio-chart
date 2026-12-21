@@ -208,11 +208,9 @@ body { background: #f8fafc; }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  /* Cap the table width so columns stay close together on wide screens
-     instead of stretching across the full page. */
+  /* Full container width; the name / record columns keep their narrow
+     content widths and leftover space spreads between columns. */
   width: 100%;
-  max-width: 920px;
-  margin-inline: auto;
   margin-top: 6px;
   padding-bottom: 32px;
   -webkit-overflow-scrolling: touch;
