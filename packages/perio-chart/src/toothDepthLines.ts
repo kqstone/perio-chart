@@ -217,8 +217,8 @@ export function buildQuadrantDepthLines(
     }
 
     const cejPxY = svgYToPixelY(fdi, spec.cejY);
-    // Roots UP when cejY > 55 (upper buccal & lower lingual): apical = negative Y.
-    // Roots DOWN when cejY <= 55 (upper lingual & lower buccal): apical = positive Y.
+    // Roots UP when cejY > 55 (upper arch, both sides): apical = negative Y.
+    // Roots DOWN when cejY <= 55 (lower arch, both sides): apical = positive Y.
     const apicalDir = spec.cejY > 55 ? -1 : 1;
 
     const recVals = side === 'buccal' ? data.recession_buccal : data.recession_lingual;

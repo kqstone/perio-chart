@@ -6,6 +6,7 @@ import {
 import {
   TOOTH_SVG_SPECS,
   countCubicBeziers,
+  getToothSideSvg,
 } from '../src/toothSvgPaths';
 
 const ALL_32_FDI = [...UPPER_TEETH_LEFT_TO_RIGHT, ...LOWER_TEETH_LEFT_TO_RIGHT];
@@ -51,6 +52,28 @@ describe('32 teeth SVG specifications', () => {
         expect(Number(match![2])).toBe(s.cejY);
         expect(Number(match![4])).toBe(s.cejY);
       }
+    }
+  });
+});
+
+describe('crown orientation follows the arch, not the side', () => {
+  it('upper teeth crown down (cejY 62) and lower teeth crown up (cejY 48) on both sides', () => {
+    for (const fdi of UPPER_TEETH_LEFT_TO_RIGHT) {
+      expect(TOOTH_SVG_SPECS[fdi].buccal.cejY).toBe(62);
+      expect(TOOTH_SVG_SPECS[fdi].lingual.cejY).toBe(62);
+    }
+    for (const fdi of LOWER_TEETH_LEFT_TO_RIGHT) {
+      expect(TOOTH_SVG_SPECS[fdi].buccal.cejY).toBe(48);
+      expect(TOOTH_SVG_SPECS[fdi].lingual.cejY).toBe(48);
+    }
+  });
+
+  it('prosthetic variants keep the same orientation on both sides', () => {
+    for (const type of ['implant', 'crown', 'bridge', 'removable'] as const) {
+      expect(getToothSideSvg(16, 'lingual', type)?.cejY).toBe(62);
+      expect(getToothSideSvg(46, 'lingual', type)?.cejY).toBe(48);
+      expect(getToothSideSvg(26, 'lingual', type)?.cejY).toBe(62);
+      expect(getToothSideSvg(36, 'lingual', type)?.cejY).toBe(48);
     }
   });
 });

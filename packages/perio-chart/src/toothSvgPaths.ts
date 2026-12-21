@@ -77,6 +77,37 @@ function mirrorSide(side: ToothSideSvg): ToothSideSvg {
   };
 }
 
+/** Flip an SVG path vertically around y = height / 2 (default height = 110). */
+function flipPathY(d: string, height = 110): string {
+  return d
+    .replace(/([MLCZ])\s*([^MLCZ]*)/gi, (_, cmd: string, args: string) => {
+      const upper = cmd.toUpperCase();
+      if (upper === 'Z') return 'Z';
+      const nums = args.trim().split(/[\s,]+/).filter(Boolean).map(Number);
+      const flipped: string[] = [];
+      for (let i = 0; i < nums.length; i += 2) {
+        const x = nums[i];
+        const y = Number((height - nums[i + 1]).toFixed(2));
+        flipped.push(`${x} ${y}`);
+      }
+      return `${upper} ${flipped.join(', ')} `;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function flipSideY(side: ToothSideSvg): ToothSideSvg {
+  return {
+    outline: flipPathY(side.outline),
+    behindPaths: side.behindPaths.map((p) => flipPathY(p)),
+    frontPaths: side.frontPaths.map((p) => flipPathY(p)),
+    ...(side.crownTint ? { crownTint: flipPathY(side.crownTint) } : {}),
+    ...(side.basePath ? { basePath: flipPathY(side.basePath) } : {}),
+    cejY: 110 - side.cejY,
+    bezierCount: side.bezierCount,
+  };
+}
+
 function mirrorTooth(fdi: number, name: string, source: ToothSvgSpec): ToothSvgSpec {
   return {
     fdi,
@@ -90,10 +121,15 @@ function mirrorTooth(fdi: number, name: string, source: ToothSvgSpec): ToothSvgS
  * Right-side canonical tooth SVG specifications (Q1: 18-11, Q4: 48-41).
  * ViewBox: 0 0 60 110
  * Right quadrants (18-11, 48-41): Left (x < 30) = Distal, Right (x > 30) = Mesial.
+ * Authored orientation (lingual views are flipped vertically before use, see
+ * ORIENTED_RIGHT_QUADRANT_SPECS below):
  * - Upper Buccal: Roots UP (y < cejY), Crown DOWN (y > cejY), cejY = 62.
  * - Upper Lingual/Palatal: Crown UP (y < cejY), Roots DOWN (y > cejY), cejY = 48.
  * - Lower Lingual: Roots UP (y < cejY), Crown DOWN (y > cejY), cejY = 62.
  * - Lower Buccal: Crown UP (y < cejY), Roots DOWN (y > cejY), cejY = 48.
+ * Displayed orientation: crown direction depends on the arch only, never on
+ * the side — upper teeth crown DOWN / roots UP (cejY = 62) and lower teeth
+ * crown UP / roots DOWN (cejY = 48) in both buccal and lingual views.
  * All views use 6-15 cubic Bezier segments and a flat horizontal CEJ baseline.
  */
 const RIGHT_QUADRANT_SPECS: Record<number, ToothSvgSpec> = {
@@ -839,27 +875,41 @@ const RIGHT_QUADRANT_SPECS: Record<number, ToothSvgSpec> = {
   },
 };
 
+/**
+ * Right-quadrant specs in displayed orientation: lingual views flipped
+ * vertically so crown direction follows the arch only (upper crown down,
+ * lower crown up) instead of reversing on the lingual side. Depth lines,
+ * BOP/PI dots, furcation markers and prosthetic variants all derive their
+ * direction from cejY, so they follow automatically.
+ */
+const ORIENTED_RIGHT_QUADRANT_SPECS: Record<number, ToothSvgSpec> = Object.fromEntries(
+  Object.entries(RIGHT_QUADRANT_SPECS).map(([fdi, spec]) => [
+    fdi,
+    { ...spec, lingual: flipSideY(spec.lingual) },
+  ]),
+);
+
 export const TOOTH_SVG_SPECS: Record<number, ToothSvgSpec> = {
-  ...RIGHT_QUADRANT_SPECS,
+  ...ORIENTED_RIGHT_QUADRANT_SPECS,
   // ─── Upper Left (Q2: 21 -> 28, horizontal mirror of Q1) ──────────────────
-  21: mirrorTooth(21, '上颌左侧中切牙 (Upper Left Central Incisor)', RIGHT_QUADRANT_SPECS[11]),
-  22: mirrorTooth(22, '上颌左侧侧切牙 (Upper Left Lateral Incisor)', RIGHT_QUADRANT_SPECS[12]),
-  23: mirrorTooth(23, '上颌左侧尖牙 (Upper Left Canine)', RIGHT_QUADRANT_SPECS[13]),
-  24: mirrorTooth(24, '上颌左侧第一前磨牙 (Upper Left First Premolar)', RIGHT_QUADRANT_SPECS[14]),
-  25: mirrorTooth(25, '上颌左侧第二前磨牙 (Upper Left Second Premolar)', RIGHT_QUADRANT_SPECS[15]),
-  26: mirrorTooth(26, '上颌左侧第一磨牙 (Upper Left First Molar)', RIGHT_QUADRANT_SPECS[16]),
-  27: mirrorTooth(27, '上颌左侧第二磨牙 (Upper Left Second Molar)', RIGHT_QUADRANT_SPECS[17]),
-  28: mirrorTooth(28, '上颌左侧第三磨牙 (Upper Left Third Molar)', RIGHT_QUADRANT_SPECS[18]),
+  21: mirrorTooth(21, '上颌左侧中切牙 (Upper Left Central Incisor)', ORIENTED_RIGHT_QUADRANT_SPECS[11]),
+  22: mirrorTooth(22, '上颌左侧侧切牙 (Upper Left Lateral Incisor)', ORIENTED_RIGHT_QUADRANT_SPECS[12]),
+  23: mirrorTooth(23, '上颌左侧尖牙 (Upper Left Canine)', ORIENTED_RIGHT_QUADRANT_SPECS[13]),
+  24: mirrorTooth(24, '上颌左侧第一前磨牙 (Upper Left First Premolar)', ORIENTED_RIGHT_QUADRANT_SPECS[14]),
+  25: mirrorTooth(25, '上颌左侧第二前磨牙 (Upper Left Second Premolar)', ORIENTED_RIGHT_QUADRANT_SPECS[15]),
+  26: mirrorTooth(26, '上颌左侧第一磨牙 (Upper Left First Molar)', ORIENTED_RIGHT_QUADRANT_SPECS[16]),
+  27: mirrorTooth(27, '上颌左侧第二磨牙 (Upper Left Second Molar)', ORIENTED_RIGHT_QUADRANT_SPECS[17]),
+  28: mirrorTooth(28, '上颌左侧第三磨牙 (Upper Left Third Molar)', ORIENTED_RIGHT_QUADRANT_SPECS[18]),
 
   // ─── Lower Left (Q3: 31 -> 38, horizontal mirror of Q4) ──────────────────
-  31: mirrorTooth(31, '下颌左侧中切牙 (Lower Left Central Incisor)', RIGHT_QUADRANT_SPECS[41]),
-  32: mirrorTooth(32, '下颌左侧侧切牙 (Lower Left Lateral Incisor)', RIGHT_QUADRANT_SPECS[42]),
-  33: mirrorTooth(33, '下颌左侧尖牙 (Lower Left Canine)', RIGHT_QUADRANT_SPECS[43]),
-  34: mirrorTooth(34, '下颌左侧第一前磨牙 (Lower Left First Premolar)', RIGHT_QUADRANT_SPECS[44]),
-  35: mirrorTooth(35, '下颌左侧第二前磨牙 (Lower Left Second Premolar)', RIGHT_QUADRANT_SPECS[45]),
-  36: mirrorTooth(36, '下颌左侧第一磨牙 (Lower Left First Molar)', RIGHT_QUADRANT_SPECS[46]),
-  37: mirrorTooth(37, '下颌左侧第二磨牙 (Lower Left Second Molar)', RIGHT_QUADRANT_SPECS[47]),
-  38: mirrorTooth(38, '下颌左侧第三磨牙 (Lower Left Third Molar)', RIGHT_QUADRANT_SPECS[48]),
+  31: mirrorTooth(31, '下颌左侧中切牙 (Lower Left Central Incisor)', ORIENTED_RIGHT_QUADRANT_SPECS[41]),
+  32: mirrorTooth(32, '下颌左侧侧切牙 (Lower Left Lateral Incisor)', ORIENTED_RIGHT_QUADRANT_SPECS[42]),
+  33: mirrorTooth(33, '下颌左侧尖牙 (Lower Left Canine)', ORIENTED_RIGHT_QUADRANT_SPECS[43]),
+  34: mirrorTooth(34, '下颌左侧第一前磨牙 (Lower Left First Premolar)', ORIENTED_RIGHT_QUADRANT_SPECS[44]),
+  35: mirrorTooth(35, '下颌左侧第二前磨牙 (Lower Left Second Premolar)', ORIENTED_RIGHT_QUADRANT_SPECS[45]),
+  36: mirrorTooth(36, '下颌左侧第一磨牙 (Lower Left First Molar)', ORIENTED_RIGHT_QUADRANT_SPECS[46]),
+  37: mirrorTooth(37, '下颌左侧第二磨牙 (Lower Left Second Molar)', ORIENTED_RIGHT_QUADRANT_SPECS[47]),
+  38: mirrorTooth(38, '下颌左侧第三磨牙 (Lower Left Third Molar)', ORIENTED_RIGHT_QUADRANT_SPECS[48]),
 };
 
 type ProstheticToothType = 'implant' | 'crown' | 'bridge' | 'removable';
@@ -1122,7 +1172,7 @@ const PROSTHETIC_TYPES: ProstheticToothType[] = ['implant', 'crown', 'bridge', '
 const PROSTHETIC_TOOTH_SVG_SPECS: Record<number, Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>> = (() => {
   const map: Record<number, Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>> = {};
 
-  for (const [fdiStr, spec] of Object.entries(RIGHT_QUADRANT_SPECS)) {
+  for (const [fdiStr, spec] of Object.entries(ORIENTED_RIGHT_QUADRANT_SPECS)) {
     const fdi = Number(fdiStr);
     const entry = {} as Record<ProstheticToothType, { buccal: ToothSideSvg; lingual: ToothSideSvg }>;
     for (const t of PROSTHETIC_TYPES) {
