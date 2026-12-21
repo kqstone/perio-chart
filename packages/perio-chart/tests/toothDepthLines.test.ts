@@ -43,10 +43,11 @@ describe('REC and PD depth lines', () => {
     expect(buccal.pdSegments[0][1].y).toBeCloseTo(cejBuccal - (2 + 4) * DEPTH_PX_PER_MM, 1);
 
     const lingual = buildQuadrantDepthLines([18, 17, 16, 15], chart, 'lingual');
-    const cejLingual = svgYToPixelY(16, 48);
-    // Upper lingual: roots DOWN, so positive REC/PD increases Y
-    expect(lingual.recSegments[0][0].y).toBeCloseTo(cejLingual + 1 * DEPTH_PX_PER_MM, 1);
-    expect(lingual.pdSegments[0][0].y).toBeCloseTo(cejLingual + (1 + 3) * DEPTH_PX_PER_MM, 1);
+    const cejLingual = svgYToPixelY(16, 62);
+    // Upper lingual: crown DOWN like buccal (no lingual reversal), roots UP,
+    // so positive REC/PD decreases Y
+    expect(lingual.recSegments[0][0].y).toBeCloseTo(cejLingual - 1 * DEPTH_PX_PER_MM, 1);
+    expect(lingual.pdSegments[0][0].y).toBeCloseTo(cejLingual - (1 + 3) * DEPTH_PX_PER_MM, 1);
   });
 
   it('connects adjacent recorded teeth and breaks across unrecorded or missing teeth', () => {
@@ -92,11 +93,11 @@ describe('REC and PD depth lines', () => {
     expect(buccal.plaqueDots[0].y).toBeGreaterThan(buccal.bopDots[0].y); // deeper into crown
 
     const lingual = buildQuadrantDepthLines([16, 15], chart, 'lingual');
-    const cejLingual = svgYToPixelY(16, 48);
+    const cejLingual = svgYToPixelY(16, 62);
     expect(lingual.bopDots).toHaveLength(1);
-    expect(lingual.bopDots[0].y).toBeLessThan(cejLingual); // coronal (up) on upper lingual
+    expect(lingual.bopDots[0].y).toBeGreaterThan(cejLingual); // coronal (down) on upper lingual, same as buccal
     expect(lingual.plaqueDots).toHaveLength(1);
-    expect(lingual.plaqueDots[0].y).toBeLessThan(lingual.bopDots[0].y);
+    expect(lingual.plaqueDots[0].y).toBeGreaterThan(lingual.bopDots[0].y);
   });
 
   it('places triangular furcation markers at molar furcation positions', () => {
@@ -114,7 +115,7 @@ describe('REC and PD depth lines', () => {
 
     const upperBuccal = buildQuadrantDepthLines([16], chart, 'buccal');
     expect(upperBuccal.furcationMarkers).toHaveLength(1);
-    expect(upperBuccal.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'up' });
+    expect(upperBuccal.furcationMarkers[0]).toMatchObject({ grade: 2, pointing: 'down' });
 
     const upperLingual = buildQuadrantDepthLines([16], chart, 'lingual');
     expect(upperLingual.furcationMarkers).toHaveLength(2);
@@ -123,7 +124,7 @@ describe('REC and PD depth lines', () => {
 
     const lowerBuccal = buildQuadrantDepthLines([46], chart, 'buccal');
     expect(lowerBuccal.furcationMarkers).toHaveLength(1);
-    expect(lowerBuccal.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'down' });
+    expect(lowerBuccal.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'up' });
 
     const lowerLingual = buildQuadrantDepthLines([46], chart, 'lingual');
     expect(lowerLingual.furcationMarkers).toHaveLength(1);

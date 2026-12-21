@@ -181,7 +181,9 @@ export function buildQuadrantDepthLines(
       if (isMolar(fdi)) {
         const furcSvgY = spec.cejY > 55 ? 33 : 77;
         const furcY = Number(svgYToPixelY(fdi, furcSvgY).toFixed(2));
-        const pointing: 'up' | 'down' = spec.cejY > 55 ? 'up' : 'down';
+        // Triangle apex points coronally: upper arch (cejY > 55, crown down)
+        // apex down; lower arch (crown up) apex up.
+        const pointing: 'up' | 'down' = spec.cejY > 55 ? 'down' : 'up';
         const furcVals = side === 'buccal' ? data.furcation_buccal : data.furcation_lingual;
 
         if (isUpperMolar(fdi) && side === 'lingual') {
@@ -217,8 +219,8 @@ export function buildQuadrantDepthLines(
     }
 
     const cejPxY = svgYToPixelY(fdi, spec.cejY);
-    // Roots UP when cejY > 55 (upper buccal & lower lingual): apical = negative Y.
-    // Roots DOWN when cejY <= 55 (upper lingual & lower buccal): apical = positive Y.
+    // Roots UP when cejY > 55 (upper arch, both sides): apical = negative Y.
+    // Roots DOWN when cejY <= 55 (lower arch, both sides): apical = positive Y.
     const apicalDir = spec.cejY > 55 ? -1 : 1;
 
     const recVals = side === 'buccal' ? data.recession_buccal : data.recession_lingual;
