@@ -115,3 +115,14 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 .chapter-chip.active .chapter-no{background:rgba(255,255,255,.22);color:#fff}
 .chapter-time{width:30px;text-align:right;font-size:11px;font-weight:500;opacity:.65;font-variant-numeric:tabular-nums}
 @media(max-width:560px){.chapters{grid-template-columns:repeat(2,minmax(0,1fr));padding:4px 14px 16px}.chapter-chip{font-size:12px;padding:7px 8px}}
+
+/* FAQ */
+.faq-list{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.faq-item{background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:0 22px}
+.faq-item summary{cursor:pointer;list-style:none;font-weight:600;font-size:15px;padding:16px 0;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.faq-item summary::-webkit-details-marker{display:none}
+.faq-item summary:after{content:"+";color:#0D9488;font-size:20px;font-weight:400;flex-shrink:0}
+.faq-item[open] summary:after{content:"−"}
+.faq-item[open]{border-color:#5EEAD4}
+.faq-answer{color:#64748B;font-size:14px;line-height:1.85;padding:0 0 18px}
+.faq-answer code{background:#F1F5F9;padding:1px 5px;border-radius:4px;font-size:12.5px;word-break:break-all;color:#334155}

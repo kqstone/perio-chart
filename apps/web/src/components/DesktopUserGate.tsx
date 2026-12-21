@@ -166,7 +166,6 @@ function CreateUserForm({
 }
 
 export default function DesktopUserGate({
-  config,
   notice,
   onAuthed,
 }: {
@@ -277,17 +276,6 @@ export default function DesktopUserGate({
                 <span className="desktop-user-meta">新用户数据独立</span>
               </button>
             </div>
-            <p className="desktop-auth-footnote">
-              忘记密码：本地单机没有找回功能。受控重置：关闭应用后凭文件系统权限打开数据库
-              {config.dbPath ? (
-                <>
-                  {' '}
-                  <code>{config.dbPath}</code>
-                </>
-              ) : null}
-              ，将该用户 <code>local_user</code> 记录的 password_salt / password_hash
-              置空即可改为无密码登录；患者数据不受影响。
-            </p>
           </>
         )}
       </div>
