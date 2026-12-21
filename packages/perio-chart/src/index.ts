@@ -42,6 +42,7 @@ export {
   TOOTH_SVG_SPECS,
   TOOTH_SVG_VIEWBOX,
   countCubicBeziers,
+  getToothSideSvg,
   getToothSvgViewBox,
 } from './toothSvgPaths';
 export type { ToothSideSvg, ToothSvgSpec } from './toothSvgPaths';

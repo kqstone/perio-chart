@@ -763,3 +763,71 @@ body { background: #f8fafc; }
 /* account-ui forms: align primary button with the teal theme. */
 .ak-form button[type='submit'] { background: #0d9488; }
 .ak-form button[type='submit']:hover:not(:disabled) { background: #0f766e; }
+
+/* Settings page (dental-style): left tab rail + cards; mobile grouped list. */
+.settings-page {
+  position: fixed; inset: 0; z-index: 900; overflow-y: auto;
+  background: #f8fafc; color: #0f172a;
+}
+.settings-head {
+  max-width: 1080px; margin: 0 auto; padding: 24px 40px 0;
+  display: flex; align-items: flex-start; gap: 12px;
+}
+.settings-back { margin-top: 4px; }
+.settings-title { font-size: 24px; margin: 0; }
+.settings-subtitle { color: #64748b; font-size: 13px; margin: 4px 0 0; }
+.settings-body {
+  max-width: 1080px; margin: 0 auto; padding: 20px 40px 48px;
+  display: flex; gap: 20px; align-items: flex-start;
+}
+.settings-rail {
+  width: 210px; flex: none; background: #f8fafc; border: 1px solid #e2e8f0;
+  border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 4px;
+}
+.settings-rail-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  border: 0; background: transparent; border-radius: 10px;
+  padding: 10px; cursor: pointer; text-align: left; font: inherit;
+}
+.settings-rail-item:hover { background: #f1f5f9; }
+.settings-rail-item.active { background: #e6fffb; }
+.settings-rail-icon {
+  width: 34px; height: 34px; flex: none; border-radius: 9px;
+  display: grid; place-items: center; color: #fff; font-size: 16px;
+}
+.settings-rail-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.settings-rail-label { font-size: 14px; font-weight: 600; color: #0f172a; }
+.settings-rail-desc {
+  font-size: 12px; color: #94a3b8; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.settings-rail-arrow { display: none; color: #cbd5e1; font-size: 12px; }
+.settings-content { flex: 1; min-width: 0; }
+.settings-content-head { padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; margin-bottom: 16px; }
+.settings-content-head h2 { font-size: 17px; margin: 0; }
+.settings-content-head p { font-size: 13px; color: #64748b; margin: 4px 0 0; }
+.settings-card {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 20px;
+}
+.settings-card:hover { box-shadow: 0 4px 16px rgba(15, 23, 42, .05); }
+.settings-card-title { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+.settings-pref-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  padding: 14px 0; border-top: 1px solid #f1f5f9;
+}
+.settings-pref-title { font-size: 14px; font-weight: 500; }
+.settings-pref-desc { font-size: 13px; color: #64748b; line-height: 1.6; margin-top: 2px; }
+.settings-about-text { font-size: 13px; color: #475569; line-height: 1.8; margin: 6px 0 0; }
+@media (max-width: 720px) {
+  .settings-head { padding: 18px 16px 0; }
+  .settings-body { padding: 16px 16px 40px; }
+  .settings-rail { width: 100%; background: transparent; border: 0; padding: 0; gap: 10px; }
+  .settings-rail-item {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px;
+  }
+  .settings-rail-item.active { background: #fff; }
+  .settings-rail-icon { width: 42px; height: 42px; border-radius: 11px; font-size: 19px; }
+  .settings-rail-arrow { display: block; }
+  .settings-body:not(.mobile-detail) .settings-content { display: none; }
+  .settings-body.mobile-detail .settings-rail { display: none; }
+}

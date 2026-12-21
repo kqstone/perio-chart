@@ -1211,10 +1211,19 @@ export function getToothSideSvg(
   fdi: number,
   side: 'buccal' | 'lingual',
   toothType: ToothType = 'natural',
+  /**
+   * Legacy inverted lingual display: flip the lingual view vertically back
+   * to the pre-2026-12-21 orientation (upper palatal crown up, lower lingual
+   * crown down). Buccal views are never affected. Defaults to false
+   * (crown direction follows the arch on both sides).
+   */
+  invertLingual = false,
 ): ToothSideSvg | undefined {
+  let spec: ToothSideSvg | undefined;
   if (toothType !== 'natural' && toothType !== 'missing') {
-    const prosthetic = PROSTHETIC_TOOTH_SVG_SPECS[fdi]?.[toothType];
-    if (prosthetic) return prosthetic[side];
+    spec = PROSTHETIC_TOOTH_SVG_SPECS[fdi]?.[toothType]?.[side];
   }
-  return TOOTH_SVG_SPECS[fdi]?.[side];
+  spec ??= TOOTH_SVG_SPECS[fdi]?.[side];
+  if (spec && invertLingual && side === 'lingual') return flipSideY(spec);
+  return spec;
 }

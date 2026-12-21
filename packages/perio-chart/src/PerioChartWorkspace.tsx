@@ -53,6 +53,10 @@ export const PerioChartWorkspace: React.FC<{
   hideSave?: boolean;
   /** Disable all editing (e.g. another session holds the edit lock). */
   readOnly?: boolean;
+  /** Legacy inverted lingual display. Defaults to false. */
+  invertLingual?: boolean;
+  /** Hide tooth-chart rows on the entry board. Defaults to false. */
+  hideToothChart?: boolean;
   recognitions?: PerioRecognitionRecord[];
   /** 深链：识别记录加载后自动打开该条（如 ?recognitionId=）。 */
   autoOpenRecognitionId?: string | null;
@@ -73,6 +77,8 @@ export const PerioChartWorkspace: React.FC<{
   hideRecognize,
   hideSave,
   readOnly = false,
+  invertLingual = false,
+  hideToothChart = false,
   recognitions = [],
   autoOpenRecognitionId,
   onSave,
@@ -350,6 +356,8 @@ export const PerioChartWorkspace: React.FC<{
         chartData={chartData}
         compact={compact}
         readOnly={readOnly}
+        invertLingual={invertLingual}
+        hideToothChart={hideToothChart}
         uncertainByTooth={uncertainByTooth}
         onToothChange={handleToothChange}
       />
@@ -385,6 +393,7 @@ export const PerioChartWorkspace: React.FC<{
             fileName={sourcePreview?.fileName}
             fileType={sourcePreview?.fileType}
             compact={compact}
+            invertLingual={invertLingual}
             warnings={recognizePreview?.warnings}
             footer={(
               <Text type="secondary">

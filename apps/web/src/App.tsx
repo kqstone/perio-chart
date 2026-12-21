@@ -88,6 +88,7 @@ import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 import { PraDetail, PraOverallBadge } from './components/PraPanel';
+import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
 import {
   SMOKING_LABELS,
   SYSTEMIC_LABELS,
@@ -229,7 +230,13 @@ function TrendChart({
   );
 }
 
-export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) {
+export default function App({
+  headerExtra,
+  preferences = DEFAULT_PREFERENCES,
+}: {
+  headerExtra?: React.ReactNode;
+  preferences?: DisplayPreferences;
+}) {
   const { message, modal } = AntdApp.useApp();
 
   const [view, setView] = useState<View>('home');
@@ -1924,6 +1931,8 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
                         hideRecognize
                         hideSave
                         readOnly={readOnly}
+                        invertLingual={preferences.invertLingual}
+                        hideToothChart={preferences.hideToothChart}
                         savedToken={savedToken}
                         syncChartData={syncData}
                         onDirtyChange={handleWorkspaceDirty}
@@ -2249,6 +2258,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate)}
             pageIndex={index + 1}
             pageTotal={printSheets.length}
+            invertLingual={preferences.invertLingual}
           />
         ))
       ) : activePatient && activeChart ? (
@@ -2265,6 +2275,7 @@ export default function App({ headerExtra }: { headerExtra?: React.ReactNode }) 
             draft.birth_date,
             chartDate
           )}
+          invertLingual={preferences.invertLingual}
         />
       ) : null}
     </>

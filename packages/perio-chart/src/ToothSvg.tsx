@@ -6,6 +6,8 @@ export interface ToothSvgProps {
   fdi: number;
   side: 'buccal' | 'lingual';
   toothType?: ToothType;
+  /** Legacy inverted lingual display. Defaults to false. */
+  invertLingual?: boolean;
   className?: string;
   /** Optional SVG overlay elements (e.g. gingival margin / probing depth curves). */
   children?: React.ReactNode;
@@ -19,10 +21,11 @@ export const ToothSvg: React.FC<ToothSvgProps> = memo(({
   fdi,
   side,
   toothType = 'natural',
+  invertLingual = false,
   className = '',
   children,
 }) => {
-  const spec = getToothSideSvg(fdi, side, toothType);
+  const spec = getToothSideSvg(fdi, side, toothType, invertLingual);
   if (!spec) return null;
   const isMissing = toothType === 'missing';
 
