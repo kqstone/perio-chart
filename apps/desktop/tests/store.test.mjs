@@ -81,6 +81,7 @@ test('legacy perio.db import with backup, old file untouched', (t) => {
   assert.ok(existsSync(join(dir, 'perio.db')));
 
   // Reopening does not re-import.
+  store.db.close();
   const again = openStore({ dataDir: dir });
   assert.equal(again.patientsList('', 20, 0).total, 1);
 });
@@ -165,4 +166,100 @@ test('patient batch export/import conflicts and delete', (t) => {
 
   assert.deepEqual(store.patientsBatchDelete([a.id, b.id]), { deleted: 2, charts: 1 });
   assert.equal(store.patientsList('B00', 20, 0).total, 2);
+});
+
+function makeLegacyDb(path, name = '旧目录患者') {
+  const legacy = new DatabaseSync(path);
+  legacy.exec(`
+    CREATE TABLE patients (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL DEFAULT 0,
+      record_no TEXT NOT NULL, name TEXT NOT NULL, gender TEXT NOT NULL DEFAULT '',
+      birth_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE charts (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL DEFAULT 0,
+      patient_id INTEGER NOT NULL, chart_date TEXT NOT NULL, data_json TEXT NOT NULL,
+      bone_loss_percent REAL, smoking TEXT NOT NULL DEFAULT '', systemic TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    INSERT INTO patients VALUES (1, 0, 'OLD9', '${name}', 'male', '1960-01-01', '2026-01-01', '2026-01-01');
+    INSERT INTO charts VALUES (1, 0, 1, '2026-01-02', '{"teeth":{}}', NULL, '', '', '2026-01-02', '2026-01-02');
+  `);
+  legacy.close();
+}
+
+test('legacy import from old appData directory into pre-created empty db', async (t) => {
+  const { mkdirSync } = await import('node:fs');
+  const root = tempDir(t);
+  const dataDir = join(root, '@kqstone', 'perio-chart-desktop');
+  const oldDir = join(root, 'perio-chart-desktop');
+  mkdirSync(oldDir, { recursive: true });
+  makeLegacyDb(join(oldDir, 'perio.db'));
+
+  // First run of the renamed build: empty new db + first user created,
+  // old directory not yet detected (simulates build.22 behaviour).
+  const first = openStore({ dataDir, loginDelayMs: 1 });
+  first.authCreateUser('doctor', '');
+  assert.equal(first.patientsList('', 20, 0).total, 0);
+  first.db.close();
+
+  // Next startup with old-directory detection: retry imports and assigns
+  // the data to the existing first user, old file kept with .bak.
+  const second = openStore({
+    dataDir, loginDelayMs: 1, legacyPaths: [join(oldDir, 'perio.db')],
+  });
+  assert.equal(second.legacyImportResult.imported, 1);
+  assert.ok(existsSync(join(oldDir, 'perio.db')));
+  assert.ok(existsSync(join(oldDir, 'perio.db.bak')));
+  await second.authLogin('doctor', '');
+  const list = second.patientsList('', 20, 0);
+  assert.equal(list.total, 1);
+  assert.equal(list.items[0].name, '旧目录患者');
+  assert.equal(list.items[0].chart_count, 1);
+  second.db.close();
+
+  // Successful marker prevents re-import on later startups.
+  const third = openStore({
+    dataDir, loginDelayMs: 1, legacyPaths: [join(oldDir, 'perio.db')],
+  });
+  assert.equal(third.legacyImportResult.skipped, 'already-imported');
+  await third.authLogin('doctor', '');
+  assert.equal(third.patientsList('', 20, 0).total, 1);
+});
+
+test('legacy import failure is recorded and retried next startup', async (t) => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const root = tempDir(t);
+  const dataDir = join(root, 'new');
+  const oldDir = join(root, 'perio-chart-desktop');
+  mkdirSync(oldDir, { recursive: true });
+  const legacyPath = join(oldDir, 'perio.db');
+  writeFileSync(legacyPath, 'not a sqlite database');
+
+  const first = openStore({ dataDir, legacyPaths: [legacyPath] });
+  assert.equal(first.legacyImportResult.imported, 0);
+  assert.ok(first.legacyImportResult.error);
+  const errRow = first.db
+    .prepare("SELECT value FROM sync_meta WHERE key = 'legacy_import_error'")
+    .get();
+  assert.ok(errRow);
+  first.db.close();
+
+  // Old file repaired/replaced: next startup retries and succeeds,
+  // clearing the error marker.
+  rmSync(legacyPath);
+  makeLegacyDb(legacyPath, '重试患者');
+  const second = openStore({ dataDir, legacyPaths: [legacyPath] });
+  assert.equal(second.legacyImportResult.imported, 1);
+  assert.equal(second.patientsList('', 20, 0).total, 1);
+  assert.equal(
+    second.db.prepare("SELECT value FROM sync_meta WHERE key = 'legacy_import_error'").get(),
+    undefined
+  );
+});
+
+test('legacy import never merges into a database that already has patients', (t) => {
+  const dir = tempDir(t);
+  const store = openStore({ dataDir: dir });
+  store.patientsCreate({ name: '新患者', record_no: 'NEW1' });
+  makeLegacyDb(join(dir, 'perio.db'));
+  const again = openStore({ dataDir: dir });
+  assert.equal(again.legacyImportResult.skipped, 'has-patients');
+  assert.equal(again.patientsList('', 20, 0).total, 1);
 });
