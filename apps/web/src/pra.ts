@@ -43,7 +43,44 @@ export interface ExamStats {
   recMax: number;
   mobilityTeeth: number;
   furcationTeeth: number;
+  /** Recorded PD sites and the four severity bands (green/yellow/light/dark). */
+  pdSites: number;
+  pdDistribution: [number, number, number, number];
+  bopTotalSites: number;
+  plaqueSites: number;
+  plaqueTotalSites: number;
+  /** Where recMax was seen, e.g. 16 颊侧; empty when none recorded. */
+  recMaxLabel: string;
+  /** Simplified PSR sextants in display order; score null = X (all missing). */
+  psrSextants: Array<{ score: number | null; asterisk: boolean }>;
+  psrTotal: number;
+  psrRisk: PsrRisk;
 }
+
+export type PsrRisk = 'low' | 'moderate' | 'high' | 'veryHigh';
+
+export const PSR_RISK_LABELS: Record<PsrRisk, string> = {
+  low: '低风险（0–6）',
+  moderate: '中风险（7–12）',
+  high: '高风险（13–18）',
+  veryHigh: '极高风险（19–24）',
+};
+
+export function psrRiskOf(total: number): PsrRisk {
+  if (total >= 19) return 'veryHigh';
+  if (total >= 13) return 'high';
+  if (total >= 7) return 'moderate';
+  return 'low';
+}
+
+const PSR_SEXTANTS: number[][] = [
+  [18, 17, 16, 15, 14],
+  [13, 12, 11, 21, 22, 23],
+  [24, 25, 26, 27, 28],
+  [48, 47, 46, 45, 44],
+  [43, 42, 41, 31, 32, 33],
+  [34, 35, 36, 37, 38],
+];
 
 const WISDOM_TEETH = new Set(['18', '28', '38', '48']);
 
@@ -58,7 +95,9 @@ export function computeExamStats(data: ChartData): ExamStats {
   let pd5Plus = 0;
   let pd6Plus = 0;
   let plaqueSurfaces = 0;
+  const pdDistribution: [number, number, number, number] = [0, 0, 0, 0];
   let recMax = 0;
+  let recMaxLabel = '';
   let mobilityTeeth = 0;
   let furcationTeeth = 0;
 
@@ -70,27 +109,60 @@ export function computeExamStats(data: ChartData): ExamStats {
     }
     if (tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
     probableTeeth += 1;
-    for (const v of [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual]) {
-      if (v == null) continue; // blank is not a measured 0
+    const pdAll = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual];
+    const bopAll = [...tooth.bleeding_buccal, ...tooth.bleeding_lingual];
+    pdAll.forEach((v, i) => {
+      if (v == null) return; // blank is not a measured 0
       pdSum += v;
       pdSites += 1;
       if (v >= 4) pd4Plus += 1;
       if (v >= 5) pd5Plus += 1;
       if (v >= 6) pd6Plus += 1;
-    }
+      if (v >= 6) pdDistribution[3] += 1;
+      else if (v === 5) pdDistribution[2] += 1;
+      else if (v === 4 && bopAll[i]) pdDistribution[1] += 1;
+      else pdDistribution[0] += 1;
+    });
     for (const b of [...tooth.bleeding_buccal, ...tooth.bleeding_lingual]) {
       if (b) bopSites += 1;
     }
     for (const p of tooth.plaque ?? []) {
       if (p) plaqueSurfaces += 1;
     }
-    for (const r of [...tooth.recession_buccal, ...tooth.recession_lingual]) {
-      if (r != null && r > recMax) recMax = r;
-    }
+    tooth.recession_buccal.forEach((r) => {
+      if (r != null && r > recMax) { recMax = r; recMaxLabel = `${fdi} 颊侧`; }
+    });
+    tooth.recession_lingual.forEach((r) => {
+      if (r != null && r > recMax) { recMax = r; recMaxLabel = `${fdi} 舌侧`; }
+    });
     if ((tooth.mobility ?? 0) >= 1) mobilityTeeth += 1;
     const furcation = tooth.tooth_type === 'implant' ? [] : [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
     if (furcation.some((g) => (g ?? 0) >= 1)) furcationTeeth += 1;
   }
+
+  // Simplified PSR: calculus (score 2) is not collected, so sextants score
+  // 0/1/3/4/X from PD+BOP; * flags furcation/mobility >= II or GM >= 3.
+  const psrSextants = PSR_SEXTANTS.map((teeth) => {
+    let score: number | null = null;
+    let asterisk = false;
+    for (const fdi of teeth) {
+      const tooth = data[String(fdi)];
+      if (!tooth || tooth.tooth_type === 'missing' || tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
+      const pds = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual].filter(
+        (v): v is number => v != null
+      );
+      if (pds.length === 0) continue;
+      const maxPd = Math.max(...pds);
+      const bop = [...tooth.bleeding_buccal, ...tooth.bleeding_lingual].some(Boolean);
+      const toothScore = maxPd >= 6 ? 4 : maxPd >= 4 ? 3 : bop ? 1 : 0;
+      score = score == null ? toothScore : Math.max(score, toothScore);
+      const furc = tooth.tooth_type === 'implant' ? [] : [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
+      const gm = [...tooth.recession_buccal, ...tooth.recession_lingual].some((r) => (r ?? 0) >= 3);
+      if ((tooth.mobility ?? 0) >= 2 || furc.some((g) => (g ?? 0) >= 2) || gm) asterisk = true;
+    }
+    return { score, asterisk };
+  });
+  const psrTotal = psrSextants.reduce((sum, s) => sum + (s.score ?? 0), 0);
 
   const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
   return {
@@ -107,6 +179,15 @@ export function computeExamStats(data: ChartData): ExamStats {
     recMax,
     mobilityTeeth,
     furcationTeeth,
+    pdSites,
+    pdDistribution,
+    bopTotalSites: probableTeeth * 6,
+    plaqueSites: plaqueSurfaces,
+    plaqueTotalSites: probableTeeth * 4,
+    recMaxLabel,
+    psrSextants,
+    psrTotal,
+    psrRisk: psrRiskOf(psrTotal),
   };
 }
 

@@ -95,13 +95,13 @@ import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 import { PraDetail, PraOverallBadge } from './components/PraPanel';
+import { CurrentStatsPanel, MetricsChangeTab, type StatsRow } from './components/StatsTrends';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
 import {
   SMOKING_LABELS,
   SYSTEMIC_LABELS,
   computeExamStats,
   computePra,
-  type ExamStats,
   type PraInputs,
   type SmokingStatus,
   type SystemicFactor,
@@ -111,10 +111,7 @@ const PAGE_SIZE = 20;
 type View = 'home' | 'patient';
 type PatientTab = 'basic' | 'chart' | 'stats';
 
-interface ChartStats extends ExamStats {
-  chartId: string;
-  chartDate: string;
-}
+type ChartStats = StatsRow;
 
 interface ChartSnapshot {
   data: ChartData;
@@ -177,66 +174,7 @@ function lockHolderId(): string {
 }
 
 function computeStats(chartId: string, chartDate: string, data: ChartData): ChartStats {
-  return { chartId, chartDate, ...computeExamStats(data) };
-}
-
-function TrendChart({
-  title,
-  color,
-  points,
-  format,
-}: {
-  title: string;
-  color: string;
-  points: { label: string; value: number }[];
-  format: (v: number) => string;
-}) {
-  const width = 640;
-  const height = 180;
-  const padX = 56;
-  const padTop = 30;
-  const padBottom = 34;
-  const max = Math.max(...points.map((p) => p.value), 1);
-  const coords = points.map((p, i) => {
-    const x =
-      points.length === 1
-        ? width / 2
-        : padX + (i * (width - padX * 2)) / (points.length - 1);
-    const y = padTop + (1 - p.value / max) * (height - padTop - padBottom);
-    return { ...p, x, y };
-  });
-  return (
-    <Card size="small" title={title} className="trend-card">
-      {points.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无检查数据" />
-      ) : (
-        <svg viewBox={`0 0 ${width} ${height}`} className="trend-svg" role="img" aria-label={title}>
-          <line x1={24} y1={height - padBottom} x2={width - 24} y2={height - padBottom} stroke="#e2e8f0" />
-          {coords.length > 1 ? (
-            <polyline
-              points={coords.map((c) => `${c.x},${c.y}`).join(' ')}
-              fill="none"
-              stroke={color}
-              strokeWidth={3}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ) : null}
-          {coords.map((c) => (
-            <g key={c.label}>
-              <circle cx={c.x} cy={c.y} r={5} fill={color} />
-              <text x={c.x} y={c.y - 12} textAnchor="middle" fontSize={14} fontWeight={700} fill="#0f172a">
-                {format(c.value)}
-              </text>
-              <text x={c.x} y={height - 10} textAnchor="middle" fontSize={12} fill="#94a3b8">
-                {c.label}
-              </text>
-            </g>
-          ))}
-        </svg>
-      )}
-    </Card>
-  );
+  return { chartId, chartDate, data, ...computeExamStats(data) };
 }
 
 export default function App({
@@ -1418,20 +1356,6 @@ export default function App({
     .filter(Boolean)
     .join(' · ');
   const tabsLocked = !activePatient;
-  const latestStats = statsRows[statsRows.length - 1];
-  const prevStats = statsRows[statsRows.length - 2];
-  const delta = (cur?: number, prev?: number, unit = '') => {
-    if (cur == null || prev == null) return null;
-    const diff = cur - prev;
-    if (diff === 0) return <span className="stat-delta flat">较上次持平</span>;
-    return (
-      <span className={`stat-delta ${diff < 0 ? 'down' : 'up'}`}>
-        较上次 {diff < 0 ? '↓' : '↑'} {Math.abs(diff)}
-        {unit}
-      </span>
-    );
-  };
-
   const currentStats = computeExamStats(currentChartData);
   const currentPra = computePra(currentStats, praInputs, draft.birth_date, chartDate, visibleItems);
   const latestPra = latestChart
@@ -1681,9 +1605,9 @@ export default function App({
                     {
                       key: 'stats',
                       label: tabsLocked ? (
-                        <Tooltip title="先保存患者信息">指标统计与变化</Tooltip>
+                        <Tooltip title="先保存患者信息">指标变化</Tooltip>
                       ) : (
-                        '指标统计与变化'
+                        '指标变化'
                       ),
                       disabled: tabsLocked,
                     },
@@ -2142,39 +2066,14 @@ export default function App({
                         </button>
                       </div>
                       {floatPanel === 'stats' ? (
-                        <div className="float-card">
+                        <div className="float-card stats-float-card">
                           <div className="float-card-head">
                             <strong>当次检查统计</strong>
                             <button type="button" onClick={() => setFloatPanel(null)}>
                               ✕
                             </button>
                           </div>
-                          <div className="stats-grid">
-                            <div>在位牙<b>{currentStats.probableTeeth}</b></div>
-                            {visibleItems.includes('bop') ? (
-                              <div>BOP<b>{currentStats.bopPercent}%</b></div>
-                            ) : null}
-                            {visibleItems.includes('pd') ? (
-                              <>
-                                <div>PD 均值<b>{currentStats.pdMean}mm</b></div>
-                                <div>PD≥4 位点<b>{currentStats.pd4Plus}</b></div>
-                                <div>PD≥5 位点<b>{currentStats.pd5Plus}</b></div>
-                                <div>PD≥6 位点<b>{currentStats.pd6Plus}</b></div>
-                              </>
-                            ) : null}
-                            {visibleItems.includes('pi') ? (
-                              <div>菌斑 PCR<b>{currentStats.plaquePercent}%</b></div>
-                            ) : null}
-                            {visibleItems.includes('gm') ? (
-                              <div>GM 最大<b>{currentStats.recMax}mm</b></div>
-                            ) : null}
-                            {visibleItems.includes('mob') ? (
-                              <div>松动≥I<b>{currentStats.mobilityTeeth} 颗</b></div>
-                            ) : null}
-                            {visibleItems.includes('furc') ? (
-                              <div>根分叉≥I<b>{currentStats.furcationTeeth} 颗</b></div>
-                            ) : null}
-                          </div>
+                          <CurrentStatsPanel stats={currentStats} visibleItems={visibleItems} />
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (
@@ -2257,96 +2156,7 @@ export default function App({
 
             {tab === 'stats' && activePatient ? (
               <Spin spinning={loadingStats}>
-                {statsRows.length === 0 && !loadingStats ? (
-                  <Card>
-                    <Empty description="暂无检查记录，先在检查表页新建检查" />
-                  </Card>
-                ) : (
-                  <>
-                    <div className="stat-cards">
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">BOP 出血位点</p>
-                        <p className="stat-v">{latestStats?.bopPercent ?? '—'}%</p>
-                        {delta(latestStats?.bopPercent, prevStats?.bopPercent, '%')}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">PD ≥ 4mm 位点</p>
-                        <p className="stat-v">{latestStats?.pd4Plus ?? '—'}</p>
-                        {delta(latestStats?.pd4Plus, prevStats?.pd4Plus)}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">PD ≥ 6mm 位点</p>
-                        <p className="stat-v">{latestStats?.pd6Plus ?? '—'}</p>
-                        {delta(latestStats?.pd6Plus, prevStats?.pd6Plus)}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">菌斑 PCR</p>
-                        <p className="stat-v">{latestStats?.plaquePercent ?? '—'}%</p>
-                        {delta(latestStats?.plaquePercent, prevStats?.plaquePercent, '%')}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">检查次数</p>
-                        <p className="stat-v">{statsRows.length}</p>
-                        <span className="stat-delta flat">
-                          {statsRows[0]?.chartDate.slice(0, 7)} 至{' '}
-                          {latestStats?.chartDate.slice(0, 7)}
-                        </span>
-                      </Card>
-                    </div>
-                    <div className="trend-grid">
-                      <TrendChart
-                        title="BOP 出血位点占比"
-                        color="#0d9488"
-                        format={(v) => `${v}%`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.bopPercent }))}
-                      />
-                      <TrendChart
-                        title="PD ≥ 4mm 位点数"
-                        color="#2563eb"
-                        format={(v) => `${v}`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.pd4Plus }))}
-                      />
-                      <TrendChart
-                        title="PD ≥ 6mm 位点数"
-                        color="#dc2626"
-                        format={(v) => `${v}`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.pd6Plus }))}
-                      />
-                      <TrendChart
-                        title="菌斑 PCR"
-                        color="#d97706"
-                        format={(v) => `${v}%`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.plaquePercent }))}
-                      />
-                    </div>
-                    <Card size="small" title="历次检查对比">
-                      <table className="stats-table">
-                        <thead>
-                          <tr>
-                            <th>检查日期</th>
-                            <th>BOP</th>
-                            <th>PD ≥ 4mm</th>
-                            <th>PD ≥ 6mm</th>
-                            <th>菌斑 PCR</th>
-                            <th>缺失牙</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {[...statsRows].reverse().map((r) => (
-                            <tr key={r.chartId}>
-                              <td>{r.chartDate}</td>
-                              <td>{r.bopPercent}%</td>
-                              <td>{r.pd4Plus}</td>
-                              <td>{r.pd6Plus}</td>
-                              <td>{r.plaquePercent}%</td>
-                              <td>{r.missingTeeth}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </Card>
-                  </>
-                )}
+                <MetricsChangeTab key={activePatient.id} rows={statsRows} />
               </Spin>
             ) : null}
               </div>
