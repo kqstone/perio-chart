@@ -1,9 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Card, Empty, Tag } from 'antd';
 import {
-  LOWER_TEETH_LEFT_TO_RIGHT,
-  ToothSvg,
-  UPPER_TEETH_LEFT_TO_RIGHT,
+  PerioChartBoard,
   normalizeVisibleItems,
   type ChartData,
   type PerioItem,
@@ -195,58 +193,33 @@ function maxPd(tooth?: ToothData): number | null {
   return vals.length ? Math.max(...vals) : null;
 }
 
-function severityColor(tooth?: ToothData): string {
-  const pd = maxPd(tooth);
-  if (pd == null) return '#cbd5e1';
-  if (pd >= 6) return PD_COLORS[3];
-  if (pd === 5) return PD_COLORS[2];
-  if (pd === 4 && tooth && [...tooth.bleeding_buccal, ...tooth.bleeding_lingual].some(Boolean)) return PD_COLORS[1];
-  return PD_COLORS[0];
-}
+const noopToothChange = () => {};
 
+/** 历次检查只读牙位图：与检查表一致（上下颌颊舌侧、PD/GM 线、
+ *  BOP/PI 点、FURC 三角、FDI+松动度），无录入框，点牙看单牙对比。 */
 const ReadOnlyArch: React.FC<{
   data: ChartData;
   selected: number | null;
+  invertLingual?: boolean;
   onSelect: (fdi: number) => void;
-}> = ({ data, selected, onSelect }) => {
-  const row = (teeth: number[]) => (
-    <div className="readonly-arch">
-      {teeth.map((fdi) => {
-        const tooth = data[String(fdi)];
-        const missing = tooth?.tooth_type === 'missing';
-        return (
-          <button
-            key={fdi}
-            type="button"
-            className={`readonly-tooth${selected === fdi ? ' sel' : ''}${missing ? ' missing' : ''}`}
-            onClick={() => onSelect(fdi)}
-            title={`${fdi} 历次对比`}
-          >
-            <span className="readonly-tooth-svg">
-              <ToothSvg fdi={fdi} side="buccal" toothType={tooth?.tooth_type ?? 'natural'} />
-              {!missing ? <i className="readonly-severity" style={{ background: severityColor(tooth) }} /> : null}
-            </span>
-            <span className="readonly-fdi">{fdi}</span>
-            <span className="readonly-mob">
-              {tooth?.mobility != null && tooth.mobility > 0 ? `MOB ${ROMAN[tooth.mobility]}` : ''}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-  return (
-    <div className="readonly-chart">
-      {row(UPPER_TEETH_LEFT_TO_RIGHT)}
-      {row(LOWER_TEETH_LEFT_TO_RIGHT)}
-    </div>
-  );
-};
+}> = ({ data, selected, invertLingual, onSelect }) => (
+  <div className="readonly-chart">
+    <PerioChartBoard
+      chartData={data}
+      chartOnly
+      readOnly
+      invertLingual={invertLingual}
+      selectedTooth={selected}
+      onToothSelect={onSelect}
+      onToothChange={noopToothChange}
+    />
+  </div>
+);
 
 const fmtTriple = (t?: readonly (number | null)[]) =>
   (t ?? [null, null, null]).map((v) => (v == null ? '·' : v)).join(' · ');
 
-const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number }> = ({ rows, fdi }) => {
+const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: boolean }> = ({ rows, fdi, invertLingual }) => {
   const items = rows.map((r) => ({ row: r, tooth: r.data[String(fdi)] }));
   const pdMean = items.map(({ tooth }) => {
     const vals = tooth
@@ -265,13 +238,15 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number }> = ({ rows, fdi }
         {items.map(({ row, tooth }) => (
           <div key={row.chartId} className="tooth-compare-card">
             <span>{row.chartDate}</span>
-            <span className="readonly-tooth-svg large">
-              <ToothSvg fdi={fdi} side="buccal" toothType={tooth?.tooth_type ?? 'natural'} />
-              {tooth?.tooth_type !== 'missing' ? (
-                <i className="readonly-severity" style={{ background: severityColor(tooth) }} />
-              ) : null}
-            </span>
-            <b>{fdi}</b>
+            <PerioChartBoard
+              chartData={row.data}
+              chartOnly
+              readOnly
+              hideRowLabels
+              teeth={[fdi]}
+              invertLingual={invertLingual}
+              onToothChange={noopToothChange}
+            />
             <small>
               MOB {tooth?.mobility != null ? ROMAN[tooth.mobility] : '·'} · FURC{' '}
               {(() => {
@@ -337,7 +312,7 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number }> = ({ rows, fdi }
 };
 
 /** 指标变化 tab：8 趋势 + 历次检查（点开只读牙图，点牙单牙对比）。 */
-export const MetricsChangeTab: React.FC<{ rows: StatsRow[] }> = ({ rows }) => {
+export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: boolean }> = ({ rows, invertLingual }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedTooth, setSelectedTooth] = useState<number | null>(null);
   const latest = rows[rows.length - 1];
@@ -420,11 +395,11 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[] }> = ({ rows }) => {
                 <i style={{ background: PD_COLORS[3] }} />≥6
               </span>
             </div>
-            <ReadOnlyArch data={expanded.data} selected={selectedTooth} onSelect={setSelectedTooth} />
+            <ReadOnlyArch data={expanded.data} selected={selectedTooth} invertLingual={invertLingual} onSelect={setSelectedTooth} />
             {selectedTooth != null ? (
               <>
                 <h3 className="tooth-compare-title">单牙历次对比 · {selectedTooth}</h3>
-                <ToothCompare rows={rows} fdi={selectedTooth} />
+                <ToothCompare rows={rows} fdi={selectedTooth} invertLingual={invertLingual} />
               </>
             ) : (
               <p className="stats-muted">点击牙齿查看该牙历次对比</p>

@@ -2156,7 +2156,7 @@ export default function App({
 
             {tab === 'stats' && activePatient ? (
               <Spin spinning={loadingStats}>
-                <MetricsChangeTab key={activePatient.id} rows={statsRows} />
+                <MetricsChangeTab key={activePatient.id} rows={statsRows} invertLingual={preferences.invertLingual} />
               </Spin>
             ) : null}
               </div>

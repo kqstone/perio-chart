@@ -36,6 +36,14 @@ describe('getArchRowSpecs visibleItems', () => {
     const kinds = getArchRowSpecs(true, true, false, false, ['pd', 'gm']).map((r) => r.row);
     expect(kinds.filter((k) => k === 'cal')).toHaveLength(2);
   });
+
+  it('chartOnly keeps buccal/lingual svg + fdi + mob, no entry rows', () => {
+    for (const isUpper of [true, false]) {
+      const rows = getArchRowSpecs(isUpper, true, false, false, ['pd'], true);
+      expect(rows.map((r) => r.row)).toEqual(['svg', 'fdi', 'mob', 'svg']);
+      expect(rows.filter((r) => r.row === 'svg').map((r) => r.side).sort()).toEqual(['buccal', 'lingual']);
+    }
+  });
 });
 
 describe('buildQuadrantDepthLines visibleItems', () => {

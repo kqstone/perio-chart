@@ -516,6 +516,10 @@ export interface ToothRowCellProps {
   hideToothChart?: boolean;
   /** False when BOP is hidden: PD colour must not leak BOP state. */
   bopVisible?: boolean;
+  /** Highlight this tooth column (chart-only compare selection). */
+  selected?: boolean;
+  /** Click handler for the whole cell (chart-only selection). */
+  onSelect?: (fdi: number) => void;
   uncertain?: ToothUncertain;
   onChange: (
     fdi: number,
@@ -524,7 +528,7 @@ export interface ToothRowCellProps {
   ) => void;
 }
 
-export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, hideToothChart = false, bopVisible = true, uncertain, onChange }: ToothRowCellProps) => {
+export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, hideToothChart = false, bopVisible = true, selected = false, onSelect, uncertain, onChange }: ToothRowCellProps) => {
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
@@ -544,7 +548,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     [fdi, onChange],
   );
 
-  const cellClass = `perio-tooth-cell row-${row} ${data.tooth_type !== 'natural' ? data.tooth_type : ''}`.trim();
+  const cellClass = `perio-tooth-cell row-${row} ${data.tooth_type !== 'natural' ? data.tooth_type : ''}${selected ? ' perio-tooth-selected' : ''}${onSelect ? ' perio-tooth-selectable' : ''}`.trim();
 
   let content: React.ReactNode = null;
 
@@ -718,7 +722,16 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     }
   }
 
-  return <div className={cellClass}>{content}</div>;
+  return (
+    <div
+      className={cellClass}
+      data-fdi={fdi}
+      onClick={onSelect ? () => onSelect(fdi) : undefined}
+      title={onSelect ? `${fdi} 历次对比` : undefined}
+    >
+      {content}
+    </div>
+  );
 }, (prev, next) => (
   prev.fdi === next.fdi &&
   prev.isUpper === next.isUpper &&
@@ -730,7 +743,9 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
   prev.readOnly === next.readOnly &&
   prev.invertLingual === next.invertLingual &&
   prev.hideToothChart === next.hideToothChart &&
-  prev.bopVisible === next.bopVisible
+  prev.bopVisible === next.bopVisible &&
+  prev.selected === next.selected &&
+  prev.onSelect === next.onSelect
 ));
 
 // ─── Main ToothColumn ────────────────────────────────────────────────────────
