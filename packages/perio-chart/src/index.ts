@@ -127,3 +127,23 @@ export type {
   PerioTemplateChartType,
   PerioTryRecognizeResult,
 } from './templates/templateTypes';
+export {
+  VOICE_HOMOPHONES,
+  VOICE_HOTWORDS,
+  VOICE_ROUTE,
+  VoiceSessionEngine,
+  extractVoiceNumbers,
+  normalizeVoiceText,
+  parseToothRef,
+  parseVoiceUtterance,
+} from './voice';
+export type {
+  VoiceCommitState,
+  VoiceCursor,
+  VoiceDirection,
+  VoiceIntent,
+  VoiceMetric,
+  VoiceProtocolEvent,
+  VoiceSessionState,
+  VoiceSide,
+} from './voice';
