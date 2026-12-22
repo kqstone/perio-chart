@@ -54,6 +54,8 @@ import {
 import {
   ApiError,
   acquirePatientLock,
+  consumePendingHospitalOpen,
+  onHospitalOpenPatient,
   createPatient,
   createPatientChart,
   deleteChart,
@@ -83,6 +85,7 @@ import {
   type PatientExportPackage,
   type PatientImportConflictStrategy,
   type PatientSummary,
+  type HospitalOpenRequest,
 } from './api';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
@@ -282,11 +285,13 @@ export default function App({
     record_no: '',
     gender: '',
     birth_date: '',
+    phone: '',
   });
-  const [patientModal, setPatientModal] = useState<{ open: boolean; mode: 'create' | 'edit' }>({
-    open: false,
-    mode: 'create',
-  });
+  const [patientModal, setPatientModal] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    initial?: PatientPayload;
+  }>({ open: false, mode: 'create' });
   const [lockMode, setLockMode] = useState<'editor' | 'readonly' | null>(null);
   const lockRef = useRef<{ patientId: string; mode: 'editor' | 'readonly' } | null>(null);
   const lockRenewRef = useRef<{ patientId: string; promise: Promise<void> } | null>(null);
@@ -673,6 +678,7 @@ export default function App({
           record_no: detail.record_no,
           gender: detail.gender,
           birth_date: detail.birth_date,
+          phone: detail.phone || '',
         });
         setView('patient');
         setTab(targetTab);
@@ -724,6 +730,67 @@ export default function App({
     [modal]
   );
 
+
+  // Hospital-queue deep link (desktop only): look the card number up as
+  // record_no; open the patient on an exact match, otherwise pop the
+  // create dialog prefilled for the doctor to confirm. Runs on mount
+  // for cold-start / pre-login clicks (pending request) and live while
+  // the app is already open.
+  const handleHospitalOpen = useCallback(
+    async (request: HospitalOpenRequest) => {
+      await guardLeave(async () => {
+        if (request.card) {
+          try {
+            const page = await fetchPatientsPage(request.card, 20, 0);
+            const hit = page.items.find((item) => item.record_no === request.card);
+            if (hit) {
+              await openPatient(hit.id);
+              return;
+            }
+          } catch (err) {
+            message.error(err instanceof Error ? err.message : '按卡号查找患者失败');
+            return;
+          }
+        }
+        setPatientModal({
+          open: true,
+          mode: 'create',
+          initial: {
+            name: request.name,
+            record_no: request.card,
+            gender: request.gender,
+            birth_date: '',
+            phone: request.phone,
+          },
+        });
+        if (!request.card) {
+          message.info('未取到卡号，请在新建患者中手填病历号');
+        }
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [message, openPatient]
+  );
+
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    let cancelled = false;
+    void consumePendingHospitalOpen()
+      .then((request) => {
+        if (!cancelled && request) void handleHospitalOpen(request);
+      })
+      .catch(() => {});
+    const unsubscribe = onHospitalOpenPatient((request) => {
+      // Clear the pending copy so a later remount does not replay it.
+      void consumePendingHospitalOpen().catch(() => {});
+      void handleHospitalOpen(request);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [handleHospitalOpen]);
+
   const handlePatientModalSubmit = async (values: PatientPayload) => {
     if (patientModal.mode === 'create') {
       const created = await createPatient(values);
@@ -753,6 +820,7 @@ export default function App({
             record_no: fresh.record_no,
             gender: fresh.gender,
             birth_date: fresh.birth_date,
+            phone: fresh.phone || '',
           });
           throw new Error('患者信息已被其他设备修改，已刷新为最新，请核对后重新保存', {
             cause: err,
@@ -766,6 +834,7 @@ export default function App({
         record_no: updated.record_no,
         gender: updated.gender,
         birth_date: updated.birth_date,
+        phone: updated.phone || '',
       });
       setPatientModal({ open: false, mode: 'edit' });
       message.success('患者信息已保存');
@@ -1226,6 +1295,7 @@ export default function App({
             record_no: '',
             gender: '',
             birth_date: '',
+            phone: '',
           });
           targetPatientId = createdPatient.id;
         }
@@ -1667,6 +1737,10 @@ export default function App({
                     <label>
                       出生日期
                       <Input size="large" readOnly value={draft.birth_date || '未填写'} />
+                    </label>
+                    <label>
+                      联系电话
+                      <Input size="large" readOnly value={draft.phone || '未填写'} />
                     </label>
                     <label>
                       吸烟（最近一次检查）
@@ -2310,12 +2384,15 @@ export default function App({
         open={patientModal.open}
         mode={patientModal.mode}
         initialValues={
-          patientModal.mode === 'edit' && activePatient
+          patientModal.mode === 'create'
+            ? patientModal.initial
+            : patientModal.mode === 'edit' && activePatient
             ? {
                 name: activePatient.name,
                 record_no: activePatient.record_no,
                 gender: activePatient.gender,
                 birth_date: activePatient.birth_date,
+                phone: activePatient.phone || '',
               }
             : undefined
         }

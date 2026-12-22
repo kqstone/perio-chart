@@ -28,7 +28,7 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
   useEffect(() => {
     if (open) {
       form.setFieldsValue(
-        initialValues ?? { name: '', record_no: '', gender: '', birth_date: '' }
+        initialValues ?? { name: '', record_no: '', gender: '', birth_date: '', phone: '' }
       );
     }
   }, [form, initialValues, open]);
@@ -47,6 +47,7 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
         record_no: (values.record_no || '').trim(),
         gender: values.gender || '',
         birth_date: values.birth_date || '',
+        phone: (values.phone || '').trim(),
       });
     } catch (err) {
       // Record-number conflict: inline error, keep input and stay open.
@@ -105,6 +106,9 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
               { value: 'female', label: '女' },
             ]}
           />
+        </Form.Item>
+        <Form.Item name="phone" label="联系电话">
+          <Input size="large" placeholder="可选" inputMode="tel" />
         </Form.Item>
         <Form.Item
           name="birth_date"

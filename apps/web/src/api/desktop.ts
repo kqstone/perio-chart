@@ -34,6 +34,15 @@ export interface DesktopAuthStatus {
   dbPath: string;
 }
 
+export interface HospitalOpenRequest {
+  card: string;
+  name: string;
+  phone: string;
+  gender: 'male' | 'female' | '';
+  remark: string;
+  visit: string;
+}
+
 export interface PerioDesktopApi {
   configGet(): Promise<AuthConfig>;
   authStatus(): Promise<DesktopAuthStatus>;
@@ -61,6 +70,8 @@ export interface PerioDesktopApi {
   auditPatient(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
   auditChart(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
   auditRecord(id: string, action: string): Promise<{ recorded: boolean }>;
+  consumePendingOpen(): Promise<HospitalOpenRequest | null>;
+  onOpenPatient(callback: (request: HospitalOpenRequest) => void): () => void;
 }
 
 declare global {
@@ -285,4 +296,14 @@ export function purgeAdminAudit(): Promise<never> {
 
 export function fetchAccountAuditLogs(): Promise<never> {
   return unsupported();
+}
+
+export function consumePendingHospitalOpen(): Promise<HospitalOpenRequest | null> {
+  return api().consumePendingOpen();
+}
+
+export function onHospitalOpenPatient(
+  callback: (request: HospitalOpenRequest) => void
+): () => void {
+  return api().onOpenPatient(callback);
 }

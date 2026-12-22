@@ -73,6 +73,7 @@ class Patient(SyncColumns, Base):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     gender: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     birth_date: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
+    phone: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
 
 
 class Chart(SyncColumns, Base):

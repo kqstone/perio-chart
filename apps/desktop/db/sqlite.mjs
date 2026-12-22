@@ -140,6 +140,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       name: row.name,
       gender: row.gender,
       birth_date: row.birth_date,
+      phone: row.phone || '',
       version: Number(row.version ?? 1),
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -210,7 +211,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
   }
 
   function patientState(row) {
-    return { name: row.name, record_no: row.record_no, gender: row.gender, birth_date: row.birth_date };
+    return { name: row.name, record_no: row.record_no, gender: row.gender, birth_date: row.birth_date, phone: row.phone || '' };
   }
 
   function auditSafe(fn) {
@@ -440,6 +441,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         name: row.name,
         gender: row.gender,
         birth_date: row.birth_date,
+        phone: row.phone || '',
         version: Number(row.version ?? 1),
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -474,9 +476,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const id = randomUUID();
       const ts = nowIso();
       db.prepare(
-        `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, ownerId(), recordNo, name, payload.gender || '', payload.birth_date || '', ts, ts);
+        `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, phone, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, ownerId(), recordNo, name, payload.gender || '', payload.birth_date || '', String(payload.phone || '').trim(), ts, ts);
       auditSafe(() => recordEvent({
         patientId: id, entityType: 'patient', entityId: id, action: 'patient.create',
         summary: summarize('patient.create', [], recordNo),
@@ -497,13 +499,14 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         throw new Error(`病历号 "${recordNo}" 已存在`);
       }
       db.prepare(
-        `UPDATE patients SET record_no = ?, name = ?, gender = ?, birth_date = ?,
+        `UPDATE patients SET record_no = ?, name = ?, gender = ?, birth_date = ?, phone = ?,
            updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?`
       ).run(
         recordNo,
         name,
         payload.gender !== undefined ? payload.gender : row.gender,
         payload.birth_date !== undefined ? payload.birth_date : row.birth_date,
+        payload.phone !== undefined ? String(payload.phone).trim() : row.phone || '',
         nowIso(),
         id
       );
@@ -562,7 +565,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         }));
         return {
           record_no: row.record_no, name: row.name, gender: row.gender,
-          birth_date: row.birth_date,
+          birth_date: row.birth_date, phone: row.phone || '',
           charts: charts.map((c) => ({
             chart_date: c.chart_date, data: JSON.parse(c.data_json || '{}'),
             bone_loss_percent: c.bone_loss_percent == null ? null : Number(c.bone_loss_percent),
@@ -630,14 +633,14 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           const ts = nowIso();
           if (row) {
             db.prepare(
-              `UPDATE patients SET name = ?, gender = ?, birth_date = ?, updated_at = ?,
+              `UPDATE patients SET name = ?, gender = ?, birth_date = ?, phone = ?, updated_at = ?,
                  version = version + 1, dirty = 1 WHERE id = ?`
-            ).run(name, item.gender || '', item.birth_date || '', ts, patientId);
+            ).run(name, item.gender || '', item.birth_date || '', String(item.phone || '').trim(), ts, patientId);
           } else {
             db.prepare(
-              `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-            ).run(patientId, ownerId(), recordNo, name, item.gender || '', item.birth_date || '', ts, ts);
+              `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, phone, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(patientId, ownerId(), recordNo, name, item.gender || '', item.birth_date || '', String(item.phone || '').trim(), ts, ts);
           }
           const charts = Array.isArray(item.charts) ? item.charts : [];
           for (const c of charts) {

@@ -48,6 +48,7 @@ PATIENT_FIELD_LABELS = {
     "record_no": "病历号",
     "gender": "性别",
     "birth_date": "出生日期",
+    "phone": "联系电话",
 }
 GENDER_LABELS = {"male": "男", "female": "女", "": "未填写"}
 
@@ -228,6 +229,7 @@ def patient_state(patient: Patient) -> dict:
         "record_no": patient.record_no,
         "gender": patient.gender,
         "birth_date": patient.birth_date,
+        "phone": patient.phone or "",
     }
 
 

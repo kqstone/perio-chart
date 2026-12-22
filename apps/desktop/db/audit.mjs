@@ -9,7 +9,7 @@ const TOOTH_TYPE_LABELS = {
 };
 const SMOKING_LABELS = { '': '未记录', none: '不吸烟', light: '吸烟<20支/天', heavy: '吸烟≥20支/天' };
 const SYSTEMIC_LABELS = { '': '未记录', none: '无', present: '有' };
-const PATIENT_FIELD_LABELS = { name: '姓名', record_no: '病历号', gender: '性别', birth_date: '出生日期' };
+const PATIENT_FIELD_LABELS = { name: '姓名', record_no: '病历号', gender: '性别', birth_date: '出生日期', phone: '联系电话' };
 const GENDER_LABELS = { male: '男', female: '女', '': '未填写' };
 
 export const MAX_CHANGES = 200;

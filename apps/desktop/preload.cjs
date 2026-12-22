@@ -35,4 +35,12 @@ contextBridge.exposeInMainWorld('perioApi', {
   auditPatient: (id, limit) => ipcRenderer.invoke('perio:auditPatient', id, limit),
   auditChart: (id, limit) => ipcRenderer.invoke('perio:auditChart', id, limit),
   auditRecord: (id, action) => ipcRenderer.invoke('perio:auditRecord', id, action),
+  // Hospital-queue deep link: live events while running, plus the
+  // pending request from a cold start / pre-login click.
+  consumePendingOpen: () => ipcRenderer.invoke('perio:consumePendingOpen'),
+  onOpenPatient: (callback) => {
+    const listener = (_event, request) => callback(request);
+    ipcRenderer.on('perio:open-patient', listener);
+    return () => ipcRenderer.removeListener('perio:open-patient', listener);
+  },
 });
