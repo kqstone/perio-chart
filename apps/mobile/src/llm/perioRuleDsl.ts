@@ -820,6 +820,10 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           };
         } else {
           chartData[String(fdi)].tooth_type = rule.toothType;
+          if (rule.toothType === 'implant') {
+            chartData[String(fdi)].furcation_buccal = null;
+            chartData[String(fdi)].furcation_lingual = null;
+          }
         }
         affectedTeethSet.add(fdi);
       }

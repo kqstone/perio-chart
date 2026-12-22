@@ -238,7 +238,7 @@
   box-sizing: border-box;
 }
 
-.perio-tooth-cell.missing {
+.perio-tooth-cell.missing:not(.row-fdi) {
   opacity: 0.25;
 }
 
@@ -259,12 +259,12 @@
   background: #fff7ed;
 }
 
-.perio-tooth-col.missing {
+.perio-tooth-col.missing > *:not(.tooth-fdi-wrap) {
   opacity: 0.25;
 }
 
-.perio-tooth-col.bridge > *:not(.tooth-svg-slot):not(.tooth-fdi),
-.perio-tooth-col.removable > *:not(.tooth-svg-slot):not(.tooth-fdi) {
+.perio-tooth-col.bridge > *:not(.tooth-svg-slot):not(.tooth-fdi-wrap),
+.perio-tooth-col.removable > *:not(.tooth-svg-slot):not(.tooth-fdi-wrap) {
   opacity: 0.3;
 }
 
@@ -289,7 +289,32 @@
   background: #fff7ed;
 }
 
-/* FDI Number */
+/* FDI Number (clickable: change tooth type, same picker as tooth chart) */
+.tooth-fdi-wrap {
+  text-align: center;
+}
+
+.tooth-fdi-clickable {
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.tooth-fdi-clickable:hover {
+  background: #f0fdfa;
+  text-decoration: underline dotted #0d9488;
+  text-underline-offset: 3px;
+}
+
+/* Non-natural type under the number when the tooth chart is hidden */
+.tooth-type-small {
+  font-size: 9px;
+  line-height: 14px;
+  height: 14px;
+  color: #475569;
+  white-space: nowrap;
+  text-align: center;
+}
+
 .tooth-fdi {
   font-size: 11px;
   font-weight: 700;

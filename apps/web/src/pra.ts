@@ -88,7 +88,7 @@ export function computeExamStats(data: ChartData): ExamStats {
       if (r != null && r > recMax) recMax = r;
     }
     if ((tooth.mobility ?? 0) >= 1) mobilityTeeth += 1;
-    const furcation = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
+    const furcation = tooth.tooth_type === 'implant' ? [] : [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
     if (furcation.some((g) => (g ?? 0) >= 1)) furcationTeeth += 1;
   }
 

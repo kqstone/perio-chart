@@ -38,6 +38,12 @@ describe('computeExamStats', () => {
     expect(stats.mobilityTeeth).toBe(1);
     expect(stats.furcationTeeth).toBe(1);
   });
+
+  it('does not count implant furcation in stats', () => {
+    const chart = createDefaultChartData();
+    chart['16'] = { ...createDefaultToothData(), tooth_type: 'implant', furcation_buccal: [2] };
+    expect(computeExamStats(chart).furcationTeeth).toBe(0);
+  });
 });
 
 describe('computePra thresholds (Lang & Tonetti 2003)', () => {

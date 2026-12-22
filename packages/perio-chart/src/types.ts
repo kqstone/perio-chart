@@ -178,6 +178,10 @@ export const buildChartData = (
       recession_buccal: normalizeSiteTriple(tooth.recession_buccal, legacyZeroBlank),
       recession_lingual: normalizeSiteTriple(tooth.recession_lingual, legacyZeroBlank),
       plaque: normalizePlaque(tooth.plaque),
+      // Implants have no root furcation: drop any stale FURC values on load/import.
+      ...(tooth.tooth_type === 'implant'
+        ? { furcation_buccal: null, furcation_lingual: null }
+        : {}),
     };
   });
   return data;

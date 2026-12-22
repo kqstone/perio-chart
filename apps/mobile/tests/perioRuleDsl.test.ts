@@ -369,4 +369,11 @@ describe('zero and negative GM in DSL', () => {
     const res = applyPerioRuleDsl('GM: 16 B = -13', { seed: 3 });
     expect(res.chartData['16'].recession_buccal).toEqual([-13, -13, -13]);
   });
+
+  it('implant has no furcation: TYPE implant clears FI and FI rules are ignored', () => {
+    const res = applyPerioRuleDsl('TYPE: IMPLANT: 16\nFI: 16 B = 2', { seed: 3 });
+    expect(res.chartData['16'].tooth_type).toBe('implant');
+    expect(res.chartData['16'].furcation_buccal).toBeNull();
+    expect(res.chartData['16'].furcation_lingual).toBeNull();
+  });
 });

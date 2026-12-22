@@ -445,6 +445,41 @@ const ToothTypePicker = memo(({ current, onChange, children }: {
   );
 });
 
+/**
+ * FDI number, clickable to change tooth type (same picker as clicking the
+ * tooth chart) so type stays editable when the chart is hidden. When the
+ * chart is hidden, non-natural types show as small text under the number.
+ */
+const FdiNumber = memo(({ fdi, data, hideToothChart, readOnly, onTypeChange }: {
+  fdi: number;
+  data: ToothData;
+  hideToothChart?: boolean;
+  readOnly?: boolean;
+  onTypeChange: (t: ToothType) => void;
+}) => {
+  const number = (
+    <div
+      className={`tooth-fdi${readOnly ? '' : ' tooth-fdi-clickable'}`}
+    >
+      {fdi}
+    </div>
+  );
+  return (
+    <div className="tooth-fdi-wrap">
+      {readOnly ? number : (
+        <ToothTypePicker current={data.tooth_type} onChange={onTypeChange}>
+          {number}
+        </ToothTypePicker>
+      )}
+      {hideToothChart && (
+        <div className="tooth-type-small">
+          {data.tooth_type !== 'natural' ? TOOTH_TYPE_CONFIG[data.tooth_type].label : ''}
+        </div>
+      )}
+    </div>
+  );
+});
+
 // ─── Row-oriented cell for PerioChartBoard ──────────────────────────────────
 
 export type ToothRowKind = 'pd' | 'rec' | 'cal' | 'bop' | 'plq' | 'furc' | 'svg' | 'fdi' | 'mob';
@@ -474,6 +509,8 @@ export interface ToothRowCellProps {
   readOnly?: boolean;
   /** Legacy inverted lingual display. Defaults to false. */
   invertLingual?: boolean;
+  /** Tooth-chart rows hidden: show non-natural type under the FDI number. */
+  hideToothChart?: boolean;
   uncertain?: ToothUncertain;
   onChange: (
     fdi: number,
@@ -482,7 +519,7 @@ export interface ToothRowCellProps {
   ) => void;
 }
 
-export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, uncertain, onChange }: ToothRowCellProps) => {
+export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, hideToothChart = false, uncertain, onChange }: ToothRowCellProps) => {
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
@@ -491,7 +528,14 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
   const isFurcationDisabled = isIndicesDisabled || data.tooth_type === 'implant';
 
   const handleToothType = useCallback(
-    (t: ToothType) => onChange(fdi, 'tooth_type', t),
+    (t: ToothType) => {
+      onChange(fdi, 'tooth_type', t);
+      // Implants have no furcation: clear any recorded FURC on switch.
+      if (t === 'implant') {
+        onChange(fdi, 'furcation_buccal', null);
+        onChange(fdi, 'furcation_lingual', null);
+      }
+    },
     [fdi, onChange],
   );
 
@@ -615,7 +659,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           {hasFurcation && furcVals.map((v, i) => (
             <FurcationCell
               key={i}
-              value={v}
+              value={data.tooth_type === 'implant' ? null : v}
               onChange={(val) => {
                 const next = [...furcVals];
                 next[i] = val;
@@ -649,7 +693,9 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
       break;
     }
     case 'fdi': {
-      content = <div className="tooth-fdi">{fdi}</div>;
+      content = (
+        <FdiNumber fdi={fdi} data={data} hideToothChart={hideToothChart} readOnly={readOnly} onTypeChange={handleToothType} />
+      );
       break;
     }
     case 'mob': {
@@ -677,7 +723,8 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
   prev.data === next.data &&
   prev.uncertain === next.uncertain &&
   prev.readOnly === next.readOnly &&
-  prev.invertLingual === next.invertLingual
+  prev.invertLingual === next.invertLingual &&
+  prev.hideToothChart === next.hideToothChart
 ));
 
 // ─── Main ToothColumn ────────────────────────────────────────────────────────
@@ -773,7 +820,13 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
     }, [fdi, onChange, furcLingual]);
 
   const handleToothType = useCallback(
-    (t: ToothType) => onChange(fdi, 'tooth_type', t),
+    (t: ToothType) => {
+      onChange(fdi, 'tooth_type', t);
+      if (t === 'implant') {
+        onChange(fdi, 'furcation_buccal', null);
+        onChange(fdi, 'furcation_lingual', null);
+      }
+    },
     [fdi, onChange]);
 
   const mobTabIndex = 1001 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
@@ -816,7 +869,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
         furcLingual.map((v, i) => (
           <FurcationCell
             key={i}
-            value={v}
+            value={data.tooth_type === 'implant' ? null : v}
             onChange={(val) => handleFurcLingual(i, val)}
             disabled={isFurcationDisabled}
             tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
@@ -849,12 +902,12 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
           {/* Buccal furcation placeholder — fixed height for all teeth */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
+              <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
             )}
           </div>
           {renderToothSide('buccal')}
           {/* Center: FDI + type badge + mobility */}
-          <div className="tooth-fdi">{fdi}</div>
+          <FdiNumber fdi={fdi} data={data} hideToothChart={hideToothChart} onTypeChange={handleToothType} />
           {mobilityInput}
           {renderToothSide('lingual')}
           {lingualRows}
@@ -864,13 +917,13 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
           {lingualRows}
           {renderToothSide('lingual')}
           {/* Center: FDI + type badge + mobility */}
-          <div className="tooth-fdi">{fdi}</div>
+          <FdiNumber fdi={fdi} data={data} hideToothChart={hideToothChart} onTypeChange={handleToothType} />
           {mobilityInput}
           {renderToothSide('buccal')}
           {/* Buccal furcation placeholder — fixed height */}
           <div className="furcation-placeholder">
             {hasFurcation && (
-              <FurcationCell value={furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
+              <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
             )}
           </div>
           {/* Buccal section (bottom for lower) */}

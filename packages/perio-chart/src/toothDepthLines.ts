@@ -186,7 +186,7 @@ export function buildQuadrantDepthLines(
         plaqueDots.push({ x: Number(centerX.toFixed(2)), y: plaqueY });
       }
 
-      if (isMolar(fdi)) {
+      if (isMolar(fdi) && data.tooth_type !== 'implant') {
         const furcSvgY = spec.cejY > 55 ? 33 : 77;
         const furcY = Number(svgYToPixelY(fdi, furcSvgY).toFixed(2));
         // Triangle apex points coronally: upper arch (cejY > 55, crown down)
