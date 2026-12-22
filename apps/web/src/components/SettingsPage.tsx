@@ -152,6 +152,14 @@ export default function SettingsPage({
                 checked={preferences.hideToothChart}
                 onChange={(v) => onPreferencesChange({ ...preferences, hideToothChart: v })}
               />
+              <PreferenceRow
+                title="隐藏选择录入项目浮窗"
+                desc="开启后检查表右上角不再显示「录入项目」浮窗入口；已为检查表设置的录入项目显示范围仍然生效。"
+                checked={preferences.hideEntryItemsPanel}
+                onChange={(v) =>
+                  onPreferencesChange({ ...preferences, hideEntryItemsPanel: v })
+                }
+              />
             </div>
           ) : (
             <div className="settings-card">

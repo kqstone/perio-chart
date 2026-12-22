@@ -1996,6 +1996,7 @@ export default function App({
                         }}
                       />
                     </Card>
+                    {!preferences.hideEntryItemsPanel ? (
                     <div className="entry-items-float">
                       {itemsPanelOpen ? (
                         <div className="entry-items-panel">
@@ -2032,6 +2033,7 @@ export default function App({
                         </button>
                       )}
                     </div>
+                    ) : null}
                     </div>
                   )}
 

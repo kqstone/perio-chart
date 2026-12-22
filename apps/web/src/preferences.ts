@@ -9,11 +9,14 @@ export interface DisplayPreferences {
   invertLingual: boolean;
   /** Hide tooth-chart rows on the entry page only (print unaffected). */
   hideToothChart: boolean;
+  /** Hide the entry-items selector float; saved visibleItems still apply. */
+  hideEntryItemsPanel: boolean;
 }
 
 export const DEFAULT_PREFERENCES: DisplayPreferences = {
   invertLingual: false,
   hideToothChart: false,
+  hideEntryItemsPanel: false,
 };
 
 const keyFor = (userId: string) => `perio_display_prefs:${userId}`;
@@ -27,6 +30,7 @@ export function loadPreferences(userId: string | null | undefined): DisplayPrefe
     return {
       invertLingual: parsed.invertLingual === true,
       hideToothChart: parsed.hideToothChart === true,
+      hideEntryItemsPanel: parsed.hideEntryItemsPanel === true,
     };
   } catch {
     return DEFAULT_PREFERENCES;
