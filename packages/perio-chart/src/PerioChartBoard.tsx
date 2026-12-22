@@ -184,6 +184,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   side={spec.side}
                   readOnly={readOnly}
                   invertLingual={invertLingual}
+                  hideToothChart={hideToothChart}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -201,6 +202,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   side={spec.side}
                   readOnly={readOnly}
                   invertLingual={invertLingual}
+                  hideToothChart={hideToothChart}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />

@@ -74,4 +74,14 @@ describe('perio types utilities', () => {
     expect(uncertain['16'].probing_depth_buccal).toEqual([false, true, false]);
     expect(uncertain['16'].plaque).toEqual([false, false, false, true]);
   });
+
+  it('clears furcation for implants on normalize, keeps natural', () => {
+    const chart = buildChartData({
+      '16': { ...createDefaultToothData(), tooth_type: 'implant', furcation_buccal: [2], furcation_lingual: [1, 3] },
+      '26': { ...createDefaultToothData(), furcation_buccal: [2] },
+    }, { legacyZeroBlank: false });
+    expect(chart['16'].furcation_buccal).toBeNull();
+    expect(chart['16'].furcation_lingual).toBeNull();
+    expect(chart['26'].furcation_buccal).toEqual([2]);
+  });
 });

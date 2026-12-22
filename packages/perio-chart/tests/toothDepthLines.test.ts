@@ -182,4 +182,13 @@ describe('getPdSeverityStop colour scale', () => {
       getPdSeverityStop(4, false).color,
     ]);
   });
+
+  it('shows no furcation marker for implants', () => {
+    const chart = createDefaultChartData();
+    chart['16'] = { ...createDefaultToothData(), tooth_type: 'implant', furcation_buccal: [2], furcation_lingual: [1, 3] };
+    expect(buildQuadrantDepthLines([16], chart, 'buccal').furcationMarkers).toHaveLength(0);
+    expect(buildQuadrantDepthLines([16], chart, 'lingual').furcationMarkers).toHaveLength(0);
+    chart['16'] = { ...chart['16'], tooth_type: 'natural' };
+    expect(buildQuadrantDepthLines([16], chart, 'buccal').furcationMarkers).toHaveLength(1);
+  });
 });
