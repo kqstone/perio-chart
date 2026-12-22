@@ -124,6 +124,7 @@ export function FaqPage() {
           <a href="/#videos">视频</a>
           <a href="/#pra">PRA 与趋势</a>
           <a href="/#editions">版本</a>
+          <a href="/plugin">医院插件</a>
           <a href="/faq">FAQ</a>
           <a href="/#editions">下载</a>
           <div className="sp" />
