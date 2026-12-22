@@ -29,7 +29,7 @@ export const PrintSheet: React.FC<{
 }> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems }) => {
   const visible = new Set(normalizeVisibleItems(visibleItems));
   const allStatItems: Array<{ label: string; value: string; item?: PerioItem }> = [
-    { label: '在位牙', value: `${stats.probableTeeth}` },
+    { label: '缺失牙', value: `${stats.missingTeeth}` },
     { label: 'BOP', value: `${stats.bopPercent}%`, item: 'bop' },
     { label: 'PD 均值', value: `${stats.pdMean}mm`, item: 'pd' },
     { label: '菌斑 PCR', value: `${stats.plaquePercent}%`, item: 'pi' },

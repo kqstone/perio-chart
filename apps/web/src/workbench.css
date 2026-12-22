@@ -894,3 +894,55 @@ body { background: #f8fafc; }
 @media print {
   .entry-items-float { display: none; }
 }
+
+/* Stats rings/trends/history (指标变化). */
+.stats-float-card { width: min(620px, calc(100vw - 130px)); }
+.current-stats { display: flex; flex-direction: column; gap: 14px; }
+.current-stats-pd { display: flex; gap: 18px; align-items: center; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; }
+.stats-legend { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.7; }
+.stats-legend i, .stats-legend-inline i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }
+.stats-muted { color: #94a3b8; font-size: 12px; }
+.current-stats-rings { display: flex; gap: 14px; flex-wrap: wrap; }
+.stats-ring { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; text-align: center; }
+.stats-ring-detail { color: #64748b; font-size: 12px; margin-top: 2px; }
+.stats-kpi { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; min-width: 170px; flex: 1; display: flex; flex-direction: column; }
+.stats-kpi span { color: #64748b; font-size: 12px; }
+.stats-kpi b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.stats-kpi b small { font-size: 12px; color: #64748b; font-weight: 400; }
+.stats-bar { height: 8px; border-radius: 4px; background: #e2e8f0; overflow: hidden; margin-top: 8px; }
+.stats-bar i { display: block; height: 100%; }
+.current-stats-foot { display: flex; gap: 14px; flex-wrap: wrap; }
+.stats-mini { flex: 1; min-width: 150px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; color: #475569; font-size: 13px; }
+.psr-sextants { display: flex; gap: 5px; margin-top: 8px; }
+.psr-sextants span { width: 34px; height: 30px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: 14px; }
+.stats-trend-grid { grid-template-columns: repeat(4, 1fr); }
+.trend-delta { font-size: 12px; color: #64748b; font-weight: 400; margin-left: 8px; }
+.trend-dates { display: flex; justify-content: space-between; color: #94a3b8; font-size: 11px; }
+.stats-history-row { cursor: pointer; }
+.stats-history-row:hover td { background: #f8fafc; }
+.stats-history-row.sel td { background: #f0fdfa; }
+.stats-view-link { color: #0d9488; white-space: nowrap; }
+.stats-expanded { margin-top: 16px; border-top: 1px solid #e2e8f0; padding-top: 14px; }
+.stats-crumb { color: #64748b; font-size: 13px; margin-bottom: 12px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.stats-crumb b { color: #0d9488; }
+.stats-legend-inline { display: inline-flex; gap: 10px; align-items: center; }
+.readonly-chart { overflow-x: auto; padding-bottom: 4px; }
+.tooth-compare-card .perio-section { padding: 0; }
+.tooth-compare-title { margin: 18px 0 10px; font-size: 15px; }
+.tooth-compare-cards { display: flex; gap: 14px; flex-wrap: wrap; }
+.tooth-compare-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; width: 170px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #64748b; font-size: 13px; }
+.tooth-compare-card b { color: #0f172a; font-size: 16px; }
+.tooth-compare-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0; }
+.stats-mini-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; color: #64748b; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.tooth-bars { display: flex; gap: 26px; align-items: flex-end; min-height: 84px; padding-top: 8px; }
+.tooth-bar-group { display: flex; gap: 3px; align-items: flex-end; }
+.tooth-bar-group i { width: 18px; border-radius: 4px 4px 0 0; display: block; }
+.tooth-bar-group span { font-size: 11px; color: #94a3b8; margin-left: 4px; }
+@media (max-width: 1100px) { .stats-trend-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 700px) {
+  .stats-trend-grid, .tooth-compare-charts { grid-template-columns: 1fr; }
+  .stats-float-card { width: calc(100vw - 110px); }
+  .current-stats-pd { flex-direction: column; align-items: flex-start; }
+}
+
+.stats-mini-card .trend-svg { height: 58px; }

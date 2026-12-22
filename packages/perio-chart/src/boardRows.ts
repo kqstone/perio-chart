@@ -34,6 +34,7 @@ export function getArchRowSpecs(
   invertLingual = false,
   hideToothChart = false,
   visibleItems?: readonly PerioItem[] | null,
+  chartOnly = false,
 ): ArchRowSpec[] {
   const visible = new Set(normalizeVisibleItems(visibleItems));
   // CAL is derived from PD + GM: only shown when both are visible.
@@ -84,6 +85,18 @@ export function getArchRowSpecs(
           side,
           colorRole,
         }];
+
+  if (chartOnly) {
+    // Tooth chart only (history / single-tooth compare): buccal + lingual
+    // chart rows with depth lines and markers, FDI and mobility between
+    // them, no entry rows. Mobility always shown in this mode.
+    return [
+      ...svgRow('top-svg', topSide, 'primary'),
+      { key: 'fdi', label: '', row: 'fdi', colorRole: 'neutral' },
+      { key: 'mob', label: 'MOB', hint: INDEX_HINTS.MOB, row: 'mob', colorRole: 'neutral' },
+      ...svgRow('bottom-svg', bottomSide, 'secondary'),
+    ];
+  }
 
   return [
     ...sideRows('top', topSide, 'primary'),

@@ -16,6 +16,15 @@ const baseStats: ExamStats = {
   recMax: 0,
   mobilityTeeth: 0,
   furcationTeeth: 0,
+  pdSites: 0,
+  pdDistribution: [0, 0, 0, 0],
+  bopTotalSites: 168,
+  plaqueSites: 0,
+  plaqueTotalSites: 112,
+  recMaxLabel: '',
+  psrSextants: Array.from({ length: 6 }, () => ({ score: 0, asterisk: false })),
+  psrTotal: 0,
+  psrRisk: 'low',
 };
 
 describe('computeExamStats', () => {
@@ -37,6 +46,23 @@ describe('computeExamStats', () => {
     expect(stats.bopSites).toBe(2);
     expect(stats.mobilityTeeth).toBe(1);
     expect(stats.furcationTeeth).toBe(1);
+  });
+
+  it('computes PD distribution and simplified PSR total/risk', () => {
+    const chart = createDefaultChartData();
+    for (const fdi of Object.keys(chart)) {
+      chart[fdi] = { ...createDefaultToothData(), probing_depth_buccal: [2, 2, 2], probing_depth_lingual: [2, 2, 2] };
+    }
+    chart['16'] = { ...chart['16'], probing_depth_buccal: [6, 5, 4], bleeding_buccal: [false, false, true], mobility: 2 };
+    for (const fdi of ['48', '47', '46', '45', '44']) chart[fdi] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    const stats = computeExamStats(chart);
+    expect(stats.pdDistribution[3]).toBe(1);
+    expect(stats.pdDistribution[2]).toBe(1);
+    expect(stats.pdDistribution[1]).toBe(1);
+    expect(stats.psrSextants[0]).toEqual({ score: 4, asterisk: true });
+    expect(stats.psrSextants[3].score).toBeNull();
+    expect(stats.psrTotal).toBe(4);
+    expect(stats.psrRisk).toBe('low');
   });
 
   it('does not count implant furcation in stats', () => {

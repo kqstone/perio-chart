@@ -165,7 +165,7 @@ export default function SettingsPage({
             <div className="settings-card">
               <div className="settings-card-title">PerioChart 牙周检查表</div>
               <p className="settings-about-text">
-                牙周检查表录入工具：键盘与触摸快速录入、自动保存、指标统计与 PRA
+                牙周检查表录入工具：键盘与触摸快速录入、自动保存、指标变化与 PRA
                 文献参考分层、A4 打印与二维码导入。统计与 PRA
                 为录入数据的计算结果，不构成诊断或治疗建议。
               </p>
