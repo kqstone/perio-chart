@@ -16,6 +16,7 @@ def client(tmp_path, monkeypatch):
     (tmp_path / "PerioChart-0.1.0-build.15-setup.exe").write_bytes(b"exe-new!")
     (tmp_path / "perio-chart-0.1.0-build.20.apk").write_bytes(b"apk-bytes")
     (tmp_path / "notes.txt").write_bytes(b"ignore me")
+    (tmp_path / "periochart-hospital-extension.zip").write_bytes(b"zip-bytes")
     import os
     import time
 
@@ -32,12 +33,13 @@ def test_list_returns_latest_per_kind(client):
     resp = client.get("/api/downloads")
     assert resp.status_code == 200
     items = {i["kind"]: i for i in resp.json()["items"]}
-    assert set(items) == {"desktop", "android"}
+    assert set(items) == {"desktop", "android", "extension"}
     assert items["desktop"]["filename"] == "PerioChart-0.1.0-build.15-setup.exe"
     assert items["desktop"]["version"] == "0.1.0-build.15"
     assert items["desktop"]["size"] == 8
     assert items["android"]["version"] == "0.1.0-build.20"
     assert items["android"]["url"].endswith(".apk")
+    assert items["extension"]["filename"] == "periochart-hospital-extension.zip"
 
 
 def test_download_serves_file(client):
@@ -45,6 +47,13 @@ def test_download_serves_file(client):
     assert resp.status_code == 200
     assert resp.content == b"apk-bytes"
     assert "attachment" in resp.headers["content-disposition"]
+
+
+def test_download_serves_extension_zip(client):
+    resp = client.get("/api/downloads/periochart-hospital-extension.zip")
+    assert resp.status_code == 200
+    assert resp.content == b"zip-bytes"
+    assert resp.headers["content-type"].startswith("application/zip")
 
 
 def test_traversal_and_non_whitelist_rejected(client):

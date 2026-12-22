@@ -17,6 +17,8 @@ export interface PatientSummary {
   name: string;
   gender: Gender;
   birth_date: string;
+  phone: string;
+  id_card: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -44,6 +46,8 @@ export interface PatientDetail {
   name: string;
   gender: Gender;
   birth_date: string;
+  phone: string;
+  id_card: string;
   /** Basic-info optimistic-lock version (chart saves do not bump it). */
   version: number;
   created_at: string;
@@ -62,6 +66,8 @@ export interface PatientPayload {
   gender: Gender;
   birth_date: string;
   record_no: string;
+  phone?: string;
+  id_card?: string;
 }
 
 export interface PatientUpdatePayload extends PatientPayload {
@@ -80,6 +86,8 @@ export interface PatientExportPackage {
     name: string;
     gender: Gender;
     birth_date: string;
+    phone?: string;
+  id_card?: string;
     charts: Array<{
       chart_date: string;
       data: ChartData;
@@ -308,6 +316,9 @@ export const acquirePatientLock = impl.acquirePatientLock;
 export const heartbeatPatientLock = impl.heartbeatPatientLock;
 export const releasePatientLock = impl.releasePatientLock;
 export const fetchPatientAudit = impl.fetchPatientAudit;
+export const consumePendingHospitalOpen = impl.consumePendingHospitalOpen;
+export const onHospitalOpenPatient = impl.onHospitalOpenPatient;
+export type { HospitalOpenRequest } from './desktop';
 export const fetchChartAudit = impl.fetchChartAudit;
 export const recordChartAuditEvent = impl.recordChartAuditEvent;
 

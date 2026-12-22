@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Perio Chart 医院叫号助手",
+  "version": "0.1.0",
+  "description": "在医院叫号系统患者卡片上添加牙周表按钮，点击打开本地 Perio Chart 桌面版对应患者。",
+  "content_scripts": [
+    {
+      "matches": ["http://192.168.72.117:9400/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": ["page-bridge.js"]
+}

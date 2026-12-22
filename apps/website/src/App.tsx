@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LegalPage } from './Legal';
 import { FaqPage } from './Faq';
+import { PluginPage } from './Plugin';
 
 const APP_URL = '/app/';
 const DOWNLOADS_URL = '#editions';
@@ -204,6 +205,9 @@ export function App() {
   if (/^\/faq\/?$/.test(window.location.pathname)) {
     return <FaqPage />;
   }
+  if (/^\/plugin\/?$/.test(window.location.pathname)) {
+    return <PluginPage />;
+  }
   return (
     <>
       <header>
@@ -215,6 +219,7 @@ export function App() {
           <a href="#videos">视频</a>
           <a href="#pra">PRA 与趋势</a>
           <a href="#editions">版本</a>
+          <a href="/plugin">医院插件</a>
           <a href="/faq">FAQ</a>
           <a href={DOWNLOADS_URL}>下载</a>
           <div className="sp" />
@@ -470,6 +475,7 @@ export function App() {
       <footer>
         <div className="foot">
           <span>© 2026 PerioChart</span>
+          <a href="/plugin">医院插件</a>
           <a href="/faq">FAQ</a>
           <a href="/terms">用户协议</a>
           <a href="/privacy">隐私政策</a>

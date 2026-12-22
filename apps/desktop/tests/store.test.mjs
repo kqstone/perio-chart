@@ -22,8 +22,12 @@ test('crud, search, soft delete, pra inheritance', (t) => {
   assert.equal(store.configGet().allowRegister, true); // create-user always open on desktop
   assert.equal(currentVersion(store.db), LATEST_VERSION);
 
-  const patient = store.patientsCreate({ name: '张三', gender: 'male', record_no: 'A001' });
+  const patient = store.patientsCreate({ name: '张三', gender: 'male', record_no: 'A001', phone: '13800000000', id_card: '110101199003077758' });
   assert.match(patient.id, /^[0-9a-f-]{36}$/);
+  assert.equal(patient.phone, '13800000000');
+  assert.equal(store.patientsList('张', 20, 0).items[0].phone, '13800000000');
+  assert.equal(patient.id_card, '110101199003077758');
+  assert.equal(store.patientsBatchExport([patient.id]).patients[0].id_card, '110101199003077758');
   assert.throws(() => store.patientsCreate({ name: '李四', record_no: 'A001' }), /已存在/);
   assert.equal(store.patientsList('张', 20, 0).total, 1);
   assert.equal(store.patientsList('A00', 20, 0).total, 1);

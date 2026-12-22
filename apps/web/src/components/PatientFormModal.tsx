@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Modal, Select } from 'antd';
 import { ApiError, type Gender, type PatientPayload } from '../api';
+import { parseIdCard } from '../idCard';
 
 interface PatientFormModalProps {
   open: boolean;
@@ -27,11 +28,31 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
 
   useEffect(() => {
     if (open) {
+      const values =
+        initialValues ?? { name: '', record_no: '', gender: '', birth_date: '', phone: '', id_card: '' };
+      // Prefilled ID card (e.g. from the hospital queue plugin) derives
+      // birth date / gender when those were not supplied.
+      const parsed = values.id_card ? parseIdCard(values.id_card) : null;
       form.setFieldsValue(
-        initialValues ?? { name: '', record_no: '', gender: '', birth_date: '' }
+        parsed
+          ? {
+              ...values,
+              birth_date: values.birth_date || parsed.birthDate,
+              gender: values.gender || parsed.gender,
+            }
+          : values
       );
     }
   }, [form, initialValues, open]);
+
+  // Typing a valid ID card fills birth date and gender from it; an
+  // invalid / incomplete number leaves hand-entered values untouched.
+  const handleIdCardChange = (value: string) => {
+    const parsed = parseIdCard(value);
+    if (parsed) {
+      form.setFieldsValue({ birth_date: parsed.birthDate, gender: parsed.gender });
+    }
+  };
 
   const handleOk = async () => {
     let values: PatientPayload;
@@ -47,6 +68,8 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
         record_no: (values.record_no || '').trim(),
         gender: values.gender || '',
         birth_date: values.birth_date || '',
+        phone: (values.phone || '').trim(),
+        id_card: (values.id_card || '').trim().toUpperCase(),
       });
     } catch (err) {
       // Record-number conflict: inline error, keep input and stay open.
@@ -104,6 +127,31 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
               { value: 'male', label: '男' },
               { value: 'female', label: '女' },
             ]}
+          />
+        </Form.Item>
+        <Form.Item name="phone" label="联系电话">
+          <Input size="large" placeholder="可选" inputMode="tel" />
+        </Form.Item>
+        <Form.Item
+          name="id_card"
+          label="身份证号"
+          rules={[
+            {
+              validator: (_rule, value: string) => {
+                if (!value || !value.trim()) return Promise.resolve();
+                if (!parseIdCard(value)) {
+                  return Promise.reject(new Error('身份证号格式或校验位不正确'));
+                }
+                return Promise.resolve();
+              },
+            },
+          ]}
+        >
+          <Input
+            size="large"
+            placeholder="可选，填入自动带出出生日期与性别"
+            maxLength={18}
+            onChange={(event) => handleIdCardChange(event.target.value)}
           />
         </Form.Item>
         <Form.Item

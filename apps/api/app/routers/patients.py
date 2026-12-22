@@ -135,6 +135,8 @@ async def create_patient(
         name=name,
         gender=payload.gender,
         birth_date=payload.birth_date,
+        phone=(payload.phone or "").strip(),
+        id_card=(payload.id_card or "").strip().upper(),
     )
     db.add(patient)
     await db.flush()
@@ -184,6 +186,8 @@ async def batch_export_patients(
             "name": patient.name,
             "gender": patient.gender,
             "birth_date": patient.birth_date,
+            "phone": patient.phone or "",
+            "id_card": patient.id_card or "",
             "charts": [
                 {
                     "chart_date": chart.chart_date.isoformat(),
@@ -271,6 +275,8 @@ async def batch_import_patients(
         patient.name = item.name.strip()
         patient.gender = item.gender
         patient.birth_date = item.birth_date
+        patient.phone = (item.phone or "").strip()
+        patient.id_card = (item.id_card or "").strip().upper()
         await db.flush()
         for exported_chart in item.charts:
             db.add(Chart(
@@ -404,6 +410,10 @@ async def update_patient(
         patient.gender = payload.gender
     if "birth_date" in fields and payload.birth_date is not None:
         patient.birth_date = payload.birth_date
+    if "phone" in fields and payload.phone is not None:
+        patient.phone = payload.phone.strip()
+    if "id_card" in fields and payload.id_card is not None:
+        patient.id_card = payload.id_card.strip().upper()
     await touch(db, patient)
     changes = diff_patient(before, patient_state(patient))
     if changes:

@@ -455,3 +455,12 @@ export function loginDesktopUser(): Promise<never> {
 export function deleteDesktopUser(): Promise<never> {
   throw new Error('桌面端专用');
 }
+
+// Hospital-queue deep links only exist in the desktop app.
+export function consumePendingHospitalOpen(): Promise<null> {
+  return Promise.resolve(null);
+}
+
+export function onHospitalOpenPatient(): () => void {
+  return () => {};
+}

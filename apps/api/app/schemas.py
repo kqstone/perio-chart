@@ -17,6 +17,8 @@ class PatientPayload(BaseModel):
     gender: Gender = ""
     birth_date: str = Field(default="", max_length=32)
     record_no: str = Field(default="", max_length=64)
+    phone: str = Field(default="", max_length=32)
+    id_card: str = Field(default="", max_length=32)
 
 
 class PatientUpdatePayload(BaseModel):
@@ -24,6 +26,8 @@ class PatientUpdatePayload(BaseModel):
     gender: Optional[Gender] = None
     birth_date: Optional[str] = Field(default=None, max_length=32)
     record_no: Optional[str] = Field(default=None, max_length=64)
+    phone: Optional[str] = Field(default=None, max_length=32)
+    id_card: Optional[str] = Field(default=None, max_length=32)
     # Optimistic lock for basic info, same contract as chart updates.
     expected_version: Optional[int] = None
     # Patient edit-lease holder (per-tab session id).
@@ -111,6 +115,8 @@ class ExportedPatient(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     gender: Gender = ""
     birth_date: str = Field(default="", max_length=32)
+    phone: str = Field(default="", max_length=32)
+    id_card: str = Field(default="", max_length=32)
     charts: list[ExportedChart] = Field(default_factory=list, max_length=1000)
 
 

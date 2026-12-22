@@ -3,7 +3,7 @@
 // only the auth status/register/login and config channels are open before
 // login; every business channel (and printing) requires a session, so a
 // compromised or bypassed renderer still cannot reach the data.
-export function createIpcHandlers(store, { printPreview } = {}) {
+export function createIpcHandlers(store, { printPreview, consumePendingOpen } = {}) {
   const guarded = (fn) => (...args) => {
     store.auth.requireAuth();
     return fn(...args);
@@ -43,6 +43,11 @@ export function createIpcHandlers(store, { printPreview } = {}) {
     'perio:auditRecord': guarded((_e, id, action) => store.auditRecord(id, action)),
   };
 
+  if (consumePendingOpen) {
+    // Login-gated like business channels: the pending hospital-queue
+    // request is only handed to a logged-in workbench.
+    handlers['perio:consumePendingOpen'] = guarded(() => consumePendingOpen());
+  }
   if (printPreview) {
     handlers['print-preview'] = guarded((event) => printPreview(event));
   }

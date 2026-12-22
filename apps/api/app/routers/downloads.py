@@ -11,7 +11,7 @@ from app.config import settings
 
 router = APIRouter(tags=["downloads"])
 
-ALLOWED_SUFFIXES = {".exe": "desktop", ".apk": "android"}
+ALLOWED_SUFFIXES = {".exe": "desktop", ".apk": "android", ".zip": "extension"}
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:-build\.\d+)?)")
 
 
@@ -71,9 +71,8 @@ async def download_file(filename: str):
     target = (root / filename).resolve()
     if target.parent != root or not target.is_file():
         raise HTTPException(status_code=404, detail="not found")
-    media = (
-        "application/vnd.android.package-archive"
-        if target.suffix.lower() == ".apk"
-        else "application/octet-stream"
-    )
+    media = {
+        ".apk": "application/vnd.android.package-archive",
+        ".zip": "application/zip",
+    }.get(target.suffix.lower(), "application/octet-stream")
     return FileResponse(target, media_type=media, filename=target.name)

@@ -170,6 +170,21 @@ export const MIGRATIONS = [
       db.exec('ALTER TABLE charts ADD COLUMN visible_items_json TEXT');
     },
   },
+  {
+    // Patient phone (hospital queue plugin prefill); '' = unrecorded.
+    version: 6,
+    up(db) {
+      db.exec("ALTER TABLE patients ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+    },
+  },
+  {
+    // Patient ID card number; '' = unrecorded. Birth date / gender are
+    // derived in the form when it is entered.
+    version: 7,
+    up(db) {
+      db.exec("ALTER TABLE patients ADD COLUMN id_card TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

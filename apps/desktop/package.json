@@ -45,6 +45,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
-    }
+    },
+    "protocols": [
+      {
+        "name": "Perio Chart",
+        "schemes": [
+          "periochart"
+        ]
+      }
+    ]
   }
 }

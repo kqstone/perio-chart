@@ -126,3 +126,15 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 .faq-item[open]{border-color:#5EEAD4}
 .faq-answer{color:#64748B;font-size:14px;line-height:1.85;padding:0 0 18px}
 .faq-answer code{background:#F1F5F9;padding:1px 5px;border-radius:4px;font-size:12.5px;word-break:break-all;color:#334155}
+
+/* hospital plugin page */
+.plugin-dl{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.plugin-btn{text-decoration:none;padding:13px 24px;border-radius:12px;font-weight:600;font-size:15px}
+.plugin-shot{text-align:center}
+.plugin-shot img{max-width:520px;margin:auto}
+.plugin-shot p{color:#94A3B8;font-size:13px;margin-top:10px}
+.plugin-grid{margin-bottom:8px}
+.plugin-grid code,.show code{background:#F1F5F9;padding:1px 5px;border-radius:4px;font-size:12.5px;color:#334155}
+.plugin-note{max-width:860px;margin:36px auto 0;background:#F0FDFA;border:1px solid #99F6E4;border-radius:16px;padding:26px 30px}
+.plugin-note h3{font-size:17px;margin-bottom:10px}
+.plugin-note p{color:#475569;font-size:14px;line-height:1.85;margin-bottom:10px}
