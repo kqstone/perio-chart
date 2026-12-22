@@ -42,6 +42,9 @@ export function PluginPage() {
             PerioChart 牙周检查表
           </a>
           <div className="sp" />
+          <a href="/#features">功能特点</a>
+          <a href="/#videos">使用指导</a>
+          <a href="/#editions">下载使用</a>
           <a href="/plugin">插件</a>
           <a href="/faq">FAQ</a>
           <a className="btn" href="/app/">
