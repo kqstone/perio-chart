@@ -65,6 +65,23 @@ describe('computeExamStats', () => {
     expect(stats.psrRisk).toBe('low');
   });
 
+  it('PSR excludes third molars and merges single-tooth sextants', () => {
+    const chart = createDefaultChartData();
+    for (const fdi of Object.keys(chart)) {
+      chart[fdi] = { ...createDefaultToothData(), probing_depth_buccal: [2, 2, 2], probing_depth_lingual: [2, 2, 2] };
+    }
+    // Deep third molar must not raise the upper-right sextant.
+    chart['18'] = { ...chart['18'], probing_depth_buccal: [9, 9, 9] };
+    // Upper-left sextant keeps only 27 (deep): scored with anterior, shown X.
+    for (const fdi of ['24', '25', '26']) chart[fdi] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    chart['27'] = { ...chart['27'], probing_depth_buccal: [7, 7, 7] };
+    const stats = computeExamStats(chart);
+    expect(stats.psrSextants[0].score).toBe(0);
+    expect(stats.psrSextants[2].score).toBeNull();
+    expect(stats.psrSextants[1].score).toBe(4);
+    expect(stats.psrTotal).toBe(4);
+  });
+
   it('does not count implant furcation in stats', () => {
     const chart = createDefaultChartData();
     chart['16'] = { ...createDefaultToothData(), tooth_type: 'implant', furcation_buccal: [2] };

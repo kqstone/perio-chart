@@ -2073,7 +2073,7 @@ export default function App({
                               ✕
                             </button>
                           </div>
-                          <CurrentStatsPanel stats={currentStats} visibleItems={visibleItems} />
+                          <CurrentStatsPanel stats={currentStats} visibleItems={visibleItems} pra={currentPra} praInputs={praInputs} />
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (

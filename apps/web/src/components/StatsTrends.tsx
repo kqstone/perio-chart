@@ -7,7 +7,15 @@ import {
   type PerioItem,
   type ToothData,
 } from '@kqstone/perio-chart';
-import { PSR_RISK_LABELS, type ExamStats } from '../pra';
+import {
+  PSR_RISK_LABELS,
+  RISK_LABELS,
+  SMOKING_LABELS,
+  SYSTEMIC_LABELS,
+  type ExamStats,
+  type PraInputs,
+  type PraResult,
+} from '../pra';
 
 export interface StatsRow extends ExamStats {
   chartId: string;
@@ -84,11 +92,17 @@ function Ring({ percent, color, label, detail }: { percent: number; color: strin
 const psrColor = (score: number | null) =>
   score == null ? '#94a3b8' : score >= 4 ? '#dc2626' : score === 3 ? '#f59e0b' : score === 2 ? '#eab308' : score === 1 ? '#84cc16' : '#22c55e';
 
-/** 当次统计浮卡内容：环形图 + 缺失牙 + 简化 PSR 六分区。 */
+const PSR_SEXTANT_LABELS = ['17–14', '13–23', '24–27', '47–44', '43–33', '34–37'];
+
+/** 当次统计浮卡内容：环形图 + 缺失牙 + 简化 PSR 六分区 + PRA 同步。 */
 export const CurrentStatsPanel: React.FC<{
   stats: ExamStats;
   visibleItems?: readonly PerioItem[] | null;
-}> = ({ stats, visibleItems }) => {
+  /** Live PRA result + its three inputs, so edits in the PRA panel
+   *  are reflected here immediately (PSR itself is chart-derived). */
+  pra?: PraResult;
+  praInputs?: PraInputs;
+}> = ({ stats, visibleItems, pra, praInputs }) => {
   const visible = new Set(normalizeVisibleItems(visibleItems));
   const dist = stats.pdDistribution;
   const pctOf = (n: number) => (stats.pdSites > 0 ? Math.round((n / stats.pdSites) * 100) : 0);
@@ -150,11 +164,27 @@ export const CurrentStatsPanel: React.FC<{
             <span>简化 PSR 六分区 · 总分 {stats.psrTotal}（{PSR_RISK_LABELS[stats.psrRisk]}）</span>
             <div className="psr-sextants">
               {stats.psrSextants.map((s, i) => (
-                <span key={i} style={{ background: psrColor(s.score) }}>
-                  {s.score == null ? 'X' : s.score}
-                  {s.asterisk ? '*' : ''}
+                <span key={i} className="psr-sextant">
+                  <i style={{ background: psrColor(s.score) }}>
+                    {s.score == null ? 'X' : s.score}
+                    {s.asterisk ? '*' : ''}
+                  </i>
+                  <small>{PSR_SEXTANT_LABELS[i]}</small>
                 </span>
               ))}
+            </div>
+          </div>
+        ) : null}
+        {pra && praInputs ? (
+          <div className="stats-mini stats-pra-sync">
+            <span>
+              PRA 风险因素参考分层 ·{' '}
+              <b>{pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '参数待补充'}</b>
+            </span>
+            <div className="stats-pra-values">
+              <span>骨吸收 {praInputs.boneLossPercent != null ? `${praInputs.boneLossPercent}%` : '未记录'}</span>
+              <span>吸烟 {SMOKING_LABELS[praInputs.smoking]}</span>
+              <span>全身 {SYSTEMIC_LABELS[praInputs.systemic]}</span>
             </div>
           </div>
         ) : null}
@@ -176,10 +206,10 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="trend-svg" aria-hidden="true">
       {pts.length > 1 ? (
-        <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+        <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
       ) : null}
       {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={3.5} fill={color} />
+        <circle key={i} cx={p.x} cy={p.y} r={2} fill={color} />
       ))}
     </svg>
   );
