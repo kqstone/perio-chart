@@ -588,6 +588,15 @@ export class VoiceSessionEngine {
     return { chart: ghost.chart, event: { ...event, cursor: clone(ghost.cursor) } };
   }
 
+  /** Replay several pending segment previews in order on committed state. */
+  previewPartials(texts: string[]): ChartData {
+    if (this.state !== 'ACTIVE' || !texts.length) return clone(this.chart);
+    const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
+    ghost.cursor = clone(this.cursor); ghost.state = this.state;
+    for (const text of texts) ghost.feedFinal(text);
+    return ghost.chart;
+  }
+
   /** Partial transcript: provisional intents only, chart untouched. */
   feedPartial(text: string): VoiceProtocolEvent {
     const intents = parseVoiceUtterance(text);
@@ -647,5 +656,86 @@ export class VoiceSessionEngine {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
       commitState: 'COMMITTED', kind, intents, answer, state: this.state, cursor: clone(this.cursor),
     };
+  }
+}
+
+/**
+ * Segment aligner between streaming partials and offline segment finals.
+ *
+ * Field failure (build.39): zipformer partials duplicate digit tokens
+ * (3 spoken digits -> 5-7 previewed), so previewing the raw partial filled
+ * too many cells, then the clean SenseVoice segment final cleared the
+ * preview and the cursor visibly jumped back. Fixes, per segment seq:
+ * - preview only the stable prefix (longest common prefix of the last two
+ *   partial frames), never the jittering tail;
+ * - cap a segment preview at one tooth group (first 3 digit tokens) so a
+ *   duplicate-token burst can never push the preview cursor past one tooth;
+ *   the final still commits the whole clean segment;
+ * - commit is idempotent per seq (replaces same-text/800ms dedup, which
+ *   swallowed legitimate repeated groups like 333 followed by 333);
+ * - late partials for an already-committed seq are dropped, and previews of
+ *   later seqs survive an earlier segment commit (replayed on the new
+ *   committed snapshot instead of being cleared wholesale).
+ */
+const PREVIEW_DIGIT_CHARS = new Set('0123456789零一二两三四五六七八九十负'.split(''));
+
+export function capPreviewText(text: string, maxDigits = 3): string {
+  let digits = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (PREVIEW_DIGIT_CHARS.has(text[i])) {
+      digits++;
+      if (digits > maxDigits) return text.slice(0, i);
+    }
+  }
+  return text;
+}
+
+function commonPrefix(a: string, b: string): string {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return a.slice(0, i);
+}
+
+export class VoicePreviewAligner {
+  private lastCommittedSeq = 0;
+  private committedSeqs = new Set<number>();
+  private frames = new Map<number, string>();
+  private previews = new Map<number, string>();
+
+  reset(): void {
+    this.lastCommittedSeq = 0;
+    this.committedSeqs.clear();
+    this.frames.clear();
+    this.previews.clear();
+  }
+
+  /** Feed a streaming partial; returns the capped stable preview text or null if stale. */
+  feedPartial(seq: number, text: string): string | null {
+    if (seq <= this.lastCommittedSeq || this.committedSeqs.has(seq)) return null;
+    const prev = this.frames.get(seq);
+    this.frames.set(seq, text);
+    if (prev === undefined) return null; // need two frames to know what is stable
+    const stable = capPreviewText(commonPrefix(prev, text));
+    if (!stable.trim()) return null;
+    this.previews.set(seq, stable);
+    return stable;
+  }
+
+  /** Mark a segment final committed. False = duplicate seq, caller must not re-apply. */
+  commit(seq: number): boolean {
+    if (this.committedSeqs.has(seq)) return false;
+    this.committedSeqs.add(seq);
+    if (seq > this.lastCommittedSeq) this.lastCommittedSeq = seq;
+    this.frames.delete(seq);
+    this.previews.delete(seq);
+    return true;
+  }
+
+  /** Pending previews (seq > committed), in seq order, for replay on committed state. */
+  pendingPreviews(): string[] {
+    return [...this.previews.entries()]
+      .filter(([seq]) => seq > this.lastCommittedSeq)
+      .sort((a, b) => a[0] - b[0])
+      .map(([, text]) => text);
   }
 }

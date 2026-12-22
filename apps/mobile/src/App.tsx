@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import {
   PerioChartBoard,
+  VoicePreviewAligner,
   VoiceSessionEngine,
   createDefaultChartData,
   type ChartData,
@@ -67,7 +68,8 @@ function MobileWorkspace() {
   const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
   const convEngineRef = useRef<VoiceSessionEngine | null>(null);
   const convOnRef = useRef(false);
-  const lastSegmentRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const alignerRef = useRef(new VoicePreviewAligner());
+  const fallbackSeqRef = useRef(0);
   const [partialText, setPartialText] = useState('');
   const [swipeUp, setSwipeUp] = useState(false);
   const voiceSessionRef = useRef<{
@@ -113,19 +115,31 @@ function MobileWorkspace() {
         if (voiceSessionRef.current?.recording) setPartialText(ev.text);
         const engine = convEngineRef.current;
         if (convOnRef.current && engine && ev.text.trim()) {
-          // 边报边填: provisional preview only, committed on segment final.
-          setPreviewChart(engine.previewPartial(ev.text).chart);
+          // 边报边填, but only the stable, capped preview: raw zipformer
+          // partials duplicate digit tokens and used to fill 5-7 cells for
+          // 3 spoken digits, then jump back on the clean segment final.
+          const seq = ev.seq ?? fallbackSeqRef.current + 1;
+          if (alignerRef.current.feedPartial(seq, ev.text)) {
+            setPreviewChart(engine.previewPartials(alignerRef.current.pendingPreviews()));
+          }
           setConvStatus(ev.text);
         }
       }),
       SherpaAsr.addListener('segmentResult', (ev) => {
         const engine = convEngineRef.current;
         if (!convOnRef.current || !engine || !ev.text.trim()) return;
-        const now = Date.now();
-        if (ev.text === lastSegmentRef.current.text && now - lastSegmentRef.current.at < 800) return;
-        lastSegmentRef.current = { text: ev.text, at: now };
+        // Idempotent per segment seq. (Same-text/800ms dedup swallowed
+        // legitimate repeated groups and let re-spoken groups double-fill.)
+        const seq = ev.seq ?? ++fallbackSeqRef.current;
+        if (!alignerRef.current.commit(seq)) return;
         const event = engine.feedFinal(ev.text);
-        setPreviewChart(null);
+        // Keep later segments' previews, replayed on the new committed state.
+        const pending = alignerRef.current.pendingPreviews();
+        if (pending.length) {
+          setPreviewChart(engine.previewPartials(pending));
+        } else {
+          setPreviewChart(null);
+        }
         setChartData(engine.chart);
         const cursor = event.cursor;
         const stateLabel = { WAKE_LISTENING: '待唤醒', ACTIVE: '录入中', PAUSED: '已暂停', ENDED: '已结束' }[event.state];
@@ -225,6 +239,8 @@ function MobileWorkspace() {
       return;
     }
     convEngineRef.current = new VoiceSessionEngine(chartData);
+    alignerRef.current.reset();
+    fallbackSeqRef.current = 0;
     setConvOn(true);
     setConvStatus('待唤醒 · 喊「小周小周」');
     try {

@@ -18,6 +18,8 @@ export interface AsrDownloadProgressEvent {
 
 export interface AsrTextEvent {
   text: string;
+  /** Continuous-mode segment sequence; partial and its segment final share it. */
+  seq?: number;
 }
 
 export interface AsrErrorEvent {

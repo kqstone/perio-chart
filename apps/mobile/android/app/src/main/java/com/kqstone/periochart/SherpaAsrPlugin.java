@@ -413,13 +413,14 @@ public class SherpaAsrPlugin extends Plugin {
         }
     }
 
-    private void emitSegmentAsync(short[] segCache, int segLen, String streamingText) {
+    private void emitSegmentAsync(short[] segCache, int segLen, String streamingText, int seq) {
         short[] copy = new short[segLen];
         System.arraycopy(segCache, 0, copy, 0, segLen);
         segmentExecutor.execute(() -> {
             String clean = runOfflinePass(copy, copy.length);
             JSObject seg = new JSObject();
             seg.put("text", clean.isEmpty() ? streamingText : clean);
+            seg.put("seq", seq);
             notifyListeners("segmentResult", seg);
         });
     }
@@ -439,6 +440,9 @@ public class SherpaAsrPlugin extends Plugin {
         // is clean, same as hold-to-talk release.
         short[] segCache = new short[45 * SAMPLE_RATE];
         int segLen = 0;
+        // Monotonic segment sequence: partials and their segment final share
+        // a seq so the UI can align previews and commit idempotently.
+        int segmentSeq = 1;
         try {
             stream = recognizer.createStream("");
             short[] shortBuf = new short[SAMPLE_RATE / 10];
@@ -479,7 +483,7 @@ public class SherpaAsrPlugin extends Plugin {
                 if (recognizer.isEndpoint(stream)) {
                     if (!currentSegment.isEmpty()) {
                         if (continuousMode) {
-                            emitSegmentAsync(segCache, segLen, currentSegment);
+                            emitSegmentAsync(segCache, segLen, currentSegment, segmentSeq);
                         } else {
                             if (committed.length() > 0) committed.append("，");
                             committed.append(currentSegment);
@@ -488,6 +492,7 @@ public class SherpaAsrPlugin extends Plugin {
                     recognizer.reset(stream);
                     lastSegment = "";
                     segLen = 0;
+                    segmentSeq++;
                 } else {
                     lastSegment = currentSegment;
                 }
@@ -498,6 +503,7 @@ public class SherpaAsrPlugin extends Plugin {
                     lastEmitted = combined;
                     JSObject ev = new JSObject();
                     ev.put("text", combined);
+                    ev.put("seq", segmentSeq);
                     notifyListeners("partialResult", ev);
                 }
             }
@@ -519,7 +525,7 @@ public class SherpaAsrPlugin extends Plugin {
             if (continuousMode) {
                 String tailText = latestFullTranscript.trim();
                 if (!tailText.isEmpty()) {
-                    emitSegmentAsync(segCache, segLen, tailText);
+                    emitSegmentAsync(segCache, segLen, tailText, segmentSeq);
                 }
             } else {
                 String offlineText = runOfflinePass(pcmCache, pcmLen);

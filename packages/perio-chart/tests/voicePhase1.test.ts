@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  VoicePreviewAligner,
   VoiceSessionEngine,
+  capPreviewText,
   extractVoiceNumbers,
   normalizeVoiceText,
   parseVoiceUtterance,
@@ -157,5 +159,38 @@ describe('voice sample-recording regressions (2026-12-22)', () => {
     const ev2 = e.feedFinal('左下六舌侧牙椎带深度和牙龈退缩分别是多少');
     expect(ev2.answer).toContain('探诊深度');
     expect(ev2.answer).toContain('牙龈退缩');
+  });
+});
+
+describe('voice preview aligner (build.39 field fix)', () => {
+  it('duplicate-token partial burst previews at most one tooth group', () => {
+    const a = new VoicePreviewAligner();
+    expect(a.feedPartial(1, '三')).toBeNull(); // first frame: nothing stable yet
+    a.feedPartial(1, '三三四');
+    const stable = a.feedPartial(1, '三三四四三三四');
+    expect(capPreviewText('三三四四三三四')).toBe('三三四');
+    expect(stable).not.toBeNull();
+    expect([...(stable ?? '')].length).toBeLessThanOrEqual(3);
+  });
+  it('same-text groups in different segments both commit; same seq only once', () => {
+    const a = new VoicePreviewAligner();
+    expect(a.commit(1)).toBe(true);
+    expect(a.commit(2)).toBe(true); // legitimate 333 after 333, not swallowed
+    expect(a.commit(2)).toBe(false); // duplicate callback idempotent
+  });
+  it('late partial dropped, later preview survives earlier commit', () => {
+    const a = new VoicePreviewAligner();
+    a.feedPartial(1, '三四三'); a.feedPartial(1, '三四三');
+    a.feedPartial(2, '五四三'); a.feedPartial(2, '五四三');
+    expect(a.commit(1)).toBe(true);
+    expect(a.feedPartial(1, '三四三')).toBeNull();
+    expect(a.pendingPreviews()).toEqual(['五四三']);
+  });
+  it('preview replay does not move committed cursor or chart', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    const chart = e.previewPartials(['三三四', '五四三']);
+    expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.cursor.fdi).toBe(18);
+    expect(chart['18'].probing_depth_buccal.filter((v) => v != null)).toHaveLength(3);
   });
 });
