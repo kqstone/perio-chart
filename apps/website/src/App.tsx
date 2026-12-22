@@ -13,6 +13,9 @@ const FEATURES: Array<[string, string, string]> = [
   ['⎙', 'A4 打印', '检查表、统计与 PRA 一页打完，患者信息齐全，空字段显示「未知」。'],
   ['▦', '二维码交换', '检查表生成二维码，手机扫码带入、桌面扫码枪直接读入。'],
   ['⚿', '多用户与数据隔离', '网页版账号注册登录，各医生数据互不可见；管理员可控注册审批。'],
+  ['☑', '录入项目可勾选', '每张检查表可勾选要录的项目（PD/GM/BOP/PI/MOB/FURC），取消的录入行、牙位图标记与打印同步隐藏，数据保留。'],
+  ['◐', '显示偏好可调', '舌侧牙位图与录入可倒置、录入页可隐藏牙位图，按个人习惯在设置中切换，打印效果不受隐藏影响。'],
+  ['●', 'PD 四档颜色', '探诊深度按程度分色：≤4 且 BOP 阴性绿色、4 且 BOP 阳性黄色、5 浅红、≥6 深红，格子与牙位图一致。'],
 ];
 
 const PRA_ROWS: Array<[string, string, string, string]> = [
@@ -277,7 +280,7 @@ export function App() {
             <div className="kicker promo-kicker">PROMO</div>
             <h2 className="promo-title">20 秒看懂 PerioChart</h2>
             <p className="promo-lead">
-              键盘极速录入、触摸点选、自动保存、统计与 PRA
+              键盘极速录入、录入项目勾选、显示偏好可调、统计与 PRA
               分层、一键打印——牙周检查，快人一步。
             </p>
             <a className="promo-link" href="#videos">
@@ -306,6 +309,22 @@ export function App() {
               <p>{desc}</p>
             </div>
           ))}
+        </div>
+        <div className="show" style={{ marginTop: 56 }}>
+          <div>
+            <h3>按你的习惯显示</h3>
+            <p>
+              个人设置里可倒置舌侧牙位图与录入顺序、隐藏录入页牙位图、隐藏录入项目浮窗，按用户保存、即时生效。
+            </p>
+            <ul>
+              <li>舌侧录入默认与颊侧同序，习惯旧视图可切回倒置</li>
+              <li>隐藏牙位图只影响录入页，打印仍含牙位图</li>
+              <li>每张表录入项目单独勾选，互不影响</li>
+            </ul>
+          </div>
+          <div className="frame">
+            <img src="/settings.png" alt="个人设置偏好" />
+          </div>
         </div>
       </section>
 
@@ -380,7 +399,7 @@ export function App() {
       <section id="editions">
         <div className="kicker">EDITIONS</div>
         <h2>选择适合你的版本</h2>
-        <p className="lead">网页、桌面、自部署三种版本，外加全端可用的辅助录入工具</p>
+        <p className="lead">网页、桌面、自部署三种版本，外加全端可用的辅助录入工具（当前 npm 包 v0.7.0 · 桌面端 build.33）</p>
         <div className="versions">
           <div className="ver hot">
             <h3>网页版</h3>
