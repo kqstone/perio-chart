@@ -120,15 +120,12 @@ export function FaqPage() {
             <img src="/logo.svg" alt="" />
             PerioChart 牙周检查表
           </a>
-          <a href="/#features">功能</a>
-          <a href="/#videos">视频</a>
-          <a href="/#pra">PRA 与趋势</a>
-          <a href="/#editions">版本</a>
-          <a href="/plugin">医院插件</a>
-          <a href="/faq">FAQ</a>
-          <a href="/#editions">下载</a>
           <div className="sp" />
-          <a href="/app/">登录</a>
+          <a href="/#features">功能特点</a>
+          <a href="/#videos">使用指导</a>
+          <a href="/#editions">下载使用</a>
+          <a href="/plugin">插件</a>
+          <a href="/faq">FAQ</a>
           <a className="btn" href="/app/">
             进入工作台
           </a>
