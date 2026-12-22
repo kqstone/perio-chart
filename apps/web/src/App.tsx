@@ -40,12 +40,16 @@ import {
   UserAddOutlined,
 } from '@ant-design/icons';
 import {
+  ALL_PERIO_ITEMS,
+  PERIO_ITEM_LABELS,
   PerioChartWorkspace,
   buildChartData,
   createDefaultChartData,
+  normalizeVisibleItems,
   useChartHistory,
   type ChartData,
   type DecodedChartQrResult,
+  type PerioItem,
 } from '@kqstone/perio-chart';
 import {
   ApiError,
@@ -115,12 +119,14 @@ interface ChartSnapshot {
   smoking: SmokingStatus;
   systemic: SystemicFactor;
   chartDate: string;
+  visibleItems: PerioItem[];
 }
 
 /** Undo snapshot: chart data + PRA inputs (chart date is not undoable). */
 interface HistorySnapshot {
   data: ChartData;
   pra: PraInputs;
+  visibleItems: PerioItem[];
 }
 
 /**
@@ -303,6 +309,7 @@ export default function App({
     chartDate: string;
     data: ChartData;
     pra: PraInputs;
+    visibleItems: PerioItem[];
   }> | null>(null);
   const [currentChartData, setCurrentChartData] = useState<ChartData>(() =>
     createDefaultChartData()
@@ -316,9 +323,16 @@ export default function App({
   useEffect(() => {
     praInputsRef.current = praInputs;
   }, [praInputs]);
+  const [visibleItems, setVisibleItems] = useState<PerioItem[]>([...ALL_PERIO_ITEMS]);
+  const visibleItemsRef = useRef(visibleItems);
+  useEffect(() => {
+    visibleItemsRef.current = visibleItems;
+  }, [visibleItems]);
+  const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
   const history = useChartHistory<HistorySnapshot>({
     data: createDefaultChartData(),
     pra: { boneLossPercent: null, smoking: '', systemic: '' },
+    visibleItems: [...ALL_PERIO_ITEMS],
   });
   const [syncData, setSyncData] = useState<{ data: ChartData; token: number } | undefined>(
     undefined
@@ -462,17 +476,21 @@ export default function App({
           smoking: detail.smoking ?? '',
           systemic: detail.systemic ?? '',
         };
+        const items = normalizeVisibleItems(detail.visible_items);
         snapshotRef.current = {
           data: normalized,
           boneLossPercent: inputs.boneLossPercent,
           smoking: inputs.smoking,
           systemic: inputs.systemic,
           chartDate: detail.chart_date,
+          visibleItems: items,
         };
         versionRef.current = detail.version ?? 1;
         latestChartDataRef.current = normalized;
-        historyClear({ data: normalized, pra: inputs });
+        historyClear({ data: normalized, pra: inputs, visibleItems: items });
         setCurrentChartData(normalized);
+        setVisibleItems(items);
+        setItemsPanelOpen(false);
         setPraInputs(inputs);
         setChartDate(detail.chart_date);
         setFloatPanel(null);
@@ -502,6 +520,12 @@ export default function App({
       if (baseline.smoking !== current.smoking) diff.smoking = current.smoking;
       if (baseline.systemic !== current.systemic) diff.systemic = current.systemic;
       if (baseline.chartDate !== current.chartDate) diff.chart_date = current.chartDate;
+      if (JSON.stringify(baseline.visibleItems) !== JSON.stringify(current.visibleItems)) {
+        diff.visible_items =
+          current.visibleItems.length === ALL_PERIO_ITEMS.length
+            ? null
+            : current.visibleItems;
+      }
       return Object.keys(diff).length > 0 ? diff : null;
     },
     save: async (diff) => {
@@ -556,10 +580,11 @@ export default function App({
       smoking: praInputs.smoking,
       systemic: praInputs.systemic,
       chartDate,
+      visibleItems,
     };
     autoSave.update();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeChart?.id, chartDate, currentChartData, praInputs, readOnly]);
+  }, [activeChart?.id, chartDate, currentChartData, praInputs, readOnly, visibleItems]);
 
   // Heartbeat while holding the edit lock. A 409 only means our lease is
   // gone (expired while the tab was backgrounded/asleep, or taken over);
@@ -954,6 +979,10 @@ export default function App({
             smoking: d.smoking ?? '',
             systemic: d.systemic ?? '',
           } as PraInputs,
+          visibleItems:
+            d.id === activeChart?.id
+              ? visibleItemsRef.current
+              : normalizeVisibleItems(d.visible_items),
         }))
         .sort((a, b) => a.chartDate.localeCompare(b.chartDate));
       setPrintSheets(sheets);
@@ -1018,8 +1047,10 @@ export default function App({
     pendingSyncDataRef.current = JSON.stringify(snap.data);
     latestChartDataRef.current = snap.data;
     praInputsRef.current = snap.pra;
+    visibleItemsRef.current = snap.visibleItems;
     setCurrentChartData(snap.data);
     setPraInputs(snap.pra);
+    setVisibleItems(snap.visibleItems);
     setSyncData((prev) => ({ data: snap.data, token: (prev?.token ?? 0) + 1 }));
   }, []);
 
@@ -1036,7 +1067,7 @@ export default function App({
       setCurrentChartData(data);
       if (!readOnly) {
         historyPush(
-          { data, pra: praInputsRef.current },
+          { data, pra: praInputsRef.current, visibleItems: visibleItemsRef.current },
           { coalesceKey: chartDiffKey(history.controller.presentSnapshot.data, data) }
         );
       }
@@ -1049,9 +1080,30 @@ export default function App({
     (next: PraInputs, coalesceKey: string) => {
       praInputsRef.current = next;
       setPraInputs(next);
-      historyPush({ data: latestChartDataRef.current, pra: next }, { coalesceKey });
+      historyPush(
+        { data: latestChartDataRef.current, pra: next, visibleItems: visibleItemsRef.current },
+        { coalesceKey }
+      );
     },
     [historyPush]
+  );
+
+  const toggleVisibleItem = useCallback(
+    (item: PerioItem, checked: boolean) => {
+      if (readOnly) return;
+      const current = visibleItemsRef.current;
+      const next = checked
+        ? normalizeVisibleItems([...current, item])
+        : current.filter((entry) => entry !== item);
+      if (next.length === 0) return; // keep at least one entry item
+      visibleItemsRef.current = next;
+      setVisibleItems(next);
+      historyPush(
+        { data: latestChartDataRef.current, pra: praInputsRef.current, visibleItems: next },
+        { coalesceKey: 'visibleItems' }
+      );
+    },
+    [historyPush, readOnly]
   );
 
   const handleUndo = useCallback(() => {
@@ -1204,7 +1256,7 @@ export default function App({
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
       // Batch import is a single undo step.
       historyPush(
-        { data: normalizedData, pra: praInputsRef.current },
+        { data: normalizedData, pra: praInputsRef.current, visibleItems: visibleItemsRef.current },
         { transaction: true }
       );
       auditSourceRef.current = 'qr_scan';
@@ -1305,7 +1357,7 @@ export default function App({
   };
 
   const currentStats = computeExamStats(currentChartData);
-  const currentPra = computePra(currentStats, praInputs, draft.birth_date, chartDate);
+  const currentPra = computePra(currentStats, praInputs, draft.birth_date, chartDate, visibleItems);
   const latestPra = latestChart
     ? computePra(
         computeExamStats(latestChart.data),
@@ -1315,7 +1367,8 @@ export default function App({
           systemic: latestChart.systemic ?? '',
         },
         draft.birth_date,
-        latestChart.chart_date
+        latestChart.chart_date,
+        latestChart.visible_items
       )
     : null;
 
@@ -1924,6 +1977,7 @@ export default function App({
                       </Empty>
                     </Card>
                   ) : (
+                    <div className="chart-board-wrap">
                     <Card size="small" loading={loadingChart} className="workspace-card">
                       <PerioChartWorkspace
                         key={`${activeChart.id}-${workspaceToken}`}
@@ -1933,6 +1987,7 @@ export default function App({
                         readOnly={readOnly}
                         invertLingual={preferences.invertLingual}
                         hideToothChart={preferences.hideToothChart}
+                        visibleItems={visibleItems}
                         savedToken={savedToken}
                         syncChartData={syncData}
                         onDirtyChange={handleWorkspaceDirty}
@@ -1941,6 +1996,43 @@ export default function App({
                         }}
                       />
                     </Card>
+                    <div className="entry-items-float">
+                      {itemsPanelOpen ? (
+                        <div className="entry-items-panel">
+                          <button
+                            type="button"
+                            className="entry-items-title"
+                            onClick={() => setItemsPanelOpen(false)}
+                          >
+                            录入项目<span aria-hidden="true">▴</span>
+                          </button>
+                          <div className="entry-items-list">
+                            {ALL_PERIO_ITEMS.map((item) => (
+                              <Checkbox
+                                key={item}
+                                checked={visibleItems.includes(item)}
+                                disabled={
+                                  readOnly ||
+                                  (visibleItems.length === 1 && visibleItems.includes(item))
+                                }
+                                onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                              >
+                                {PERIO_ITEM_LABELS[item]}
+                              </Checkbox>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="entry-items-collapsed"
+                          onClick={() => setItemsPanelOpen(true)}
+                        >
+                          ☰ 录入项目 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
+                        </button>
+                      )}
+                    </div>
+                    </div>
                   )}
 
                   {activeChart ? (
@@ -1973,15 +2065,29 @@ export default function App({
                           </div>
                           <div className="stats-grid">
                             <div>在位牙<b>{currentStats.probableTeeth}</b></div>
-                            <div>BOP<b>{currentStats.bopPercent}%</b></div>
-                            <div>PD 均值<b>{currentStats.pdMean}mm</b></div>
-                            <div>菌斑 PCR<b>{currentStats.plaquePercent}%</b></div>
-                            <div>PD≥4 位点<b>{currentStats.pd4Plus}</b></div>
-                            <div>PD≥5 位点<b>{currentStats.pd5Plus}</b></div>
-                            <div>PD≥6 位点<b>{currentStats.pd6Plus}</b></div>
-                            <div>GM 最大<b>{currentStats.recMax}mm</b></div>
-                            <div>松动≥I<b>{currentStats.mobilityTeeth} 颗</b></div>
-                            <div>根分叉≥I<b>{currentStats.furcationTeeth} 颗</b></div>
+                            {visibleItems.includes('bop') ? (
+                              <div>BOP<b>{currentStats.bopPercent}%</b></div>
+                            ) : null}
+                            {visibleItems.includes('pd') ? (
+                              <>
+                                <div>PD 均值<b>{currentStats.pdMean}mm</b></div>
+                                <div>PD≥4 位点<b>{currentStats.pd4Plus}</b></div>
+                                <div>PD≥5 位点<b>{currentStats.pd5Plus}</b></div>
+                                <div>PD≥6 位点<b>{currentStats.pd6Plus}</b></div>
+                              </>
+                            ) : null}
+                            {visibleItems.includes('pi') ? (
+                              <div>菌斑 PCR<b>{currentStats.plaquePercent}%</b></div>
+                            ) : null}
+                            {visibleItems.includes('gm') ? (
+                              <div>GM 最大<b>{currentStats.recMax}mm</b></div>
+                            ) : null}
+                            {visibleItems.includes('mob') ? (
+                              <div>松动≥I<b>{currentStats.mobilityTeeth} 颗</b></div>
+                            ) : null}
+                            {visibleItems.includes('furc') ? (
+                              <div>根分叉≥I<b>{currentStats.furcationTeeth} 颗</b></div>
+                            ) : null}
                           </div>
                         </div>
                       ) : null}
@@ -2255,10 +2361,11 @@ export default function App({
             chartDate={sheet.chartDate}
             chartData={sheet.data}
             stats={computeExamStats(sheet.data)}
-            pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate)}
+            pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
             pageIndex={index + 1}
             pageTotal={printSheets.length}
             invertLingual={preferences.invertLingual}
+            visibleItems={sheet.visibleItems}
           />
         ))
       ) : activePatient && activeChart ? (
@@ -2273,9 +2380,11 @@ export default function App({
             computeExamStats(printData ?? currentChartData),
             praInputs,
             draft.birth_date,
-            chartDate
+            chartDate,
+            visibleItems
           )}
           invertLingual={preferences.invertLingual}
+          visibleItems={visibleItems}
         />
       ) : null}
     </>

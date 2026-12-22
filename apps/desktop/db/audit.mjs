@@ -61,6 +61,10 @@ export function diffChartStates(before, after) {
   if ((before.systemic || '') !== (after.systemic || '')) {
     changes.push({ path: 'systemic', label: '全身因素', old: SYSTEMIC_LABELS[before.systemic || ''] ?? before.systemic, new: SYSTEMIC_LABELS[after.systemic || ''] ?? after.systemic });
   }
+  if (JSON.stringify(before.visible_items ?? null) !== JSON.stringify(after.visible_items ?? null)) {
+    const fmt = (v) => (!v ? '全部' : v.map((x) => String(x).toUpperCase()).join('/'));
+    changes.push({ path: 'visible_items', label: '录入项目', old: fmt(before.visible_items), new: fmt(after.visible_items) });
+  }
   const aData = before.data || {};
   const bData = after.data || {};
   const fdis = [...new Set([...Object.keys(aData), ...Object.keys(bData)])]

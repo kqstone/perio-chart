@@ -162,6 +162,14 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    // Per-chart visible entry items (JSON array subset of
+    // pd/gm/bop/pi/mob/furc); NULL means all items.
+    version: 5,
+    up(db) {
+      db.exec('ALTER TABLE charts ADD COLUMN visible_items_json TEXT');
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

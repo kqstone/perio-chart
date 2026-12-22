@@ -1,4 +1,4 @@
-import type { ChartData } from '@kqstone/perio-chart';
+import { normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
 
 /**
  * Per-exam statistics and PRA (Lang & Tonetti 2003) for the
@@ -157,8 +157,10 @@ export function computePra(
   stats: ExamStats,
   inputs: PraInputs,
   birthDate: string,
-  examDate: string
+  examDate: string,
+  visibleItems?: readonly PerioItem[] | null
 ): PraResult {
+  const visible = new Set(normalizeVisibleItems(visibleItems));
   const age = ageAt(birthDate, examDate);
   const boneAgeRatio =
     inputs.boneLossPercent != null && age != null ? inputs.boneLossPercent / age : null;
@@ -167,14 +169,14 @@ export function computePra(
     {
       key: 'bop',
       label: 'BOP',
-      value: `${stats.bopPercent}%`,
-      level: levelOf(stats.bopPercent, 10, 25),
+      value: visible.has('bop') ? `${stats.bopPercent}%` : '未录入',
+      level: visible.has('bop') ? levelOf(stats.bopPercent, 10, 25) : null,
     },
     {
       key: 'pockets',
       label: '残余袋',
-      value: `${stats.pd5Plus} 位点`,
-      level: levelOf(stats.pd5Plus, 5, 8),
+      value: visible.has('pd') ? `${stats.pd5Plus} 位点` : '未录入',
+      level: visible.has('pd') ? levelOf(stats.pd5Plus, 5, 8) : null,
     },
     {
       key: 'toothLoss',

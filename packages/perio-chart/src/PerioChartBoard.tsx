@@ -18,6 +18,7 @@ import {
   type ToothData,
   type ToothFieldValue,
 } from './types';
+import { normalizeVisibleItems, type PerioItem } from './visibleItems';
 import './PerioChart.css';
 
 const UPPER_RIGHT_TEETH = UPPER_TEETH_LEFT_TO_RIGHT.slice(0, 8);
@@ -38,17 +39,18 @@ const furcationTrianglePoints = (m: FurcationMarker): string => {
   return `${m.x - hw},${m.y - hh} ${m.x + hw},${m.y - hh} ${m.x},${m.y + hh}`;
 };
 
-const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingual = false }: {
+const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingual = false, visibleItems }: {
   teeth: number[];
   chartData: ChartData;
   side: 'buccal' | 'lingual';
   midlineGap?: number;
   invertLingual?: boolean;
+  visibleItems?: readonly PerioItem[] | null;
 }) => {
   const gradientBaseId = useId();
   const { recSegments, pdSegments, depthFills, bopDots, plaqueDots, furcationMarkers } = useMemo(
-    () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap, invertLingual),
-    [teeth, chartData, side, midlineGap, invertLingual],
+    () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap, invertLingual, visibleItems),
+    [teeth, chartData, side, midlineGap, invertLingual, visibleItems],
   );
   if (
     recSegments.length === 0 &&
@@ -132,7 +134,7 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingu
   );
 });
 
-const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, invertLingual, hideToothChart, uncertainByTooth, onToothChange }: {
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, invertLingual, hideToothChart, visibleItems, uncertainByTooth, onToothChange }: {
   rightTeeth: number[];
   leftTeeth: number[];
   chartData: ChartData;
@@ -142,13 +144,14 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
   readOnly: boolean;
   invertLingual: boolean;
   hideToothChart: boolean;
+  visibleItems: PerioItem[];
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
   const rows = useMemo(
-    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart),
-    [isUpper, showCalRow, invertLingual, hideToothChart],
+    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart, visibleItems),
+    [isUpper, showCalRow, invertLingual, hideToothChart, visibleItems],
   );
   const primaryColor = isUpper ? '#1677ff' : '#722ed1';
   const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
@@ -185,6 +188,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   readOnly={readOnly}
                   invertLingual={invertLingual}
                   hideToothChart={hideToothChart}
+                  bopVisible={visibleItems.includes('bop')}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -203,6 +207,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                   readOnly={readOnly}
                   invertLingual={invertLingual}
                   hideToothChart={hideToothChart}
+                  bopVisible={visibleItems.includes('bop')}
                   uncertain={uncertainByTooth[String(fdi)]}
                   onChange={onToothChange}
                 />
@@ -215,6 +220,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                 side={spec.side}
                 midlineGap={1}
                 invertLingual={invertLingual}
+                visibleItems={visibleItems}
               />
             )}
           </div>
@@ -241,9 +247,17 @@ export const PerioChartBoard: React.FC<{
   invertLingual?: boolean;
   /** Hide the tooth-chart (SVG) rows, entry rows only. Defaults to false. */
   hideToothChart?: boolean;
+  /**
+   * Entry items to show (pd/gm/bop/pi/mob/furc). Hidden items render no
+   * entry rows and no tooth-chart markers; recorded data is kept.
+   * Defaults to all items.
+   */
+  visibleItems?: readonly PerioItem[] | null;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, uncertainByTooth = {}, onToothChange }) => (
+}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, uncertainByTooth = {}, onToothChange }) => {
+  const items = normalizeVisibleItems(visibleItems);
+  return (
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
     <div className="perio-section">
       <div
@@ -271,6 +285,7 @@ export const PerioChartBoard: React.FC<{
           readOnly={readOnly}
           invertLingual={invertLingual}
           hideToothChart={hideToothChart}
+          visibleItems={items}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />
@@ -285,10 +300,12 @@ export const PerioChartBoard: React.FC<{
           readOnly={readOnly}
           invertLingual={invertLingual}
           hideToothChart={hideToothChart}
+          visibleItems={items}
           uncertainByTooth={uncertainByTooth}
           onToothChange={onToothChange}
         />
       </div>
     </div>
   </TouchKeypadProvider>
-);
+  );
+};

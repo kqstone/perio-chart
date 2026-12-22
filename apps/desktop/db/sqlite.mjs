@@ -17,6 +17,30 @@ import { AUDIT_CAP, MAX_CHANGES, diffChartStates, diffPatient, summarize } from 
 
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
+const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'];
+
+function parseVisibleItems(json) {
+  if (!json) return null;
+  try {
+    const items = JSON.parse(json);
+    if (!Array.isArray(items)) return null;
+    const normalized = PERIO_ITEMS.filter((item) => items.includes(item));
+    return normalized.length ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeVisibleItemsPayload(payload, fallbackJson) {
+  if (!('visible_items' in payload)) return fallbackJson ?? null;
+  if (payload.visible_items == null) return null;
+  if (!Array.isArray(payload.visible_items)) throw new Error('录入项目不合法');
+  const normalized = PERIO_ITEMS.filter((item) => payload.visible_items.includes(item));
+  if (!normalized.length || normalized.length !== payload.visible_items.length) {
+    throw new Error('录入项目不合法');
+  }
+  return JSON.stringify(normalized);
+}
 
 function nowIso() {
   return new Date().toISOString();
@@ -96,6 +120,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
       smoking: row.smoking,
       systemic: row.systemic,
+      visible_items: parseVisibleItems(row.visible_items_json),
       version: Number(row.version ?? 1),
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -180,6 +205,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
       smoking: row.smoking || '',
       systemic: row.systemic || '',
+      visible_items: parseVisibleItems(row.visible_items_json),
     };
   }
 
@@ -541,6 +567,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             chart_date: c.chart_date, data: JSON.parse(c.data_json || '{}'),
             bone_loss_percent: c.bone_loss_percent == null ? null : Number(c.bone_loss_percent),
             smoking: c.smoking || '', systemic: c.systemic || '',
+            visible_items: parseVisibleItems(c.visible_items_json),
           })),
         };
       });
@@ -617,10 +644,11 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             const pra = normalizePra(c, {});
             db.prepare(
               `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-                 smoking, systemic, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                 smoking, systemic, visible_items_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             ).run(randomUUID(), ownerId(), patientId, c.chart_date || ts.slice(0, 10),
               JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking,
-              pra.systemic, ts, ts);
+              pra.systemic, normalizeVisibleItemsPayload(c, null), ts, ts);
           }
           result[status] += 1;
           result.charts += charts.length;
@@ -702,8 +730,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const ts = nowIso();
       db.prepare(
         `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-           smoking, systemic, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           smoking, systemic, visible_items_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         ownerId(),
@@ -713,6 +741,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         pra.bone_loss_percent,
         pra.smoking,
         pra.systemic,
+        normalizeVisibleItemsPayload(payload, null),
         ts,
         ts
       );
@@ -754,7 +783,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const baseVersion = Number(row.version ?? 1);
       db.prepare(
         `UPDATE charts SET chart_date = ?, data_json = ?, bone_loss_percent = ?,
-           smoking = ?, systemic = ?, updated_at = ?, version = version + 1, dirty = 1
+           smoking = ?, systemic = ?, visible_items_json = ?,
+           updated_at = ?, version = version + 1, dirty = 1
          WHERE id = ?`
       ).run(
         payload.chart_date ?? row.chart_date,
@@ -762,6 +792,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         pra.bone_loss_percent,
         pra.smoking,
         pra.systemic,
+        normalizeVisibleItemsPayload(payload, row.visible_items_json),
         nowIso(),
         id
       );
@@ -904,8 +935,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               if (!patientId) continue;
               db.prepare(
                 `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-                   smoking, systemic, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                   smoking, systemic, visible_items_json, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
               ).run(
                 randomUUID(),
                 targetOwner,
@@ -915,6 +946,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
                 c.bone_loss_percent ?? null,
                 c.smoking || '',
                 c.systemic || '',
+                c.visible_items_json ?? null,
                 c.created_at || nowIso(),
                 c.updated_at || nowIso()
               );

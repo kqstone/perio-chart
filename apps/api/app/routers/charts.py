@@ -64,6 +64,7 @@ async def create_chart(
             if "systemic" in fields and payload.systemic is not None
             else (latest.systemic if latest else "")
         ),
+        visible_items=payload.visible_items if "visible_items" in fields else None,
     )
     db.add(chart)
     await db.flush()
@@ -132,6 +133,8 @@ async def update_chart(
         chart.smoking = payload.smoking
     if "systemic" in fields and payload.systemic is not None:
         chart.systemic = payload.systemic
+    if "visible_items" in fields:
+        chart.visible_items = payload.visible_items
     await touch(db, chart)
     await touch(db, patient, bump_version=False)
     after = chart_state(chart)

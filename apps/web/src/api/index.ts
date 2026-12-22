@@ -1,7 +1,7 @@
 // Data layer: one interface, two transports. In the Electron desktop app
 // window.perioApi exists and calls go over IPC to local SQLite; in the
 // browser they go over HTTP to the FastAPI backend.
-import type { ChartData } from '@kqstone/perio-chart';
+import type { ChartData, PerioItem } from '@kqstone/perio-chart';
 import type { SmokingStatus, SystemicFactor } from '../pra';
 import * as desktop from './desktop';
 import * as http from './http';
@@ -31,6 +31,8 @@ export interface ChartSummary {
   bone_loss_percent: number | null;
   smoking: SmokingStatus;
   systemic: SystemicFactor;
+  /** Entry items shown for this chart; null = all. */
+  visible_items: PerioItem[] | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -84,6 +86,7 @@ export interface PatientExportPackage {
       bone_loss_percent: number | null;
       smoking: SmokingStatus;
       systemic: SystemicFactor;
+      visible_items?: PerioItem[] | null;
     }>;
   }>;
 }
@@ -110,6 +113,7 @@ export interface ChartPayload {
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
+  visible_items?: PerioItem[] | null;
   audit_source?: string;
   lock_holder_id?: string;
 }
@@ -120,6 +124,7 @@ export interface ChartUpdatePayload {
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
+  visible_items?: PerioItem[] | null;
   expected_version?: number;
   lock_holder_id?: string;
   audit_source?: string;

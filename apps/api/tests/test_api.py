@@ -89,13 +89,19 @@ async def test_register_login_and_patient_chart_flow(client, mail_codes):
     chart2 = res.json()
     assert chart2["smoking"] == "light" and chart2["bone_loss_percent"] == 30
 
+    assert chart["visible_items"] is None
     res = await client.put(
         f"/api/charts/{chart2['id']}",
-        json={"bone_loss_percent": None, "smoking": "none"},
+        json={"bone_loss_percent": None, "smoking": "none", "visible_items": ["pd", "bop"]},
         headers=headers,
     )
     assert res.status_code == 200
     assert res.json()["bone_loss_percent"] is None
+    assert res.json()["visible_items"] == ["pd", "bop"]
+    res = await client.put(
+        f"/api/charts/{chart2['id']}", json={"visible_items": []}, headers=headers
+    )
+    assert res.status_code == 422
 
     res = await client.get(f"/api/patients/{patient['id']}", headers=headers)
     assert len(res.json()["charts"]) == 2

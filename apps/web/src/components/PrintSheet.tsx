@@ -1,5 +1,5 @@
 import React from 'react';
-import { PerioChartBoard, type ChartData } from '@kqstone/perio-chart';
+import { PerioChartBoard, normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
 import { genderLabel } from '../api';
 import { RISK_LABELS, type ExamStats, type PraResult } from '../pra';
 import { PraRadar } from './PraPanel';
@@ -24,7 +24,24 @@ export const PrintSheet: React.FC<{
   pageTotal?: number;
   /** Print follows the inverted-lingual preference (never the hide one). */
   invertLingual?: boolean;
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false }) => (
+  /** Entry items shown for this chart; print hides the rest too. */
+  visibleItems?: readonly PerioItem[] | null;
+}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems }) => {
+  const visible = new Set(normalizeVisibleItems(visibleItems));
+  const allStatItems: Array<{ label: string; value: string; item?: PerioItem }> = [
+    { label: '在位牙', value: `${stats.probableTeeth}` },
+    { label: 'BOP', value: `${stats.bopPercent}%`, item: 'bop' },
+    { label: 'PD 均值', value: `${stats.pdMean}mm`, item: 'pd' },
+    { label: '菌斑 PCR', value: `${stats.plaquePercent}%`, item: 'pi' },
+    { label: 'PD≥4', value: `${stats.pd4Plus} 位点`, item: 'pd' },
+    { label: 'PD≥5', value: `${stats.pd5Plus} 位点`, item: 'pd' },
+    { label: 'PD≥6', value: `${stats.pd6Plus} 位点`, item: 'pd' },
+    { label: 'GM 最大', value: `${stats.recMax}mm`, item: 'gm' },
+    { label: '松动≥I', value: `${stats.mobilityTeeth} 颗`, item: 'mob' },
+    { label: '根分叉≥I', value: `${stats.furcationTeeth} 颗`, item: 'furc' },
+  ];
+  const statItems = allStatItems.filter((entry) => !entry.item || visible.has(entry.item));
+  return (
   <div className="print-sheet" aria-hidden="true">
     <div className="print-sheet-title">牙周检查表</div>
     <div className="print-sheet-patient">
@@ -34,52 +51,18 @@ export const PrintSheet: React.FC<{
     </div>
     <div className="print-sheet-date">检查日期：{chartDate.trim() || '未知'}</div>
     <div className="print-sheet-board">
-      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} onToothChange={() => undefined} />
+      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} visibleItems={visibleItems} onToothChange={() => undefined} />
     </div>
     <div className="print-sheet-summary">
       <div className="print-sheet-stats">
         <div className="print-sheet-stats-title">当次统计</div>
         <div className="print-sheet-stats-grid">
-          <div className="print-sheet-stat-item">
-            <span>在位牙</span>
-            <strong>{stats.probableTeeth}</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>BOP</span>
-            <strong>{stats.bopPercent}%</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>PD 均值</span>
-            <strong>{stats.pdMean}mm</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>菌斑 PCR</span>
-            <strong>{stats.plaquePercent}%</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>PD≥4</span>
-            <strong>{stats.pd4Plus} 位点</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>PD≥5</span>
-            <strong>{stats.pd5Plus} 位点</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>PD≥6</span>
-            <strong>{stats.pd6Plus} 位点</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>GM 最大</span>
-            <strong>{stats.recMax}mm</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>松动≥I</span>
-            <strong>{stats.mobilityTeeth} 颗</strong>
-          </div>
-          <div className="print-sheet-stat-item">
-            <span>根分叉≥I</span>
-            <strong>{stats.furcationTeeth} 颗</strong>
-          </div>
+          {statItems.map((entry) => (
+            <div key={entry.label} className="print-sheet-stat-item">
+              <span>{entry.label}</span>
+              <strong>{entry.value}</strong>
+            </div>
+          ))}
         </div>
       </div>
       <div className="print-sheet-pra">
@@ -116,4 +99,5 @@ export const PrintSheet: React.FC<{
       </div>
     ) : null}
   </div>
-);
+  );
+};
