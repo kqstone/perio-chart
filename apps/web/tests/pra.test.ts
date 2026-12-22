@@ -120,6 +120,22 @@ describe('computePra thresholds (Lang & Tonetti 2003)', () => {
     expect(settled.overall).toBe('high');
   });
 
+  it('hidden pd/bop make those PRA factors unrecorded', () => {
+    const pra = computePra(
+      baseStats,
+      { boneLossPercent: 30, smoking: 'none', systemic: 'none' },
+      '1990-01-01',
+      '2026-12-18',
+      ['gm', 'pi', 'mob', 'furc']
+    );
+    const bop = pra.parameters.find((p) => p.key === 'bop');
+    const pockets = pra.parameters.find((p) => p.key === 'pockets');
+    expect(bop?.level).toBeNull();
+    expect(bop?.value).toBe('未录入');
+    expect(pockets?.level).toBeNull();
+    expect(pra.complete).toBe(false);
+  });
+
   it('next recall date adds months', () => {
     expect(nextRecallDate('2026-12-18', 6)).toBe('2027-06-18');
   });

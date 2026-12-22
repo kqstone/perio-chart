@@ -4,6 +4,7 @@ import { getToothSvgViewBox, TOOTH_SVG_SPECS } from './toothSvgPaths';
 export { getPdSeverity, getPdSeverityLevel, getPdSeverityStop, pdSeverityCellStyle } from './pdSeverity';
 export type { PdSeverity, PdSeverityLevel } from './pdSeverity';
 import type { ChartData, ToothData } from './types';
+import { normalizeVisibleItems, type PerioItem } from './visibleItems';
 import { createDefaultToothData, isMolar, isUpperMolar, normalizePlaque } from './types';
 
 export const TOOTH_COL_WIDTH = 50;
@@ -118,7 +119,10 @@ export function buildQuadrantDepthLines(
   midlineGap = 0,
   /** Legacy inverted lingual display (see getToothSideSvg). Defaults false. */
   invertLingual = false,
+  /** Entry items to draw markers for; hidden items draw nothing. */
+  visibleItems?: readonly PerioItem[] | null,
 ): QuadrantDepthLines {
+  const visible = new Set(normalizeVisibleItems(visibleItems));
   const recSegments: DepthPoint[][] = [];
   const pdSegments: DepthPoint[][] = [];
   const depthFills: DepthFillSegment[] = [];
@@ -132,10 +136,12 @@ export function buildQuadrantDepthLines(
 
   const flushSegment = () => {
     if (currentRec.length > 0) {
-      recSegments.push(currentRec);
-      pdSegments.push(currentPd);
-      const fill = buildDepthFillSegment(currentRec, currentPd, currentPdVals, currentBopVals);
-      if (fill) depthFills.push(fill);
+      if (visible.has('gm')) recSegments.push(currentRec);
+      if (visible.has('pd')) {
+        pdSegments.push(currentPd);
+        const fill = buildDepthFillSegment(currentRec, currentPd, currentPdVals, currentBopVals);
+        if (fill) depthFills.push(fill);
+      }
       currentRec = [];
       currentPd = [];
       currentPdVals = [];
@@ -169,14 +175,16 @@ export function buildQuadrantDepthLines(
       const bopY = Number((cejPxY + coronalDir * 7).toFixed(2));
       const bopVals = side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual;
       for (let i = 0; i < 3; i++) {
-        if (bopVals[i]) {
+        if (visible.has('bop') && bopVals[i]) {
           bopDots.push({ x: Number(xs[i].toFixed(2)), y: bopY });
         }
       }
 
       const plaqueY = Number((cejPxY + coronalDir * 16).toFixed(2));
       const plaque = normalizePlaque(data.plaque);
-      if (side === 'buccal') {
+      if (!visible.has('pi')) {
+        // plaque markers hidden
+      } else if (side === 'buccal') {
         for (let i = 0; i < 3; i++) {
           if (plaque[i]) {
             plaqueDots.push({ x: Number(xs[i].toFixed(2)), y: plaqueY });
@@ -186,7 +194,7 @@ export function buildQuadrantDepthLines(
         plaqueDots.push({ x: Number(centerX.toFixed(2)), y: plaqueY });
       }
 
-      if (isMolar(fdi) && data.tooth_type !== 'implant') {
+      if (visible.has('furc') && isMolar(fdi) && data.tooth_type !== 'implant') {
         const furcSvgY = spec.cejY > 55 ? 33 : 77;
         const furcY = Number(svgYToPixelY(fdi, furcSvgY).toFixed(2));
         // Triangle apex points coronally: upper arch (cejY > 55, crown down)
@@ -221,7 +229,9 @@ export function buildQuadrantDepthLines(
       }
     }
 
-    if (!spec || !isToothSideRecorded(data, side)) {
+    const showPdLine = visible.has('pd');
+    const showGmLine = visible.has('gm');
+    if (!spec || (!showPdLine && !showGmLine) || !isToothSideRecorded(data, side)) {
       flushSegment();
       return;
     }
@@ -249,7 +259,7 @@ export function buildQuadrantDepthLines(
       currentRec.push({ x: Number(xs[i].toFixed(2)), y: Number(gmY.toFixed(2)) });
       currentPd.push({ x: Number(xs[i].toFixed(2)), y: Number(pdY.toFixed(2)) });
       currentPdVals.push(pd);
-      currentBopVals.push(Boolean((side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual)[i]));
+      currentBopVals.push(visible.has('bop') && Boolean((side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual)[i]));
     }
   });
 

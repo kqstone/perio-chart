@@ -191,6 +191,7 @@ async def batch_export_patients(
                     "bone_loss_percent": chart.bone_loss_percent,
                     "smoking": chart.smoking or "",
                     "systemic": chart.systemic or "",
+                    "visible_items": chart.visible_items,
                 }
                 for chart in reversed(charts)
             ],
@@ -280,6 +281,7 @@ async def batch_import_patients(
                 bone_loss_percent=exported_chart.bone_loss_percent,
                 smoking=exported_chart.smoking,
                 systemic=exported_chart.systemic,
+                visible_items=exported_chart.visible_items,
             ))
         await touch(db, patient)
         await db.flush()

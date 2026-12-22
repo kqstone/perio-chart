@@ -35,6 +35,8 @@ export type {
   UseChartHistoryResult,
 } from './useChartHistory';
 export { PerioChartBoard } from './PerioChartBoard';
+export { ALL_PERIO_ITEMS, PERIO_ITEM_LABELS, normalizeVisibleItems } from './visibleItems';
+export type { PerioItem } from './visibleItems';
 export { ToothColumn } from './ToothColumn';
 export { ToothSvg } from './ToothSvg';
 export type { ToothSvgProps } from './ToothSvg';

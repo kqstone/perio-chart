@@ -44,6 +44,12 @@ test('crud, search, soft delete, pra inheritance', (t) => {
 
   const updated = store.chartsUpdate(chart2.id, { bone_loss_percent: null });
   assert.equal(updated.bone_loss_percent, null);
+  assert.equal(updated.visible_items, null);
+  const itemsUpdated = store.chartsUpdate(chart2.id, { visible_items: ['pd', 'bop'] });
+  assert.deepEqual(itemsUpdated.visible_items, ['pd', 'bop']);
+  assert.deepEqual(store.chartsGet(chart2.id).visible_items, ['pd', 'bop']);
+  assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: [] }), /录入项目/);
+  assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: ['nope'] }), /录入项目/);
   assert.equal(store.patientsGet(patient.id).charts.length, 2);
 
   store.chartsDelete(chart2.id);

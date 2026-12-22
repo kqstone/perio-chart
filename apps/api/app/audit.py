@@ -97,6 +97,7 @@ def chart_state(chart: Chart) -> dict:
         "bone_loss_percent": chart.bone_loss_percent,
         "smoking": chart.smoking or "",
         "systemic": chart.systemic or "",
+        "visible_items": copy.deepcopy(chart.visible_items),
     }
 
 
@@ -137,6 +138,16 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
                 "label": "全身因素",
                 "old": SYSTEMIC_LABELS.get(before.get("systemic") or "", before.get("systemic")),
                 "new": SYSTEMIC_LABELS.get(after.get("systemic") or "", after.get("systemic")),
+            }
+        )
+    if (before.get("visible_items") or None) != (after.get("visible_items") or None):
+        fmt = lambda v: "全部" if not v else "/".join(str(x).upper() for x in v)
+        changes.append(
+            {
+                "path": "visible_items",
+                "label": "录入项目",
+                "old": fmt(before.get("visible_items")),
+                "new": fmt(after.get("visible_items")),
             }
         )
     a_data = before.get("data") or {}

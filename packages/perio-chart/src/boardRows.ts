@@ -1,4 +1,5 @@
 import type { ToothRowKind } from './ToothColumn';
+import { normalizeVisibleItems, type PerioItem } from './visibleItems';
 
 export interface ArchRowSpec {
   key: string;
@@ -32,7 +33,11 @@ export function getArchRowSpecs(
   showCalRow: boolean,
   invertLingual = false,
   hideToothChart = false,
+  visibleItems?: readonly PerioItem[] | null,
 ): ArchRowSpec[] {
+  const visible = new Set(normalizeVisibleItems(visibleItems));
+  // CAL is derived from PD + GM: only shown when both are visible.
+  const showCal = showCalRow && visible.has('pd') && visible.has('gm');
   const topSide: 'buccal' | 'lingual' = isUpper ? 'buccal' : 'lingual';
   const bottomSide: 'buccal' | 'lingual' = isUpper ? 'lingual' : 'buccal';
 
@@ -50,12 +55,19 @@ export function getArchRowSpecs(
     const pdFirstRows: ArchRowSpec[] = [
       { key: `${prefix}-pd`, label: 'PD', hint: INDEX_HINTS.PD, row: 'pd', side, colorRole },
       { key: `${prefix}-rec`, label: 'GM', hint: INDEX_HINTS.GM, row: 'rec', side, colorRole },
-      ...(showCalRow ? [cal] : []),
+      ...(showCal ? [cal] : []),
       { key: `${prefix}-bop`, label: 'BOP', hint: INDEX_HINTS.BOP, row: 'bop', side, colorRole },
       { key: `${prefix}-plq`, label: 'PI', hint: INDEX_HINTS.PI, row: 'plq', side, colorRole },
       { key: `${prefix}-furc`, label: 'FURC', hint: INDEX_HINTS.FURC, row: 'furc', side, colorRole },
     ];
-    return pdFirst ? pdFirstRows : [...pdFirstRows].reverse();
+    const rowItem: Partial<Record<ToothRowKind, PerioItem>> = {
+      pd: 'pd', rec: 'gm', bop: 'bop', plq: 'pi', furc: 'furc',
+    };
+    const shown = pdFirstRows.filter((spec) => {
+      const item = rowItem[spec.row];
+      return item === undefined || visible.has(item);
+    });
+    return pdFirst ? shown : [...shown].reverse();
   };
 
   const svgRow = (
@@ -77,7 +89,9 @@ export function getArchRowSpecs(
     ...sideRows('top', topSide, 'primary'),
     ...svgRow('top-svg', topSide, 'primary'),
     { key: 'fdi', label: '', row: 'fdi', colorRole: 'neutral' },
-    { key: 'mob', label: 'MOB', hint: INDEX_HINTS.MOB, row: 'mob', colorRole: 'neutral' },
+    ...(visible.has('mob')
+      ? [{ key: 'mob', label: 'MOB', hint: INDEX_HINTS.MOB, row: 'mob' as const, colorRole: 'neutral' as const }]
+      : []),
     ...svgRow('bottom-svg', bottomSide, 'secondary'),
     ...sideRows('bottom', bottomSide, 'secondary'),
   ];

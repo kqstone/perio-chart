@@ -12,6 +12,7 @@ import {
 import type { ChartData, ToothData, ToothFieldValue } from './types';
 import { CHART_TYPE_LABEL } from './templates/templateTypes';
 import { formatShortDateTime } from './dateFormat';
+import type { PerioItem } from './visibleItems';
 import './PerioChart.css';
 
 const { Text } = Typography;
@@ -57,6 +58,8 @@ export const PerioChartWorkspace: React.FC<{
   invertLingual?: boolean;
   /** Hide tooth-chart rows on the entry board. Defaults to false. */
   hideToothChart?: boolean;
+  /** Entry items to show; hidden items render no rows/markers. Defaults to all. */
+  visibleItems?: readonly PerioItem[] | null;
   recognitions?: PerioRecognitionRecord[];
   /** 深链：识别记录加载后自动打开该条（如 ?recognitionId=）。 */
   autoOpenRecognitionId?: string | null;
@@ -79,6 +82,7 @@ export const PerioChartWorkspace: React.FC<{
   readOnly = false,
   invertLingual = false,
   hideToothChart = false,
+  visibleItems,
   recognitions = [],
   autoOpenRecognitionId,
   onSave,
@@ -358,6 +362,7 @@ export const PerioChartWorkspace: React.FC<{
         readOnly={readOnly}
         invertLingual={invertLingual}
         hideToothChart={hideToothChart}
+        visibleItems={visibleItems}
         uncertainByTooth={uncertainByTooth}
         onToothChange={handleToothChange}
       />
@@ -394,6 +399,7 @@ export const PerioChartWorkspace: React.FC<{
             fileType={sourcePreview?.fileType}
             compact={compact}
             invertLingual={invertLingual}
+            visibleItems={visibleItems}
             warnings={recognizePreview?.warnings}
             footer={(
               <Text type="secondary">

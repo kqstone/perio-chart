@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 Gender = Literal["male", "female", ""]
 Smoking = Literal["", "none", "light", "heavy"]
 Systemic = Literal["", "none", "present"]
+PerioItem = Literal["pd", "gm", "bop", "pi", "mob", "furc"]
 
 
 class PatientPayload(BaseModel):
@@ -36,6 +37,7 @@ class ChartCreatePayload(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None
+    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
     # Audit provenance, e.g. "qr_scan" for QR-code import.
     audit_source: Optional[str] = Field(default=None, max_length=32)
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
@@ -47,6 +49,7 @@ class ChartUpdatePayload(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None
+    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
     # Optimistic lock: when set, the update only applies if the stored
     # version still matches; mismatch returns 409 VERSION_CONFLICT.
     expected_version: Optional[int] = None
@@ -100,6 +103,7 @@ class ExportedChart(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Smoking = ""
     systemic: Systemic = ""
+    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
 
 
 class ExportedPatient(BaseModel):

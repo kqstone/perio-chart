@@ -3,6 +3,7 @@ import { Typography } from 'antd';
 import { PerioChartBoard } from './PerioChartBoard';
 import { groupUncertainByTooth } from './types';
 import type { ChartData, ToothData, ToothFieldValue } from './types';
+import type { PerioItem } from './visibleItems';
 import './PerioChart.css';
 
 const { Text } = Typography;
@@ -49,6 +50,7 @@ export const PerioRecognizeCompare: React.FC<{
   fileType?: string | null;
   compact?: boolean;
   invertLingual?: boolean;
+  visibleItems?: readonly PerioItem[] | null;
   warnings?: string[];
   footer?: React.ReactNode;
   sourceLabel?: string;
@@ -63,6 +65,7 @@ export const PerioRecognizeCompare: React.FC<{
   fileType,
   compact,
   invertLingual = false,
+  visibleItems,
   warnings,
   footer,
   sourceLabel = '原图',
@@ -88,6 +91,7 @@ export const PerioRecognizeCompare: React.FC<{
             chartData={chartData}
             compact={compact}
             invertLingual={invertLingual}
+            visibleItems={visibleItems}
             uncertainByTooth={uncertainByTooth}
             onToothChange={onToothChange}
           />
