@@ -215,15 +215,9 @@ export function App() {
           <div className="logo">
             <img src="/logo.svg" alt="" />PerioChart 牙周检查表
           </div>
-          <a href="#features">功能</a>
-          <a href="#videos">视频</a>
-          <a href="#pra">PRA 与趋势</a>
-          <a href="#editions">版本</a>
-          <a href="/plugin">医院插件</a>
-          <a href="/faq">FAQ</a>
-          <a href={DOWNLOADS_URL}>下载</a>
           <div className="sp" />
-          <a href={APP_URL}>登录</a>
+          <a href="/plugin">插件</a>
+          <a href="/faq">FAQ</a>
           <a className="btn" href={APP_URL}>
             进入工作台
           </a>
@@ -475,7 +469,7 @@ export function App() {
       <footer>
         <div className="foot">
           <span>© 2026 PerioChart</span>
-          <a href="/plugin">医院插件</a>
+          <a href="/plugin">插件</a>
           <a href="/faq">FAQ</a>
           <a href="/terms">用户协议</a>
           <a href="/privacy">隐私政策</a>
