@@ -7,12 +7,22 @@ import {
   type PerioItem,
   type ToothData,
 } from '@kqstone/perio-chart';
-import { PSR_RISK_LABELS, type ExamStats } from '../pra';
+import {
+  RISK_LABELS,
+  SMOKING_LABELS,
+  SYSTEMIC_LABELS,
+  type ExamStats,
+  type PraInputs,
+  type PraResult,
+} from '../pra';
 
 export interface StatsRow extends ExamStats {
   chartId: string;
   chartDate: string;
   data: ChartData;
+  /** PRA for this exam (its own bone-loss/smoking/systemic snapshot). */
+  pra: PraResult;
+  praInputs: PraInputs;
 }
 
 const PD_COLORS = ['#22c55e', '#eab308', '#f87171', '#b91c1c'];
@@ -84,6 +94,8 @@ function Ring({ percent, color, label, detail }: { percent: number; color: strin
 const psrColor = (score: number | null) =>
   score == null ? '#94a3b8' : score >= 4 ? '#dc2626' : score === 3 ? '#f59e0b' : score === 2 ? '#eab308' : score === 1 ? '#84cc16' : '#22c55e';
 
+const PSR_SEXTANT_LABELS = ['17–14', '13–23', '24–27', '47–44', '43–33', '34–37'];
+
 /** 当次统计浮卡内容：环形图 + 缺失牙 + 简化 PSR 六分区。 */
 export const CurrentStatsPanel: React.FC<{
   stats: ExamStats;
@@ -147,12 +159,15 @@ export const CurrentStatsPanel: React.FC<{
         ) : null}
         {visible.has('pd') ? (
           <div className="stats-mini stats-psr">
-            <span>简化 PSR 六分区 · 总分 {stats.psrTotal}（{PSR_RISK_LABELS[stats.psrRisk]}）</span>
+            <span>简化 PSR 六分区 · 最高 {stats.psrMax == null ? 'X' : stats.psrMax} 分</span>
             <div className="psr-sextants">
               {stats.psrSextants.map((s, i) => (
-                <span key={i} style={{ background: psrColor(s.score) }}>
-                  {s.score == null ? 'X' : s.score}
-                  {s.asterisk ? '*' : ''}
+                <span key={i} className="psr-sextant">
+                  <i style={{ background: psrColor(s.score) }}>
+                    {s.score == null ? 'X' : s.score}
+                    {s.asterisk ? '*' : ''}
+                  </i>
+                  <small>{PSR_SEXTANT_LABELS[i]}</small>
                 </span>
               ))}
             </div>
@@ -176,10 +191,10 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="trend-svg" aria-hidden="true">
       {pts.length > 1 ? (
-        <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+        <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
       ) : null}
       {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={3.5} fill={color} />
+        <circle key={i} cx={p.x} cy={p.y} r={2} fill={color} />
       ))}
     </svg>
   );
@@ -311,6 +326,14 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
   );
 };
 
+/** PRA trend score: sum of the six factor levels (low 0 / moderate 1 /
+ *  high 2, missing 0), so the three snapshot inputs move the line. */
+const praScore = (r: StatsRow) =>
+  r.pra.parameters.reduce((sum, p) => sum + (p.level === 'high' ? 2 : p.level === 'moderate' ? 1 : 0), 0);
+
+const praInputsText = (r: StatsRow) =>
+  `骨吸收 ${r.praInputs.boneLossPercent != null ? `${r.praInputs.boneLossPercent}%` : '未记录'} · 吸烟 ${SMOKING_LABELS[r.praInputs.smoking]} · 全身 ${SYSTEMIC_LABELS[r.praInputs.systemic]}`;
+
 /** 指标变化 tab：8 趋势 + 历次检查（点开只读牙图，点牙单牙对比）。 */
 export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: boolean }> = ({ rows, invertLingual }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -332,7 +355,14 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
       { title: 'GM 最大', value: `${latest.recMax}mm`, delta: delta(latest.recMax, prev?.recMax), color: '#9333ea', values: rows.map((r) => r.recMax) },
       { title: '缺失牙', value: `${latest.missingTeeth} 颗`, delta: delta(latest.missingTeeth, prev?.missingTeeth), color: '#64748b', values: rows.map((r) => r.missingTeeth) },
       { title: '松动 / 根分叉牙', value: `${latest.mobilityTeeth} / ${latest.furcationTeeth} 颗`, delta: delta(latest.mobilityTeeth, prev?.mobilityTeeth), color: '#f59e0b', values: rows.map((r) => r.mobilityTeeth + r.furcationTeeth) },
-      { title: `PSR 总分 · ${PSR_RISK_LABELS[latest.psrRisk]}`, value: `${latest.psrTotal} / 24`, delta: delta(latest.psrTotal, prev?.psrTotal), color: '#b91c1c', values: rows.map((r) => r.psrTotal) },
+      {
+        title: 'PRA 参考分层',
+        value: latest.pra.overall ? `${RISK_LABELS[latest.pra.overall]}风险` : '参数待补充',
+        delta: prev ? `风险分 ${praScore(latest)}（${delta(praScore(latest), praScore(prev))}）` : `风险分 ${praScore(latest)}`,
+        detail: praInputsText(latest),
+        color: '#b91c1c',
+        values: rows.map(praScore),
+      },
     ];
   }, [latest, prev, rows]);
 
@@ -349,6 +379,7 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
               {t.delta ? <small className="trend-delta">{t.delta}</small> : null}
             </p>
             <Sparkline values={t.values} color={t.color} />
+            {'detail' in t && t.detail ? <div className="trend-detail">{t.detail}</div> : null}
             <div className="trend-dates">
               <span>{rows[0].chartDate}</span>
               {rows.length > 1 ? <span>{latest.chartDate}</span> : null}
@@ -359,7 +390,7 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
       <Card size="small" title="历次检查">
         <table className="stats-table">
           <thead>
-            <tr><th>检查日期</th><th>缺失牙</th><th>BOP</th><th>PCR</th><th>PD 均值</th><th>PSR 总分 / 风险</th><th /></tr>
+            <tr><th>检查日期</th><th>缺失牙</th><th>BOP</th><th>PCR</th><th>PD 均值</th><th>PRA 分层</th><th /></tr>
           </thead>
           <tbody>
             {[...rows].reverse().map((r) => (
@@ -374,10 +405,14 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
                 <td>{r.plaquePercent}%</td>
                 <td>{r.pdMean}</td>
                 <td>
-                  <b>{r.psrTotal}</b>{' '}
-                  <Tag color={r.psrRisk === 'low' ? 'green' : r.psrRisk === 'moderate' ? 'gold' : 'red'}>
-                    {PSR_RISK_LABELS[r.psrRisk].split('（')[0]}
-                  </Tag>
+                  {r.pra.overall ? (
+                    <Tag color={r.pra.overall === 'low' ? 'green' : r.pra.overall === 'moderate' ? 'gold' : 'red'}>
+                      {RISK_LABELS[r.pra.overall]}风险
+                    </Tag>
+                  ) : (
+                    <Tag>参数待补充</Tag>
+                  )}
+                  <div className="stats-muted">{praInputsText(r)}</div>
                 </td>
                 <td className="stats-view-link">{expandedId === r.chartId ? '收起' : '查看牙位图 ›'}</td>
               </tr>

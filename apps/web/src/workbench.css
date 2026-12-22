@@ -913,8 +913,11 @@ body { background: #f8fafc; }
 .stats-bar i { display: block; height: 100%; }
 .current-stats-foot { display: flex; gap: 14px; flex-wrap: wrap; }
 .stats-mini { flex: 1; min-width: 150px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; color: #475569; font-size: 13px; }
-.psr-sextants { display: flex; gap: 5px; margin-top: 8px; }
-.psr-sextants span { width: 34px; height: 30px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: 14px; }
+.psr-sextants { display: grid; grid-template-columns: repeat(3, 40px); gap: 6px 5px; margin-top: 8px; }
+.psr-sextant { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.psr-sextant i { width: 40px; height: 30px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: 14px; font-style: normal; }
+.psr-sextant small { color: #94a3b8; font-size: 10px; line-height: 1; }
+.trend-detail { color: #64748b; font-size: 11px; line-height: 1.5; margin: 2px 0 6px; }
 .stats-trend-grid { grid-template-columns: repeat(4, 1fr); }
 .trend-delta { font-size: 12px; color: #64748b; font-weight: 400; margin-left: 8px; }
 .trend-dates { display: flex; justify-content: space-between; color: #94a3b8; font-size: 11px; }

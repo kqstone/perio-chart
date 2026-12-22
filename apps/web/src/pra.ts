@@ -53,34 +53,25 @@ export interface ExamStats {
   recMaxLabel: string;
   /** Simplified PSR sextants in display order; score null = X (all missing). */
   psrSextants: Array<{ score: number | null; asterisk: boolean }>;
-  psrTotal: number;
-  psrRisk: PsrRisk;
+  /** Highest sextant score; standard PSR has no total or risk grade. */
+  psrMax: number | null;
 }
 
-export type PsrRisk = 'low' | 'moderate' | 'high' | 'veryHigh';
-
-export const PSR_RISK_LABELS: Record<PsrRisk, string> = {
-  low: '低风险（0–6）',
-  moderate: '中风险（7–12）',
-  high: '高风险（13–18）',
-  veryHigh: '极高风险（19–24）',
-};
-
-export function psrRiskOf(total: number): PsrRisk {
-  if (total >= 19) return 'veryHigh';
-  if (total >= 13) return 'high';
-  if (total >= 7) return 'moderate';
-  return 'low';
-}
-
+// Standard PSR sextants (third molars excluded), display order:
+// upper right / upper anterior / upper left, then lower right /
+// lower anterior / lower left.
 const PSR_SEXTANTS: number[][] = [
-  [18, 17, 16, 15, 14],
+  [17, 16, 15, 14],
   [13, 12, 11, 21, 22, 23],
-  [24, 25, 26, 27, 28],
-  [48, 47, 46, 45, 44],
+  [24, 25, 26, 27],
+  [47, 46, 45, 44],
   [43, 42, 41, 31, 32, 33],
-  [34, 35, 36, 37, 38],
+  [34, 35, 36, 37],
 ];
+
+// A sextant with a single remaining tooth is scored with the adjacent
+// sextant (PSR rule) and shown as X itself.
+const PSR_ADJACENT = [1, 0, 1, 4, 3, 4];
 
 const WISDOM_TEETH = new Set(['18', '28', '38', '48']);
 
@@ -142,12 +133,14 @@ export function computeExamStats(data: ChartData): ExamStats {
 
   // Simplified PSR: calculus (score 2) is not collected, so sextants score
   // 0/1/3/4/X from PD+BOP; * flags furcation/mobility >= II or GM >= 3.
-  const psrSextants = PSR_SEXTANTS.map((teeth) => {
+  const sextantRaw = PSR_SEXTANTS.map((teeth) => {
     let score: number | null = null;
     let asterisk = false;
+    let present = 0;
     for (const fdi of teeth) {
       const tooth = data[String(fdi)];
       if (!tooth || tooth.tooth_type === 'missing' || tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
+      present += 1;
       const pds = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual].filter(
         (v): v is number => v != null
       );
@@ -160,9 +153,20 @@ export function computeExamStats(data: ChartData): ExamStats {
       const gm = [...tooth.recession_buccal, ...tooth.recession_lingual].some((r) => (r ?? 0) >= 3);
       if ((tooth.mobility ?? 0) >= 2 || furc.some((g) => (g ?? 0) >= 2) || gm) asterisk = true;
     }
-    return { score, asterisk };
+    return { score, asterisk, present };
   });
-  const psrTotal = psrSextants.reduce((sum, s) => sum + (s.score ?? 0), 0);
+  const psrSextants = sextantRaw.map((s) => ({ score: s.score, asterisk: s.asterisk }));
+  sextantRaw.forEach((s, i) => {
+    if (s.present !== 1) return;
+    const target = psrSextants[PSR_ADJACENT[i]];
+    if (s.score != null) {
+      target.score = target.score == null ? s.score : Math.max(target.score, s.score);
+    }
+    if (s.asterisk) target.asterisk = true;
+    psrSextants[i] = { score: null, asterisk: false };
+  });
+  const psrScores = psrSextants.map((s) => s.score).filter((s): s is number => s != null);
+  const psrMax = psrScores.length ? Math.max(...psrScores) : null;
 
   const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
   return {
@@ -186,8 +190,7 @@ export function computeExamStats(data: ChartData): ExamStats {
     plaqueTotalSites: probableTeeth * 4,
     recMaxLabel,
     psrSextants,
-    psrTotal,
-    psrRisk: psrRiskOf(psrTotal),
+    psrMax,
   };
 }
 
