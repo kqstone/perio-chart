@@ -63,11 +63,11 @@ describe('voice session engine', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('左下舌侧牙龈退缩，从远中往近中');
     e.feedFinal('负二负一零');
-    expect(e.chart['31'].recession_lingual).toEqual([0, -1, -2]);
+    expect(e.chart['38'].recession_lingual).toEqual([0, -1, -2]);
     e.feedFinal('最后一个改三');
-    expect(e.chart['31'].recession_lingual).toEqual([3, -1, -2]);
+    expect(e.chart['38'].recession_lingual).toEqual([3, -1, -2]);
     e.feedFinal('撤销');
-    expect(e.chart['31'].recession_lingual).toEqual([0, -1, -2]);
+    expect(e.chart['38'].recession_lingual).toEqual([0, -1, -2]);
   });
   it('pause blocks fills, resume restores, query answers', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
@@ -103,5 +103,59 @@ describe('voice session engine', () => {
     const pv = e.previewPartial('三四');
     expect(pv.chart['18'].probing_depth_buccal[2]).toBe(3);
     expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+});
+
+describe('voice sample-recording regressions (2026-12-22)', () => {
+  it('missing/implant digit lists', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上78左上68缺失');
+    expect(e.chart['17'].tooth_type).toBe('missing');
+    expect(e.chart['18'].tooth_type).toBe('missing');
+    expect(e.chart['26'].tooth_type).toBe('missing');
+    e.feedFinal('右上六左上五种植体');
+    expect(e.chart['16'].tooth_type).toBe('implant');
+    expect(e.chart['25'].tooth_type).toBe('implant');
+  });
+  it('range context + lower lingual distal walk + in-utterance correction', () => {
+    const e = new VoiceSessionEngine();
+    e.feedFinal('小周，我们记录左下1到7的舌侧位点，还是从7的远中往一这样记录');
+    expect(e.cursor).toMatchObject({ fdi: 37, side: 'lingual', direction: 'distalToMesial' });
+    e.feedFinal('453');
+    expect(e.chart['37'].probing_depth_lingual).toEqual([3, 5, 4]);
+    e.feedFinal('534哦不对不对536');
+    expect(e.chart['36'].probing_depth_lingual).toEqual([6, 3, 5]);
+    expect(e.cursor.fdi).toBe(35);
+  });
+  it('negative GM from ITN hyphens and bare metric switch keeps quadrant', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('左下舌侧探诊深度从远中往近中');
+    e.feedFinal('333');
+    e.feedFinal('132好深度记完了现在开始记牙龈的位置');
+    expect(e.cursor).toMatchObject({ metric: 'GM', side: 'lingual' });
+    e.feedFinal('0-2-1');
+    expect(e.chart['38'].recession_lingual).toEqual([-1, -2, 0]);
+  });
+  it('targeted correction with homophone tooth and 改成 group', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('不对现在有一个牙齿要改左下骨的舌侧牙龈退缩改成121');
+    expect(e.chart['35'].recession_lingual).toEqual([1, 2, 1]);
+  });
+  it('MOB exception plus default, default does not overwrite', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('继续左下的松动度左下4二度松动其他牙都是零度');
+    expect(e.chart['34'].mobility).toBe(2);
+    expect(e.chart['33'].mobility).toBe(0);
+    e.feedFinal('上颌其余的牙齿都是一度');
+    expect(e.chart['34'].mobility).toBe(2);
+  });
+  it('repeat syntax and query homophones', () => {
+    expect(extractVoiceNumbers('3个2')).toEqual([2, 2, 2]);
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    const ev = e.feedFinal('右上期根本擦病变是多少');
+    expect(ev.answer).toContain('右上七根分叉');
+    const ev2 = e.feedFinal('左下六舌侧牙椎带深度和牙龈退缩分别是多少');
+    expect(ev2.answer).toContain('探诊深度');
+    expect(ev2.answer).toContain('牙龈退缩');
   });
 });

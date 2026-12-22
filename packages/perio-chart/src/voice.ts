@@ -28,6 +28,7 @@ export type VoiceIntent =
   | { type: 'FILL_SEQUENCE'; values: number[] }
   | { type: 'FILL_DEFAULT'; value: number; exceptTeeth?: number[] }
   | { type: 'CORRECT_LAST'; value: number }
+  | { type: 'CORRECT_LAST_GROUP'; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
   | { type: 'CORRECT_TARGET'; fdi: number; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
   | { type: 'MARK_TOOTH_TYPE'; fdi: number; toothType: ToothType }
   | { type: 'QUERY'; fdi: number; side?: VoiceSide; metric: VoiceMetric }
@@ -61,12 +62,21 @@ export const VOICE_HOMOPHONES: Record<string, string> = {
   '根本差': '根分叉', '根分差': '根分叉', '跟分叉': '根分叉',
   '太冷初写': '探诊出血', '探针出血': '探诊出血', '探诊出雪': '探诊出血',
   '牙银退缩': '牙龈退缩', '牙龈退宿': '牙龈退缩', '小洲小洲': '小周小周', '车销': '撤销', '撤消': '撤销', '二堵': '二度', '一堵': '一度',
+  // SenseVoice segment-pass errors observed 2026-12-22 sample recordings.
+  '舌测': '舌侧', '颊测': '颊侧', '根本擦': '根分叉', '根分擦': '根分叉',
+  '牙椎带': '牙周袋', '牙周带': '牙周袋', '下骨': '下五', '上骨': '上五',
+  '上期': '上七', '下期': '下七', '缺十': '缺失', '缺是': '缺失',
+  '假侧': '颊侧', '夹车': '颊侧', '额车': '腭侧', '种子体': '种植体',
+  '又上': '右上', '太能出血': '探诊出血', '牙龈园': '牙龈缘', '均斑': '菌斑',
+  '鸟椎': '牙周', '牙椎': '牙周',
 };
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
 export function normalizeVoiceText(raw: string): string {
-  let t = (raw || '').replace(/[\s，。,.、；;：:！!？?·…—\-~～]/g, '');
+  // SenseVoice ITN emits ASCII negatives (0-2-1); keep the sign before stripping punctuation.
+  let t = (raw || '').replace(/[-−](\d)/g, '负$1');
+  t = t.replace(/[\s，。,.、；;：:！!？?·…—\-~～]/g, '');
   for (const [wrong, right] of Object.entries(VOICE_HOMOPHONES)) t = t.split(wrong).join(right);
   t = t.replace(/负号/g, '负').replace(/减/g, '负');
   return t;
@@ -74,7 +84,12 @@ export function normalizeVoiceText(raw: string): string {
 
 /** Extract spoken numbers: 三二三->[3,2,3], 十一->[11], 负二->[-2], 一度->[1]. */
 export function extractVoiceNumbers(text: string): number[] {
-  const t = normalizeVoiceText(text);
+  let t = normalizeVoiceText(text);
+  // Repeat syntax: 三个二 -> 二二二 (sample: 3个2左上5三个2).
+  t = t.replace(/([一二三四五六七八九\d])个(负?[零一二三四五六七八九\d])/g, (_m, n: string, v: string) => {
+    const count = DIGITS[n] ?? Number(n);
+    return count > 0 && count <= 9 ? v.repeat(count) : _m;
+  });
   const out: number[] = [];
   for (let i = 0; i < t.length; i++) {
     const ch = t[i];
@@ -107,87 +122,208 @@ export function parseToothRef(text: string): number | undefined {
   const t = normalizeVoiceText(text);
   const q = t.match(/(右上|左上|左下|右下)([一二三四五六七八1-8])/);
   if (q) return QUADRANT[q[1]] * 10 + (DIGITS[q[2]] ?? Number(q[2]));
-  const fdi = t.match(/(?:^|[^\d])([1-4])([1-8])(?:[^\d]|$)/);
-  if (fdi) return Number(fdi[1]) * 10 + Number(fdi[2]);
+  const fdi = t.match(/([一二三四])([一二三四五六七八])(?=缺|种|改|颊|舌|腭|号)/);
+  if (fdi) return DIGITS[fdi[1]] * 10 + DIGITS[fdi[2]];
   return undefined;
 }
 
+const METRIC_WORDS: Array<[RegExp, VoiceMetric]> = [
+  [/探诊深度|袋深|牙周袋|深度/g, 'PD'], [/牙龈退缩|龈缘|退缩|牙龈/g, 'GM'],
+  [/探诊出血|出血/g, 'BOP'], [/菌斑/g, 'PI'], [/松动/g, 'MOB'], [/根分叉/g, 'FURC'],
+];
 function parseMetric(t: string): VoiceMetric | undefined {
-  if (/探诊深度|袋深|牙周袋/.test(t)) return 'PD';
-  if (/牙龈退缩|龈缘|退缩/.test(t)) return 'GM';
-  if (/探诊出血|出血/.test(t)) return 'BOP';
-  if (/菌斑/.test(t)) return 'PI';
-  if (/松动/.test(t)) return 'MOB';
-  if (/根分叉/.test(t)) return 'FURC';
-  return undefined;
+  let best: VoiceMetric | undefined; let bestIdx = -1;
+  for (const [re, m] of METRIC_WORDS) {
+    for (const hit of t.matchAll(re)) if ((hit.index ?? 0) >= bestIdx) { bestIdx = hit.index ?? 0; best = m; }
+  }
+  return best;
 }
 function parseSide(t: string): VoiceSide | undefined {
-  if (/舌侧|腭侧/.test(t)) return 'lingual';
-  if (/颊侧|唇侧/.test(t)) return 'buccal';
-  return undefined;
+  // 现在到左上七的腭侧 -> side after 现在到; 从右上颊侧开始然后到舌侧 -> first.
+  const nowIdx = t.lastIndexOf('现在到');
+  const scope = nowIdx >= 0 ? t.slice(nowIdx) : t;
+  const m = scope.match(/(颊侧|唇侧|舌侧|腭侧)/) ?? t.match(/(颊侧|唇侧|舌侧|腭侧)/);
+  if (!m) return undefined;
+  return m[1] === '颊侧' || m[1] === '唇侧' ? 'buccal' : 'lingual';
 }
 
 const CHITCHAT = /张大嘴|嘴巴张开|含口水|吐口水|别动|疼不疼|咬住|漱口/;
+
+/** All tooth refs incl. quadrant digit lists: 右上78左上68缺失 -> [17,18,26,28]. */
+export function parseAllToothRefs(t: string): number[] {
+  const out: number[] = [];
+  for (const m of t.matchAll(/(右上|左上|左下|右下)的?((?:[一二三四五六七八]|[1-8](?![0-9]*[一二三四五六七八]))+)/g)) {
+    const quad = QUADRANT[m[1]];
+    for (const ch of m[2]) out.push(quad * 10 + (DIGITS[ch] ?? Number(ch)));
+  }
+  return out;
+}
+const stripToothRefs = (t: string) => t.replace(/(右上|左上|左下|右下)[一二三四五六七八1-8]/g, '');
 
 /** L1 deterministic parser: one utterance -> intents (no chart access). */
 export function parseVoiceUtterance(raw: string): VoiceIntent[] {
   const t = normalizeVoiceText(raw);
   if (!t) return [];
   const intents: VoiceIntent[] = [];
-  if (t.includes('小周小周')) intents.push({ type: 'WAKE' });
+  if (t.includes('小周')) intents.push({ type: 'WAKE' });
   if (/结束录入|结束$|休息吧/.test(t) && !/没结束/.test(t)) { intents.push({ type: 'END_SESSION' }); return intents; }
   if (/暂停|稍等/.test(t)) { intents.push({ type: 'PAUSE' }); return intents; }
-  if (/继续录|继续$/.test(t)) intents.push({ type: 'RESUME' });
+  if (/继续/.test(t)) intents.push({ type: 'RESUME' });
   if (/撤销|撤回|不对重来/.test(t)) { intents.push({ type: 'UNDO' }); return intents; }
   if (/重做|恢复刚才/.test(t)) { intents.push({ type: 'REDO' }); return intents; }
   if (CHITCHAT.test(t) && extractVoiceNumbers(t).length === 0) return [{ type: 'IGNORE', reason: 'chitchat' }];
+  if (/报一就是阳性|一就是阳性零就是阴性/.test(t)) return [{ type: 'IGNORE', reason: 'chitchat' }];
 
   const metric = parseMetric(t);
   const side = parseSide(t);
   const fdi = parseToothRef(t);
-  const numbers = extractVoiceNumbers(t.replace(/(右上|左上|左下|右下)[一二三四五六七八1-8]/g, ''));
+  const direction: VoiceDirection | undefined = /远中往近中|远中到近中|从远中|远中往/.test(t)
+    ? 'distalToMesial' : /近中往远中|近中到远中|从近中|近中往/.test(t) ? 'mesialToDistal' : undefined;
 
-  // Query: 左下六舌侧袋深多少 / 右上七根分叉多少
-  if (/多少|几度|读一下|刚才/.test(t) && fdi && metric) {
-    intents.push({ type: 'QUERY', fdi, side, metric });
+  // Query (possibly two metrics): 左下六舌侧深度和牙龈退缩分别是多少
+  if (/多少|几度|读一下/.test(t) && fdi && metric) {
+    const metrics: VoiceMetric[] = [];
+    if (/深度|袋深|牙周袋/.test(t)) metrics.push('PD');
+    if (/退缩|龈缘/.test(t)) metrics.push('GM');
+    if (/出血/.test(t)) metrics.push('BOP');
+    if (/菌斑/.test(t)) metrics.push('PI');
+    if (/松动/.test(t)) metrics.push('MOB');
+    if (/根分叉/.test(t)) metrics.push('FURC');
+    for (const m of metrics.length ? metrics : [metric]) intents.push({ type: 'QUERY', fdi, side, metric: m });
     return intents;
   }
-  // Correction of last value: 不对是四 / 最后一个改五
-  if (/(不对是|最后一个改|改成|改为)/.test(t) && numbers.length && !fdi) {
-    intents.push({ type: 'CORRECT_LAST', value: numbers[numbers.length - 1] });
-    return intents;
+
+  // Missing / implant declaration, incl. digit lists and reversed order:
+  // 右上78左上68缺失 / 右上6左上五种植体 / 缺失牙是右上八 / 右上八没有了
+  const markType: ToothType | undefined = /缺牙|缺失|没牙|没有了|拔了/.test(t) ? 'missing'
+    : /种植体|种植牙/.test(t) ? 'implant' : undefined;
+  if (markType) {
+    const refs = parseAllToothRefs(t);
+    if (refs.length) {
+      for (const r of refs) intents.push({ type: 'MARK_TOOTH_TYPE', fdi: r, toothType: markType });
+      return intents;
+    }
   }
-  // Targeted correction: 左下五舌侧改负一
-  if (fdi && /(改|不对)/.test(t) && numbers.length) {
+
+  // In-utterance self-correction: 534哦不对不对536 -> keep only the corrected group.
+  const corrSplit = t.split(/不对不对|不对是|不对/);
+  if (corrSplit.length > 1 && !fdi) {
+    const after = extractVoiceNumbers(stripToothRefs(corrSplit[corrSplit.length - 1]));
+    const before = extractVoiceNumbers(stripToothRefs(corrSplit[0]));
+    if (after.length && before.length) {
+      // Corrected group replaces the just-dictated group of the same length:
+      // fill corrected values only (cursor has not advanced past them yet).
+      intents.push({ type: 'FILL_SEQUENCE', values: after });
+      return intents;
+    }
+    if (after.length === 1) { intents.push({ type: 'CORRECT_LAST', value: after[0] }); return intents; }
+  }
+
+  const afterChange = t.split(/改成|改为/)[1];
+  const numbers = extractVoiceNumbers(stripToothRefs(afterChange ?? t)
+    .replace(/有一个|有一颗|一个牙/g, '')
+    .replace(/(?:其他|其余|余下|剩下)(?:的)?(?:牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])度?/, ''));
+
+  // Targeted correction: 左下五舌侧牙龈退缩改成121 / 修改左下五舌侧121
+  if (fdi && /(改|不对|错了|错误)/.test(t) && numbers.length && !(/继续/.test(t) && !/改成|改为/.test(t))) {
     intents.push({ type: 'CORRECT_TARGET', fdi, side, metric, values: numbers });
     return intents;
   }
-  // Missing / implant declaration: 右上八缺牙, 左上六种植体
-  if (fdi && /缺牙|缺失/.test(t)) intents.push({ type: 'MARK_TOOTH_TYPE', fdi, toothType: 'missing' });
-  else if (fdi && /种植体|种植牙/.test(t)) intents.push({ type: 'MARK_TOOTH_TYPE', fdi, toothType: 'implant' });
-
-  // Exception default: 其他都是零 / 其余都是一度 / 菌斑其余阳性
-  const def = t.match(/(?:其他|其余|余下|剩下)(?:的)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])/);
-  const direction: VoiceDirection | undefined = /远中往近中|远中到近中|从远中/.test(t)
-    ? 'distalToMesial' : /近中往远中|近中到远中|从近中/.test(t) ? 'mesialToDistal' : undefined;
-
-  if (metric || side || fdi || direction) {
-    const quad = t.match(/(右上|左上|左下|右下)/);
-    intents.push({ type: 'SET_CONTEXT', metric, side, fdi, quadrant: quad ? QUADRANT[quad[1]] : undefined, direction });
+  // Correction without tooth ref: 改成121 (last group) / 最后一个改五 / 不对是四
+  if (/(改成|改为|最后一个改|不对是)/.test(t) && numbers.length && !fdi) {
+    if (numbers.length >= 3) intents.push({ type: 'CORRECT_LAST_GROUP', side, metric, values: numbers });
+    else intents.push({ type: 'CORRECT_LAST', value: numbers[numbers.length - 1] });
+    return intents;
   }
-  if (def) {
-    const v = def[1] === '阳性' ? 1 : def[1] === '阴性' ? 0 : extractVoiceNumbers(def[1])[0] ?? 0;
+
+  // PI exception list: 右上五颊侧中央…都是没有都是0 / 只有左上五右上六菌斑阳性
+  const allRefs = parseAllToothRefs(t);
+  if ((metric === 'PI' || /没有|只有/.test(t)) && allRefs.length >= 2 && /都是没有|都是0|也是0|只有/.test(t)) {
+    const positiveOnly = /只有/.test(t) && /阳性/.test(t);
+    intents.push({ type: 'SET_CONTEXT', metric: 'PI', side: side ?? 'buccal' });
+    intents.push({ type: 'FILL_DEFAULT', value: positiveOnly ? 0 : 1, exceptTeeth: allRefs });
+    for (const r of allRefs) {
+      intents.push({ type: 'CORRECT_TARGET', fdi: r, side: side ?? 'buccal', metric: 'PI', values: [positiveOnly ? 1 : 0] });
+    }
+    return intents;
+  }
+  // All-zero default after dictation: …左上7553现在到腭侧所有的都是零
+  const allDef = t.match(/(?:所有|全部)(?:的)?(?:这个)?(?:都)?是(阳性|阴性|负?[零一二三四五六七八九\d])/);
+  if (allDef) {
+    const before = extractVoiceNumbers(stripToothRefs(t.slice(0, allDef.index)));
+    if (before.length) intents.push({ type: 'FILL_SEQUENCE', values: before });
+    if (side || metric) intents.push({ type: 'SET_CONTEXT', metric, side });
+    const v = allDef[1] === '阳性' ? 1 : allDef[1] === '阴性' ? 0 : extractVoiceNumbers(allDef[1])[0] ?? 0;
     intents.push({ type: 'FILL_DEFAULT', value: v });
     return intents;
   }
-  // Fill sequence: strip context words, remaining numbers are values.
-  const valueText = t
-    .replace(/小周小周|开始录|开始|现在到|从|往|近中|远中|颊侧|唇侧|舌侧|腭侧/g, '')
-    .replace(/探诊深度|牙龈退缩|探诊出血|菌斑|松动度|根分叉|出血|退缩/g, '')
-    .replace(/(右上|左上|左下|右下)[一二三四五六七八1-8](?=颊|舌|腭|唇|探|牙|菌|松|根|改|缺|种)/g, '')
+
+  // Exception default, possibly with a specific exception in the same breath:
+  // 左下4二度松动其他牙都是零度 / 上颌其余都是一度 / 其他都是零
+  const def = t.match(/(?:其他|其余|余下|剩下)(?:的)?(?:牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])/);
+  if (def) {
+    const v = def[1] === '阳性' ? 1 : def[1] === '阴性' ? 0 : extractVoiceNumbers(def[1])[0] ?? 0;
+    if (metric || side || direction) {
+      const quad = t.match(/(右上|左上|左下|右下)/);
+      intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: quad ? QUADRANT[quad[1]] : undefined, direction });
+    }
+    const except: number[] = [];
+    if (fdi && numbers.length && /度|松动|根分叉/.test(t)) {
+      intents.push({ type: 'CORRECT_TARGET', fdi, side, metric, values: numbers });
+      except.push(fdi);
+    } else if (numbers.length) {
+      intents.push({ type: 'FILL_SEQUENCE', values: numbers.flatMap((v) => Math.abs(v) > 9 && metric !== 'PD'
+        ? String(Math.abs(v)).split('').map((d, i) => (v < 0 && i === 0 ? -Number(d) : Number(d))) : [v]) });
+    }
+    intents.push({ type: 'FILL_DEFAULT', value: v, exceptTeeth: except.length ? except : undefined });
+    return intents;
+  }
+
+  // Range context: 左下1到7舌侧从7远中往1记录 -> start 37 lingual distal->mesial.
+  const range = t.match(/(右上|左上|左下|右下)([一二三四五六七八1-8])到([一二三四五六七八1-8])/);
+  let contextFdi = fdi;
+  if (range) {
+    const a = DIGITS[range[2]] ?? Number(range[2]);
+    const b = DIGITS[range[3]] ?? Number(range[3]);
+    const startDigit = direction === 'mesialToDistal' ? Math.min(a, b) : Math.max(a, b);
+    contextFdi = QUADRANT[range[1]] * 10 + startDigit;
+  }
+
+  // Numbers spoken before a metric switch belong to the previous metric:
+  // 132好现在开始记牙龈 -> fill 132 (old metric), then switch to GM.
+  const metricWord = [...t.matchAll(/探诊深度|牙周袋|深度|牙龈退缩|龈缘|牙龈|探诊出血|出血|菌斑|松动度|松动|根分叉/g)].pop();
+  const valueText = stripToothRefs(t
+    .replace(/(右上|左上|左下|右下)[一二三四五六七八1-8]到[一二三四五六七八1-8]/g, '')
+    .replace(/从[一二三四五六七八1-8]的?(远中|近中)往[一二三四五六七八1-8]/g, ''))
+    .replace(/小周小周|小周|开始录|开始|现在到|现在|准备报|报|从|往|近中|远中|颊侧|唇侧|舌侧|腭侧/g, '')
+    .replace(/探诊深度|牙龈退缩|探诊出血|菌斑|松动度|根分叉|出血|退缩|深度|牙龈|龈缘|牙周袋/g, '')
     .replace(/(右上|左上|左下|右下)/g, '')
     .replace(/阳性/g, '一').replace(/阴性/g, '零').replace(/度/g, '');
-  const values = extractVoiceNumbers(valueText);
+  let values = extractVoiceNumbers(valueText);
+  values = values.flatMap((v) => {
+    if (Math.abs(v) <= 9) return [v];
+    if (metric === 'PD' && v <= 20) return [v];
+    // GM/BOP/PI/MOB/FURC dictation is single-digit per site: 12 -> 1,2; -10 -> -1,0.
+    const digits = String(Math.abs(v)).split('').map(Number);
+    if (v < 0) digits[0] = -digits[0];
+    return digits;
+  });
+  const numbersBeforeMetric = metricWord && metricWord.index !== undefined
+    ? extractVoiceNumbers(stripToothRefs(t.slice(0, metricWord.index))) : [];
+  if (metric && numbersBeforeMetric.length && values.length === numbersBeforeMetric.length) {
+    intents.push({ type: 'FILL_SEQUENCE', values: numbersBeforeMetric });
+    const quad = t.match(/(右上|左上|左下|右下)/);
+    intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: quad ? QUADRANT[quad[1]] : undefined, direction });
+    return intents;
+  }
+
+  if (metric || side || contextFdi || direction) {
+    const quad = t.match(/(右上|左上|左下|右下)/);
+    intents.push({
+      type: 'SET_CONTEXT', metric, side, fdi: contextFdi,
+      quadrant: quad ? QUADRANT[quad[1]] : undefined, direction,
+    });
+  }
   if (values.length) intents.push({ type: 'FILL_SEQUENCE', values });
   return intents.length ? intents : [{ type: 'IGNORE', reason: 'unparsed' }];
 }
@@ -233,12 +369,29 @@ export class VoiceSessionEngine {
   }
 
   private stageIndex(): number {
-    const i = VOICE_ROUTE.findIndex((s) => s.side === this.cursor.side && s.teeth.includes(this.cursor.fdi)
-      && s.direction === this.cursor.direction);
+    const quad = Math.floor(this.cursor.fdi / 10);
+    const i = VOICE_ROUTE.findIndex((s) => s.side === this.cursor.side
+      && Math.floor(s.teeth[0] / 10) === quad);
     return i >= 0 ? i : 0;
   }
 
-  /** Move cursor to next writable site, skipping missing teeth. */
+  /** Teeth remaining in the current quadrant walk (direction-aware). */
+  private remainingTeeth(): number[] {
+    const quad = Math.floor(this.cursor.fdi / 10);
+    const digit = this.cursor.fdi % 10;
+    const out: number[] = [];
+    if (this.cursor.direction === 'distalToMesial') {
+      for (let d = digit; d >= 1; d--) out.push(quad * 10 + d);
+    } else {
+      for (let d = digit; d <= 8; d++) out.push(quad * 10 + d);
+    }
+    return out;
+  }
+
+  /** Move cursor to next writable site, skipping missing teeth.
+   *  Distal->mesial always walks FDI digit down, mesial->distal digit up,
+   *  whatever the side (sample: left-lower lingual 37 -> 31). At a quadrant
+   *  boundary, continue into the next snake-route stage. */
   advance(): void {
     const order = siteOrder(this.cursor.direction);
     const pos = order.indexOf(this.cursor.siteIndex);
@@ -246,19 +399,21 @@ export class VoiceSessionEngine {
       this.cursor.siteIndex = order[pos + 1];
       return;
     }
-    let stage = this.stageIndex();
-    for (let guard = 0; guard < 64; guard++) {
-      const route = VOICE_ROUTE[stage];
-      const ti = route.teeth.indexOf(this.cursor.fdi);
-      const next = route.teeth.slice(ti + 1).find((f) => !this.skippable(f, this.cursor.metric));
-      if (next !== undefined) {
-        this.cursor = { ...this.cursor, fdi: next, side: route.side, direction: route.direction, siteIndex: siteOrder(route.direction)[0] };
+    const quad = Math.floor(this.cursor.fdi / 10);
+    const step = this.cursor.direction === 'distalToMesial' ? -1 : 1;
+    for (let d = (this.cursor.fdi % 10) + step; d >= 1 && d <= 8; d += step) {
+      const fdi = quad * 10 + d;
+      if (!this.skippable(fdi, this.cursor.metric)) {
+        this.cursor = { ...this.cursor, fdi, siteIndex: order[0] };
         return;
       }
+    }
+    let stage = this.stageIndex();
+    for (let guard = 0; guard < VOICE_ROUTE.length; guard++) {
       stage = (stage + 1) % VOICE_ROUTE.length;
-      const first = VOICE_ROUTE[stage].teeth.find((f) => !this.skippable(f, this.cursor.metric));
+      const r = VOICE_ROUTE[stage];
+      const first = r.teeth.find((f) => !this.skippable(f, this.cursor.metric));
       if (first !== undefined) {
-        const r = VOICE_ROUTE[stage];
         this.cursor = { ...this.cursor, fdi: first, side: r.side, direction: r.direction, siteIndex: siteOrder(r.direction)[0] };
         return;
       }
@@ -309,17 +464,42 @@ export class VoiceSessionEngine {
       case 'RESUME': this.state = 'ACTIVE'; break;
       case 'END_SESSION': this.state = 'ENDED'; break;
       case 'SET_CONTEXT': {
+        const metricChanged = intent.metric !== undefined && intent.metric !== this.cursor.metric;
         if (intent.metric) this.cursor.metric = intent.metric;
         if (intent.side) this.cursor.side = intent.side;
         if (intent.direction) this.cursor.direction = intent.direction;
+        const prevQuad = Math.floor(this.cursor.fdi / 10);
         if (intent.fdi) this.cursor.fdi = intent.fdi;
-        else if (intent.side || intent.metric) {
-          // Jump to route stage start for the new side/metric context.
+        if (!intent.direction && (intent.side
+          || (intent.fdi && Math.floor(intent.fdi / 10) !== prevQuad))) {
+          const quad = intent.quadrant ?? Math.floor(this.cursor.fdi / 10);
+          const stage = VOICE_ROUTE.find((st) => st.side === this.cursor.side
+            && Math.floor(st.teeth[0] / 10) === quad);
+          if (stage) this.cursor.direction = stage.direction;
+        }
+        if (!intent.fdi && (intent.side || intent.metric || intent.quadrant)) {
+          // New metric/side/quadrant: restart at that route stage's first tooth
+          // (otherwise dictation stays stuck mid-route on the previous metric).
           const stage = VOICE_ROUTE.find((s) => s.side === this.cursor.side
             && Math.floor(s.teeth[0] / 10) === (intent.quadrant ?? Math.floor(this.cursor.fdi / 10))) ?? VOICE_ROUTE[0];
-          const first = stage.teeth.find((f) => !this.skippable(f, this.cursor.metric));
-          if (first !== undefined && (intent.side || intent.quadrant)) {
-            this.cursor = { ...this.cursor, fdi: first, direction: stage.direction, siteIndex: siteOrder(stage.direction)[0] };
+          const quadDigits = this.cursor.direction === 'distalToMesial'
+            ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
+          const first = quadDigits.map((d) => Math.floor(stage.teeth[0] / 10) * 10 + d)
+            .find((f) => !this.skippable(f, this.cursor.metric));
+          if (metricChanged && !intent.side && !intent.quadrant) {
+            // Bare metric switch (现在记牙龈): restart the current quadrant walk.
+            const quad = Math.floor(this.cursor.fdi / 10);
+            const digits = this.cursor.direction === 'distalToMesial'
+              ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
+            const candidates = digits.map((d) => quad * 10 + d)
+              .filter((f) => !this.skippable(f, this.cursor.metric));
+            const start = candidates.find((f) => {
+              const t = this.tooth(f);
+              return [...t.probing_depth_buccal, ...t.probing_depth_lingual].some((v) => v != null);
+            }) ?? candidates[0] ?? this.cursor.fdi;
+            this.cursor = { ...this.cursor, fdi: start, siteIndex: siteOrder(this.cursor.direction)[0] };
+          } else if (first !== undefined && (intent.side || intent.quadrant || metricChanged)) {
+            this.cursor = { ...this.cursor, fdi: first, siteIndex: siteOrder(this.cursor.direction)[0] };
           }
         }
         if (intent.direction) this.cursor.direction = intent.direction;
@@ -343,15 +523,28 @@ export class VoiceSessionEngine {
         }
         break;
       case 'FILL_DEFAULT': {
-        // Fill remaining teeth of current route stage with the default value.
-        const route = VOICE_ROUTE[this.stageIndex()];
-        const start = route.teeth.indexOf(this.cursor.fdi);
-        for (const fdi of route.teeth.slice(Math.max(start, 0))) {
-          if (this.skippable(fdi, this.cursor.metric)) continue;
-          if (this.cursor.metric === 'MOB' || this.cursor.metric === 'FURC') {
-            this.writeValue(fdi, this.cursor.side, 0, this.cursor.metric, intent.value);
+        // Fill remaining teeth of current route stage; MOB/FURC defaults
+        // (其他牙都是零度) apply to every tooth except the named exceptions.
+        const except = new Set(intent.exceptTeeth ?? []);
+        const teeth = this.cursor.metric === 'MOB'
+          ? Object.keys(this.chart).map(Number)
+          : this.remainingTeeth();
+        for (const fdi of teeth) {
+          if (except.has(fdi) || this.skippable(fdi, this.cursor.metric)) continue;
+          if (this.cursor.metric === 'MOB') {
+            if (this.tooth(fdi).mobility == null) this.writeValue(fdi, this.cursor.side, 0, 'MOB', intent.value);
+          } else if (this.cursor.metric === 'FURC') {
+            this.writeValue(fdi, this.cursor.side, 0, 'FURC', intent.value);
           } else {
-            for (const si of [0, 1, 2]) this.writeValue(fdi, this.cursor.side, si, this.cursor.metric, intent.value);
+            const arr = this.cursor.metric === 'PD'
+              ? this.tooth(fdi)[this.cursor.side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual']
+              : this.cursor.metric === 'GM'
+                ? this.tooth(fdi)[this.cursor.side === 'buccal' ? 'recession_buccal' : 'recession_lingual']
+                : null;
+            for (const si of [0, 1, 2]) {
+              if (arr && arr[si] != null) continue;
+              this.writeValue(fdi, this.cursor.side, si, this.cursor.metric, intent.value);
+            }
           }
         }
         break;
@@ -364,7 +557,19 @@ export class VoiceSessionEngine {
       case 'CORRECT_TARGET': {
         const metric = intent.metric ?? this.cursor.metric;
         const side = intent.side ?? this.cursor.side;
-        intent.values.forEach((v, i) => this.writeValue(intent.fdi, side, Math.min(i, 2), metric, v));
+        // Spoken order follows walking direction, same as dictation.
+        const order = siteOrder(this.cursor.direction);
+        intent.values.forEach((v, i) => this.writeValue(intent.fdi, side, order[Math.min(i, 2)], metric, v));
+        break;
+      }
+      case 'CORRECT_LAST_GROUP': {
+        const last = this.lastWrites[this.lastWrites.length - 1];
+        if (last) {
+          const metric = intent.metric ?? last.metric;
+          const side = intent.side ?? last.side;
+          const order = siteOrder(this.cursor.direction);
+          intent.values.forEach((v, i) => this.writeValue(last.fdi, side, order[Math.min(i, 2)], metric, v));
+        }
         break;
       }
       case 'QUERY': return this.query(intent.fdi, intent.side, intent.metric);
@@ -427,12 +632,15 @@ export class VoiceSessionEngine {
       }
       kind = 'ROLLBACK';
     } else {
-      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE'].includes(i.type));
+      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE'].includes(i.type));
       if (writes) {
         this.undoStack.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text });
         this.redoStack = [];
       }
-      for (const intent of intents) answer = this.apply(intent) ?? answer;
+      for (const intent of intents) {
+        const a = this.apply(intent);
+        if (a) answer = answer ? `${answer}；${a}` : a;
+      }
       if (answer) kind = 'QUERY_ANSWER';
     }
     return {

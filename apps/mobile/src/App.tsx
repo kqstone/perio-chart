@@ -67,6 +67,7 @@ function MobileWorkspace() {
   const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
   const convEngineRef = useRef<VoiceSessionEngine | null>(null);
   const convOnRef = useRef(false);
+  const lastSegmentRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const [partialText, setPartialText] = useState('');
   const [swipeUp, setSwipeUp] = useState(false);
   const voiceSessionRef = useRef<{
@@ -95,6 +96,14 @@ function MobileWorkspace() {
     saveStoredChart(chartData);
   }, [chartData]);
 
+  const stopConversation = useCallback(async () => {
+    setConvOn(false);
+    setPreviewChart(null);
+    setConvStatus('点语音对话，喊「小周小周」开始');
+    await SherpaAsr.stopListening().catch(() => undefined);
+  }, []);
+  useEffect(() => { convOnRef.current = convOn; }, [convOn]);
+
   // ASR events for the hold-to-talk session only; the drawer keeps its own
   // listeners for in-panel dictation.
   useEffect(() => {
@@ -112,6 +121,9 @@ function MobileWorkspace() {
       SherpaAsr.addListener('segmentResult', (ev) => {
         const engine = convEngineRef.current;
         if (!convOnRef.current || !engine || !ev.text.trim()) return;
+        const now = Date.now();
+        if (ev.text === lastSegmentRef.current.text && now - lastSegmentRef.current.at < 800) return;
+        lastSegmentRef.current = { text: ev.text, at: now };
         const event = engine.feedFinal(ev.text);
         setPreviewChart(null);
         setChartData(engine.chart);
@@ -123,7 +135,7 @@ function MobileWorkspace() {
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(new SpeechSynthesisUtterance(speak));
         }
-        if (event.state === 'ENDED') void stopConversationRef.current?.();
+        if (event.state === 'ENDED') void stopConversation();
       }),
     );
     handles.push(
@@ -147,7 +159,7 @@ function MobileWorkspace() {
         void p.then((h) => h.remove());
       });
     };
-  }, [message]);
+  }, [message, stopConversation]);
 
   const handleSaveConfig = useCallback((next: LlmConfig) => {
     setLlmConfig(next);
@@ -205,31 +217,22 @@ function MobileWorkspace() {
     setAiOpen(true);
   }, []);
 
-  const stopConversationRef = useRef<(() => Promise<void>) | null>(null);
   const toggleConversation = async () => {
-    if (convOn) { await stopConversationRef.current?.(); return; }
+    if (convOn) { await stopConversation(); return; }
     if (!asrStatus.nativeSupported || !asrStatus.modelReady) {
       message.warning('请先在设置中下载离线语音模型');
       setSettingsOpen(true);
       return;
     }
     convEngineRef.current = new VoiceSessionEngine(chartData);
-    convOnRef.current = true;
     setConvOn(true);
     setConvStatus('待唤醒 · 喊「小周小周」');
     try {
       await SherpaAsr.startListening({ continuous: true });
     } catch (err) {
-      convOnRef.current = false; setConvOn(false);
+      setConvOn(false);
       message.error(err instanceof Error ? err.message : '启动语音对话失败');
     }
-  };
-  stopConversationRef.current = async () => {
-    convOnRef.current = false;
-    setConvOn(false);
-    setPreviewChart(null);
-    setConvStatus('点语音对话，喊「小周小周」开始');
-    await SherpaAsr.stopListening().catch(() => undefined);
   };
 
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {

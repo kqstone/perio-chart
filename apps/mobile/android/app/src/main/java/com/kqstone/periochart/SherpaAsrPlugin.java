@@ -55,6 +55,9 @@ public class SherpaAsrPlugin extends Plugin {
     private static final long MAX_DICTATION_MS = 60_000L;
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
+    // Ordered queue for continuous-mode segment re-recognition (must not block
+    // the audio loop, segments must emit in spoken order).
+    private final ExecutorService segmentExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean isDownloading = new AtomicBoolean(false);
     private final AtomicBoolean isListening = new AtomicBoolean(false);
 
@@ -410,6 +413,17 @@ public class SherpaAsrPlugin extends Plugin {
         }
     }
 
+    private void emitSegmentAsync(short[] segCache, int segLen, String streamingText) {
+        short[] copy = new short[segLen];
+        System.arraycopy(segCache, 0, copy, 0, segLen);
+        segmentExecutor.execute(() -> {
+            String clean = runOfflinePass(copy, copy.length);
+            JSObject seg = new JSObject();
+            seg.put("text", clean.isEmpty() ? streamingText : clean);
+            notifyListeners("segmentResult", seg);
+        });
+    }
+
     private void runAsrLoop(AudioRecord record) {
         OnlineStream stream = null;
         StringBuilder committed = new StringBuilder();
@@ -419,6 +433,12 @@ public class SherpaAsrPlugin extends Plugin {
 
         short[] pcmCache = new short[(int) (MAX_DICTATION_MS / 1000) * SAMPLE_RATE];
         int pcmLen = 0;
+        // Continuous mode: buffer each endpoint segment's PCM so SenseVoice can
+        // re-recognize it. Raw streaming zipformer output duplicates tokens
+        // badly on digit dictation (三四三 -> 三三四四三三); the offline pass
+        // is clean, same as hold-to-talk release.
+        short[] segCache = new short[45 * SAMPLE_RATE];
+        int segLen = 0;
         try {
             stream = recognizer.createStream("");
             short[] shortBuf = new short[SAMPLE_RATE / 10];
@@ -434,6 +454,13 @@ public class SherpaAsrPlugin extends Plugin {
                 if (cacheRoom > 0) {
                     System.arraycopy(shortBuf, 0, pcmCache, pcmLen, cacheRoom);
                     pcmLen += cacheRoom;
+                }
+                if (continuousMode) {
+                    int segRoom = Math.min(read, segCache.length - segLen);
+                    if (segRoom > 0) {
+                        System.arraycopy(shortBuf, 0, segCache, segLen, segRoom);
+                        segLen += segRoom;
+                    }
                 }
 
                 float[] floats = new float[read];
@@ -452,9 +479,7 @@ public class SherpaAsrPlugin extends Plugin {
                 if (recognizer.isEndpoint(stream)) {
                     if (!currentSegment.isEmpty()) {
                         if (continuousMode) {
-                            JSObject seg = new JSObject();
-                            seg.put("text", currentSegment);
-                            notifyListeners("segmentResult", seg);
+                            emitSegmentAsync(segCache, segLen, currentSegment);
                         } else {
                             if (committed.length() > 0) committed.append("，");
                             committed.append(currentSegment);
@@ -462,6 +487,7 @@ public class SherpaAsrPlugin extends Plugin {
                     }
                     recognizer.reset(stream);
                     lastSegment = "";
+                    segLen = 0;
                 } else {
                     lastSegment = currentSegment;
                 }
@@ -493,9 +519,7 @@ public class SherpaAsrPlugin extends Plugin {
             if (continuousMode) {
                 String tailText = latestFullTranscript.trim();
                 if (!tailText.isEmpty()) {
-                    JSObject seg = new JSObject();
-                    seg.put("text", tailText);
-                    notifyListeners("segmentResult", seg);
+                    emitSegmentAsync(segCache, segLen, tailText);
                 }
             } else {
                 String offlineText = runOfflinePass(pcmCache, pcmLen);
