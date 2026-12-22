@@ -173,8 +173,23 @@ function lockHolderId(): string {
   return id;
 }
 
-function computeStats(chartId: string, chartDate: string, data: ChartData): ChartStats {
-  return { chartId, chartDate, data, ...computeExamStats(data) };
+function computeStats(
+  chartId: string,
+  chartDate: string,
+  data: ChartData,
+  praInputs: PraInputs,
+  birthDate: string,
+  visibleItems: PerioItem[] | null
+): ChartStats {
+  const stats = computeExamStats(data);
+  return {
+    chartId,
+    chartDate,
+    data,
+    ...stats,
+    pra: computePra(stats, praInputs, birthDate, chartDate, visibleItems),
+    praInputs,
+  };
 }
 
 export default function App({
@@ -1331,7 +1346,20 @@ export default function App({
       .then((details) => {
         if (cancelled) return;
         const rows = details
-          .map((d) => computeStats(d.id, d.chart_date, buildChartData(d.data)))
+          .map((d) =>
+            computeStats(
+              d.id,
+              d.chart_date,
+              buildChartData(d.data),
+              {
+                boneLossPercent: d.bone_loss_percent,
+                smoking: d.smoking ?? '',
+                systemic: d.systemic ?? '',
+              },
+              activePatient.birth_date,
+              d.visible_items
+            )
+          )
           .sort((a, b) => a.chartDate.localeCompare(b.chartDate));
         setStatsRows(rows);
       })
@@ -2073,7 +2101,7 @@ export default function App({
                               ✕
                             </button>
                           </div>
-                          <CurrentStatsPanel stats={currentStats} visibleItems={visibleItems} pra={currentPra} praInputs={praInputs} />
+                          <CurrentStatsPanel stats={currentStats} visibleItems={visibleItems} />
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (
