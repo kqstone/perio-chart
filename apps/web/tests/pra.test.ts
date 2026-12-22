@@ -23,8 +23,7 @@ const baseStats: ExamStats = {
   plaqueTotalSites: 112,
   recMaxLabel: '',
   psrSextants: Array.from({ length: 6 }, () => ({ score: 0, asterisk: false })),
-  psrTotal: 0,
-  psrRisk: 'low',
+  psrMax: 0,
 };
 
 describe('computeExamStats', () => {
@@ -48,7 +47,7 @@ describe('computeExamStats', () => {
     expect(stats.furcationTeeth).toBe(1);
   });
 
-  it('computes PD distribution and simplified PSR total/risk', () => {
+  it('computes PD distribution and simplified PSR sextants/max', () => {
     const chart = createDefaultChartData();
     for (const fdi of Object.keys(chart)) {
       chart[fdi] = { ...createDefaultToothData(), probing_depth_buccal: [2, 2, 2], probing_depth_lingual: [2, 2, 2] };
@@ -61,8 +60,7 @@ describe('computeExamStats', () => {
     expect(stats.pdDistribution[1]).toBe(1);
     expect(stats.psrSextants[0]).toEqual({ score: 4, asterisk: true });
     expect(stats.psrSextants[3].score).toBeNull();
-    expect(stats.psrTotal).toBe(4);
-    expect(stats.psrRisk).toBe('low');
+    expect(stats.psrMax).toBe(4);
   });
 
   it('PSR excludes third molars and merges single-tooth sextants', () => {
@@ -79,7 +77,7 @@ describe('computeExamStats', () => {
     expect(stats.psrSextants[0].score).toBe(0);
     expect(stats.psrSextants[2].score).toBeNull();
     expect(stats.psrSextants[1].score).toBe(4);
-    expect(stats.psrTotal).toBe(4);
+    expect(stats.psrMax).toBe(4);
   });
 
   it('does not count implant furcation in stats', () => {

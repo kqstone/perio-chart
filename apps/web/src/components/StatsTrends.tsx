@@ -8,7 +8,6 @@ import {
   type ToothData,
 } from '@kqstone/perio-chart';
 import {
-  PSR_RISK_LABELS,
   RISK_LABELS,
   SMOKING_LABELS,
   SYSTEMIC_LABELS,
@@ -160,7 +159,7 @@ export const CurrentStatsPanel: React.FC<{
         ) : null}
         {visible.has('pd') ? (
           <div className="stats-mini stats-psr">
-            <span>简化 PSR 六分区 · 总分 {stats.psrTotal}（{PSR_RISK_LABELS[stats.psrRisk]}）</span>
+            <span>简化 PSR 六分区 · 最高 {stats.psrMax == null ? 'X' : stats.psrMax} 分</span>
             <div className="psr-sextants">
               {stats.psrSextants.map((s, i) => (
                 <span key={i} className="psr-sextant">

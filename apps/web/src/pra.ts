@@ -53,24 +53,8 @@ export interface ExamStats {
   recMaxLabel: string;
   /** Simplified PSR sextants in display order; score null = X (all missing). */
   psrSextants: Array<{ score: number | null; asterisk: boolean }>;
-  psrTotal: number;
-  psrRisk: PsrRisk;
-}
-
-export type PsrRisk = 'low' | 'moderate' | 'high' | 'veryHigh';
-
-export const PSR_RISK_LABELS: Record<PsrRisk, string> = {
-  low: '低风险（0–6）',
-  moderate: '中风险（7–12）',
-  high: '高风险（13–18）',
-  veryHigh: '极高风险（19–24）',
-};
-
-export function psrRiskOf(total: number): PsrRisk {
-  if (total >= 19) return 'veryHigh';
-  if (total >= 13) return 'high';
-  if (total >= 7) return 'moderate';
-  return 'low';
+  /** Highest sextant score; standard PSR has no total or risk grade. */
+  psrMax: number | null;
 }
 
 // Standard PSR sextants (third molars excluded), display order:
@@ -181,7 +165,8 @@ export function computeExamStats(data: ChartData): ExamStats {
     if (s.asterisk) target.asterisk = true;
     psrSextants[i] = { score: null, asterisk: false };
   });
-  const psrTotal = psrSextants.reduce((sum, s) => sum + (s.score ?? 0), 0);
+  const psrScores = psrSextants.map((s) => s.score).filter((s): s is number => s != null);
+  const psrMax = psrScores.length ? Math.max(...psrScores) : null;
 
   const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
   return {
@@ -205,8 +190,7 @@ export function computeExamStats(data: ChartData): ExamStats {
     plaqueTotalSites: probableTeeth * 4,
     recMaxLabel,
     psrSextants,
-    psrTotal,
-    psrRisk: psrRiskOf(psrTotal),
+    psrMax,
   };
 }
 
