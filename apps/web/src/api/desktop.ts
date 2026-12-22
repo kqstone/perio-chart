@@ -38,6 +38,7 @@ export interface HospitalOpenRequest {
   card: string;
   name: string;
   phone: string;
+  idCard: string;
   gender: 'male' | 'female' | '';
   remark: string;
   visit: string;

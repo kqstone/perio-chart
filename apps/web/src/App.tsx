@@ -286,6 +286,7 @@ export default function App({
     gender: '',
     birth_date: '',
     phone: '',
+    id_card: '',
   });
   const [patientModal, setPatientModal] = useState<{
     open: boolean;
@@ -679,6 +680,7 @@ export default function App({
           gender: detail.gender,
           birth_date: detail.birth_date,
           phone: detail.phone || '',
+          id_card: detail.id_card || '',
         });
         setView('patient');
         setTab(targetTab);
@@ -761,6 +763,7 @@ export default function App({
             gender: request.gender,
             birth_date: '',
             phone: request.phone,
+            id_card: request.idCard,
           },
         });
         if (!request.card) {
@@ -821,6 +824,7 @@ export default function App({
             gender: fresh.gender,
             birth_date: fresh.birth_date,
             phone: fresh.phone || '',
+            id_card: fresh.id_card || '',
           });
           throw new Error('患者信息已被其他设备修改，已刷新为最新，请核对后重新保存', {
             cause: err,
@@ -835,6 +839,7 @@ export default function App({
         gender: updated.gender,
         birth_date: updated.birth_date,
         phone: updated.phone || '',
+        id_card: updated.id_card || '',
       });
       setPatientModal({ open: false, mode: 'edit' });
       message.success('患者信息已保存');
@@ -1296,6 +1301,7 @@ export default function App({
             gender: '',
             birth_date: '',
             phone: '',
+            id_card: '',
           });
           targetPatientId = createdPatient.id;
         }
@@ -1741,6 +1747,10 @@ export default function App({
                     <label>
                       联系电话
                       <Input size="large" readOnly value={draft.phone || '未填写'} />
+                    </label>
+                    <label>
+                      身份证号
+                      <Input size="large" readOnly value={draft.id_card || '未填写'} />
                     </label>
                     <label>
                       吸烟（最近一次检查）
@@ -2393,6 +2403,7 @@ export default function App({
                 gender: activePatient.gender,
                 birth_date: activePatient.birth_date,
                 phone: activePatient.phone || '',
+                id_card: activePatient.id_card || '',
               }
             : undefined
         }

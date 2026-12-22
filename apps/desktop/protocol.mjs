@@ -2,15 +2,27 @@
 // extension. Kept Electron-free so tests can drive it directly.
 //
 // Only one action exists: periochart://open?card=..&name=..&phone=..
-// &sex=..&remark=..&visit=..  Anything else (other hosts/actions,
+// &sex=..&remark=..&visit=..&idCard=..  Anything else (other hosts/actions,
 // oversized or malformed values) is rejected, so a stray web page
 // invoking the protocol cannot stuff arbitrary data into the app.
 
-const MAX = { card: 64, name: 128, phone: 32, remark: 200, visit: 32 };
+const MAX = { card: 64, name: 128, phone: 32, remark: 200, visit: 32, idCard: 18 };
 // Card numbers are alphanumeric with a few separators; anything else
 // (spaces, quotes, slashes) is not a card number.
 const CARD_PATTERN = /^[A-Za-z0-9][A-Za-z0-9\-_]*$/;
 const PHONE_PATTERN = /^[+0-9][0-9\- ]*$/;
+const ID_CARD_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const ID_CARD_CHECK_CODES = '10X98765432';
+
+/** GB 11643 check-digit validation for 18-digit ID cards (15-digit legacy passes format only). */
+export function isValidIdCard(value) {
+  const v = String(value || '').trim().toUpperCase();
+  if (/^\d{15}$/.test(v)) return true;
+  if (!/^\d{17}[\dX]$/.test(v)) return false;
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) sum += Number(v[i]) * ID_CARD_WEIGHTS[i];
+  return ID_CARD_CHECK_CODES[sum % 11] === v[17];
+}
 
 export function normalizeSex(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -48,6 +60,10 @@ export function parseProtocolUrl(raw) {
   if (card && !CARD_PATTERN.test(card)) return null;
   if (phone && !PHONE_PATTERN.test(phone)) return null;
   if (!card && !name) return null;
+  // An invalid ID card is dropped, not fatal: the rest of the request
+  // (card / name) is still usable and the doctor can type it by hand.
+  const rawIdCard = clean(url.searchParams.get('idCard'), MAX.idCard).toUpperCase();
+  const idCard = isValidIdCard(rawIdCard) ? rawIdCard : '';
 
   return {
     card,
@@ -56,6 +72,7 @@ export function parseProtocolUrl(raw) {
     gender: normalizeSex(url.searchParams.get('sex')),
     remark: clean(url.searchParams.get('remark'), MAX.remark),
     visit: clean(url.searchParams.get('visit'), MAX.visit),
+    idCard,
   };
 }
 

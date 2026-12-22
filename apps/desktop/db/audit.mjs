@@ -9,7 +9,7 @@ const TOOTH_TYPE_LABELS = {
 };
 const SMOKING_LABELS = { '': '未记录', none: '不吸烟', light: '吸烟<20支/天', heavy: '吸烟≥20支/天' };
 const SYSTEMIC_LABELS = { '': '未记录', none: '无', present: '有' };
-const PATIENT_FIELD_LABELS = { name: '姓名', record_no: '病历号', gender: '性别', birth_date: '出生日期', phone: '联系电话' };
+const PATIENT_FIELD_LABELS = { name: '姓名', record_no: '病历号', gender: '性别', birth_date: '出生日期', phone: '联系电话', id_card: '身份证号' };
 const GENDER_LABELS = { male: '男', female: '女', '': '未填写' };
 
 export const MAX_CHANGES = 200;
@@ -126,6 +126,11 @@ export function diffPatient(before, after) {
       if (field === 'gender') {
         oldV = GENDER_LABELS[oldV || ''] ?? oldV;
         newV = GENDER_LABELS[newV || ''] ?? newV;
+      }
+      if (field === 'id_card') {
+        // Never put a full ID number in the audit trail.
+        oldV = oldV ? `****${String(oldV).slice(-4)}` : '未填写';
+        newV = newV ? `****${String(newV).slice(-4)}` : '未填写';
       }
       changes.push({ path: field, label, old: oldV, new: newV });
     }

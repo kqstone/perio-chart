@@ -9,7 +9,7 @@ test('parses a full open request', () => {
   );
   assert.deepEqual(req, {
     card: '10265001', name: '张三', phone: '13800000000',
-    gender: 'male', remark: 'SRP1', visit: '复诊',
+    gender: 'male', remark: 'SRP1', visit: '复诊', idCard: '',
   });
 });
 
@@ -53,4 +53,14 @@ test('findProtocolUrl scans argv', () => {
     'periochart://open?card=1');
   assert.equal(findProtocolUrl(['app.exe']), null);
   assert.equal(findProtocolUrl(null), null);
+});
+
+test('idCard passes only with a valid check digit', () => {
+  // Synthetic ID with a correct GB 11643 check digit.
+  const ok = parseProtocolUrl('periochart://open?card=1&idCard=110101199003077758');
+  assert.equal(ok.idCard, '110101199003077758');
+  const bad = parseProtocolUrl('periochart://open?card=1&idCard=110101199003077750');
+  assert.equal(bad.idCard, '');
+  const junk = parseProtocolUrl('periochart://open?card=1&idCard=abc');
+  assert.equal(junk.idCard, '');
 });

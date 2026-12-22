@@ -49,6 +49,7 @@ PATIENT_FIELD_LABELS = {
     "gender": "性别",
     "birth_date": "出生日期",
     "phone": "联系电话",
+    "id_card": "身份证号",
 }
 GENDER_LABELS = {"male": "男", "female": "女", "": "未填写"}
 
@@ -219,6 +220,10 @@ def diff_patient(before: dict, after: dict) -> list[dict]:
             if field == "gender":
                 old = GENDER_LABELS.get(old or "", old)
                 new = GENDER_LABELS.get(new or "", new)
+            if field == "id_card":
+                # Never put a full ID number in the audit trail.
+                old = f"****{old[-4:]}" if old else "未填写"
+                new = f"****{new[-4:]}" if new else "未填写"
             changes.append({"path": field, "label": label, "old": old, "new": new})
     return changes
 
@@ -230,6 +235,7 @@ def patient_state(patient: Patient) -> dict:
         "gender": patient.gender,
         "birth_date": patient.birth_date,
         "phone": patient.phone or "",
+        "id_card": patient.id_card or "",
     }
 
 

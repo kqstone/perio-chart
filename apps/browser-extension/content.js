@@ -40,6 +40,7 @@
     if (card.sex) params.set('sex', card.sex);
     if (card.remark) params.set('remark', card.remark);
     if (card.returnVisitState) params.set('visit', card.returnVisitState);
+    if (card.idCard) params.set('idCard', card.idCard);
     var url = 'periochart://open?' + params.toString();
     // Hidden iframe triggers the external protocol without navigating
     // the queue page or touching its hash route.
@@ -48,6 +49,63 @@
     frame.src = url;
     document.body.appendChild(frame);
     window.setTimeout(function () { frame.remove(); }, 1000);
+  }
+
+  // The ID card number is not in the card object; it only appears in
+  // the left patient-info panel once the patient is selected. Read it
+  // from there (never logged, only sent to the local desktop app).
+  function readLeftPanel() {
+    var result = { name: '', card: '', idCard: '' };
+    var rows = document.querySelectorAll('.patient-info .info-column');
+    for (var i = 0; i < rows.length; i += 1) {
+      var row = rows[i];
+      var text = (row.textContent || '').replace(/\s+/g, ' ').trim();
+      var input = row.querySelector('input, textarea, select');
+      var value = input && input.value ? String(input.value).trim() : '';
+      if (!value) {
+        value = text.replace(/^(姓名|卡号|身份证号|联系电话|余额|下次预约时间)[:：]?/, '').trim();
+      }
+      if (/身份证/.test(text)) {
+        var match = value.match(/\d{17}[\dXx]|\d{15}/);
+        result.idCard = match ? match[0].toUpperCase() : '';
+      } else if (/卡号/.test(text)) {
+        result.card = value;
+      } else if (/姓名/.test(text)) {
+        result.name = value;
+      }
+    }
+    return result;
+  }
+
+  function leftPanelMatches(card, left) {
+    if (card.icCardNo && left.card) return left.card === card.icCardNo;
+    if (card.patientName && left.name) return left.name === card.patientName;
+    return false;
+  }
+
+  function openWithIdCard(card, cardEl) {
+    var left = readLeftPanel();
+    if (leftPanelMatches(card, left) && left.idCard) {
+      card.idCard = left.idCard;
+      openDesktop(card);
+      return;
+    }
+    // Select the patient programmatically so the left panel fills in,
+    // then poll until it shows this patient (name / card match).
+    try { cardEl.click(); } catch (err) { /* fall through to timeout */ }
+    var tries = 0;
+    var timer = window.setInterval(function () {
+      tries += 1;
+      var panel = readLeftPanel();
+      if (leftPanelMatches(card, panel) && panel.idCard) {
+        window.clearInterval(timer);
+        card.idCard = panel.idCard;
+        openDesktop(card);
+      } else if (tries >= 16) {
+        window.clearInterval(timer);
+        openDesktop(card); // no ID card readable; desktop prompts by hand
+      }
+    }, 100);
   }
 
   function fallbackFromDom(cardEl) {
@@ -65,7 +123,7 @@
       timer: window.setTimeout(function () {
         delete pending[requestId];
         cardEl.removeAttribute('data-perio-request');
-        openDesktop(fallbackFromDom(cardEl));
+        openWithIdCard(fallbackFromDom(cardEl), cardEl);
       }, 800),
     };
     window.postMessage({ type: 'perio:read-card', requestId: requestId }, (window.location.origin && window.location.origin !== 'null' ? window.location.origin : '*'));
@@ -81,7 +139,7 @@
     entry.cardEl.removeAttribute('data-perio-request');
     var card = data.card || {};
     if (!card.patientName && !card.icCardNo) card = fallbackFromDom(entry.cardEl);
-    openDesktop(card);
+    openWithIdCard(card, entry.cardEl);
   });
 
   function addButton(cardEl) {

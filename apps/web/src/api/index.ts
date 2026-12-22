@@ -18,6 +18,7 @@ export interface PatientSummary {
   gender: Gender;
   birth_date: string;
   phone: string;
+  id_card: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -46,6 +47,7 @@ export interface PatientDetail {
   gender: Gender;
   birth_date: string;
   phone: string;
+  id_card: string;
   /** Basic-info optimistic-lock version (chart saves do not bump it). */
   version: number;
   created_at: string;
@@ -65,6 +67,7 @@ export interface PatientPayload {
   birth_date: string;
   record_no: string;
   phone?: string;
+  id_card?: string;
 }
 
 export interface PatientUpdatePayload extends PatientPayload {
@@ -84,6 +87,7 @@ export interface PatientExportPackage {
     gender: Gender;
     birth_date: string;
     phone?: string;
+  id_card?: string;
     charts: Array<{
       chart_date: string;
       data: ChartData;
