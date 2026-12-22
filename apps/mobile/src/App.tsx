@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import {
   PerioChartBoard,
+  VoiceSessionEngine,
   createDefaultChartData,
   type ChartData,
   type ToothData,
@@ -31,6 +32,8 @@ import {
 } from './storage/localStore';
 
 const SHORT_PRESS_MS = 300;
+/** Voice-conversation package (periochart语音录入): same app, continuous dialogue entry. */
+const IS_VOICE_APP = import.meta.env.VITE_VOICE_APP === '1';
 /** Swipe up past this while holding to open the panel instead of auto-filling. */
 const SWIPE_UP_THRESHOLD_PX = 60;
 
@@ -59,6 +62,11 @@ function MobileWorkspace() {
   });
 
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
+  const [convOn, setConvOn] = useState(false);
+  const [convStatus, setConvStatus] = useState('点语音对话，喊「小周小周」开始');
+  const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
+  const convEngineRef = useRef<VoiceSessionEngine | null>(null);
+  const convOnRef = useRef(false);
   const [partialText, setPartialText] = useState('');
   const [swipeUp, setSwipeUp] = useState(false);
   const voiceSessionRef = useRef<{
@@ -94,6 +102,28 @@ function MobileWorkspace() {
     handles.push(
       SherpaAsr.addListener('partialResult', (ev) => {
         if (voiceSessionRef.current?.recording) setPartialText(ev.text);
+        const engine = convEngineRef.current;
+        if (convOnRef.current && engine && ev.text.trim()) {
+          // 边报边填: provisional preview only, committed on segment final.
+          setPreviewChart(engine.previewPartial(ev.text).chart);
+          setConvStatus(ev.text);
+        }
+      }),
+      SherpaAsr.addListener('segmentResult', (ev) => {
+        const engine = convEngineRef.current;
+        if (!convOnRef.current || !engine || !ev.text.trim()) return;
+        const event = engine.feedFinal(ev.text);
+        setPreviewChart(null);
+        setChartData(engine.chart);
+        const cursor = event.cursor;
+        const stateLabel = { WAKE_LISTENING: '待唤醒', ACTIVE: '录入中', PAUSED: '已暂停', ENDED: '已结束' }[event.state];
+        setConvStatus(event.answer ?? `${stateLabel} · ${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`);
+        const speak = event.answer ?? (event.intents.some((i) => i.type === 'WAKE') ? '在' : undefined);
+        if (speak && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(speak));
+        }
+        if (event.state === 'ENDED') void stopConversationRef.current?.();
       }),
     );
     handles.push(
@@ -174,6 +204,33 @@ function MobileWorkspace() {
     setAiInitialTextKey((key) => key + 1);
     setAiOpen(true);
   }, []);
+
+  const stopConversationRef = useRef<(() => Promise<void>) | null>(null);
+  const toggleConversation = async () => {
+    if (convOn) { await stopConversationRef.current?.(); return; }
+    if (!asrStatus.nativeSupported || !asrStatus.modelReady) {
+      message.warning('请先在设置中下载离线语音模型');
+      setSettingsOpen(true);
+      return;
+    }
+    convEngineRef.current = new VoiceSessionEngine(chartData);
+    convOnRef.current = true;
+    setConvOn(true);
+    setConvStatus('待唤醒 · 喊「小周小周」');
+    try {
+      await SherpaAsr.startListening({ continuous: true });
+    } catch (err) {
+      convOnRef.current = false; setConvOn(false);
+      message.error(err instanceof Error ? err.message : '启动语音对话失败');
+    }
+  };
+  stopConversationRef.current = async () => {
+    convOnRef.current = false;
+    setConvOn(false);
+    setPreviewChart(null);
+    setConvStatus('点语音对话，喊「小周小周」开始');
+    await SherpaAsr.stopListening().catch(() => undefined);
+  };
 
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (voicePhase !== 'idle') return;
@@ -309,7 +366,7 @@ function MobileWorkspace() {
       </button>
 
       <ZoomableBoard>
-        <PerioChartBoard chartData={chartData} hideRowLabels onToothChange={handleToothChange} />
+        <PerioChartBoard chartData={previewChart ?? chartData} hideRowLabels onToothChange={handleToothChange} />
       </ZoomableBoard>
 
       {voicePhase !== 'idle' && (
@@ -317,6 +374,10 @@ function MobileWorkspace() {
           <div>{voiceHint}</div>
           {gestureHint && <div className="mobile-voice-gesture">{gestureHint}</div>}
         </div>
+      )}
+
+      {IS_VOICE_APP && (
+        <div className={`mobile-conv-bar${convOn ? ' on' : ''}`}>{convStatus}</div>
       )}
 
       {undoSnapshot && voicePhase === 'idle' && (
@@ -338,19 +399,35 @@ function MobileWorkspace() {
           <span>新建</span>
         </div>
         <div className="mobile-fab-item">
-          <button
-            type="button"
-            className={`mobile-fab mobile-fab-voice${voicePhase !== 'idle' ? ' holding' : ''}`}
-            aria-label="长按语音录入"
-            onPointerDown={handleVoicePressStart}
-            onPointerMove={handleVoicePressMove}
-            onPointerUp={() => void handleVoicePressEnd()}
-            onPointerCancel={() => void handleVoicePressEnd()}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            <AudioOutlined />
-          </button>
-          <span>语音录入</span>
+          {IS_VOICE_APP ? (
+            <>
+              <button
+                type="button"
+                className={`mobile-fab mobile-fab-voice${convOn ? ' holding' : ''}`}
+                aria-label="语音对话"
+                onClick={() => void toggleConversation()}
+              >
+                <AudioOutlined />
+              </button>
+              <span>{convOn ? '结束对话' : '语音对话'}</span>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`mobile-fab mobile-fab-voice${voicePhase !== 'idle' ? ' holding' : ''}`}
+                aria-label="长按语音录入"
+                onPointerDown={handleVoicePressStart}
+                onPointerMove={handleVoicePressMove}
+                onPointerUp={() => void handleVoicePressEnd()}
+                onPointerCancel={() => void handleVoicePressEnd()}
+                onContextMenu={(event) => event.preventDefault()}
+              >
+                <AudioOutlined />
+              </button>
+              <span>语音录入</span>
+            </>
+          )}
         </div>
         <div className="mobile-fab-item">
           <button

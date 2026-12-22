@@ -62,7 +62,8 @@ public class SherpaAsrPlugin extends Plugin {
     private static final String[] HOTWORDS = {
         "左上", "右上", "左下", "右下", "上颌", "下颌", "牙周袋", "探诊", "探诊深度",
         "邻面", "颊侧", "舌侧", "近中", "远中", "出血", "菌斑", "松动", "根分叉",
-        "退缩", "缺失", "余牙", "毫米", "牙龈", "附着丧失", "深度", "种植", "牙冠"
+        "退缩", "缺失", "余牙", "毫米", "牙龈", "附着丧失", "深度", "种植", "牙冠",
+        "小周小周", "腭侧", "阳性", "阴性", "撤销", "暂停", "继续", "结束录入"
     };
 
     private OnlineRecognizer recognizer;
@@ -70,6 +71,9 @@ public class SherpaAsrPlugin extends Plugin {
     private AudioRecord audioRecord;
     private Thread audioThread;
     private volatile String latestFullTranscript = "";
+    // Continuous conversation mode: endpoint segments are emitted as they
+    // finish, no 60s cap, no offline second pass over the whole session.
+    private volatile boolean continuousMode = false;
 
     @PluginMethod
     public void getStatus(PluginCall call) {
@@ -144,6 +148,7 @@ public class SherpaAsrPlugin extends Plugin {
 
     @PluginMethod
     public void startListening(PluginCall call) {
+        continuousMode = Boolean.TRUE.equals(call.getBoolean("continuous", false));
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             requestPermissionForAlias("microphone", call, "microphonePermissionCallback");
             return;
@@ -419,13 +424,13 @@ public class SherpaAsrPlugin extends Plugin {
             short[] shortBuf = new short[SAMPLE_RATE / 10];
 
             while (isListening.get()) {
-                if (System.currentTimeMillis() - startMs >= MAX_DICTATION_MS) {
+                if (!continuousMode && System.currentTimeMillis() - startMs >= MAX_DICTATION_MS) {
                     isListening.set(false);
                     break;
                 }
                 int read = record.read(shortBuf, 0, shortBuf.length);
                 if (read <= 0) continue;
-                int cacheRoom = Math.min(read, pcmCache.length - pcmLen);
+                int cacheRoom = continuousMode ? 0 : Math.min(read, pcmCache.length - pcmLen);
                 if (cacheRoom > 0) {
                     System.arraycopy(shortBuf, 0, pcmCache, pcmLen, cacheRoom);
                     pcmLen += cacheRoom;
@@ -446,8 +451,14 @@ public class SherpaAsrPlugin extends Plugin {
 
                 if (recognizer.isEndpoint(stream)) {
                     if (!currentSegment.isEmpty()) {
-                        if (committed.length() > 0) committed.append("，");
-                        committed.append(currentSegment);
+                        if (continuousMode) {
+                            JSObject seg = new JSObject();
+                            seg.put("text", currentSegment);
+                            notifyListeners("segmentResult", seg);
+                        } else {
+                            if (committed.length() > 0) committed.append("，");
+                            committed.append(currentSegment);
+                        }
                     }
                     recognizer.reset(stream);
                     lastSegment = "";
@@ -455,7 +466,7 @@ public class SherpaAsrPlugin extends Plugin {
                     lastSegment = currentSegment;
                 }
 
-                String combined = combineSegments(committed, lastSegment);
+                String combined = continuousMode ? lastSegment : combineSegments(committed, lastSegment);
                 latestFullTranscript = combined;
                 if (!combined.equals(lastEmitted)) {
                     lastEmitted = combined;
@@ -479,14 +490,23 @@ public class SherpaAsrPlugin extends Plugin {
                 String tail = finalRes != null && finalRes.getText() != null ? finalRes.getText().trim() : "";
                 latestFullTranscript = combineSegments(committed, tail);
             }
-            String offlineText = runOfflinePass(pcmCache, pcmLen);
-            if (!offlineText.isEmpty()) {
-                latestFullTranscript = offlineText;
-            }
-            if (!latestFullTranscript.trim().isEmpty()) {
-                JSObject fin = new JSObject();
-                fin.put("text", latestFullTranscript.trim());
-                notifyListeners("finalResult", fin);
+            if (continuousMode) {
+                String tailText = latestFullTranscript.trim();
+                if (!tailText.isEmpty()) {
+                    JSObject seg = new JSObject();
+                    seg.put("text", tailText);
+                    notifyListeners("segmentResult", seg);
+                }
+            } else {
+                String offlineText = runOfflinePass(pcmCache, pcmLen);
+                if (!offlineText.isEmpty()) {
+                    latestFullTranscript = offlineText;
+                }
+                if (!latestFullTranscript.trim().isEmpty()) {
+                    JSObject fin = new JSObject();
+                    fin.put("text", latestFullTranscript.trim());
+                    notifyListeners("finalResult", fin);
+                }
             }
         } catch (Exception e) {
             Log.e(TAG, "ASR loop error", e);

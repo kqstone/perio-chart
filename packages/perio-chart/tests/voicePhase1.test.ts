@@ -44,7 +44,7 @@ describe('voice L1 parser', () => {
 
 describe('voice session engine', () => {
   it('snake walk: upper buccal distal-to-mesial then next tooth', () => {
-    const e = new VoiceSessionEngine();
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('小周小周，右上颊侧探诊深度');
     e.feedFinal('三四五');
     // 18 buccal storage [MB,B,DB], spoken distal->mesial = DB,B,MB
@@ -52,7 +52,7 @@ describe('voice session engine', () => {
     expect(e.cursor.fdi).toBe(17);
   });
   it('skips missing teeth', () => {
-    const e = new VoiceSessionEngine();
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('右上八缺牙');
     e.feedFinal('右上颊侧探诊深度');
     e.feedFinal('二二二');
@@ -60,7 +60,7 @@ describe('voice session engine', () => {
     expect(e.chart['17'].probing_depth_buccal).toEqual([2, 2, 2]);
   });
   it('negative GM, correction and undo transaction', () => {
-    const e = new VoiceSessionEngine();
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('左下舌侧牙龈退缩，从远中往近中');
     e.feedFinal('负二负一零');
     expect(e.chart['31'].recession_lingual).toEqual([0, -1, -2]);
@@ -70,7 +70,7 @@ describe('voice session engine', () => {
     expect(e.chart['31'].recession_lingual).toEqual([0, -1, -2]);
   });
   it('pause blocks fills, resume restores, query answers', () => {
-    const e = new VoiceSessionEngine();
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('右上颊侧探诊深度');
     e.feedFinal('三三三');
     e.feedFinal('暂停');
@@ -83,15 +83,25 @@ describe('voice session engine', () => {
     expect(ev.answer).toContain('3');
   });
   it('partial does not commit', () => {
-    const e = new VoiceSessionEngine();
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     const ev = e.feedPartial('三四三');
     expect(ev.commitState).toBe('PROVISIONAL');
     expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
   });
   it('exception default fills remaining stage teeth', () => {
-    const e = new VoiceSessionEngine();
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('右上颊侧牙龈退缩');
     e.feedFinal('其他都是零');
     expect(e.chart['11'].recession_buccal).toEqual([0, 0, 0]);
+  });
+
+  it('wake gate blocks fills before wake, preview fills provisionally', () => {
+    const e = new VoiceSessionEngine();
+    e.feedFinal('三三三');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
+    e.feedFinal('小周小周');
+    const pv = e.previewPartial('三四');
+    expect(pv.chart['18'].probing_depth_buccal[2]).toBe(3);
+    expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
   });
 });

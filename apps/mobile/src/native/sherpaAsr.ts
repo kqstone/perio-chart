@@ -33,7 +33,7 @@ export interface SherpaAsrPlugin {
   downloadModel(): Promise<{ ready: boolean }>;
   warmUp(): Promise<{ warmed: boolean }>;
   deleteModel(): Promise<{ deleted: boolean }>;
-  startListening(): Promise<{ started: boolean }>;
+  startListening(options?: { continuous?: boolean }): Promise<{ started: boolean }>;
   stopListening(): Promise<{ text: string }>;
   addListener(
     eventName: 'downloadProgress',
@@ -41,6 +41,10 @@ export interface SherpaAsrPlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'partialResult',
+    listenerFunc: (event: AsrTextEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'segmentResult',
     listenerFunc: (event: AsrTextEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
@@ -95,11 +99,11 @@ export const SherpaAsr: SherpaAsrPlugin = {
     }
     return NativeSherpaAsr.deleteModel();
   },
-  async startListening() {
+  async startListening(options?: { continuous?: boolean }) {
     if (!isNativeAndroid()) {
       throw new Error('当前非 Android 客户端环境，请使用输入法语音或键盘输入');
     }
-    return NativeSherpaAsr.startListening();
+    return NativeSherpaAsr.startListening(options);
   },
   async stopListening() {
     if (!isNativeAndroid()) {

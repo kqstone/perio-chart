@@ -29,6 +29,15 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    flavorDimensions "app"
+    productFlavors {
+        standard { dimension "app" }
+        // periochart语音录入: coexists with the standard package.
+        voice {
+            dimension "app"
+            applicationIdSuffix ".voice"
+        }
+    }
     signingConfigs {
         if (hasReleaseSigning) {
             release {

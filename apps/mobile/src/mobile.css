@@ -176,3 +176,22 @@ body,
   transform: scale(1.12);
   box-shadow: 0 0 0 10px rgba(255, 77, 79, 0.18), 0 6px 18px rgba(255, 77, 79, 0.45);
 }
+
+.mobile-conv-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: 90vw;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.mobile-conv-bar.on { background: rgba(13, 148, 136, 0.92); }

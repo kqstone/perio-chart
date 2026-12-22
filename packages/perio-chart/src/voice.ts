@@ -373,6 +373,16 @@ export class VoiceSessionEngine {
     return undefined;
   }
 
+  /** Partial transcript: provisional chart preview (边报边填), committed chart untouched. */
+  previewPartial(text: string): { chart: ChartData; event: VoiceProtocolEvent } {
+    const event = this.feedPartial(text);
+    if (this.state !== 'ACTIVE') return { chart: clone(this.chart), event };
+    const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
+    ghost.cursor = clone(this.cursor); ghost.state = this.state;
+    ghost.feedFinal(text);
+    return { chart: ghost.chart, event: { ...event, cursor: clone(ghost.cursor) } };
+  }
+
   /** Partial transcript: provisional intents only, chart untouched. */
   feedPartial(text: string): VoiceProtocolEvent {
     const intents = parseVoiceUtterance(text);
@@ -390,6 +400,15 @@ export class VoiceSessionEngine {
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
+    // Wake gate: before 小周小周 (or after 结束) dictation/chitchat fills nothing.
+    if ((this.state === 'WAKE_LISTENING' || this.state === 'ENDED')
+      && !intents.some((i) => i.type === 'WAKE')) {
+      return {
+        schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
+        commitState: 'ROLLED_BACK', kind: 'STATE', intents: [{ type: 'IGNORE', reason: 'chitchat' }],
+        state: this.state, cursor: clone(this.cursor),
+      };
+    }
     if (this.state === 'PAUSED' && !intents.some((i) => i.type === 'RESUME' || i.type === 'WAKE' || i.type === 'END_SESSION')) {
       return {
         schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
