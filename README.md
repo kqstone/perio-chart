@@ -71,9 +71,9 @@ docker compose up -d
 
 ### 桌面版 / 安卓版下载
 
-安装包在 [Releases](https://github.com/kqstone/perio-chart/releases) 里，桌面版和安卓版是分开的预发布（`desktop-v*`、`mobile-v*`），取最新的：
+安装包在 [Releases](https://github.com/kqstone/perio-chart/releases) 里，桌面版和安卓版是分开的预发布（`client-v*`、`mobile-v*`），取最新的：
 
-- Windows：`perio-chart-desktop-*-setup.exe`。安装包没有代码签名，首次运行 Windows 可能弹 SmartScreen 提示，确认来源后继续即可。数据存在本机，单用户、无登录。
+- Windows：`perio-chart-client-*-setup.exe`。安装包没有代码签名，首次运行 Windows 可能弹 SmartScreen 提示，确认来源后继续即可。数据存在本机，单用户、无登录。
 - Android：`perio-chart-mobile-*.apk`，直接安装。语音录入的离线模型和 LLM API 在应用设置里配（见上文功能说明）。
 
 ### npm 包接入

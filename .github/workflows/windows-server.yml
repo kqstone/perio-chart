@@ -71,7 +71,7 @@ jobs:
       - name: Silent install / service / uninstall cycle
         shell: pwsh
         run: |
-          $setup = "dist\installer\PerioChart-Setup-0.1.0.exe"
+          $setup = "dist\installer\PerioChart-Server-Setup-0.1.0.exe"
           $proc = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "installer exit $($proc.ExitCode)" }
           $svc = Get-Service PerioChartService -ErrorAction Stop
@@ -107,8 +107,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: perio-chart-windows-installer
+          name: perio-chart-server-windows-installer
           path: |
-            dist/installer/PerioChart-Setup-0.1.0.exe
-            dist/installer/PerioChart-Setup-0.1.0.exe.sha256
+            dist/installer/PerioChart-Server-Setup-0.1.0.exe
+            dist/installer/PerioChart-Server-Setup-0.1.0.exe.sha256
           if-no-files-found: error

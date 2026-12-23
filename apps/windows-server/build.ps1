@@ -5,7 +5,7 @@
 #   .\apps\windows-server\build.ps1 -Phase installer
 #
 # Prerequisites: Node 22 + pnpm 10, Python 3.12, Inno Setup 6 (ISCC.exe).
-# Output: dist\installer\PerioChart-Setup-<version>.exe (+ .sha256)
+# Output: dist\installer\PerioChart-Server-Setup-<version>.exe (+ .sha256)
 param(
     [ValidateSet("all", "stage", "installer")]
     [string]$Phase = "all",
@@ -81,7 +81,7 @@ if ($Phase -in @("all", "installer")) {
     }
     if (-not $Iscc) { throw "ISCC.exe not found; install Inno Setup 6" }
     Invoke-Checked $Iscc @("/DAppVersion=$Version", (Join-Path $PSScriptRoot "installer.iss"))
-    $Setup = Join-Path $Repo "dist\installer\PerioChart-Setup-$Version.exe"
+    $Setup = Join-Path $Repo "dist\installer\PerioChart-Server-Setup-$Version.exe"
     $Hash = (Get-FileHash $Setup -Algorithm SHA256).Hash.ToLower()
     "$Hash  $(Split-Path $Setup -Leaf)" |
         Set-Content "$Setup.sha256" -Encoding ascii
