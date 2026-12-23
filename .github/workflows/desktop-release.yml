@@ -1,37 +1,44 @@
 name: Desktop release (Windows)
 
-# Build the Windows NSIS installer when main changes in ways that affect
-# the desktop app (shared chart UI, web app, desktop wrapper,
-# desktop SQLite store). Docs/mobile-only pushes do not trigger a build.
+# Reusable Windows client (NSIS) build. The unified release workflow
+# decides when a rebuild is needed and publishes the bundle; this
+# workflow only produces the artifact.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "packages/perio-chart/src/**"
-      - "packages/perio-chart/package.json"
-      - "apps/web/src/**"
-      - "apps/web/index.html"
-      - "apps/web/public/**"
-      - "apps/web/vite.config.ts"
-      - "apps/web/package.json"
-      - "apps/desktop/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".github/workflows/desktop-release.yml"
+  workflow_call:
+    inputs:
+      build_number:
+        description: Monotonic build number (version suffix)
+        required: true
+        type: number
+    outputs:
+      version:
+        value: ${{ jobs.build-desktop.outputs.version }}
+      asset:
+        value: ${{ jobs.build-desktop.outputs.asset }}
+      artifact:
+        value: ${{ jobs.build-desktop.outputs.artifact }}
   workflow_dispatch:
+    inputs:
+      build_number:
+        description: Build number (0 = workflow run number)
+        required: false
+        type: number
+        default: 0
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: desktop-release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-desktop:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      asset: ${{ steps.meta.outputs.asset }}
+      artifact: ${{ steps.meta.outputs.artifact }}
     defaults:
       run:
         shell: bash
@@ -64,7 +71,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           version=$(node -p "require('./package.json').version")
-          export DESKTOP_VERSION="$version-build.$GITHUB_RUN_NUMBER"
+          build_number=${{ inputs.build_number }}
+          if [ "$build_number" -eq 0 ]; then build_number=$GITHUB_RUN_NUMBER; fi
+          export DESKTOP_VERSION="$version-build.$build_number"
           echo "DESKTOP_VERSION=$DESKTOP_VERSION" >> "$GITHUB_ENV"
           echo "Building version $DESKTOP_VERSION"
           npx electron-builder --win --publish never \
@@ -91,6 +100,7 @@ jobs:
           test "$missing" -eq 0
 
       - name: Package installer with checksum
+        id: meta
         run: |
           mkdir -p dist-desktop
           exe=$(ls apps/desktop/release/*.exe | head -n 1)
@@ -99,6 +109,9 @@ jobs:
           cd dist-desktop
           sha256sum *.exe > "$(basename "$exe").sha256"
           ls -lh
+          echo "version=$DESKTOP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "asset=$(basename "$exe")" >> "$GITHUB_OUTPUT"
+          echo "artifact=perio-chart-client-$DESKTOP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -108,24 +121,5 @@ jobs:
             dist-desktop/*.exe
             dist-desktop/*.exe.sha256
           if-no-files-found: error
+          retention-days: 7
 
-      # One prerelease per build; version increases with the workflow
-      # run number, mirroring the mobile APK releases.
-      - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="client-v$DESKTOP_VERSION"
-          notes="Windows NSIS installer (unsigned) built from main @ $GITHUB_SHA (version $DESKTOP_VERSION)."
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist-desktop/*.exe dist-desktop/*.exe.sha256 --clobber
-          else
-            gh release create "$tag" \
-              dist-desktop/*.exe \
-              dist-desktop/*.exe.sha256 \
-              --prerelease \
-              --target "$GITHUB_SHA" \
-              --title "PerioChart client $DESKTOP_VERSION" \
-              --notes "$notes"
-          fi

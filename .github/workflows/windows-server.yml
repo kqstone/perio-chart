@@ -3,13 +3,30 @@ name: Windows server installer
 # Standalone single-machine build: SQLite API tests, PyInstaller
 # onedir, smoke test against the frozen exe, Inno Setup installer,
 # then a silent install/uninstall cycle on the runner (service
-# registration, health, setup token, data retention). Artifacts only;
-# nothing is published to Releases automatically.
+# registration, health, setup token, data retention). Reusable by the
+# unified release workflow, which publishes the bundle; PR runs keep
+# validating the installer cycle.
 on:
+  workflow_call:
+    inputs:
+      version:
+        description: Installer version (e.g. 0.1.0-build.3)
+        required: true
+        type: string
+    outputs:
+      version:
+        value: ${{ jobs.build.outputs.version }}
+      asset:
+        value: ${{ jobs.build.outputs.asset }}
+      artifact:
+        value: ${{ jobs.build.outputs.artifact }}
   workflow_dispatch:
-  push:
-    branches:
-      - feat/windows-server
+    inputs:
+      version:
+        description: Installer version
+        required: false
+        type: string
+        default: 0.1.0
   pull_request:
     paths:
       - "apps/windows-server/**"
@@ -17,17 +34,25 @@ on:
       - "apps/web/**"
       - "apps/website/**"
       - ".github/workflows/windows-server.yml"
+      - ".github/workflows/unified-release.yml"
+      - "scripts/unified_release.py"
 
 permissions:
   contents: read
 
 concurrency:
   group: windows-server-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      asset: ${{ steps.meta.outputs.asset }}
+      artifact: ${{ steps.meta.outputs.artifact }}
+    env:
+      SERVER_VERSION: ${{ inputs.version || '0.1.0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -50,7 +75,7 @@ jobs:
 
       - name: Build frontends, exe and staging
         shell: pwsh
-        run: .\apps\windows-server\build.ps1 -Phase stage -Version 0.1.0
+        run: .\apps\windows-server\build.ps1 -Phase stage -Version $env:SERVER_VERSION
 
       - name: Smoke test frozen exe
         shell: pwsh
@@ -66,12 +91,12 @@ jobs:
 
       - name: Build installer
         shell: pwsh
-        run: .\apps\windows-server\build.ps1 -Phase installer -Version 0.1.0
+        run: .\apps\windows-server\build.ps1 -Phase installer -Version $env:SERVER_VERSION
 
       - name: Silent install / service / uninstall cycle
         shell: pwsh
         run: |
-          $setup = "dist\installer\PerioChart-Server-Setup-0.1.0.exe"
+          $setup = "dist\installer\PerioChart-Server-Setup-$env:SERVER_VERSION.exe"
           $proc = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "installer exit $($proc.ExitCode)" }
           $svc = Get-Service PerioChartService -ErrorAction Stop
@@ -105,10 +130,19 @@ jobs:
           }
           Write-Host "install cycle ok; data retained at C:\ProgramData\PerioChart"
 
+      - name: Record artifact metadata
+        id: meta
+        shell: pwsh
+        run: |
+          "version=$env:SERVER_VERSION" >> $env:GITHUB_OUTPUT
+          "asset=PerioChart-Server-Setup-$env:SERVER_VERSION.exe" >> $env:GITHUB_OUTPUT
+          "artifact=perio-chart-server-$env:SERVER_VERSION" >> $env:GITHUB_OUTPUT
+
       - uses: actions/upload-artifact@v4
         with:
-          name: perio-chart-server-windows-installer
+          name: perio-chart-server-${{ env.SERVER_VERSION }}
           path: |
-            dist/installer/PerioChart-Server-Setup-0.1.0.exe
-            dist/installer/PerioChart-Server-Setup-0.1.0.exe.sha256
+            dist/installer/PerioChart-Server-Setup-${{ env.SERVER_VERSION }}.exe
+            dist/installer/PerioChart-Server-Setup-${{ env.SERVER_VERSION }}.exe.sha256
           if-no-files-found: error
+          retention-days: 7
