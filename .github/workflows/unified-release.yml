@@ -133,7 +133,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_BUILD: ${{ needs.plan.outputs.android_build }}
-          ANDROID_ASSET: ${{ needs.build-android.outputs.asset }}
+          # asset output is dropped by GitHub secret masking (filename contains key alias); rebuild name from version
+          ANDROID_ASSET: perio-chart-mobile-${{ needs.build-android.outputs.version }}.apk
           ANDROID_VERSION: ${{ needs.build-android.outputs.version }}
           ANDROID_BUILD_NUMBER: ${{ needs.plan.outputs.android_build_number }}
           ANDROID_PREV_ASSET: ${{ needs.plan.outputs.android_prev_asset }}
