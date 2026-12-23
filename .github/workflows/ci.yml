@@ -31,6 +31,8 @@ jobs:
         run: pnpm test
       - name: Desktop store tests
         run: node --test apps/desktop/tests/store.test.mjs
+      - name: Unified release script tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Build package
         run: pnpm run build
       - name: Build playground

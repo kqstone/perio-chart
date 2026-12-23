@@ -1,27 +1,36 @@
 name: Android release APK
 
-# Build a signed release APK when main changes in ways that affect the
-# mobile app. Docs/playground-only pushes do not trigger a build.
+# Reusable signed-APK build. The unified release workflow decides when
+# a rebuild is needed and publishes the bundle; this workflow only
+# produces the artifact. Manual dispatch remains for debugging.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "packages/perio-chart/src/**"
-      - "packages/perio-chart/package.json"
-      - "apps/mobile/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".github/workflows/android-release.yml"
+  workflow_call:
+    inputs:
+      build_number:
+        description: Monotonic build number (versionName suffix)
+        required: true
+        type: number
+    outputs:
+      version:
+        value: ${{ jobs.build-apk.outputs.version }}
+      asset:
+        value: ${{ jobs.build-apk.outputs.asset }}
+      artifact:
+        value: ${{ jobs.build-apk.outputs.artifact }}
   workflow_dispatch:
+    inputs:
+      build_number:
+        description: Build number (0 = workflow run number)
+        required: false
+        type: number
+        default: 0
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   SHERPA_AAR: sherpa-onnx-2.0.1.aar
@@ -31,6 +40,10 @@ env:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      asset: ${{ steps.meta.outputs.asset }}
+      artifact: ${{ steps.meta.outputs.artifact }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,14 +117,17 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           version=$(node -p "require('../package.json').version")
-          export ANDROID_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
-          export ANDROID_VERSION_NAME="$version-build.$GITHUB_RUN_NUMBER"
+          build_number=${{ inputs.build_number }}
+          if [ "$build_number" -eq 0 ]; then build_number=$GITHUB_RUN_NUMBER; fi
+          export ANDROID_VERSION_CODE=$((1000 + build_number))
+          export ANDROID_VERSION_NAME="$version-build.$build_number"
           echo "ANDROID_VERSION_CODE=$ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_NAME=$ANDROID_VERSION_NAME" >> "$GITHUB_ENV"
           echo "Building version $ANDROID_VERSION_NAME (versionCode $ANDROID_VERSION_CODE)"
           ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Verify signature and package APK
+        id: meta
         run: |
           src="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
           test -f "$src"
@@ -123,6 +139,9 @@ jobs:
           cd dist-apk
           sha256sum "$apk" > "$apk.sha256"
           ls -lh
+          echo "version=$ANDROID_VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "asset=$apk" >> "$GITHUB_OUTPUT"
+          echo "artifact=perio-chart-mobile-$ANDROID_VERSION_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -132,24 +151,5 @@ jobs:
             dist-apk/*.apk
             dist-apk/*.apk.sha256
           if-no-files-found: error
+          retention-days: 7
 
-      # One prerelease per build; versionName/versionCode increase with the
-      # workflow run number, so every APK installs over the previous one.
-      - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="mobile-v$ANDROID_VERSION_NAME"
-          notes="Signed release APK built from main @ $GITHUB_SHA (version $ANDROID_VERSION_NAME, versionCode $ANDROID_VERSION_CODE)."
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist-apk/*.apk dist-apk/*.apk.sha256 --clobber
-          else
-            gh release create "$tag" \
-              dist-apk/*.apk \
-              dist-apk/*.apk.sha256 \
-              --prerelease \
-              --target "$GITHUB_SHA" \
-              --title "PerioChart mobile $ANDROID_VERSION_NAME" \
-              --notes "$notes"
-          fi

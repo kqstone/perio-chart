@@ -1,0 +1,167 @@
+name: Unified release
+
+# Every main update publishes one bundle release containing:
+# docker-compose.yml, example.env, the Windows server installer, the
+# Windows client installer and the Android APK. A component is rebuilt
+# only when its files changed since the source commit recorded in the
+# previous bundle's release-manifest.json; otherwise the installer is
+# copied from the previous bundle release. Commits carrying [skip ci]
+# publish nothing, matching the rest of CI.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: Rebuild every component
+        type: boolean
+        default: false
+      force_android:
+        description: Rebuild Android client
+        type: boolean
+        default: false
+      force_client:
+        description: Rebuild Windows client
+        type: boolean
+        default: false
+      force_server:
+        description: Rebuild Windows server
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# Queue instead of cancelling: the queued run diffs against the last
+# published bundle, so it covers every commit merged in between.
+concurrency:
+  group: unified-release-main
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.plan.outputs.skip }}
+      tag: ${{ steps.plan.outputs.tag }}
+      prev_tag: ${{ steps.plan.outputs.prev_tag }}
+      android_build: ${{ steps.plan.outputs.android_build }}
+      android_build_number: ${{ steps.plan.outputs.android_build_number }}
+      android_prev_asset: ${{ steps.plan.outputs.android_prev_asset }}
+      android_prev_version: ${{ steps.plan.outputs.android_prev_version }}
+      android_prev_source_sha: ${{ steps.plan.outputs.android_prev_source_sha }}
+      android_prev_sha256: ${{ steps.plan.outputs.android_prev_sha256 }}
+      android_prev_build_number: ${{ steps.plan.outputs.android_prev_build_number }}
+      client_build: ${{ steps.plan.outputs.client_build }}
+      client_build_number: ${{ steps.plan.outputs.client_build_number }}
+      client_prev_asset: ${{ steps.plan.outputs.client_prev_asset }}
+      client_prev_version: ${{ steps.plan.outputs.client_prev_version }}
+      client_prev_source_sha: ${{ steps.plan.outputs.client_prev_source_sha }}
+      client_prev_sha256: ${{ steps.plan.outputs.client_prev_sha256 }}
+      client_prev_build_number: ${{ steps.plan.outputs.client_prev_build_number }}
+      server_build: ${{ steps.plan.outputs.server_build }}
+      server_build_number: ${{ steps.plan.outputs.server_build_number }}
+      server_prev_asset: ${{ steps.plan.outputs.server_prev_asset }}
+      server_prev_version: ${{ steps.plan.outputs.server_prev_version }}
+      server_prev_source_sha: ${{ steps.plan.outputs.server_prev_source_sha }}
+      server_prev_sha256: ${{ steps.plan.outputs.server_prev_sha256 }}
+      server_prev_build_number: ${{ steps.plan.outputs.server_prev_build_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide rebuild vs copy per component
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=""
+          [ "${{ inputs.force_all }}" = "true" ] && args="$args --force-all"
+          [ "${{ inputs.force_android }}" = "true" ] && args="$args --force-android"
+          [ "${{ inputs.force_client }}" = "true" ] && args="$args --force-client"
+          [ "${{ inputs.force_server }}" = "true" ] && args="$args --force-server"
+          python3 scripts/unified_release.py plan $args
+
+  build-android:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.android_build == 'true'
+    uses: ./.github/workflows/android-release.yml
+    with:
+      build_number: ${{ fromJSON(needs.plan.outputs.android_build_number) }}
+    secrets: inherit
+
+  build-client:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.client_build == 'true'
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      build_number: ${{ fromJSON(needs.plan.outputs.client_build_number) }}
+    secrets: inherit
+
+  build-server:
+    needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.server_build == 'true'
+    uses: ./.github/workflows/windows-server.yml
+    with:
+      version: 0.1.0-build.${{ needs.plan.outputs.server_build_number }}
+    secrets: inherit
+
+  publish:
+    needs: [plan, build-android, build-client, build-server]
+    # Skipped builds (unchanged components) must not block publishing;
+    # a failed or cancelled build must.
+    if: >-
+      always() && needs.plan.result == 'success' &&
+      needs.plan.outputs.skip != 'true' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download freshly built installers
+        if: >-
+          needs.plan.outputs.android_build == 'true' ||
+          needs.plan.outputs.client_build == 'true' ||
+          needs.plan.outputs.server_build == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: perio-chart-*
+          path: incoming
+          merge-multiple: true
+      - name: Assemble and publish bundle release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_BUILD: ${{ needs.plan.outputs.android_build }}
+          ANDROID_ASSET: ${{ needs.build-android.outputs.asset }}
+          ANDROID_VERSION: ${{ needs.build-android.outputs.version }}
+          ANDROID_BUILD_NUMBER: ${{ needs.plan.outputs.android_build_number }}
+          ANDROID_PREV_ASSET: ${{ needs.plan.outputs.android_prev_asset }}
+          ANDROID_PREV_VERSION: ${{ needs.plan.outputs.android_prev_version }}
+          ANDROID_PREV_SOURCE_SHA: ${{ needs.plan.outputs.android_prev_source_sha }}
+          ANDROID_PREV_SHA256: ${{ needs.plan.outputs.android_prev_sha256 }}
+          ANDROID_PREV_BUILD_NUMBER: ${{ needs.plan.outputs.android_prev_build_number }}
+          CLIENT_BUILD: ${{ needs.plan.outputs.client_build }}
+          CLIENT_ASSET: ${{ needs.build-client.outputs.asset }}
+          CLIENT_VERSION: ${{ needs.build-client.outputs.version }}
+          CLIENT_BUILD_NUMBER: ${{ needs.plan.outputs.client_build_number }}
+          CLIENT_PREV_ASSET: ${{ needs.plan.outputs.client_prev_asset }}
+          CLIENT_PREV_VERSION: ${{ needs.plan.outputs.client_prev_version }}
+          CLIENT_PREV_SOURCE_SHA: ${{ needs.plan.outputs.client_prev_source_sha }}
+          CLIENT_PREV_SHA256: ${{ needs.plan.outputs.client_prev_sha256 }}
+          CLIENT_PREV_BUILD_NUMBER: ${{ needs.plan.outputs.client_prev_build_number }}
+          SERVER_BUILD: ${{ needs.plan.outputs.server_build }}
+          SERVER_ASSET: ${{ needs.build-server.outputs.asset }}
+          SERVER_VERSION: ${{ needs.build-server.outputs.version }}
+          SERVER_BUILD_NUMBER: ${{ needs.plan.outputs.server_build_number }}
+          SERVER_PREV_ASSET: ${{ needs.plan.outputs.server_prev_asset }}
+          SERVER_PREV_VERSION: ${{ needs.plan.outputs.server_prev_version }}
+          SERVER_PREV_SOURCE_SHA: ${{ needs.plan.outputs.server_prev_source_sha }}
+          SERVER_PREV_SHA256: ${{ needs.plan.outputs.server_prev_sha256 }}
+          SERVER_PREV_BUILD_NUMBER: ${{ needs.plan.outputs.server_prev_build_number }}
+        run: |
+          python3 scripts/unified_release.py publish \
+            --tag "${{ needs.plan.outputs.tag }}" \
+            --prev-tag "${{ needs.plan.outputs.prev_tag }}" \
+            --incoming-dir incoming \
+            --assets-dir release-assets
