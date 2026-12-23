@@ -1,0 +1,103 @@
+# PerioChart 单机版（Windows 服务）
+
+前后端一体的院内单机部署：一台 Windows 电脑装上后作为服务器，
+院内其他电脑用浏览器访问 `http://<服务器IP>:8080` 即可注册、登录、
+录入牙周检查表。不需要 Docker、不需要单独装数据库。
+
+- 官网 `/`、工作台 `/app/`、API `/api` 同源同端口（FastAPI 托管）
+- 数据库 SQLite（WAL），数据目录 `C:\ProgramData\PerioChart`
+- Windows 服务 `PerioChartService`（WinSW），开机自启、崩溃自动重启
+- 程序目录 `C:\Program Files\PerioChart`，升级只换程序不动数据
+
+> **内网 HTTP 明文提示**：首版为内网 HTTP，账号密码与病历数据在
+> 局域网内不加密传输。只在可信院内网络使用，不要把端口映射到
+> 公网、不要在公用网络（Public）下放行。防火墙规则只放行
+> Private/Domain 网络。
+
+## 安装
+
+1. 以管理员身份运行 `PerioChart-Server-Setup-<版本>.exe`（需 64 位 Windows）。
+2. 安装完成会自动打开本机首次设置页（带一次性令牌）。在服务器
+   本机填写管理员用户名/邮箱/密码，确认访问范围与端口、注册
+   是否开放/审批/邮箱验证码（内网默认：开放注册、无审批、无
+   邮箱验证码），点「完成设置」。
+   - 若浏览器没自动打开：在服务器本机访问
+     `http://127.0.0.1:8080/setup`，令牌在
+     `C:\ProgramData\PerioChart\setup.token` 文件里。
+   - 首次设置只能在服务器本机完成，院内其他电脑打开只会看到
+     「尚未完成首次设置」提示，这是防抢注设计。
+3. 设置完成后工作台在 `http://127.0.0.1:8080/app/`；院内其他
+   电脑用服务器 IP 访问 `http://<服务器IP>:8080/app/`，医生
+   自行注册账号登录。建议给服务器设固定 IP 或 DHCP 保留。
+
+改端口/访问范围后需重启服务并同步改防火墙规则端口（见下）。
+
+## 日常运维
+
+| 操作 | 方法 |
+| --- | --- |
+| 启动/停止/重启 | `services.msc` 里找 PerioChart Server，或管理员 PowerShell `Restart-Service PerioChartService` |
+| 改配置 | 编辑 `C:\ProgramData\PerioChart\.env`（注释见随包 `example.env`），重启服务生效 |
+| 看日志 | `C:\ProgramData\PerioChart\logs\`（服务日志 + perio-server.log） |
+| 手动备份 | `& "C:\Program Files\PerioChart\PerioChartServer.exe" backup-db`，备份落到数据目录 `backups\`（服务运行中也可执行，在线一致性备份） |
+| 忘记管理员密码 | 服务器本机管理员终端运行 `PerioChartServer.exe reset-admin` 按提示重置 |
+| 发布桌面/安卓包 | 把 `.exe`/`.apk` 放进数据目录 `downloads\`，官网下载页自动出现最新版 |
+
+注册开关（开放注册/需审批）在管理界面改即可，`.env` 里只是
+初始值；邮箱验证码开关在 `.env` 的 `PERIO_REQUIRE_EMAIL_CODE`，
+改后重启服务。无 SMTP 时忘记密码由管理员在后台重置。
+
+**备份提醒**：升级前安装器会自动备份数据库，但这防不了硬盘
+损坏。请把 `C:\ProgramData\PerioChart` 纳入院内定期备份
+（至少 `perio.db` 与 `.env`；备份前可先跑一次 `backup-db`
+拿到一致性单文件）。
+
+## 升级
+
+直接运行新版安装包覆盖安装：安装器会停服务 → 自动备份数据库
+到 `backups\perio-backup-<时间>.db` → 替换程序文件 → 按现有
+`.env` 端口刷新防火墙规则 → 启动服务。数据、配置、账号全部
+保留，不会再出现首次设置页。备份失败时安装会中止，不会动
+现有程序。
+
+## 卸载
+
+控制面板卸载或运行卸载程序：停并注销服务、删除防火墙规则、
+删除程序目录。**数据目录 `C:\ProgramData\PerioChart` 保留**
+（含数据库与备份），重装后继续使用原数据；彻底删除请手动
+删该目录。
+
+## 防火墙与网络
+
+安装器创建入站规则「PerioChart Server」：TCP、配置端口、
+仅 Private/Domain 配置文件。服务器网卡若被 Windows 识别为
+公用网络，院内将无法访问——请把网络位置改为专用网络，
+不要把规则改成放行 Public。
+
+## 构建（开发）
+
+前置：Node 22 + pnpm 10、Python 3.12、Inno Setup 6。
+
+```powershell
+.\apps\windows-server\build.ps1            # 前端+exe+安装包全流程
+python apps\windows-server\smoke_test.py --exe dist\PerioChartServer\PerioChartServer.exe
+```
+
+CI（`.github/workflows/windows-server.yml`）在 windows-latest 上
+跑 SQLite 测试、构建、冒烟并产出安装包 artifact（不自动发布）。
+
+源码模式本地运行（非 Windows 亦可）：
+
+```bash
+cd apps/api && python -m app.standalone --data-dir /tmp/perio-data --port 8080
+```
+
+## 已知边界
+
+- 单进程单机：SQLite + 进程内限流状态，不要多开实例共用一个
+  数据目录；院内规模（数十医生）足够。
+- 未签名安装包可能触发 SmartScreen/杀软提示，需管理员确认放行。
+- 桌面端同步默认开（`SYNC_ENABLED=true`，见 example.env）：桌面版
+  可绑定本机账号双向增量同步，数据仍只存本机 SQLite。已装机器
+  升级后数据目录 `.env` 不会自动补这一行，需手动加
+  `SYNC_ENABLED=true` 并重启服务；不需要同步时设为 `false`。

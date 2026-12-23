@@ -1,4 +1,5 @@
 import { isMolar } from '../types';
+import { deepClone } from '../deepClone';
 import type {
   PerioChartLayout,
   PerioLayoutColumn,
@@ -45,7 +46,7 @@ export function interpolateAxis(values: Array<{ value: number; pinned: boolean }
 }
 
 export function pinColumn(layout: PerioChartLayout, arch: 'upper' | 'lower', fdi: number, x: number): PerioChartLayout {
-  const next = structuredClone(layout);
+  const next = deepClone(layout);
   const box = next.match_box;
   const innerLeft = box[0] + (box[2] - box[0]) * COLUMN_INSET;
   const cols = next.columns[arch];
@@ -67,7 +68,7 @@ export function pinColumn(layout: PerioChartLayout, arch: 'upper' | 'lower', fdi
 }
 
 export function pinRow(layout: PerioChartLayout, rowId: string, y: number): PerioChartLayout {
-  const next = structuredClone(layout);
+  const next = deepClone(layout);
   const target = next.rows.find((row) => row.id === rowId);
   if (!target) return next;
   target.y = clamp01(y);
@@ -77,7 +78,7 @@ export function pinRow(layout: PerioChartLayout, rowId: string, y: number): Peri
 }
 
 export function setRowHeight(layout: PerioChartLayout, rowId: string, h: number): PerioChartLayout {
-  const next = structuredClone(layout);
+  const next = deepClone(layout);
   const target = next.rows.find((row) => row.id === rowId);
   if (!target) return next;
   target.h = clampRowH(h);
@@ -87,7 +88,7 @@ export function setRowHeight(layout: PerioChartLayout, rowId: string, h: number)
 }
 
 export function resizeRowFromTop(layout: PerioChartLayout, rowId: string, y: number): PerioChartLayout {
-  const next = structuredClone(layout);
+  const next = deepClone(layout);
   const target = next.rows.find((row) => row.id === rowId);
   if (!target) return next;
   const bottom = target.y + target.h;
@@ -99,7 +100,7 @@ export function resizeRowFromTop(layout: PerioChartLayout, rowId: string, y: num
 }
 
 export function setRowDetect(layout: PerioChartLayout, rowId: string, detect: 'ocr' | 'graphic'): PerioChartLayout {
-  const next = structuredClone(layout);
+  const next = deepClone(layout);
   const target = next.rows.find((row) => row.id === rowId);
   if (!target) return next;
   target.detect = detect;
@@ -127,7 +128,7 @@ export function rowCellSkipped(row: PerioLayoutRow, fdi: number): boolean {
 }
 
 export function unpinAll(layout: PerioChartLayout): PerioChartLayout {
-  const next = structuredClone(layout);
+  const next = deepClone(layout);
   next.columns.upper.forEach((col) => {
     col.pinned = false;
   });

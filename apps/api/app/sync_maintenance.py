@@ -9,11 +9,12 @@ from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import BigInteger, bindparam, delete, func, select, text, update
-from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
+from sqlalchemy import BigInteger, and_, bindparam, delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.db_compat import insert_on_conflict_do_nothing, is_postgresql
 from app.models import (
     OAuthAuthCode,
     SyncChangelog,
@@ -32,13 +33,33 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _not_in_seqs_clause(seqs: Collection[int]):
-    """Single-parameter BIGINT[] exclusion safe for >32767 seqs (hashed SubPlan)."""
-    return SyncChangelog.seq.not_in(
-        select(
-            func.unnest(
-                bindparam("excluded_seqs", value=list(seqs), type_=ARRAY(BigInteger), unique=True)
+def _not_in_seqs_clause(db: AsyncSession, seqs: Collection[int]):
+    """Exclude seqs from a dry-run query.
+
+    PostgreSQL: single-parameter BIGINT[] unnest, safe for >32767 seqs
+    (hashed SubPlan). SQLite has no arrays/unnest: chunked NOT IN lists
+    (ANDed). Only dry-run queries exclude seqs this way, and a
+    standalone database large enough to overflow SQLite's bound
+    variables here would need the exclusion pushed into a temp table.
+    """
+    if is_postgresql(db):
+        return SyncChangelog.seq.not_in(
+            select(
+                func.unnest(
+                    bindparam(
+                        "excluded_seqs",
+                        value=list(seqs),
+                        type_=ARRAY(BigInteger),
+                        unique=True,
+                    )
+                )
             )
+        )
+    seq_list = [int(s) for s in seqs]
+    return and_(
+        *(
+            SyncChangelog.seq.not_in(seq_list[i : i + _SEQ_BATCH_SIZE])
+            for i in range(0, len(seq_list), _SEQ_BATCH_SIZE)
         )
     )
 
@@ -64,6 +85,11 @@ async def _delete_changelog_seqs(
 
 
 async def _try_advisory_xact_lock(db: AsyncSession, key: str) -> bool:
+    if not is_postgresql(db):
+        # SQLite standalone is single-process; the write lock taken by
+        # the maintenance writes themselves serialises against sync
+        # writers, so there is no cross-process lock to contend for.
+        return True
     locked = (
         await db.execute(
             text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"),
@@ -158,7 +184,7 @@ async def _compact_and_prune_owner(
         )
         if dry_run and compacted_removed_seqs:
             expired_query = expired_query.where(
-                _not_in_seqs_clause(compacted_removed_seqs)
+                _not_in_seqs_clause(db, compacted_removed_seqs)
             )
         expired_seqs = [int(s) for s in (await db.scalars(expired_query)).all()]
         pruned_expired_rows = len(expired_seqs)
@@ -176,7 +202,7 @@ async def _compact_and_prune_owner(
             .where(SyncChangelog.owner_id == owner_id)
         )
         if dry_run and removed_so_far:
-            count_stmt = count_stmt.where(_not_in_seqs_clause(removed_so_far))
+            count_stmt = count_stmt.where(_not_in_seqs_clause(db, removed_so_far))
         remaining_count = int((await db.execute(count_stmt)).scalar_one())
 
         pruned_overflow_rows = 0
@@ -189,7 +215,7 @@ async def _compact_and_prune_owner(
                 .limit(excess)
             )
             if dry_run and removed_so_far:
-                overflow_stmt = overflow_stmt.where(_not_in_seqs_clause(removed_so_far))
+                overflow_stmt = overflow_stmt.where(_not_in_seqs_clause(db, removed_so_far))
             overflow_seqs = [int(s) for s in (await db.scalars(overflow_stmt)).all()]
             pruned_overflow_rows = len(overflow_seqs)
             if overflow_seqs:
@@ -227,25 +253,35 @@ async def _compact_and_prune_owner(
         else:
             if counter is None:
                 await db.execute(
-                    pg_insert(SyncOwnerCounter)
-                    .values(
-                        owner_id=owner_id,
-                        current_seq=cur_seq,
-                        min_available_seq=candidate_min,
-                        last_compacted_at=now,
-                        last_pruned_at=now,
-                        updated_at=now,
+                    insert_on_conflict_do_nothing(
+                        db,
+                        SyncOwnerCounter,
+                        {
+                            "owner_id": owner_id,
+                            "current_seq": cur_seq,
+                            "min_available_seq": candidate_min,
+                            "last_compacted_at": now,
+                            "last_pruned_at": now,
+                            "updated_at": now,
+                        },
+                        [SyncOwnerCounter.owner_id],
                     )
-                    .on_conflict_do_nothing(index_elements=[SyncOwnerCounter.owner_id])
                 )
             else:
+                # greatest/least are PostgreSQL names; SQLite's scalar
+                # equivalents are max/min (multi-argument forms).
+                greatest, least = (
+                    (func.greatest, func.least)
+                    if is_postgresql(db)
+                    else (func.max, func.min)
+                )
                 await db.execute(
                     update(SyncOwnerCounter)
                     .where(SyncOwnerCounter.owner_id == owner_id)
                     .values(
-                        min_available_seq=func.greatest(
+                        min_available_seq=greatest(
                             SyncOwnerCounter.min_available_seq,
-                            func.least(SyncOwnerCounter.current_seq, candidate_min),
+                            least(SyncOwnerCounter.current_seq, candidate_min),
                         ),
                         last_compacted_at=now,
                         last_pruned_at=now,

@@ -9,15 +9,23 @@ from app.config import settings
 from app.db import async_session_maker
 from app.models import AuditEvent, Chart, Patient, SyncChangelog, SyncOwnerCounter
 from app.sync_changelog import append_changelog
-from tests.conftest import auth, login
+from tests.conftest import BACKEND, auth, login
 from tests.test_api import ADMIN_PW, USER_PW, register_user
 
 
 async def _register_user(client, mail_codes, username: str, email: str) -> dict:
     # Other test modules share the session DB and IP; clear account-kit's
     # send-code counter before registering additional test owners.
+    if BACKEND == "sqlite":
+        # Standalone uses account-kit's in-memory state backend, so
+        # clearing the DB table would not reset the send-code cap.
+        from account_kit.state import memory_counters
+
+        memory_counters.clear_all()
     async with async_session_maker() as db:
-        await db.execute(text("DELETE FROM auth.rate_limit_counters"))
+        # SQLite has no auth schema (schema_translate_map auth -> None).
+        table = "rate_limit_counters" if BACKEND == "sqlite" else "auth.rate_limit_counters"
+        await db.execute(text(f"DELETE FROM {table}"))
         await db.commit()
     return await register_user(client, mail_codes, username, email)
 

@@ -13,9 +13,9 @@ from datetime import date, datetime, timezone
 from typing import Any, Literal, Optional
 
 from sqlalchemy import func, insert, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db_compat import insert_on_conflict_do_nothing
 from app.models import Chart, Patient, SyncChangelog, SyncOwnerCounter
 
 EntityType = Literal["patient", "chart", "app_setting"]
@@ -129,11 +129,21 @@ async def append_changelog(
     且在同一 db.commit() 内提交，严禁单独 commit。
     """
     now = datetime.now(timezone.utc)
-    # 1. Ensure counter row exists without racing.
+    # 1. Ensure counter row exists without racing. On SQLite this write
+    # also takes the DB write lock, serialising allocation (step 2's
+    # FOR UPDATE is a no-op there); busy_timeout queues contenders.
     await db.execute(
-        pg_insert(SyncOwnerCounter)
-        .values(owner_id=owner_id, current_seq=0, min_available_seq=0, updated_at=now)
-        .on_conflict_do_nothing(index_elements=[SyncOwnerCounter.owner_id])
+        insert_on_conflict_do_nothing(
+            db,
+            SyncOwnerCounter,
+            {
+                "owner_id": owner_id,
+                "current_seq": 0,
+                "min_available_seq": 0,
+                "updated_at": now,
+            },
+            [SyncOwnerCounter.owner_id],
+        )
     )
     # 2. Row-lock the owner's counter for gapless monotonic allocation.
     current_seq = (

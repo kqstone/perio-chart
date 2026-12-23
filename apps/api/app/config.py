@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Optional
 from urllib.parse import quote
 
@@ -8,9 +9,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # PERIO_ENV_FILE lets the standalone (Windows) entry point point at
+    # the .env inside the data directory; Docker/dev keep ./.env.
+    # Real environment variables win over the env file either way.
+    model_config = SettingsConfigDict(
+        env_file=os.environ.get("PERIO_ENV_FILE", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     # Database: DATABASE_URL wins; otherwise assembled from POSTGRES_*.
+    # Standalone deployments set DATABASE_URL=sqlite+aiosqlite:///<abs path>.
     DATABASE_URL: Optional[str] = None
     POSTGRES_HOST: str = "db"
     POSTGRES_PORT: int = 5432
@@ -20,10 +29,12 @@ class Settings(BaseSettings):
 
     # account-kit secrets. JWT_SECRET is required outside local dev;
     # the dev default keeps `uvicorn --reload` usable without a .env.
+    # The standalone entry refuses to start with the dev default.
     JWT_SECRET: str = "dev-only-change-me"
     SECRET_KEY: str = ""
 
     # First admin (only created while no admin exists; see app.cli).
+    # Standalone installs create the admin in the /setup wizard instead.
     BOOTSTRAP_ADMIN_USERNAME: str = ""
     BOOTSTRAP_ADMIN_EMAIL: str = ""
     BOOTSTRAP_ADMIN_PASSWORD: str = ""
@@ -34,7 +45,9 @@ class Settings(BaseSettings):
     PERIO_REQUIRE_APPROVAL: bool = False
     # Registration email-code verification, on by default (needs SMTP_*).
     # Intranet deployments without outbound mail set false; email stays
-    # required either way, just unverified when off.
+    # required either way, just unverified when off. Unlike the two
+    # switches above this one is env-owned (the /setup wizard rewrites
+    # it in .env); changing it needs a restart.
     PERIO_REQUIRE_EMAIL_CODE: bool = True
 
     # SMTP for account-kit email codes (only needed when
@@ -61,6 +74,27 @@ class Settings(BaseSettings):
     SSO_CLIENT_ID: str = ""
     SSO_CLIENT_SECRET: str = ""
     SSO_REDIRECT_URI: str = ""
+
+    # --- Standalone (single-machine / Windows service) -----------------
+    # PERIO_STANDALONE=1 is set by app.standalone before settings load.
+    # It enables the /setup wizard, same-origin static hosting and the
+    # uninitialized gate; Docker deployments never set it.
+    PERIO_STANDALONE: bool = False
+    # Writable data directory (db, .env, logs, backups). Empty means the
+    # standalone entry resolves the platform default
+    # (C:\ProgramData\PerioChart on Windows).
+    PERIO_DATA_DIR: str = ""
+    # Listen address for the standalone server (Docker uses uvicorn CLI).
+    PERIO_HOST: str = "0.0.0.0"
+    PERIO_PORT: int = 8080
+    # Built frontend directories; empty means auto-detect (PyInstaller
+    # bundle first, then the monorepo apps/*/dist in a source checkout).
+    PERIO_WEB_DIST: str = ""
+    PERIO_WEBSITE_DIST: str = ""
+    # account-kit rate-limit/captcha state: "db" (Postgres raw SQL) or
+    # "memory". Empty derives from the database dialect: SQLite must use
+    # memory (the db backend speaks PostgreSQL), Postgres keeps db.
+    AUTH_STATE_BACKEND: str = ""
 
     # Desktop sync master switch & OAuth/PKCE parameters
     SYNC_ENABLED: bool = False  # Phase 1-3 开发完成灰度时置 True
@@ -102,6 +136,17 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.SMTP_HOST.strip())
+
+    @property
+    def is_sqlite(self) -> bool:
+        return (self.DATABASE_URL or "").startswith("sqlite")
+
+    @property
+    def auth_state_backend(self) -> str:
+        value = self.AUTH_STATE_BACKEND.strip().lower()
+        if value in ("db", "memory"):
+            return value
+        return "memory" if self.is_sqlite else "db"
 
 
 settings = Settings()

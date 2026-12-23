@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import flush_patient_buffers, record_event, safe_audit, summarize
+from app.db_compat import ensure_aware_utc
 from app.models import PatientEditLock
 
 LOCK_TTL_SECONDS = 90
@@ -46,7 +47,7 @@ def lock_body(lock: PatientEditLock) -> dict:
 
 async def live_lock(db: AsyncSession, patient_id: uuid.UUID) -> Optional[PatientEditLock]:
     lock = await db.get(PatientEditLock, patient_id)
-    if lock is not None and lock.expires_at <= datetime.now(timezone.utc):
+    if lock is not None and ensure_aware_utc(lock.expires_at) <= datetime.now(timezone.utc):
         await db.delete(lock)
         await db.flush()
         return None
@@ -75,7 +76,7 @@ async def acquire_lock(
     takeover_from = (
         existing.holder_id
         if existing is not None
-        and existing.expires_at <= now
+        and ensure_aware_utc(existing.expires_at) <= now
         and existing.holder_id != holder_id
         else None
     )

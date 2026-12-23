@@ -41,6 +41,10 @@ async def public_config(db: AsyncSession = Depends(get_db)):
         "emailCodeRequired": settings.PERIO_REQUIRE_EMAIL_CODE,
         # When a code is required it needs SMTP to be delivered.
         "emailCodeAvailable": settings.smtp_configured,
+        # Standalone intranet installs serve plain HTTP; the frontend
+        # can warn that credentials travel unencrypted on the LAN.
+        "standalone": settings.PERIO_STANDALONE,
+        "insecureHttp": settings.PERIO_STANDALONE,
     }
 
 

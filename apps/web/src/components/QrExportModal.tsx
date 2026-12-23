@@ -74,7 +74,22 @@ export const QrExportModal: React.FC<QrExportModalProps> = ({
   const handleCopyPayload = async () => {
     if (!encoded) return;
     try {
-      await navigator.clipboard.writeText(encoded.payload);
+      // navigator.clipboard needs a secure context; the standalone
+      // intranet install serves plain HTTP on a LAN IP, where it is
+      // undefined. Fall back to the legacy textarea copy there.
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(encoded.payload);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = encoded.payload;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!ok) throw new Error('copy failed');
+      }
       message.success('已复制二维码编码文本');
     } catch {
       message.error('复制失败，请检查剪贴板权限');

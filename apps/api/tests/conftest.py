@@ -1,7 +1,11 @@
-"""Integration tests against a real PostgreSQL (TEST_DATABASE_URL).
+"""Integration tests against a real database.
 
-The test database is dropped/recreated once per session and both Alembic
-chains are applied, so migrations are exercised exactly as in production.
+Default backend is PostgreSQL (TEST_DATABASE_URL): the test database
+is dropped/recreated once per session and both Alembic chains are
+applied, so migrations are exercised exactly as in production.
+
+TEST_DB_BACKEND=sqlite runs the same suite against a throwaway SQLite
+file built by app.sqlite_init — the standalone Windows configuration.
 """
 
 from __future__ import annotations
@@ -9,19 +13,24 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-import asyncpg
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.engine import make_url
 
 API_DIR = Path(__file__).resolve().parents[1]
-TEST_URL = os.environ.get(
-    "TEST_DATABASE_URL",
-    "postgresql+asyncpg://perio@127.0.0.1:55432/perio_test",
-)
+BACKEND = os.environ.get("TEST_DB_BACKEND", "postgres").lower()
+
+if BACKEND == "sqlite":
+    _tmp = Path(tempfile.mkdtemp(prefix="perio-sqlite-test-"))
+    TEST_URL = f"sqlite+aiosqlite:///{(_tmp / 'perio_test.db').as_posix()}"
+else:
+    TEST_URL = os.environ.get(
+        "TEST_DATABASE_URL",
+        "postgresql+asyncpg://perio@127.0.0.1:55432/perio_test",
+    )
 os.environ["DATABASE_URL"] = TEST_URL
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("BOOTSTRAP_ADMIN_USERNAME", "admin")
@@ -31,6 +40,21 @@ os.environ.setdefault("BOOTSTRAP_ADMIN_PASSWORD", "AdminPass1!")
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated_db():
+    if BACKEND == "sqlite":
+        import asyncio
+
+        from app.db import engine
+        from app.sqlite_init import init_sqlite_db
+
+        # Twice: the second run must be a no-op (idempotent startup,
+        # same contract as the Alembic entrypoint).
+        asyncio.run(init_sqlite_db(engine))
+        asyncio.run(init_sqlite_db(engine))
+        return
+
+    import asyncpg
+    from sqlalchemy.engine import make_url
+
     url = make_url(TEST_URL)
     admin_dsn = url.set(database="postgres", drivername="postgresql").render_as_string(
         hide_password=False

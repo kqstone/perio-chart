@@ -98,3 +98,22 @@ jobs:
           uv run alembic -c alembic.ini upgrade head
       - name: Pytest
         run: uv run pytest -q
+
+  # Same API suite on SQLite: the standalone Windows configuration.
+  # Guards the dual-track schema (alembic vs sqlite_init) from drift.
+  api-sqlite:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      TEST_DB_BACKEND: sqlite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Pytest (SQLite)
+        run: uv run pytest -q

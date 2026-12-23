@@ -1,0 +1,114 @@
+name: Windows server installer
+
+# Standalone single-machine build: SQLite API tests, PyInstaller
+# onedir, smoke test against the frozen exe, Inno Setup installer,
+# then a silent install/uninstall cycle on the runner (service
+# registration, health, setup token, data retention). Artifacts only;
+# nothing is published to Releases automatically.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/windows-server
+  pull_request:
+    paths:
+      - "apps/windows-server/**"
+      - "apps/api/**"
+      - "apps/web/**"
+      - "apps/website/**"
+      - ".github/workflows/windows-server.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: API tests on SQLite
+        working-directory: apps/api
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . pytest pytest-asyncio httpx
+          $env:TEST_DB_BACKEND = "sqlite"
+          python -m pytest -q
+
+      - name: Build frontends, exe and staging
+        shell: pwsh
+        run: .\apps\windows-server\build.ps1 -Phase stage -Version 0.1.0
+
+      - name: Smoke test frozen exe
+        shell: pwsh
+        run: python apps\windows-server\smoke_test.py --exe dist\PerioChartServer\PerioChartServer.exe
+
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: .\apps\windows-server\build.ps1 -Phase installer -Version 0.1.0
+
+      - name: Silent install / service / uninstall cycle
+        shell: pwsh
+        run: |
+          $setup = "dist\installer\PerioChart-Server-Setup-0.1.0.exe"
+          $proc = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "installer exit $($proc.ExitCode)" }
+          $svc = Get-Service PerioChartService -ErrorAction Stop
+          Write-Host "service status: $($svc.Status)"
+          $deadline = (Get-Date).AddSeconds(60)
+          $healthy = $false
+          while ((Get-Date) -lt $deadline) {
+            try {
+              $res = Invoke-RestMethod "http://127.0.0.1:8080/api/health" -TimeoutSec 3
+              if ($res.ok) { $healthy = $true; break }
+            } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $healthy) { throw "installed service did not become healthy" }
+          if (-not (Test-Path "C:\ProgramData\PerioChart\setup.token")) {
+            throw "setup.token missing after first install"
+          }
+          $page = Invoke-WebRequest "http://127.0.0.1:8080/setup" -UseBasicParsing
+          if ($page.StatusCode -ne 200) { throw "setup page $($page.StatusCode)" }
+          $rule = Get-NetFirewallRule -DisplayName "PerioChart Server" -ErrorAction Stop
+          Write-Host "firewall profile: $($rule.Profile)"
+          if ("$($rule.Profile)" -match "Public") { throw "firewall rule must not allow Public" }
+          $unins = "C:\Program Files\PerioChart\unins000.exe"
+          $proc = Start-Process $unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "uninstaller exit $($proc.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (Get-Service PerioChartService -ErrorAction SilentlyContinue) {
+            throw "service still registered after uninstall"
+          }
+          if (-not (Test-Path "C:\ProgramData\PerioChart\perio.db")) {
+            throw "data directory was removed by uninstall"
+          }
+          Write-Host "install cycle ok; data retained at C:\ProgramData\PerioChart"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perio-chart-server-windows-installer
+          path: |
+            dist/installer/PerioChart-Server-Setup-0.1.0.exe
+            dist/installer/PerioChart-Server-Setup-0.1.0.exe.sha256
+          if-no-files-found: error

@@ -69,7 +69,7 @@ jobs:
           echo "Building version $DESKTOP_VERSION"
           npx electron-builder --win --publish never \
             -c.extraMetadata.version="$DESKTOP_VERSION" \
-            -c.nsis.artifactName='perio-chart-desktop-${version}-setup.${ext}'
+            -c.nsis.artifactName='perio-chart-client-${version}-setup.${ext}'
 
       # Guard against packaging omissions (e.g. ipc.mjs missing from
       # build.files shipped a desktop build that crashed on launch):
@@ -103,7 +103,7 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: perio-chart-desktop-${{ env.DESKTOP_VERSION }}
+          name: perio-chart-client-${{ env.DESKTOP_VERSION }}
           path: |
             dist-desktop/*.exe
             dist-desktop/*.exe.sha256
@@ -116,7 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="desktop-v$DESKTOP_VERSION"
+          tag="client-v$DESKTOP_VERSION"
           notes="Windows NSIS installer (unsigned) built from main @ $GITHUB_SHA (version $DESKTOP_VERSION)."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist-desktop/*.exe dist-desktop/*.exe.sha256 --clobber
@@ -126,6 +126,6 @@ jobs:
               dist-desktop/*.exe.sha256 \
               --prerelease \
               --target "$GITHUB_SHA" \
-              --title "PerioChart desktop $DESKTOP_VERSION" \
+              --title "PerioChart client $DESKTOP_VERSION" \
               --notes "$notes"
           fi

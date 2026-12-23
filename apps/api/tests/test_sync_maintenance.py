@@ -25,7 +25,11 @@ from app.models import (
     SyncRefreshToken,
 )
 from app.sync_changelog import append_changelog
-from tests.conftest import auth, login
+from tests.conftest import BACKEND, auth, login
+
+pg_only = pytest.mark.skipif(
+    BACKEND == "sqlite", reason="PostgreSQL-only (advisory locks / generate_series)"
+)
 
 ADMIN_PW = "AdminPass1!"
 USER_PW = "UserPass1!"
@@ -394,6 +398,19 @@ async def test_compact_dry_run_retention_overflow_and_global_cleanup(client, syn
         assert left[0].seq == r2
 
     # 5. Advisory lock contention skips the locked owner gracefully.
+    # PostgreSQL only: SQLite standalone is single-process and the
+    # maintenance lock is a no-op there (see sync_maintenance).
+    if BACKEND != "sqlite":
+        await _assert_advisory_lock_skips(client, admin_tok, owner_id)
+    # Restore default retention days for subsequent tests.
+    await client.put(
+        "/api/admin/settings",
+        headers=auth(admin_tok),
+        json={"syncChangelogRetentionDays": 90},
+    )
+
+
+async def _assert_advisory_lock_skips(client, admin_tok, owner_id):
     async with async_session_maker() as lock_db:
         got = (
             await lock_db.execute(
@@ -410,14 +427,9 @@ async def test_compact_dry_run_retention_overflow_and_global_cleanup(client, syn
         assert skipped.status_code == 200
         assert skipped.json()["owners"][0]["skipped"] is True
         await lock_db.rollback()
-    # Restore default retention days for subsequent tests.
-    await client.put(
-        "/api/admin/settings",
-        headers=auth(admin_tok),
-        json={"syncChangelogRetentionDays": 90},
-    )
 
 
+@pg_only
 async def test_maintenance_handles_over_32767_seqs(client, sync_on, monkeypatch):
     """Ensure compaction, retention, overflow, and dry_run handle >32767 seq rows."""
     from sqlalchemy import func

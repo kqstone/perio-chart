@@ -1,4 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from 'react';
+import { deepClone } from './deepClone';
 
 /**
  * Undo/redo history for chart editing.
@@ -44,7 +45,7 @@ export interface ChartHistoryState<T> {
 }
 
 function clone<T>(value: T): T {
-  return structuredClone(value);
+  return deepClone(value);
 }
 
 function sameSnapshot(a: unknown, b: unknown): boolean {
