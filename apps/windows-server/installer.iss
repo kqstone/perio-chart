@@ -67,9 +67,12 @@ Source: "{#StageDir}\PerioChartServer\*"; DestDir: "{app}"; Flags: recursesubdir
 Source: "{#StageDir}\PerioChartService.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\PerioChartService.xml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\example.env"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\PerioChartManager\*"; DestDir: "{app}\Manager"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
+Name: "{group}\PerioChart 管理"; Filename: "{app}\Manager\PerioChartManager.exe"
 Name: "{group}\PerioChart 工作台"; Filename: "http://127.0.0.1:8080/app/"
+Name: "{userstartup}\PerioChart 管理"; Filename: "{app}\Manager\PerioChartManager.exe"; Parameters: "--minimized"
 Name: "{group}\PerioChart 数据目录"; Filename: "{commonappdata}\PerioChart"
 
 [Code]
@@ -124,12 +127,21 @@ begin
     end;
 end;
 
+procedure KillManager();
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/IM PerioChartManager.exe /F', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
   ExePath, DbPath: String;
 begin
   Result := '';
+  KillManager();
   if not StopServiceAndWait() then
   begin
     Result := '无法停止 PerioChart 服务，请在 services.msc 中手动停止后重试。';
@@ -214,7 +226,12 @@ begin
   end
   else
     Url := 'http://127.0.0.1:' + IntToStr(Port) + '/app/';
-  Result := ShellExec('open', Url, '', '', SW_SHOW, ewNoWait, ResultCode);
+  { Launch the tray manager GUI (loads /setup first run, then the
+    web admin login); it reads the setup token itself. }
+  Result := ShellExec('open', ExpandConstant('{app}\Manager\PerioChartManager.exe'),
+    '', '', SW_SHOW, ewNoWait, ResultCode);
+  if not Result then
+    Result := ShellExec('open', Url, '', '', SW_SHOW, ewNoWait, ResultCode);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -230,6 +247,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    KillManager();
     StopServiceAndWait();
     SvcExe := ExpandConstant('{app}\PerioChartService.exe');
     if FileExists(SvcExe) then

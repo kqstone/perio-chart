@@ -44,7 +44,7 @@ if ($Phase -in @("all", "stage")) {
     $Py = Join-Path $Venv "Scripts\python.exe"
     Invoke-Checked $Py @("-m", "pip", "install", "--upgrade", "pip")
     # Runtime deps from apps/api/pyproject.toml (no dev group) + PyInstaller.
-    Invoke-Checked $Py @("-m", "pip", "install", (Join-Path $Repo "apps\api"), "pyinstaller>=6.10")
+    Invoke-Checked $Py @("-m", "pip", "install", (Join-Path $Repo "apps\api"), "pyinstaller>=6.10", "pywebview>=5", "pystray>=0.19", "Pillow")
     Invoke-Checked $Py @("-m", "PyInstaller", "--noconfirm",
         "--distpath", (Join-Path $Repo "dist"),
         "--workpath", (Join-Path $Repo "dist\build"),
@@ -52,7 +52,12 @@ if ($Phase -in @("all", "stage")) {
 
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
     New-Item -ItemType Directory -Force $Stage | Out-Null
+    Invoke-Checked $Py @("-m", "PyInstaller", "--noconfirm",
+        "--distpath", (Join-Path $Repo "dist"),
+        "--workpath", (Join-Path $Repo "dist\build-manager"),
+        (Join-Path $PSScriptRoot "perio-manager.spec"))
     Copy-Item (Join-Path $Repo "dist\PerioChartServer") (Join-Path $Stage "PerioChartServer") -Recurse
+    Copy-Item (Join-Path $Repo "dist\PerioChartManager") (Join-Path $Stage "PerioChartManager") -Recurse
     Copy-Item (Join-Path $PSScriptRoot "PerioChartService.xml") $Stage
     Copy-Item (Join-Path $PSScriptRoot "example.env") $Stage
 
