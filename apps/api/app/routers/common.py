@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db_compat import next_server_seq
 from app.models import Chart, Patient
 
 
@@ -24,7 +25,7 @@ async def touch(db: AsyncSession, row, *, bump_version: bool = True) -> None:
     basic-info save."""
     if bump_version:
         row.version = int(row.version or 1) + 1
-    row.server_seq = int((await db.execute(text("SELECT nextval('sync_seq')"))).scalar_one())
+    row.server_seq = await next_server_seq(db)
     row.updated_at = datetime.now(timezone.utc)
 
 

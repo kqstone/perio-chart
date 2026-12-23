@@ -244,5 +244,10 @@ async def test_sync_fields_advance(client):
     async with async_session_maker() as db:
         row = await db.scalar(select(Patient).where(Patient.name == "赵六六"))
         assert row.deleted_at is not None
-        seq = (await db.execute(text("SELECT last_value FROM sync_seq"))).scalar_one()
+        if db.bind.dialect.name == "postgresql":
+            seq = (await db.execute(text("SELECT last_value FROM sync_seq"))).scalar_one()
+        else:
+            seq = (
+                await db.execute(text("SELECT value FROM sync_seq_state WHERE id = 1"))
+            ).scalar_one()
         assert seq >= row.server_seq

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from account_kit.deps import get_current_user, require_admin
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import delete, or_, select, text
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import (
@@ -17,6 +17,7 @@ from app.audit import (
     summarize,
 )
 from app.db import get_db
+from app.db_compat import disable_audit_triggers, enable_audit_triggers
 from app.models import AuditEvent, ChartSnapshot
 from app.routers.common import get_owned_chart, get_owned_patient
 from app.schemas import AuditEventPayload, AuditPurgePayload
@@ -161,10 +162,7 @@ async def admin_audit_purge(
     audit_cutoff = now - timedelta(days=payload.audit_days)
     risk_cutoff = now - timedelta(days=payload.risk_days)
     snapshot_cutoff = now - timedelta(days=payload.snapshot_days)
-    await db.execute(text("ALTER TABLE audit_events DISABLE TRIGGER trg_audit_events_append_only"))
-    await db.execute(
-        text("ALTER TABLE chart_snapshots DISABLE TRIGGER trg_chart_snapshots_append_only")
-    )
+    await disable_audit_triggers(db)
     try:
         res = await db.execute(
             delete(AuditEvent).where(
@@ -185,12 +183,7 @@ async def admin_audit_purge(
         )
         purged_snapshots = res.rowcount or 0
     finally:
-        await db.execute(
-            text("ALTER TABLE audit_events ENABLE TRIGGER trg_audit_events_append_only")
-        )
-        await db.execute(
-            text("ALTER TABLE chart_snapshots ENABLE TRIGGER trg_chart_snapshots_append_only")
-        )
+        await enable_audit_triggers(db)
     await record_event(
         db,
         owner_id=admin.id,

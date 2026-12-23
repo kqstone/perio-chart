@@ -86,7 +86,10 @@ def mount_perio_account(app) -> None:
             captcha_fail_threshold=3,
             captcha_fail_window_seconds=900,
             client_ip=client_ip,
-            state_backend="db",
+            # db on PostgreSQL (shared across workers); memory on
+            # SQLite, whose single process cannot run the kit's
+            # PostgreSQL counter/captcha SQL. See app.config.
+            state_backend=settings.auth_state_backend,
             profile_email_change="verify",
             refresh_token_enabled=False,
             self_delete_enabled=False,

@@ -10,6 +10,28 @@ from sqlalchemy import select, text, update
 from app.audit import diff_chart_states
 from tests.conftest import auth, login
 
+
+async def _snapshot_reasons(chart_id: str) -> list:
+    import uuid as _uuid
+
+    from sqlalchemy import select as _select
+
+    from app.db import async_session_maker as _maker
+    from app.models import ChartSnapshot as _Snap
+
+    async with _maker() as db:
+        return list(
+            (
+                await db.execute(
+                    _select(_Snap.reason).where(
+                        _Snap.chart_id == _uuid.UUID(chart_id)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
 ADMIN_PW = "AdminPass1!"
 
 
@@ -112,24 +134,12 @@ async def test_patient_update_delete_and_snapshots(client):
 
     from app.db import async_session_maker as async_session
 
-    async with async_session() as db:
-        reasons = (
-            await db.execute(
-                text("SELECT reason FROM chart_snapshots WHERE chart_id = :cid"),
-                {"cid": chart["id"]},
-            )
-        ).scalars().all()
+    reasons = await _snapshot_reasons(chart['id'])
     assert "create" in reasons
 
     res = await client.delete(f"/api/charts/{chart['id']}", headers=headers)
     assert res.status_code == 200
-    async with async_session() as db:
-        reasons = (
-            await db.execute(
-                text("SELECT reason FROM chart_snapshots WHERE chart_id = :cid"),
-                {"cid": chart["id"]},
-            )
-        ).scalars().all()
+    reasons = await _snapshot_reasons(chart['id'])
     assert "pre_delete" in reasons
     res = await client.get(f"/api/patients/{patient['id']}/audit", headers=headers)
     assert any(e["action"] == "chart.delete" for e in res.json()["items"])
@@ -174,13 +184,7 @@ async def test_takeover_force_overwrite_and_export(client):
     assert len(takeover) == 1
     assert takeover[0]["entity_type"] == "lock"
     assert takeover[0]["chart_id"] is None
-    async with async_session() as db:
-        reasons = (
-            await db.execute(
-                text("SELECT reason FROM chart_snapshots WHERE chart_id = :cid"),
-                {"cid": cid},
-            )
-        ).scalars().all()
+    reasons = await _snapshot_reasons(cid)
     assert "pre_overwrite" in reasons
 
 
