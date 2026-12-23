@@ -67,6 +67,17 @@
       if (!value) {
         value = text.replace(/^(姓名|卡号|身份证号|联系电话|余额|下次预约时间)[:：]?/, '').trim();
       }
+      if (!value && row.nextElementSibling) {
+        // Label / value split across sibling columns.
+        var sibling = row.nextElementSibling;
+        var siblingInput = sibling.querySelector
+          ? sibling.querySelector('input, textarea, select')
+          : null;
+        value =
+          siblingInput && siblingInput.value
+            ? String(siblingInput.value).trim()
+            : (sibling.textContent || '').replace(/\s+/g, ' ').trim();
+      }
       if (/身份证/.test(text)) {
         var match = value.match(/\d{17}[\dXx]|\d{15}/);
         result.idCard = match ? match[0].toUpperCase() : '';
@@ -79,9 +90,22 @@
     return result;
   }
 
+  function normalizeCardNo(value) {
+    return String(value || '').replace(/[\s\-]/g, '').toUpperCase();
+  }
+
   function leftPanelMatches(card, left) {
-    if (card.icCardNo && left.card) return left.card === card.icCardNo;
-    if (card.patientName && left.name) return left.name === card.patientName;
+    var cardNo = normalizeCardNo(card.icCardNo);
+    var leftCardNo = normalizeCardNo(left.card);
+    if (cardNo && leftCardNo && cardNo === leftCardNo) return true;
+    // The left card number is an el-select whose input value may be a
+    // display label rather than the raw card number; fall back to an
+    // exact name match when the card numbers do not conflict as plain
+    // digit strings (guards against taking another patient's ID).
+    if (card.patientName && left.name && left.name === card.patientName) {
+      var bothDigits = /^\d+$/.test(cardNo) && /^\d+$/.test(leftCardNo);
+      if (!bothDigits) return true;
+    }
     return false;
   }
 
@@ -103,7 +127,7 @@
         window.clearInterval(timer);
         card.idCard = panel.idCard;
         openDesktop(card);
-      } else if (tries >= 16) {
+      } else if (tries >= 50) { // up to 5s: intranet panel fill can be slow
         window.clearInterval(timer);
         openDesktop(card); // no ID card readable; desktop prompts by hand
       }
