@@ -207,6 +207,14 @@ async def _validate_sync_token(db: AsyncSession, raw: Optional[str]) -> SyncCont
     if user is None:
         raise invalid
     assert_login_allowed(user)
+    if bool(user.is_admin):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "ADMIN_WORKBENCH_FORBIDDEN",
+                "message": "管理员账号不能使用桌面同步",
+            },
+        )
 
     device = await db.scalar(
         select(SyncDevice).where(

@@ -27,7 +27,7 @@ from jose import JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from account_kit.approval import assert_login_allowed
-from account_kit.deps import get_current_user, user_from_access_token
+from account_kit.deps import user_from_access_token
 from account_kit.i18n import AccountError
 from account_kit.service import get_user_by_id
 from app.account_kit_host import client_ip as resolve_client_ip
@@ -42,6 +42,7 @@ from app.oauth_service import (
     rotate_refresh_token,
     validate_authorize_params,
 )
+from app.role_guard import require_workbench_user
 from app.sync_auth import (
     OAUTH_COOKIE_PATH,
     OAUTH_SESSION_COOKIE,
@@ -211,7 +212,10 @@ def _login_page(notice: Optional[str] = None) -> HTMLResponse:
         credentials: 'same-origin'
       }});
       if (!sessRes.ok) {{
-        showErr('创建授权会话失败，请稍后重试。');
+        var sessData = null;
+        try {{ sessData = await sessRes.json(); }} catch (_) {{}}
+        var sdetail = sessData && sessData.detail;
+        showErr((sdetail && sdetail.message) || '创建授权会话失败，请稍后重试。');
         return;
       }}
       window.location.reload();
@@ -352,7 +356,7 @@ async def _optional_bearer_user_id(request: Request, db: AsyncSession) -> Option
 @router.post("/session")
 async def create_oauth_session(
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_workbench_user),
 ):
     """Exchange a valid web Bearer JWT for a short-lived perio_oauth_sid cookie."""
     cookie_value, _csrf = create_oauth_session_cookie(current_user.id)
@@ -402,6 +406,14 @@ async def oauth_authorize(
         assert_login_allowed(user)
     except AccountError:
         res = _login_page(notice="当前账号不可用，请重新登录。")
+        _clear_session_cookie(res, request)
+        return res
+    if bool(user.is_admin):
+        # Admins live in /admin/ only; desktop sync OAuth is a
+        # workbench-domain flow and refuses them outright.
+        res = _error_page(
+            "管理员账号不能授权桌面客户端同步，请使用普通用户账号。", status_code=403
+        )
         _clear_session_cookie(res, request)
         return res
 
@@ -463,6 +475,10 @@ async def oauth_authorize_confirm(
         assert_login_allowed(user)
     except AccountError:
         return _error_page("用户不存在或已禁用。", status_code=403)
+    if bool(user.is_admin):
+        return _error_page(
+            "管理员账号不能授权桌面客户端同步，请使用普通用户账号。", status_code=403
+        )
 
     if decision == "deny":
         query = urlencode({"error": "access_denied", "state": params.state})

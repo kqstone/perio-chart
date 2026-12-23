@@ -256,6 +256,10 @@ def _check_user_allowed(user: Optional[User]) -> User:
         assert_login_allowed(user)
     except AccountError as exc:
         raise OAuthError("invalid_grant", "账号当前不可登录") from exc
+    if bool(user.is_admin):
+        raise OAuthError(
+            "access_denied", "管理员账号不能使用桌面同步", status_code=403
+        )
     return user
 
 

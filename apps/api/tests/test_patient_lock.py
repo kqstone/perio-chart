@@ -18,7 +18,15 @@ ADMIN_PW = "AdminPass1!"
 
 
 async def _make_chart(client, record_no="LOCK-1"):
-    headers = auth(await login(client, "admin", ADMIN_PW))
+    # Admins cannot use the workbench; create a normal doctor once.
+    admin = auth(await login(client, "admin", ADMIN_PW))
+    await client.post(
+        "/api/admin/users",
+        json={"username": "lockdoc", "email": "lockdoc@example.com",
+              "password": "DocPass1!"},
+        headers=admin,
+    )
+    headers = auth(await login(client, "lockdoc", "DocPass1!"))
     res = await client.post(
         "/api/patients",
         json={"name": "锁测试", "record_no": record_no, "gender": "", "birth_date": ""},

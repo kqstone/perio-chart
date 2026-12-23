@@ -312,8 +312,27 @@ def main() -> int:
                 headers=doc,
             )
             check(status == 200 and lock.get("locked"), "edit lock acquire", str(lock))
+            # Role separation: admins never touch workbench data.
             status, body = client.json("GET", "/api/patients", headers=admin)
-            check(status == 200, "admin patient list (own scope)")
+            check(status == 403, "admin forbidden from workbench API", str(body))
+            status, _h, text = client.request("GET", "/admin/")
+            check(status == 200 and "管理界面" in text, "admin console at /admin/")
+            # Desktop loopback exchange: one-time code -> HttpOnly cookie.
+            status, body = client.json("POST", "/api/admin/desktop/code", {})
+            check(status == 200 and body.get("code"), "desktop exchange code issued")
+            status, headers, text = client.request(
+                "POST", "/api/admin/desktop/exchange", {"code": body["code"]}
+            )
+            check(status == 200, "desktop exchange succeeds", text)
+            cookie = headers.get("set-cookie", "")
+            check("perio_admin_session=" in cookie and "HttpOnly" in cookie,
+                  "admin session cookie is HttpOnly")
+            status, body = client.json(
+                "GET", "/api/admin/status",
+                headers={"Cookie": cookie.split(";")[0]},
+            )
+            check(status == 200 and body.get("mode") == "desktop",
+                  "admin status via cookie session", str(body)[:200])
         finally:
             stop_server(proc)
 

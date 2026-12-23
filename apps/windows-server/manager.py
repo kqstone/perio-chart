@@ -1,13 +1,18 @@
-"""PerioChart manager: tray GUI shell around the web admin UI.
+"""PerioChart manager: tray GUI shell around the /admin/ console.
 
 Independent of the WinSW service: closing/exiting the manager never
-stops the server. Loads /setup (first run, with token) or /app/
-(admin login) in WebView2; falls back to the default browser when
-WebView2 is unavailable. Close button minimizes to tray.
+stops the server. Loads /setup (first run, with token) or /admin/
+(loopback exchange-code session, no password prompt) in WebView2;
+falls back to the default browser when WebView2 is unavailable.
+Close button minimizes to tray. The console can ask this manager
+(via request files in the data dir) to restart the service or open
+the data folder, neither of which the service process can do
+visibly from session 0.
 """
 import os
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -38,7 +43,7 @@ def start_url() -> str:
         token = ""
     if token:
         return f"{base_url()}/setup?token={token}"
-    return f"{base_url()}/app/"
+    return f"{base_url()}/admin/"
 
 
 def service_running() -> bool:
@@ -47,6 +52,46 @@ def service_running() -> bool:
             return r.status == 200
     except Exception:
         return False
+
+
+def autostart_enabled() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+        ) as key:
+            winreg.QueryValueEx(key, "PerioChartManager")
+        return True
+    except OSError:
+        return False
+
+
+def set_autostart(enabled: bool) -> None:
+    if sys.platform != "win32":
+        return
+    import winreg
+
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        0,
+        winreg.KEY_SET_VALUE,
+    ) as key:
+        if enabled:
+            exe = sys.executable
+            winreg.SetValueEx(
+                key, "PerioChartManager", 0, winreg.REG_SZ,
+                f'"{exe}" --minimized',
+            )
+        else:
+            try:
+                winreg.DeleteValue(key, "PerioChartManager")
+            except OSError:
+                pass
 
 
 def sc(action: str) -> None:
@@ -102,8 +147,41 @@ def main() -> int:
     state = {"quitting": False}
 
     def show(icon=None, item=None):
+        # Reload so a changed port / expired session re-exchanges
+        # silently instead of showing a stale page.
+        try:
+            window.load_url(start_url())
+        except Exception:
+            pass
         window.show()
         window.restore()
+
+    def request_poll_thread():
+        while not state["quitting"]:
+            for action in ("restart-service", "open-data-dir"):
+                req = DATA_DIR / f"admin-request-{action}.txt"
+                try:
+                    fresh = time.time() - req.stat().st_mtime < 600
+                except OSError:
+                    continue
+                try:
+                    req.unlink()
+                except OSError:
+                    pass
+                if not fresh:
+                    continue
+                if action == "restart-service":
+                    sc("stop")
+                    time.sleep(2)
+                    sc("start")
+                    time.sleep(3)
+                    show()
+                else:
+                    try:
+                        os.startfile(DATA_DIR)
+                    except Exception:
+                        pass
+            time.sleep(2)
 
     def quit_app(icon=None, item=None):
         state["quitting"] = True
@@ -148,6 +226,11 @@ def main() -> int:
                     "打开数据目录",
                     lambda icon, item: os.startfile(DATA_DIR),
                 ),
+                pystray.MenuItem(
+                    "开机自启",
+                    lambda icon, item: set_autostart(not autostart_enabled()),
+                    checked=lambda item: autostart_enabled(),
+                ),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("退出管理器（不停止服务）", quit_app),
             )
@@ -159,6 +242,7 @@ def main() -> int:
             pass
 
     threading.Thread(target=tray_thread, daemon=True).start()
+    threading.Thread(target=request_poll_thread, daemon=True).start()
     # WebView2 user data must be user-writable, not Program Files.
     storage = Path(
         os.environ.get("LOCALAPPDATA", str(Path.home()))

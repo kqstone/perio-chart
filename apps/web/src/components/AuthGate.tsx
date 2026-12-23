@@ -7,24 +7,14 @@ import {
   Divider,
   Dropdown,
   Input,
-  Modal,
   Space,
   Spin,
-  Switch,
-  Table,
   Tabs,
-  Tag,
 } from 'antd';
 import { LogoutOutlined, SettingOutlined, UserOutlined } from '@ant-design/icons';
 import {
-  adminApproveUser,
-  adminPatchUser,
-  adminRejectUser,
-  adminResetPassword,
   changePassword,
   deleteDesktopUser,
-  fetchAdminSettings,
-  fetchAdminUsers,
   fetchAuthConfig,
   fetchMe,
   fetchSsoStatus,
@@ -37,8 +27,6 @@ import {
   ssoStart,
   syncGetSetting,
   syncSetSetting,
-  updateAdminSettings,
-  type AdminSettings,
   type AuthConfig,
   type AuthUser,
   type SsoBindRequired,
@@ -61,8 +49,8 @@ import {
   type AccountUser,
 } from '@kqstone/account-ui-react';
 import { accountClient, getAuthToken, setAuthToken } from '../api/accountClient';
-import { AdminAuditTabs } from './AdminAudit';
 import DesktopUserGate from './DesktopUserGate';
+import { adminRedirectTarget } from './roleRedirect';
 import SettingsPage from './SettingsPage';
 import {
   DesktopAccountSyncRow,
@@ -114,179 +102,6 @@ function LegalLinks() {
   );
 }
 
-const STATUS_TAGS: Record<AuthUser['approval_status'], { color: string; label: string }> = {
-  pending: { color: 'gold', label: '待审批' },
-  approved: { color: 'green', label: '已通过' },
-  rejected: { color: 'red', label: '已拒绝' },
-};
-
-function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { message, modal } = AntdApp.useApp();
-  const [status, setStatus] = useState('pending');
-  const [users, setUsers] = useState<AuthUser[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [settings, setSettings] = useState<AdminSettings | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [list, cfg] = await Promise.all([fetchAdminUsers(status), fetchAdminSettings()]);
-      setUsers(list.items);
-      setSettings(cfg);
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '加载用户失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [message, status]);
-
-  useEffect(() => {
-    if (open) void load();
-  }, [load, open]);
-
-  const act = async (fn: () => Promise<unknown>, okText: string) => {
-    try {
-      await fn();
-      message.success(okText);
-      await load();
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '操作失败');
-    }
-  };
-
-  const resetPassword = (user: AuthUser) => {
-    let password = '';
-    modal.confirm({
-      title: `重置 ${user.username} 的密码`,
-      content: (
-        <Input.Password
-          placeholder="新密码（至少 8 位）"
-          onChange={(e) => {
-            password = e.target.value;
-          }}
-        />
-      ),
-      onOk: () => act(() => adminResetPassword(user.id, password), '密码已重置'),
-    });
-  };
-
-  const toggleSetting = async (patch: Partial<AdminSettings>) => {
-    try {
-      setSettings(await updateAdminSettings(patch));
-      message.success('设置已保存');
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存设置失败');
-    }
-  };
-
-  return (
-    <Modal title="管理" open={open} onCancel={onClose} footer={null} width={960}>
-      <Tabs
-        items={[
-          {
-            key: 'users',
-            label: '用户管理',
-            children: (
-              <>
-      {settings ? (
-        <Space size="large" style={{ marginBottom: 16 }}>
-          <span>
-            开放注册{' '}
-            <Switch
-              checked={settings.allowRegister}
-              onChange={(v) => void toggleSetting({ allowRegister: v })}
-            />
-          </span>
-          <span>
-            新注册需审批{' '}
-            <Switch
-              checked={settings.requireApproval}
-              onChange={(v) => void toggleSetting({ requireApproval: v })}
-            />
-          </span>
-        </Space>
-      ) : null}
-      <Tabs
-        activeKey={status}
-        onChange={setStatus}
-        items={[
-          { key: 'pending', label: '待审批' },
-          { key: 'approved', label: '已通过' },
-          { key: 'rejected', label: '已拒绝' },
-          { key: 'all', label: '全部' },
-        ]}
-      />
-      <Table<AuthUser>
-        rowKey="id"
-        loading={loading}
-        dataSource={users}
-        pagination={false}
-        columns={[
-          { title: '用户名', dataIndex: 'username' },
-          { title: '邮箱', dataIndex: 'email' },
-          {
-            title: '状态',
-            render: (_, u) => (
-              <Space>
-                <Tag color={STATUS_TAGS[u.approval_status].color}>
-                  {STATUS_TAGS[u.approval_status].label}
-                </Tag>
-                {u.is_admin ? <Tag color="teal">管理员</Tag> : null}
-                {!u.is_active ? <Tag color="default">已禁用</Tag> : null}
-              </Space>
-            ),
-          },
-          {
-            title: '操作',
-            render: (_, u) => (
-              <Space wrap>
-                {u.approval_status !== 'approved' ? (
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={() => void act(() => adminApproveUser(u.id), '已通过审批')}
-                  >
-                    通过
-                  </Button>
-                ) : null}
-                {u.approval_status === 'pending' ? (
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => void act(() => adminRejectUser(u.id), '已拒绝')}
-                  >
-                    拒绝
-                  </Button>
-                ) : null}
-                <Button
-                  size="small"
-                  onClick={() =>
-                    void act(
-                      () => adminPatchUser(u.id, { is_active: !u.is_active }),
-                      u.is_active ? '已禁用' : '已启用'
-                    )
-                  }
-                >
-                  {u.is_active ? '禁用' : '启用'}
-                </Button>
-                <Button size="small" onClick={() => resetPassword(u)}>
-                  重置密码
-                </Button>
-              </Space>
-            ),
-          },
-        ]}
-      />
-              </>
-            ),
-          },
-          { key: 'audit', label: '审计日志', children: <AdminAuditTabs /> },
-        ]}
-      />
-    </Modal>
-  );
-}
-
 function UserMenu({
   user,
   preferences,
@@ -305,7 +120,6 @@ function UserMenu({
   desktopSync?: DesktopSyncController;
 }) {
   const { message, modal } = AntdApp.useApp();
-  const [adminOpen, setAdminOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const openChangePassword = () => {
@@ -434,16 +248,6 @@ function UserMenu({
                   },
                 ]
               : []),
-            ...(user.is_admin
-              ? [
-                  {
-                    key: 'admin',
-                    label: '用户管理',
-                    icon: <SettingOutlined />,
-                    onClick: () => setAdminOpen(true),
-                  },
-                ]
-              : []),
             ...(isDesktopApp
               ? []
               : [
@@ -459,7 +263,6 @@ function UserMenu({
       >
         <Button icon={<UserOutlined />}>{user.username}</Button>
       </Dropdown>
-      {user.is_admin ? <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} /> : null}
       {settingsOpen ? (
         <SettingsPage
           username={user.username}
@@ -1032,6 +835,35 @@ export default function AuthGate({
     }
   }, []);
 
+  // Admins never enter the workbench: bounce to the independent
+  // /admin/ console (the API also 403s admin tokens here).
+  useEffect(() => {
+    const target = adminRedirectTarget(user, isDesktopApp);
+    if (!target) return;
+    // Mirror the login into the HttpOnly admin cookie first so the
+    // console opens signed-in, then drop the workbench token.
+    (async () => {
+      try {
+        await fetch('/api/admin/session', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Perio-Admin': '1',
+            ...(getAuthToken()
+              ? { Authorization: `Bearer ${getAuthToken()}` }
+              : {}),
+          },
+          body: JSON.stringify({ next: target }),
+          credentials: 'same-origin',
+        });
+      } catch {
+        // Console will show its own login form if mirroring failed.
+      }
+      setAuthToken(null);
+      window.location.replace(target);
+    })();
+  }, [user]);
+
   // SSO callback: /app/sso/callback?code=..&state=.. (or ?error=..).
   // Params are scrubbed from the URL before any async work; the state is
   // one-shot server-side, so this must run exactly once.
@@ -1198,6 +1030,13 @@ export default function AuthGate({
       return <DesktopUserGate config={config} notice={authNotice} onAuthed={onAuthed} />;
     }
     return <AuthPage config={config} notice={authNotice} onAuthed={onAuthed} />;
+  }
+  if (adminRedirectTarget(user, isDesktopApp)) {
+    return (
+      <div className="auth-page">
+        <Spin size="large" tip="管理员账号正在前往管理界面…" />
+      </div>
+    );
   }
   if (isDesktopApp) {
     return (

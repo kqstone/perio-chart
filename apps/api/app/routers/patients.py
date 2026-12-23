@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from account_kit.deps import get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +25,7 @@ from app.edit_lock import (
     release_lock,
 )
 from app.models import Chart, Patient, PatientEditLock
+from app.role_guard import require_workbench_user
 from app.routers.common import (
     get_owned_patient,
     patient_charts,
@@ -61,7 +61,7 @@ async def list_patients(
     q: str = "",
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     conditions = [Patient.owner_id == user.id, Patient.deleted_at.is_(None)]
@@ -112,7 +112,7 @@ async def list_patients(
 async def create_patient(
     payload: PatientPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     name = payload.name.strip()
@@ -191,7 +191,7 @@ async def _owned_patients(db, owner_id, patient_ids):
 async def batch_export_patients(
     payload: PatientBatchIdsPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patients = await _owned_patients(db, user.id, payload.patient_ids)
@@ -239,7 +239,7 @@ async def batch_export_patients(
 async def batch_import_patients(
     payload: PatientBatchImportPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     result = {"imported": 0, "overwritten": 0, "renamed": 0, "skipped": 0,
@@ -374,7 +374,7 @@ async def batch_import_patients(
 async def batch_delete_patients(
     payload: PatientBatchIdsPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patients = await _owned_patients(db, user.id, payload.patient_ids)
@@ -433,7 +433,7 @@ async def batch_delete_patients(
 @router.get("/{patient_id}")
 async def get_patient(
     patient_id: uuid.UUID,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -445,7 +445,7 @@ async def update_patient(
     patient_id: uuid.UUID,
     payload: PatientUpdatePayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -527,7 +527,7 @@ async def delete_patient(
     patient_id: uuid.UUID,
     request: Request,
     payload: DeletePayload | None = None,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -591,7 +591,7 @@ async def acquire_patient_lock(
     patient_id: uuid.UUID,
     payload: LockPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -605,7 +605,7 @@ async def acquire_patient_lock(
 async def heartbeat_patient_lock(
     patient_id: uuid.UUID,
     payload: LockPayload,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_patient(db, user.id, patient_id)
@@ -618,7 +618,7 @@ async def release_patient_lock(
     patient_id: uuid.UUID,
     payload: LockPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_patient(db, user.id, patient_id)

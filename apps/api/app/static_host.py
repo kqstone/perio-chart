@@ -62,6 +62,21 @@ def _serve(dist: Path | None, rel: str) -> FileResponse | HTMLResponse | JSONRes
     return FileResponse(index, headers={"Cache-Control": _NO_CACHE})
 
 
+def _has_admin_cookie(request: Request) -> bool:
+    raw = request.cookies.get("perio_admin_session") or ""
+    if not raw:
+        return False
+    try:
+        from jose import jwt
+
+        from app.config import settings
+
+        payload = jwt.decode(raw, settings.JWT_SECRET, algorithms=["HS256"])
+        return bool(payload.get("is_admin"))
+    except Exception:
+        return False
+
+
 def mount_static(app: FastAPI, *, web_dist: Path | None, website_dist: Path | None) -> None:
     if web_dist is None:
         logger.warning("workbench dist not found; /app/ will show a placeholder")
@@ -73,7 +88,12 @@ def mount_static(app: FastAPI, *, web_dist: Path | None, website_dist: Path | No
         return RedirectResponse(url="/app/", status_code=307)
 
     @app.get("/app/{path:path}", include_in_schema=False)
-    async def workbench(path: str):
+    async def workbench(request: Request, path: str):
+        # Admins live in /admin/ only: a valid admin session cookie
+        # bounces workbench visits there server-side (the SPA also
+        # redirects after login for the Bearer-token case).
+        if _has_admin_cookie(request):
+            return RedirectResponse(url="/admin/", status_code=307)
         return _serve(web_dist, path)
 
     @app.get("/{path:path}", include_in_schema=False)

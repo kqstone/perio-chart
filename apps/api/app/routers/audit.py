@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from account_kit.deps import get_current_user, require_admin
+from account_kit.deps import require_admin
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ from app.audit import (
 from app.db import get_db
 from app.db_compat import disable_audit_triggers, enable_audit_triggers
 from app.models import AuditEvent, ChartSnapshot
+from app.role_guard import require_workbench_user
 from app.routers.common import get_owned_chart, get_owned_patient
 from app.schemas import AuditEventPayload, AuditPurgePayload
 
@@ -41,7 +42,7 @@ async def _timeline(db: AsyncSession, user, *, patient_id=None, chart_id=None, l
 async def patient_audit(
     patient_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_patient(db, user.id, patient_id)
@@ -55,7 +56,7 @@ async def patient_audit(
 async def chart_audit(
     chart_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_chart(db, user.id, chart_id)
@@ -70,7 +71,7 @@ async def record_client_event(
     chart_id: uuid.UUID,
     payload: AuditEventPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Export/print markers: best-effort, never block the client action."""

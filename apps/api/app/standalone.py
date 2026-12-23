@@ -182,6 +182,9 @@ async def _init_database() -> bool:
         await init_sqlite_db(engine)
     async with async_session_maker() as db:
         await seed_defaults(db)
+        from app.settings_store import load_persisted_runtime_settings
+
+        await load_persisted_runtime_settings(db)
     return await read_initialized()
 
 
@@ -211,6 +214,55 @@ def _build_app(data_dir: Path, initialized: bool, host: str, port: int):
     return app
 
 
+def _resolve_listen(data_dir: Path, host: str, port: int) -> tuple[str, int]:
+    """Fall back to the previous endpoint if a pending port change
+    landed on an occupied port, instead of crash-looping the service.
+    """
+    import json
+    import socket
+
+    marker = data_dir / "admin-pending-listen.json"
+    if not marker.is_file():
+        return host, port
+    try:
+        pending = json.loads(marker.read_text(encoding="utf-8"))
+    except Exception:
+        marker.unlink(missing_ok=True)
+        return host, port
+    if int(pending.get("newPort") or port) != port:
+        return host, port
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((host, port))
+        available = True
+    except OSError:
+        available = False
+    finally:
+        sock.close()
+    if available:
+        marker.unlink(missing_ok=True)
+        return host, port
+    old_host = str(pending.get("oldHost") or "0.0.0.0")
+    old_port = int(pending.get("oldPort") or 8080)
+    logger.error(
+        "new listen %s:%s is occupied; falling back to %s:%s",
+        host, port, old_host, old_port,
+    )
+    try:
+        update_env_file(
+            data_dir / ".env",
+            {"PERIO_HOST": old_host, "PERIO_PORT": str(old_port)},
+        )
+    except OSError:
+        logger.exception("could not revert listen config in .env")
+    marker.unlink(missing_ok=True)
+    from app.config import settings
+
+    settings.PERIO_HOST = old_host
+    settings.PERIO_PORT = old_port
+    return old_host, old_port
+
+
 def serve(data_dir: Path, host_override: str | None, port_override: int | None,
           init_only: bool = False) -> int:
     _prepare_environment(data_dir)
@@ -227,6 +279,8 @@ def serve(data_dir: Path, host_override: str | None, port_override: int | None,
         return 2
     host = host_override or settings.PERIO_HOST
     port = port_override or settings.PERIO_PORT
+    if host_override is None and port_override is None:
+        host, port = _resolve_listen(data_dir, host, port)
     initialized = asyncio.run(_init_database())
     if init_only:
         logger.info("init-only complete (initialized=%s)", initialized)
