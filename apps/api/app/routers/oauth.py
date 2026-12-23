@@ -19,7 +19,7 @@ from __future__ import annotations
 import html
 import uuid
 from typing import Any, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -69,6 +69,26 @@ _CSP_LOGIN = (
     "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; "
     "style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
+
+
+def _csp_confirm(redirect_uri: str) -> str:
+    """CSP for the confirmation page.
+
+    Browsers enforce form-action against the whole redirect chain, so
+    'self' alone blocks the 302 from POST /authorize/confirm to the
+    desktop client's loopback callback (http://127.0.0.1:<port>/callback)
+    and the login never completes. Allow exactly the validated
+    redirect_uri origin (host/port already restricted to loopback by
+    validate_redirect_uri) in addition to 'self' for switch-account.
+    """
+    parsed = urlparse(redirect_uri)
+    loopback = f"http://127.0.0.1:{parsed.port}" if parsed.port else "http://127.0.0.1"
+    return (
+        f"default-src 'none'; form-action 'self' {loopback}; "
+        "style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"
+    )
+
+
 _NO_STORE_HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
@@ -264,7 +284,11 @@ def _confirm_page(
   </div>
 </form>
 """
-    return _html_response(_page("确认授权 - Perio Chart", inner), status_code=200)
+    return _html_response(
+        _page("确认授权 - Perio Chart", inner),
+        status_code=200,
+        csp=_csp_confirm(params.redirect_uri),
+    )
 
 
 def _clear_session_cookie(response, request: Request) -> None:
