@@ -14,7 +14,15 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
   },
   {
     q: '患者数据存在哪里？会上传吗？',
-    a: '桌面端数据只存在本机 SQLite 数据库中，不出电脑；网页版数据保存在本站服务器账号下，各用户数据隔离；自部署版数据在你自己的服务器上。三种版本互不自动同步，跨版本迁移可用批量导出/导入或二维码。',
+    a: '本地使用时客户端数据只存在本机 SQLite，不出电脑；网页端数据保存在本站服务器账号下；自部署数据在你自己的服务器上。客户端登录绑定服务器账号后，本地与服务器自动双向增量同步，断网先存本地、联网补推。',
+  },
+  {
+    q: '有哪几种使用方式？Client 和 Server 有什么区别？',
+    a: '四种：①网页端打开浏览器注册即用；②本地使用，Windows 客户端离线录入、数据只存本机；③客户端登录，绑定服务器账号后自动双向同步，多台电脑可绑同一账号；④自部署，Docker 部署或 Windows 服务安装一体包，装在自己的服务器/电脑上，局域网内用 IP 访问注册登录。Client 是录入端，Server 是供多人访问的服务端。',
+  },
+  {
+    q: '客户端怎么登录服务器同步？服务器地址能改吗？',
+    a: '先给本地用户设置密码（未设密码不能绑定），再在客户端点登录服务器，跳转网页登录成功后自动返回并绑定，之后自动双向增量同步。默认服务器为本站；自部署或内网使用时，在设置 → 开发者选项里改服务器地址。',
   },
   {
     q: '网页版忘记密码怎么办？',
@@ -33,7 +41,7 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
     q: '如何自部署？需要准备什么？',
     a: (
       <>
-        一台能跑 Docker 的主机即可：克隆仓库，<code>cp example.env .env</code> 改掉其中的密码与密钥后{' '}
+        两种装法：Windows 电脑可直接装 Server 一体包（注册为系统服务，首启设置管理员，局域网 IP 访问）；或用 Docker：一台能跑 Docker 的主机，克隆仓库，<code>cp example.env .env</code> 改掉其中的密码与密钥后{' '}
         <code>docker compose up -d</code>。compose 含三服务——db（PostgreSQL）、api（FastAPI）、web（nginx
         托管官网与工作台并反代 API），镜像为 <code>ghcr.io/kqstone/perio-chart-api</code> 与{' '}
         <code>ghcr.io/kqstone/perio-chart-web</code>，只有 web 暴露一个端口（默认 8080，可用{' '}

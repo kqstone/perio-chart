@@ -12,6 +12,17 @@ from app.config import settings
 router = APIRouter(tags=["downloads"])
 
 ALLOWED_SUFFIXES = {".exe": "desktop", ".apk": "android", ".zip": "extension"}
+
+
+def _kind_for(name: str, suffix: str) -> str | None:
+    kind = ALLOWED_SUFFIXES.get(suffix)
+    if kind == "desktop":
+        lower = name.lower()
+        if "server" in lower:
+            return "server"
+        if "client" in lower:
+            return "client"
+    return kind
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:-build\.\d+)?)")
 
 
@@ -27,7 +38,7 @@ def _scan() -> list[dict]:
     for entry in root.iterdir():
         if not entry.is_file():
             continue
-        kind = ALLOWED_SUFFIXES.get(entry.suffix.lower())
+        kind = _kind_for(entry.name, entry.suffix.lower())
         if kind is None:
             continue
         stat = entry.stat()

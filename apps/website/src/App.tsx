@@ -17,6 +17,7 @@ const FEATURES: Array<[string, string, string]> = [
   ['☑', '录入项目可勾选', '每张检查表可勾选要录的项目（PD/GM/BOP/PI/MOB/FURC），取消的录入行、牙位图标记与打印同步隐藏，数据保留。'],
   ['◐', '显示偏好可调', '舌侧牙位图与录入可倒置、录入页可隐藏牙位图，按个人习惯在设置中切换，打印效果不受隐藏影响。'],
   ['●', 'PD 四档颜色', '探诊深度按程度分色：≤4 且 BOP 阴性绿色、4 且 BOP 阳性黄色、5 浅红、≥6 深红，格子与牙位图一致。'],
+  ['⇅', '客户端登录同步', 'Windows 客户端可绑定服务器账号，本地录入自动双向增量同步；断网先存本地，联网后自动补推。'],
 ];
 
 const PRA_ROWS: Array<[string, string, string, string]> = [
@@ -81,11 +82,11 @@ const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
   { title: '注册与新建患者', start: 15.5 },
   { title: '键盘快速录入', start: 48.4 },
   { title: '触摸键盘录入', start: 68.8 },
-  { title: '自动保存与撤销', start: 87.8 },
-  { title: '指标统计与 PRA', start: 104.9 },
-  { title: '打印检查表', start: 122.8 },
-  { title: '二维码导入', start: 138.3 },
-  { title: '批量导出与导入', start: 153.8 },
+  { title: '自动保存、撤销与同步', start: 87.8 },
+  { title: '指标统计与 PRA', start: 110.2 },
+  { title: '打印检查表', start: 128.1 },
+  { title: '二维码导入', start: 143.6 },
+  { title: '批量导出与导入', start: 159.0 },
 ];
 
 function formatTime(seconds: number): string {
@@ -147,7 +148,7 @@ function TutorialVideo() {
       </div>
       <div className="vmeta">
         <b>使用指导（完整版）</b>
-        <span>3 分 06 秒 · 带旁白字幕</span>
+        <span>3 分 13 秒 · 带旁白字幕</span>
       </div>
       <div className="chapters" role="tablist" aria-label="使用指导视频章节">
         {TUTORIAL_CHAPTERS.map((ch, i) => (
@@ -170,7 +171,7 @@ function TutorialVideo() {
 }
 
 interface DownloadItem {
-  kind: 'desktop' | 'android';
+  kind: 'desktop' | 'client' | 'server' | 'android' | 'extension';
   filename: string;
   version: string | null;
   size: number;
@@ -244,10 +245,10 @@ export function App() {
                 免费开始使用
               </a>
               <a className="ghost" href={DOWNLOADS_URL}>
-                下载桌面端
+                下载客户端 / 服务端
               </a>
             </div>
-            <p className="note">网页版注册即用 · 桌面端本地离线、数据不出电脑</p>
+            <p className="note">网页端注册即用 · 客户端本地离线或登录同步 · 可自部署</p>
           </div>
           <div className="shot">
             <img src="/chart.png" alt="牙周检查表" />
@@ -401,7 +402,7 @@ export function App() {
       <section id="editions">
         <div className="kicker">EDITIONS</div>
         <h2>选择适合你的版本</h2>
-        <p className="lead">网页、桌面、自部署三种版本，外加全端可用的辅助录入工具（当前 npm 包 v0.7.0 · 桌面端 build.33）</p>
+        <p className="lead">四种使用方式：网页端直接用、客户端本地用、客户端登录同步、自部署到自己的服务器（Docker 或 Windows 服务安装）</p>
         <div className="versions">
           <div className="ver hot">
             <h3>网页版</h3>
@@ -414,32 +415,40 @@ export function App() {
             <a href={APP_URL}>进入工作台 →</a>
           </div>
           <div className="ver">
-            <h3>桌面端（Windows）</h3>
-            <p>本地离线使用，适合诊室电脑。</p>
+            <h3>Windows 客户端 / 服务端</h3>
+            <p>客户端装在诊室电脑；服务端装在一台 Windows 电脑上供局域网多人用。</p>
             <ul>
-              <li>SQLite 本地存储，数据不出电脑</li>
-              <li>本地多用户，数据按用户隔离</li>
-              <li>扫码枪与打印优化</li>
+              <li>本地使用：客户端离线录入，数据只存本机</li>
+              <li>客户端登录：绑定服务器账号后自动双向同步</li>
+              <li>Windows 服务安装：服务端一体包，IP 访问注册登录</li>
             </ul>
-            {downloads.desktop ? (
-              <a href={downloads.desktop.url}>
-                下载安装包{downloads.desktop.version ? ` v${downloads.desktop.version}` : ''}（
-                {formatSize(downloads.desktop.size)}）→
-              </a>
-            ) : (
-              <span className="dl-none">安装包暂未上传</span>
-            )}
+            <div className="dl-btns">
+              {(downloads.client || downloads.desktop) ? (
+                <a href={(downloads.client || downloads.desktop).url}>
+                  下载 Client{(downloads.client || downloads.desktop).version ? ` v${(downloads.client || downloads.desktop).version}` : ''}（{formatSize((downloads.client || downloads.desktop).size)}）
+                </a>
+              ) : (
+                <span className="dl-none">Client 暂未上传</span>
+              )}
+              {downloads.server ? (
+                <a href={downloads.server.url}>
+                  下载 Server{downloads.server.version ? ` v${downloads.server.version}` : ''}（{formatSize(downloads.server.size)}）
+                </a>
+              ) : (
+                <span className="dl-none">Server 暂未上传</span>
+              )}
+            </div>
           </div>
           <div className="ver">
             <h3>自部署</h3>
-            <p>装在自己的服务器上，数据自己掌控。</p>
+            <p>数据在自己的服务器上，两种装法任选。</p>
             <ul>
-              <li>Docker Compose 三服务：前端、后端、PostgreSQL</li>
-              <li>GHCR 官方镜像，拉取即用</li>
-              <li>多用户、注册审批、数据隔离</li>
-              <li>内网无外网发信时可关闭注册邮箱验证码（见部署文档）</li>
+              <li>Docker 部署：Compose 三服务（前端、后端、PostgreSQL）</li>
+              <li>Windows 服务安装：一体包注册为系统服务，托盘管理</li>
+              <li>多用户、注册审批、数据隔离，局域网 IP 访问</li>
+              <li>部署文件见统一 Release（compose、example.env 与各端安装包）</li>
             </ul>
-            <a href={REPO_URL}>查看仓库与部署文档 →</a>
+            <a href={`${REPO_URL}/releases`}>查看 Release 与部署文件 →</a>
           </div>
           <div className="ver">
             <h3>辅助录入工具（Android）</h3>
@@ -464,7 +473,7 @@ export function App() {
       <div className="banner">
         <div className="banner-in">
           <h2>现在就开始记录第一张牙周表</h2>
-          <p>注册即用，无需安装；桌面端离线版同样免费。</p>
+          <p>网页端注册即用；客户端可本地离线，也可登录同步；还可自部署。</p>
           <a href={APP_URL}>免费开始使用</a>
         </div>
       </div>
