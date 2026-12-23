@@ -261,6 +261,9 @@ async def test_full_auth_code_pkce_flow_and_headers(sync_on, mail_codes):
         csp = confirm_page.headers["content-security-policy"]
         assert "default-src 'none'" in csp
         assert "script-src" not in csp
+        # Browsers enforce form-action across the redirect chain: without
+        # the loopback origin the 302 to the desktop callback is blocked.
+        assert "form-action 'self' http://127.0.0.1:43210" in csp
         assert confirm_page.headers["x-frame-options"] == "DENY"
         csrf = _extract_hidden(confirm_page.text, "csrf_token")
 
