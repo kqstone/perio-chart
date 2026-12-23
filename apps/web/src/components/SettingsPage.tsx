@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Button, Switch } from 'antd';
 import {
   ArrowLeftOutlined,
+  CloudServerOutlined,
   InfoCircleOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
@@ -9,15 +10,17 @@ import {
 } from '@ant-design/icons';
 import type { DisplayPreferences } from '../preferences';
 
-type SettingsTab = 'account' | 'preferences' | 'about';
+type SettingsTab = 'account' | 'preferences' | 'developer' | 'about';
 
-const TABS: Array<{
+interface SettingsTabItem {
   key: SettingsTab;
   label: string;
   desc: string;
   icon: React.ReactNode;
   color: string;
-}> = [
+}
+
+const BASE_TABS: SettingsTabItem[] = [
   {
     key: 'account',
     label: '账号与安全',
@@ -40,6 +43,14 @@ const TABS: Array<{
     color: '#722ed1',
   },
 ];
+
+const DEVELOPER_TAB: SettingsTabItem = {
+  key: 'developer',
+  label: '开发者选项',
+  desc: '服务器地址与同步设置',
+  icon: <CloudServerOutlined />,
+  color: '#0284c7',
+};
 
 function PreferenceRow({
   title,
@@ -73,18 +84,23 @@ export default function SettingsPage({
   preferences,
   onPreferencesChange,
   accountContent,
+  developerContent,
   onClose,
 }: {
   username: string;
   preferences: DisplayPreferences;
   onPreferencesChange: (prefs: DisplayPreferences) => void;
   accountContent: React.ReactNode;
+  developerContent?: React.ReactNode;
   onClose: () => void;
 }) {
+  const tabs: SettingsTabItem[] = developerContent
+    ? [BASE_TABS[0], BASE_TABS[1], DEVELOPER_TAB, BASE_TABS[2]]
+    : BASE_TABS;
   const [tab, setTab] = useState<SettingsTab>('preferences');
   // Mobile only: false = grouped list, true = sub-page (CSS ignores on desktop).
   const [mobileDetail, setMobileDetail] = useState(false);
-  const active = TABS.find((t) => t.key === tab) ?? TABS[1];
+  const active = tabs.find((t) => t.key === tab) ?? tabs[1];
 
   const openTab = (key: SettingsTab) => {
     setTab(key);
@@ -110,7 +126,7 @@ export default function SettingsPage({
 
       <div className={`settings-body${mobileDetail ? ' mobile-detail' : ''}`}>
         <nav className="settings-rail" aria-label="设置分类">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.key}
               type="button"
@@ -137,6 +153,8 @@ export default function SettingsPage({
 
           {tab === 'account' ? (
             <div className="settings-card">{accountContent}</div>
+          ) : tab === 'developer' && developerContent ? (
+            developerContent
           ) : tab === 'preferences' ? (
             <div className="settings-card">
               <div className="settings-card-title">牙周检查表显示</div>

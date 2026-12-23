@@ -185,6 +185,119 @@ export const MIGRATIONS = [
       db.exec("ALTER TABLE patients ADD COLUMN id_card TEXT NOT NULL DEFAULT ''");
     },
   },
+  {
+    // Desktop sync Phase 4: field-level dirty tracking on business tables
+    // plus binding / secret / outbox / conflict / local_user_settings tables.
+    // Note: local `version` remains the local optimistic-lock counter;
+    // `base_version` records the last known server version for push.
+    version: 8,
+    up(db) {
+      const addColumnIfMissing = (table, column, definition) => {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+        if (!cols.some((c) => c.name === column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        }
+      };
+
+      addColumnIfMissing('patients', 'dirty_fields', 'TEXT');
+      addColumnIfMissing('patients', 'local_rev', 'INTEGER NOT NULL DEFAULT 0');
+      addColumnIfMissing('patients', 'base_version', 'INTEGER');
+
+      addColumnIfMissing('charts', 'dirty_fields', 'TEXT');
+      addColumnIfMissing('charts', 'local_rev', 'INTEGER NOT NULL DEFAULT 0');
+      addColumnIfMissing('charts', 'base_version', 'INTEGER');
+      addColumnIfMissing('charts', 'conflict_of_id', 'TEXT');
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sync_bindings (
+          local_user_id TEXT PRIMARY KEY,
+          server_origin TEXT,
+          server_user_id TEXT,
+          server_account_label TEXT,
+          device_id TEXT,
+          last_seq INTEGER NOT NULL DEFAULT 0,
+          state TEXT NOT NULL DEFAULT 'unbound'
+            CHECK (state IN ('unbound', 'preflight_pending', 'initializing', 'active', 'auth_expired', 'wiping')),
+          binding_epoch INTEGER NOT NULL DEFAULT 0,
+          last_sync_at TEXT,
+          last_error TEXT,
+          created_at TEXT,
+          updated_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_sync_bindings_server_account
+          ON sync_bindings(server_origin, server_user_id)
+          WHERE server_user_id IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS sync_secrets (
+          local_user_id TEXT PRIMARY KEY,
+          ciphertext BLOB NOT NULL,
+          updated_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_outbox (
+          id TEXT PRIMARY KEY,
+          mutation_id TEXT NOT NULL UNIQUE,
+          owner_id TEXT NOT NULL,
+          binding_epoch INTEGER NOT NULL,
+          entity_type TEXT NOT NULL
+            CHECK (entity_type IN ('patient', 'chart', 'app_setting')),
+          entity_id TEXT NOT NULL,
+          entity_key TEXT,
+          op TEXT NOT NULL
+            CHECK (op IN ('upsert', 'delete')),
+          base_version INTEGER,
+          patch_json TEXT,
+          local_rev INTEGER NOT NULL DEFAULT 0,
+          client_updated_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN ('pending', 'in_flight', 'failed_retryable', 'blocked_auth', 'failed_permanent')),
+          attempt_count INTEGER NOT NULL DEFAULT 0,
+          next_retry_at TEXT,
+          last_error_code TEXT,
+          last_error_msg TEXT,
+          created_at TEXT,
+          updated_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_sync_outbox_owner_status_retry
+          ON sync_outbox(owner_id, status, next_retry_at);
+        CREATE INDEX IF NOT EXISTS ix_sync_outbox_owner_entity
+          ON sync_outbox(owner_id, entity_type, entity_id);
+
+        CREATE TABLE IF NOT EXISTS sync_conflicts (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          copy_entity_id TEXT,
+          patient_id TEXT,
+          winner TEXT,
+          resolution TEXT,
+          message TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          read_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_sync_conflicts_owner_copy
+          ON sync_conflicts(owner_id, copy_entity_id)
+          WHERE copy_entity_id IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS local_user_settings (
+          owner_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          value_json TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          base_version INTEGER,
+          server_seq INTEGER,
+          dirty INTEGER NOT NULL DEFAULT 1,
+          dirty_fields TEXT,
+          local_rev INTEGER NOT NULL DEFAULT 0,
+          deleted_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (owner_id, key)
+        );
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

@@ -86,7 +86,11 @@ import {
   type PatientImportConflictStrategy,
   type PatientSummary,
   type HospitalOpenRequest,
+  type SyncConflictItem,
+  type SyncDataChangedInfo,
 } from './api';
+import type { DesktopSyncCallbacks } from './components/AuthGate';
+import { formatChartConflictLabel } from './components/desktopSyncHelpers';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
@@ -195,9 +199,11 @@ function computeStats(
 export default function App({
   headerExtra,
   preferences = DEFAULT_PREFERENCES,
+  onRegisterSyncCallbacks,
 }: {
   headerExtra?: React.ReactNode;
   preferences?: DisplayPreferences;
+  onRegisterSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void;
 }) {
   const { message, modal } = AntdApp.useApp();
 
@@ -312,6 +318,23 @@ export default function App({
   const [statsRows, setStatsRows] = useState<ChartStats[]>([]);
   const [loadingStats, setLoadingStats] = useState(false);
   const statsKeyRef = useRef('');
+  const [remoteUpdateNotice, setRemoteUpdateNotice] = useState<string | null>(null);
+  const activePatientRef = useRef<PatientDetail | null>(null);
+  const activeChartRef = useRef<ChartDetail | null>(null);
+  const viewRef = useRef<View>('home');
+  const searchQueryRef = useRef('');
+  useEffect(() => {
+    activePatientRef.current = activePatient;
+  }, [activePatient]);
+  useEffect(() => {
+    activeChartRef.current = activeChart;
+  }, [activeChart]);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
 
   const readOnly = lockMode === 'readonly';
 
@@ -454,6 +477,7 @@ export default function App({
         setChartDate(detail.chart_date);
         setFloatPanel(null);
         setActiveChart({ ...detail, data: normalized });
+        setRemoteUpdateNotice(null);
         return { ...detail, data: normalized };
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载牙周检查表失败');
@@ -520,6 +544,7 @@ export default function App({
       );
       setSavedToken((t) => t + 1);
       statsKeyRef.current = '';
+      setRemoteUpdateNotice(null);
       return {};
     },
   });
@@ -601,6 +626,11 @@ export default function App({
       window.removeEventListener('online', renew);
     };
   }, [activePatient, lockMode, message]);
+
+  const autoSaveRef = useRef(autoSave);
+  useEffect(() => {
+    autoSaveRef.current = autoSave;
+  });
 
   // Warn on close with unsaved changes; release the lock best-effort.
   useEffect(() => {
@@ -685,6 +715,168 @@ export default function App({
     [modal]
   );
 
+  // Register desktop sync data-change and conflict-navigation handlers.
+  // Never runs on web (onRegisterSyncCallbacks is undefined when !isDesktopApp).
+  useEffect(() => {
+    if (!isDesktopApp || !onRegisterSyncCallbacks) return;
+
+    const handleDataChanged = (info: SyncDataChangedInfo) => {
+      void loadFirstPage(searchQueryRef.current);
+
+      if (info?.source === 'rebind' || info?.source === 'preflight_reset') {
+        setActivePatient(null);
+        setActiveChart(null);
+        setLatestChart(null);
+        setChartDate('');
+        setRemoteUpdateNotice(null);
+        setView('home');
+        return;
+      }
+
+      const currentPatient = activePatientRef.current;
+      if (viewRef.current !== 'patient' || !currentPatient) return;
+
+      void (async () => {
+        try {
+          const fresh = await fetchPatient(currentPatient.id);
+          // User navigated away while fetching.
+          if (activePatientRef.current?.id !== currentPatient.id) return;
+
+          const currentChart = activeChartRef.current;
+          const patientChanged =
+            fresh.version !== currentPatient.version ||
+            fresh.updated_at !== currentPatient.updated_at;
+          const prevChartSig = currentPatient.charts
+            .map((c) => `${c.id}:${c.version}:${c.updated_at}`)
+            .join('|');
+          const nextChartSig = fresh.charts
+            .map((c) => `${c.id}:${c.version}:${c.updated_at}`)
+            .join('|');
+          const chartsChanged = prevChartSig !== nextChartSig;
+          if (!patientChanged && !chartsChanged) return;
+
+          if (autoSaveRef.current.hasUnsavedChanges()) {
+            // Keep active draft & chart untouched while editing; update sidebar list
+            // so newly saved conflict copies appear right away.
+            setActivePatient((prev) =>
+              prev && prev.id === fresh.id ? { ...prev, charts: fresh.charts } : prev
+            );
+            setRemoteUpdateNotice(
+              '服务器有更新，当前正在编辑检查表，已保留本地未保存修改；请保存或切换后再刷新。'
+            );
+            return;
+          }
+
+          setActivePatient(fresh);
+          if (patientChanged) {
+            setDraft({
+              name: fresh.name,
+              record_no: fresh.record_no,
+              gender: fresh.gender,
+              birth_date: fresh.birth_date,
+              phone: fresh.phone || '',
+              id_card: fresh.id_card || '',
+            });
+          }
+
+          const freshCurrentChart = currentChart
+            ? fresh.charts.find((c) => c.id === currentChart.id)
+            : undefined;
+          if (
+            currentChart &&
+            freshCurrentChart &&
+            (freshCurrentChart.version !== currentChart.version ||
+              freshCurrentChart.updated_at !== currentChart.updated_at)
+          ) {
+            await loadChartDetail(currentChart.id);
+          } else if (currentChart && !freshCurrentChart) {
+            setActiveChart(null);
+            setChartDate('');
+          }
+          if (fresh.charts.length > 0) {
+            const latestSummary = fresh.charts[0];
+            const latestDetail = await fetchChart(latestSummary.id).catch(() => null);
+            if (latestDetail && activePatientRef.current?.id === fresh.id) {
+              setLatestChart({ ...latestDetail, data: buildChartData(latestDetail.data) });
+            }
+          } else {
+            setLatestChart(null);
+          }
+          setRemoteUpdateNotice(null);
+          message.info('服务器有更新，已刷新当前患者数据');
+        } catch {
+          if (activePatientRef.current?.id !== currentPatient.id) return;
+          if (autoSaveRef.current.hasUnsavedChanges()) {
+            setRemoteUpdateNotice('当前患者可能已被远端删除，请先备份或保存本地修改。');
+            return;
+          }
+          message.warning('当前患者已被远端删除，已返回患者列表');
+          setActivePatient(null);
+          setActiveChart(null);
+          setLatestChart(null);
+          setRemoteUpdateNotice(null);
+          setView('home');
+        }
+      })();
+    };
+
+    const handleNavigateConflict = async (
+      conflict: SyncConflictItem,
+      target: 'original' | 'copy'
+    ) => {
+      if (conflict.entity_type === 'app_setting') {
+        message.info('该冲突属于显示偏好设置，已采用最新设置');
+        return;
+      }
+      if (conflict.entity_type === 'patient') {
+        const patientId = conflict.patient_id || conflict.entity_id;
+        if (!patientId) {
+          message.warning('未找到对应患者记录');
+          return;
+        }
+        try {
+          await fetchPatient(patientId);
+        } catch {
+          message.warning('未找到对应患者记录（可能已被删除）');
+          return;
+        }
+        await guardLeave(() => openPatient(patientId, undefined, 'basic'));
+        return;
+      }
+
+      const patientId = conflict.patient_id;
+      const targetChartId = target === 'copy' ? conflict.copy_entity_id : conflict.entity_id;
+      if (!patientId || !targetChartId) {
+        message.warning(
+          target === 'copy' ? '未找到对应的冲突副本' : '未找到对应的原检查表'
+        );
+        return;
+      }
+      try {
+        const detail = await fetchPatient(patientId);
+        if (!detail.charts.some((c) => c.id === targetChartId)) {
+          message.warning(
+            target === 'copy'
+              ? '未找到对应的冲突副本（可能已被删除）'
+              : '未找到对应的原检查表（可能已被删除）'
+          );
+          return;
+        }
+      } catch {
+        message.warning('未找到所属患者（可能已被删除）');
+        return;
+      }
+      await guardLeave(() => openPatient(patientId, targetChartId, 'chart'));
+    };
+
+    onRegisterSyncCallbacks({
+      onDataChanged: handleDataChanged,
+      onNavigateConflict: handleNavigateConflict,
+    });
+    return () => {
+      onRegisterSyncCallbacks(null);
+    };
+  }, [guardLeave, loadChartDetail, loadFirstPage, message, onRegisterSyncCallbacks, openPatient]);
 
   // Hospital-queue deep link (desktop only): look the card number up as
   // record_no; open the patient on an exact match, otherwise pop the
@@ -1646,6 +1838,32 @@ export default function App({
 
             <div className={`patient-body${tab === 'chart' && activePatient ? ' is-chart' : ''}`}>
               <div className="patient-body-inner">
+            {remoteUpdateNotice ? (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 12 }}
+                title={remoteUpdateNotice}
+                action={
+                  <Space size="small">
+                    {activePatient ? (
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setRemoteUpdateNotice(null);
+                          void openPatient(activePatient.id, activeChart?.id, tab);
+                        }}
+                      >
+                        重新加载
+                      </Button>
+                    ) : null}
+                    <Button size="small" type="text" onClick={() => setRemoteUpdateNotice(null)}>
+                      知道了
+                    </Button>
+                  </Space>
+                }
+              />
+            ) : null}
             {readOnly && activePatient ? (
               <Alert
                 type="warning"
@@ -1806,6 +2024,15 @@ export default function App({
                           }}
                         >
                           <span className="date-item-text">{chart.chart_date}</span>
+                          {chart.conflict_of_id ? (
+                            <Tag
+                              color="orange"
+                              className="date-conflict-tag"
+                              title={formatChartConflictLabel(chart.created_at)}
+                            >
+                              冲突副本
+                            </Tag>
+                          ) : null}
                           {index === 0 ? <span className="date-latest-dot" title="最新" /> : null}
                         </button>
                         <Popconfirm
@@ -1853,6 +2080,11 @@ export default function App({
                           onChange={(e) => handleDateChange(e.target.value)}
                           style={{ width: 150 }}
                         />
+                        {activeChart.conflict_of_id ? (
+                          <Tag color="orange" className="toolbar-conflict-tag">
+                            {formatChartConflictLabel(activeChart.created_at)}
+                          </Tag>
+                        ) : null}
                       </>
                     ) : null}
                     <Tooltip title="扫码导入">

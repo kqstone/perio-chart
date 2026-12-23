@@ -58,9 +58,13 @@ def _fmt(value: Any) -> Any:
     return value
 
 
+def _as_list(value: Any, default: list) -> list:
+    return value if isinstance(value, list) else default
+
+
 def _site_changes(changes: list, fdi: str, side_label: str, metric: str, field: str, a: dict, b: dict):
-    av = a.get(field) or [None, None, None]
-    bv = b.get(field) or [None, None, None]
+    av = _as_list(a.get(field), [None, None, None])
+    bv = _as_list(b.get(field), [None, None, None])
     for i in range(3):
         old = av[i] if i < len(av) else None
         new = bv[i] if i < len(bv) else None
@@ -76,8 +80,8 @@ def _site_changes(changes: list, fdi: str, side_label: str, metric: str, field: 
 
 
 def _bool_changes(changes: list, fdi: str, side_label: str, metric: str, field: str, a: dict, b: dict):
-    av = a.get(field) or [False, False, False]
-    bv = b.get(field) or [False, False, False]
+    av = _as_list(a.get(field), [False, False, False])
+    bv = _as_list(b.get(field), [False, False, False])
     for i in range(3):
         old = bool(av[i]) if i < len(av) else False
         new = bool(bv[i]) if i < len(bv) else False
@@ -152,11 +156,14 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
                 "new": fmt(after.get("visible_items")),
             }
         )
-    a_data = before.get("data") or {}
-    b_data = after.get("data") or {}
+    # Tolerate legacy/imported chart payloads whose shape predates the
+    # current FDI-keyed dict (e.g. scalar values under non-FDI keys):
+    # audit diffing must never crash the business write it describes.
+    a_data = before.get("data") if isinstance(before.get("data"), dict) else {}
+    b_data = after.get("data") if isinstance(after.get("data"), dict) else {}
     for fdi in sorted(set(a_data) | set(b_data), key=lambda x: int(x) if str(x).isdigit() else 999):
-        a = a_data.get(fdi) or {}
-        b = b_data.get(fdi) or {}
+        a = a_data.get(fdi) if isinstance(a_data.get(fdi), dict) else {}
+        b = b_data.get(fdi) if isinstance(b_data.get(fdi), dict) else {}
         if a == b:
             continue
         if a.get("tooth_type", "natural") != b.get("tooth_type", "natural"):
@@ -181,8 +188,8 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
             _site_changes(changes, fdi, side_label, "PD", f"probing_depth_{side}", a, b)
             _site_changes(changes, fdi, side_label, "GM", f"recession_{side}", a, b)
             _bool_changes(changes, fdi, side_label, "BOP", f"bleeding_{side}", a, b)
-            av = a.get(f"furcation_{side}") or []
-            bv = b.get(f"furcation_{side}") or []
+            av = _as_list(a.get(f"furcation_{side}"), [])
+            bv = _as_list(b.get(f"furcation_{side}"), [])
             for i in range(max(len(av), len(bv))):
                 old = av[i] if i < len(av) else None
                 new = bv[i] if i < len(bv) else None
@@ -195,8 +202,8 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
                             "new": new,
                         }
                     )
-        av = a.get("plaque") or [False, False, False, False]
-        bv = b.get("plaque") or [False, False, False, False]
+        av = _as_list(a.get("plaque"), [False, False, False, False])
+        bv = _as_list(b.get("plaque"), [False, False, False, False])
         for i in range(4):
             old = bool(av[i]) if i < len(av) else False
             new = bool(bv[i]) if i < len(bv) else False

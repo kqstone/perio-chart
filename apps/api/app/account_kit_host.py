@@ -20,6 +20,7 @@ from account_kit.config import AccountKitConfig, SmtpConfig, get_config
 from app.config import settings
 from app.db import async_session_maker
 from app.settings_store import get_registration_settings
+from app.sync_auth import revoke_all_user_sync_devices
 
 
 def client_ip(request) -> str:
@@ -60,6 +61,50 @@ async def account_get_db():
         yield session
 
 
+async def _on_password_changed(db, user) -> None:
+    # Caller (account-kit service) commits right after this hook returns.
+    await revoke_all_user_sync_devices(db, user.id, reason="password_changed")
+
+
+async def _on_deleted(db, user) -> None:
+    # Caller (account-kit service) commits right after this hook returns.
+    await revoke_all_user_sync_devices(db, user.id, reason="account_deleted")
+
+
+async def _on_audit(_db, event: str, user_id, meta: dict) -> None:
+    if user_id is None:
+        return
+    reason = None
+    if event == "logout" and meta.get("all_devices") is True:
+        reason = "logout_all"
+    elif event == "admin_user_updated":
+        changes = meta.get("changes") or {}
+        is_active = changes.get("is_active")
+        approval = changes.get("approval_status")
+        if (
+            isinstance(is_active, (list, tuple))
+            and len(is_active) == 2
+            and is_active[0] is True
+            and is_active[1] is False
+        ) or (
+            isinstance(approval, (list, tuple))
+            and len(approval) == 2
+            and approval[0] == "approved"
+            and approval[1] != "approved"
+        ):
+            reason = "account_disabled"
+    elif event == "admin_user_rejected":
+        if meta.get("from") == "approved" and meta.get("to") != "approved":
+            reason = "account_disabled"
+    if reason is None:
+        return
+    # Use a standalone session because audit() is typically called after
+    # the caller's commit (or outside a writable transaction).
+    async with async_session_maker() as own_db:
+        await revoke_all_user_sync_devices(own_db, user_id, reason=reason)
+        await own_db.commit()
+
+
 def mount_perio_account(app) -> None:
     mount_account(
         app,
@@ -82,6 +127,9 @@ def mount_perio_account(app) -> None:
             api_prefix="/api/v1/auth",
             admin_prefix="/api/v1/admin/account",
             before_register=_before_register,
+            on_password_changed=_on_password_changed,
+            on_deleted=_on_deleted,
+            on_audit=_on_audit,
             captcha_builtin=True,
             captcha_fail_threshold=3,
             captcha_fail_window_seconds=900,

@@ -41,6 +41,13 @@ from app.schemas import (
     PatientUpdatePayload,
 )
 from app.serializers import patient_detail, patient_summary
+from app.sync_changelog import (
+    append_changelog,
+    chart_fields,
+    diff_patient_fields,
+    patient_fields,
+    serialize_value,
+)
 
 router = APIRouter(prefix="/api/patients", tags=["patients"])
 
@@ -140,6 +147,16 @@ async def create_patient(
     )
     db.add(patient)
     await db.flush()
+    patient.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="patient",
+        entity_id=patient.id,
+        op="upsert",
+        entity_version=int(patient.version or 1),
+        changed_fields=patient_fields(patient, include_updated_at=True),
+        actor_user_id=user.id,
+    )
     async with safe_audit(db):
         await record_event(
             db, owner_id=user.id, user=user, entity_type="patient",
@@ -266,20 +283,46 @@ async def batch_import_patients(
         else:
             # Overwrite keeps the patient identity; old charts are soft-deleted
             # after snapshots so the replacement remains auditable/recoverable.
+            old_charts = await patient_charts(db, user.id, patient.id)
             async with safe_audit(db):
                 await flush_patient_buffers(db, patient.id, user=user, request=request)
-                for old_chart in await patient_charts(db, user.id, patient.id):
+                for old_chart in old_charts:
                     await save_snapshot(db, chart=old_chart, user=user, reason="pre_overwrite")
-                    old_chart.deleted_at = datetime.now(timezone.utc)
-                    await touch(db, old_chart)
+            now = datetime.now(timezone.utc)
+            for old_chart in old_charts:
+                old_chart.deleted_at = now
+                await touch(db, old_chart)
+                old_chart.server_seq = await append_changelog(
+                    db,
+                    owner_id=user.id,
+                    entity_type="chart",
+                    entity_id=old_chart.id,
+                    op="delete",
+                    entity_version=int(old_chart.version or 1),
+                    changed_fields=None,
+                    actor_user_id=user.id,
+                )
         patient.name = item.name.strip()
         patient.gender = item.gender
         patient.birth_date = item.birth_date
         patient.phone = (item.phone or "").strip()
         patient.id_card = (item.id_card or "").strip().upper()
         await db.flush()
+        if existing is not None and status == "overwritten":
+            await touch(db, patient)
+        patient.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="patient",
+            entity_id=patient.id,
+            op="upsert",
+            entity_version=int(patient.version or 1),
+            changed_fields=patient_fields(patient, include_updated_at=True),
+            actor_user_id=user.id,
+        )
+        new_charts: list[Chart] = []
         for exported_chart in item.charts:
-            db.add(Chart(
+            new_chart = Chart(
                 owner_id=user.id,
                 patient_id=patient.id,
                 chart_date=exported_chart.chart_date,
@@ -288,8 +331,22 @@ async def batch_import_patients(
                 smoking=exported_chart.smoking,
                 systemic=exported_chart.systemic,
                 visible_items=exported_chart.visible_items,
-            ))
-        await touch(db, patient)
+            )
+            db.add(new_chart)
+            new_charts.append(new_chart)
+        if new_charts:
+            await db.flush()
+            for new_chart in new_charts:
+                new_chart.server_seq = await append_changelog(
+                    db,
+                    owner_id=user.id,
+                    entity_type="chart",
+                    entity_id=new_chart.id,
+                    op="upsert",
+                    entity_version=int(new_chart.version or 1),
+                    changed_fields=chart_fields(new_chart, include_updated_at=True),
+                    actor_user_id=user.id,
+                )
         await db.flush()
         result[status] += 1
         result["charts"] += len(item.charts)
@@ -337,9 +394,29 @@ async def batch_delete_patients(
                 await save_snapshot(db, chart=chart, user=user, reason="pre_delete")
         patient.deleted_at = now
         await touch(db, patient)
+        patient.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="patient",
+            entity_id=patient.id,
+            op="delete",
+            entity_version=int(patient.version or 1),
+            changed_fields=None,
+            actor_user_id=user.id,
+        )
         for chart in charts:
             chart.deleted_at = now
             await touch(db, chart)
+            chart.server_seq = await append_changelog(
+                db,
+                owner_id=user.id,
+                entity_type="chart",
+                entity_id=chart.id,
+                op="delete",
+                entity_version=int(chart.version or 1),
+                changed_fields=None,
+                actor_user_id=user.id,
+            )
         async with safe_audit(db):
             await record_event(
                 db, owner_id=user.id, user=user, entity_type="patient",
@@ -387,6 +464,7 @@ async def update_patient(
             },
         )
     before = patient_state(patient)
+    before_sync = patient_fields(patient)
     base_version = int(patient.version or 1)
     fields = payload.model_fields_set
     if "name" in fields:
@@ -414,7 +492,20 @@ async def update_patient(
         patient.phone = payload.phone.strip()
     if "id_card" in fields and payload.id_card is not None:
         patient.id_card = payload.id_card.strip().upper()
-    await touch(db, patient)
+    changed_sync = diff_patient_fields(before_sync, patient_fields(patient))
+    if changed_sync:
+        await touch(db, patient)
+        changed_sync["updated_at"] = serialize_value(patient.updated_at)
+        patient.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="patient",
+            entity_id=patient.id,
+            op="upsert",
+            entity_version=int(patient.version or 1),
+            changed_fields=changed_sync,
+            actor_user_id=user.id,
+        )
     changes = diff_patient(before, patient_state(patient))
     if changes:
         async with safe_audit(db):
@@ -454,10 +545,30 @@ async def delete_patient(
     now = datetime.now(timezone.utc)
     patient.deleted_at = now
     await touch(db, patient)
+    patient.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="patient",
+        entity_id=patient.id,
+        op="delete",
+        entity_version=int(patient.version or 1),
+        changed_fields=None,
+        actor_user_id=user.id,
+    )
     charts = await patient_charts(db, user.id, patient_id)
     for chart in charts:
         chart.deleted_at = now
         await touch(db, chart)
+        chart.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="chart",
+            entity_id=chart.id,
+            op="delete",
+            entity_version=int(chart.version or 1),
+            changed_fields=None,
+            actor_user_id=user.id,
+        )
     async with safe_audit(db):
         await record_event(
             db, owner_id=user.id, user=user, entity_type="patient",

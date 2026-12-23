@@ -225,10 +225,10 @@ async def test_change_password(client):
 
 async def test_sync_fields_advance(client):
     """version/server_seq move on writes; deleted rows stay as tombstones."""
-    from sqlalchemy import select, text
+    from sqlalchemy import select
 
     from app.db import async_session_maker
-    from app.models import Patient
+    from app.models import Patient, SyncOwnerCounter
 
     alice = auth(await login(client, "alice", USER_PW))
     res = await client.post("/api/patients", json={"name": "赵六"}, headers=alice)
@@ -236,13 +236,19 @@ async def test_sync_fields_advance(client):
     async with async_session_maker() as db:
         row = await db.scalar(select(Patient).where(Patient.name == "赵六"))
         v1, s1 = row.version, row.server_seq
+        counter = await db.get(SyncOwnerCounter, row.owner_id)
+        assert counter is not None and counter.current_seq == s1
     await client.put(f"/api/patients/{patient['id']}", json={"name": "赵六六"}, headers=alice)
     async with async_session_maker() as db:
         row = await db.scalar(select(Patient).where(Patient.name == "赵六六"))
-        assert row.version == v1 + 1 and row.server_seq > s1
+        s2 = row.server_seq
+        counter = await db.get(SyncOwnerCounter, row.owner_id)
+        assert row.version == v1 + 1 and s2 > s1
+        assert counter.current_seq == s2
     await client.delete(f"/api/patients/{patient['id']}", headers=alice)
     async with async_session_maker() as db:
         row = await db.scalar(select(Patient).where(Patient.name == "赵六六"))
         assert row.deleted_at is not None
-        seq = (await db.execute(text("SELECT last_value FROM sync_seq"))).scalar_one()
-        assert seq >= row.server_seq
+        counter = await db.get(SyncOwnerCounter, row.owner_id)
+        assert row.server_seq > s2
+        assert counter.current_seq == row.server_seq
