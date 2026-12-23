@@ -61,29 +61,32 @@
     var rows = document.querySelectorAll('.patient-info .info-column');
     for (var i = 0; i < rows.length; i += 1) {
       var row = rows[i];
-      var text = (row.textContent || '').replace(/\s+/g, ' ').trim();
+      // Labels are padded with fullwidth spaces for alignment
+      // (姓　　名： / 卡　　号：), so strip ALL whitespace before
+      // matching the label, or 姓名/卡号 never match and the panel
+      // is judged a different patient forever.
+      var compact = (row.textContent || '').replace(/[\s\u3000]+/g, '');
+      var labelEl = row.querySelector('.info-column-left');
+      var label = labelEl
+        ? (labelEl.textContent || '').replace(/[\s\u3000*：:]+/g, '')
+        : '';
+      var rightEl = row.querySelector('.info-column-right');
       var input = row.querySelector('input, textarea, select');
       var value = input && input.value ? String(input.value).trim() : '';
+      if (!value && rightEl) {
+        value = (rightEl.textContent || '').replace(/\s+/g, ' ').trim();
+      }
       if (!value) {
-        value = text.replace(/^(姓名|卡号|身份证号|联系电话|余额|下次预约时间)[:：]?/, '').trim();
+        value = compact
+          .replace(/^\*?(姓名|卡号|身份证号|联系电话|余额|下次预约时间?)[:：]?/, '')
+          .trim();
       }
-      if (!value && row.nextElementSibling) {
-        // Label / value split across sibling columns.
-        var sibling = row.nextElementSibling;
-        var siblingInput = sibling.querySelector
-          ? sibling.querySelector('input, textarea, select')
-          : null;
-        value =
-          siblingInput && siblingInput.value
-            ? String(siblingInput.value).trim()
-            : (sibling.textContent || '').replace(/\s+/g, ' ').trim();
-      }
-      if (/身份证/.test(text)) {
+      if (label === '身份证号' || /^身份证/.test(compact)) {
         var match = value.match(/\d{17}[\dXx]|\d{15}/);
         result.idCard = match ? match[0].toUpperCase() : '';
-      } else if (/卡号/.test(text)) {
+      } else if (label === '卡号' || /卡号/.test(label)) {
         result.card = value;
-      } else if (/姓名/.test(text)) {
+      } else if (label === '姓名' || /姓名/.test(label)) {
         result.name = value;
       }
     }
@@ -105,6 +108,10 @@
     if (card.patientName && left.name && left.name === card.patientName) {
       var bothDigits = /^\d+$/.test(cardNo) && /^\d+$/.test(leftCardNo);
       if (!bothDigits) return true;
+      // Same number modulo leading zeros / prefix-suffix display.
+      var stripZeros = function (s) { return s.replace(/^0+/, '') || '0'; };
+      if (stripZeros(cardNo) === stripZeros(leftCardNo)) return true;
+      if (cardNo.indexOf(leftCardNo) !== -1 || leftCardNo.indexOf(cardNo) !== -1) return true;
     }
     return false;
   }
