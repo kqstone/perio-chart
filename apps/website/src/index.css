@@ -141,3 +141,5 @@ footer{margin-top:64px;border-top:1px solid #E2E8F0;padding:30px 24px;color:#94A
 
 section[id]{scroll-margin-top:76px}
 @media(max-width:820px){section[id]{scroll-margin-top:112px}}
+
+.dl-btns{display:flex;flex-wrap:wrap;gap:10px}
