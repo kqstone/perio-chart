@@ -65,7 +65,15 @@ def test_diff_chart_states_labels():
 
 
 async def _make(client, record_no="AUD-1"):
-    headers = auth(await login(client, "admin", ADMIN_PW))
+    # Admins cannot use the workbench; create a normal doctor once.
+    admin = auth(await login(client, "admin", ADMIN_PW))
+    await client.post(
+        "/api/admin/users",
+        json={"username": "auditdoc", "email": "auditdoc@example.com",
+              "password": "DocPass1!"},
+        headers=admin,
+    )
+    headers = auth(await login(client, "auditdoc", "DocPass1!"))
     res = await client.post(
         "/api/patients",
         json={"name": "审计测试", "record_no": record_no, "gender": "female", "birth_date": "1990-01-01"},
@@ -232,6 +240,7 @@ async def test_owner_isolation_and_append_only(client, mail_codes):
 @pytest.mark.asyncio
 async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
     headers, patient, chart = await _make(client, "AUD-ADMIN")
+    admin_headers = auth(await login(client, "admin", ADMIN_PW))
     # Non-admin is rejected.
     email = "audit-admin-other@example.com"
     await client.post("/api/v1/auth/send-code", json={"email": email, "purpose": "register"})
@@ -247,7 +256,7 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
     assert (await client.post("/api/admin/audit/purge", json={}, headers=other)).status_code == 403
 
     # Admin list: env fields present, action filter works.
-    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=admin_headers)
     assert res.status_code == 200, res.text
     items = res.json()["items"]
     assert items and all(e["action"] == "patient.create" for e in items)
@@ -257,7 +266,7 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
     cursor = {}
     for _ in range(10):
         res = await client.get(
-            "/api/admin/audit", params={"actor": "admin", "limit": 1, **cursor}, headers=headers
+            "/api/admin/audit", params={"actor": "auditdoc", "limit": 1, **cursor}, headers=admin_headers
         )
         assert res.status_code == 200, res.text
         body = res.json()
@@ -267,7 +276,7 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
         cursor = body["next_cursor"]
     assert len(seen) >= 2 and len(seen) == len(set(seen))
     # Risk-only filter returns only risk actions.
-    res = await client.get("/api/admin/audit", params={"risk_only": True}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"risk_only": True}, headers=admin_headers)
     assert all(e["action"] in ("lock.takeover", "chart.force_overwrite",
                                "chart.delete", "patient.delete") for e in res.json()["items"])
 
@@ -285,13 +294,13 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
             action="chart.update", summary="old",
         ))
         await db.commit()
-    res = await client.post("/api/admin/audit/purge", json={}, headers=headers)
+    res = await client.post("/api/admin/audit/purge", json={}, headers=admin_headers)
     assert res.status_code == 200, res.text
     assert res.json()["purged_events"] >= 1
-    res = await client.get("/api/admin/audit", params={"action": "audit.purge"}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"action": "audit.purge"}, headers=admin_headers)
     assert res.status_code == 200 and res.json()["items"], "purge itself is audited"
     # Recent events survive; append-only trigger is back on.
-    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=admin_headers)
     assert res.json()["items"]
     async with async_session() as db:
         with pytest.raises(Exception):

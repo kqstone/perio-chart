@@ -77,6 +77,8 @@ class AdminSettingsPayload(BaseModel):
     allowRegister: Optional[bool] = None
     requireApproval: Optional[bool] = None
     syncChangelogRetentionDays: Optional[int] = Field(default=None, ge=7, le=3650)
+    syncEnabled: Optional[bool] = None
+    emailCodeRequired: Optional[bool] = None
 
 
 class AdminResetPasswordPayload(BaseModel):

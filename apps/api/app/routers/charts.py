@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from account_kit.deps import get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +19,7 @@ from app.audit import (
 from app.db import get_db
 from app.edit_lock import assert_lock_holder
 from app.models import Chart
+from app.role_guard import require_workbench_user
 from app.routers.common import get_owned_chart, get_owned_patient, latest_chart, touch
 from app.schemas import ChartCreatePayload, ChartUpdatePayload, DeletePayload
 from app.serializers import chart_detail
@@ -38,7 +38,7 @@ async def create_chart(
     patient_id: uuid.UUID,
     payload: ChartCreatePayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -104,7 +104,7 @@ async def create_chart(
 @router.get("/api/charts/{chart_id}")
 async def get_chart(
     chart_id: uuid.UUID,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     chart = await get_owned_chart(db, user.id, chart_id)
@@ -117,7 +117,7 @@ async def update_chart(
     chart_id: uuid.UUID,
     payload: ChartUpdatePayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     chart = await get_owned_chart(db, user.id, chart_id)
@@ -201,7 +201,7 @@ async def delete_chart(
     chart_id: uuid.UUID,
     request: Request,
     payload: DeletePayload | None = None,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     chart = await get_owned_chart(db, user.id, chart_id)

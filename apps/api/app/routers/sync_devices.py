@@ -5,13 +5,13 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from account_kit.deps import get_current_user
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.models import SyncDevice
+from app.role_guard import require_workbench_user
 from app.sync_auth import (
     require_sync_enabled,
     revoke_all_user_sync_devices,
@@ -43,7 +43,7 @@ def _serialize_device(d: SyncDevice) -> dict[str, Any]:
 @router.get("")
 async def list_devices(
     include_revoked: bool = False,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = select(SyncDevice).where(SyncDevice.owner_id == current_user.id)
@@ -57,7 +57,7 @@ async def list_devices(
 @router.delete("/{device_id}")
 async def delete_device(
     device_id: uuid.UUID,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     found = await revoke_sync_device(
@@ -74,7 +74,7 @@ async def delete_device(
 
 @router.post("/revoke-all")
 async def revoke_all_devices(
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     count = await revoke_all_user_sync_devices(

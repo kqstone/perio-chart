@@ -331,7 +331,7 @@ button:disabled{background:#9db9dd}
 </style></head><body><main>
 <h1>PerioChart 首次设置</h1>
 <p class="sub">创建管理员账号并确认院内访问方式。设置完成后本页面将永久关闭，
-其他医生可在工作台自行注册（是否需要审批见下方选项）。</p>
+其他医生可在工作台自行注册（是否需要审批见下方选项）。管理员账号只能进入管理界面，不能使用工作台。</p>
 <div class="warn">当前为内网 HTTP 明文传输，账号密码与病历数据在局域网内不加密。
 请只在可信院内网络使用，不要把端口映射到公网。</div>
 <form id="f">
@@ -403,9 +403,9 @@ document.getElementById('f').addEventListener('submit', async (e) => {
     }
     msg.className = 'ok';
     msg.textContent = body.restartRequired
-      ? '设置完成。监听地址/端口已变更，请重启 PerioChart 服务（并确认防火墙端口）后再访问工作台。'
-      : '设置完成，正在进入工作台…';
-    if (!body.restartRequired) setTimeout(() => { location.href = '/app/'; }, 800);
+      ? '设置完成。监听地址/端口已变更，请重启 PerioChart 服务（并确认防火墙端口）后从托盘打开管理界面。'
+      : '设置完成，正在进入管理界面…';
+    if (!body.restartRequired) setTimeout(() => { location.href = '/admin/'; }, 800);
   } catch (err) {
     msg.className = 'err'; msg.textContent = err.message; btn.disabled = false;
   }
