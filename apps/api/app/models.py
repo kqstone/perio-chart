@@ -1,10 +1,10 @@
 """Business tables (public schema).
 
-Sync-ready shape even though sync is not implemented yet: UUID primary
-keys, soft delete (deleted_at), optimistic-lock version and a global
-server_seq sequence for future incremental pull. owner_id is the
-account-kit user id (auth.users.id); no cross-schema FK so the account
-tables stay owned by account-kit's own migration chain.
+Sync-ready shape: UUID primary keys, soft delete (deleted_at),
+optimistic-lock version and per-owner monotonic server_seq (allocated
+via sync_owner_counters). owner_id is the account-kit user id
+(auth.users.id); no cross-schema FK so the account tables stay owned by
+account-kit's own migration chain.
 """
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
     Date,
     Float,
     ForeignKey,
@@ -30,12 +33,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
-from app.db_compat import TZDateTime, UUIDType, server_seq_default
+from app.db_compat import TZDateTime, UUIDType
 
-# PostgreSQL sequence backing server_seq (created by alembic 0001).
-# The column default allocates through app.db_compat instead of a
-# server_default so SQLite (no sequences) can share the same models;
-# on PG the default still draws from this sequence.
+# Retained in DB for rollback safety; new writes allocate per-owner seq
+# through sync_owner_counters instead of nextval('sync_seq') (SQLite
+# standalone uses the same counter table, no sequence needed).
 sync_seq = Sequence("sync_seq")
 
 
@@ -47,7 +49,7 @@ class SyncColumns:
     id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     server_seq: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=server_seq_default
+        BigInteger, nullable=False, default=0, server_default="0"
     )
     created_at: Mapped[datetime] = mapped_column(
         TZDateTime, nullable=False, default=_now, server_default=func.now()
@@ -88,6 +90,12 @@ class Chart(SyncColumns, Base):
         Index("ix_charts_owner_deleted_updated", "owner_id", "deleted_at", "updated_at"),
         Index("ix_charts_owner_server_seq", "owner_id", "server_seq"),
         Index("ix_charts_patient", "patient_id"),
+        Index(
+            "ix_charts_conflict_of_id",
+            "conflict_of_id",
+            postgresql_where=text("conflict_of_id IS NOT NULL"),
+            sqlite_where=text("conflict_of_id IS NOT NULL"),
+        ),
     )
 
     owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False, index=True)
@@ -102,6 +110,9 @@ class Chart(SyncColumns, Base):
     # Entry items shown for this chart (subset of pd/gm/bop/pi/mob/furc);
     # NULL means all items. Hidden items keep their recorded data.
     visible_items: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    # Set on conflict-copy charts to reference the original chart UUID
+    # (no hard self-FK so archive/cleanup ordering stays decoupled).
+    conflict_of_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType, nullable=True)
 
 
 class PatientEditLock(Base):
@@ -269,3 +280,202 @@ class EditAuditBuffer(Base):
     last_saved_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False, default=_now)
     ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+
+
+# ---- Desktop sync & OAuth tables (public schema) -----------------------
+
+
+class OAuthAuthCode(Base):
+    """One-shot OAuth 2.1 + PKCE authorization code (hashed)."""
+
+    __tablename__ = "oauth_auth_codes"
+    __table_args__ = (
+        Index("ix_oauth_auth_codes_expires_at", "expires_at"),
+        Index("ix_oauth_auth_codes_user_id", "user_id"),
+    )
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(String(512), nullable=False)
+    scope: Mapped[str] = mapped_column(String(255), nullable=False)
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_challenge_method: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="S256", server_default="S256"
+    )
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class SyncDevice(Base):
+    """Bound desktop device allowed to sync for owner_id."""
+
+    __tablename__ = "sync_devices"
+    __table_args__ = (Index("ix_sync_devices_owner_active", "owner_id", "revoked_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    device_name: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="", server_default=""
+    )
+    platform: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
+    app_version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime, nullable=True)
+    last_ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime, nullable=True)
+    revoked_reason: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
+class SyncRefreshToken(Base):
+    """Rotating desktop refresh token with encrypted weak-network grace cache."""
+
+    __tablename__ = "sync_refresh_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_sync_refresh_tokens_token_hash"),
+        Index("ix_sync_refresh_tokens_family_id", "family_id"),
+        Index("ix_sync_refresh_tokens_owner_device", "owner_id", "device_id"),
+        Index("ix_sync_refresh_tokens_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    family_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType, ForeignKey("sync_devices.id", ondelete="CASCADE"), nullable=False
+    )
+    scope: Mapped[str] = mapped_column(String(255), nullable=False)
+    replaced_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType, nullable=True)
+    rotated_request_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    grace_response_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    grace_expires_at: Mapped[Optional[datetime]] = mapped_column(
+        TZDateTime, nullable=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    family_expires_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime, nullable=True)
+    revoked_reason: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class SyncOwnerCounter(Base):
+    """Per-owner gapless seq counter locked via SELECT ... FOR UPDATE."""
+
+    __tablename__ = "sync_owner_counters"
+    __table_args__ = (
+        CheckConstraint("min_available_seq <= current_seq", name="min_le_current"),
+    )
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    current_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    min_available_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    last_compacted_at: Mapped[Optional[datetime]] = mapped_column(
+        TZDateTime, nullable=True
+    )
+    last_pruned_at: Mapped[Optional[datetime]] = mapped_column(
+        TZDateTime, nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class SyncChangelog(Base):
+    """Incremental sync log keyed by (owner_id, seq)."""
+
+    __tablename__ = "sync_changelog"
+    __table_args__ = (
+        CheckConstraint(
+            "entity_type IN ('patient', 'chart', 'app_setting')", name="entity_type"
+        ),
+        CheckConstraint("op IN ('upsert', 'delete')", name="op"),
+        Index(
+            "ix_sync_changelog_owner_entity_seq",
+            "owner_id",
+            "entity_type",
+            "entity_id",
+            text("seq DESC"),
+        ),
+        Index("ix_sync_changelog_owner_created_at", "owner_id", "created_at"),
+        Index("ix_sync_changelog_created_at", "created_at"),
+    )
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    op: Mapped[str] = mapped_column(String(16), nullable=False)
+    entity_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    changed_fields: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    source_device_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType, nullable=True)
+    actor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType, nullable=True)
+    client_mutation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_conflict_copy: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class SyncIdempotencyKey(Base):
+    """Per-(owner, device, mutation_id) push idempotency record."""
+
+    __tablename__ = "sync_idempotency_keys"
+    __table_args__ = (Index("ix_sync_idempotency_keys_expires_at", "expires_at"),)
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    mutation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    result_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+
+class UserSetting(Base):
+    """Per-owner syncable user preferences (protocol entity_type='app_setting').
+
+    Separate from public.app_settings which holds global site-level switches.
+    """
+
+    __tablename__ = "user_settings"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "key", name="uq_user_settings_owner_key"),
+        Index("ix_user_settings_owner_deleted_updated", "owner_id", "deleted_at", "updated_at"),
+        Index("ix_user_settings_owner_server_seq", "owner_id", "server_seq"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    key: Mapped[str] = mapped_column(String(128), nullable=False)
+    value: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    server_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime, nullable=True)

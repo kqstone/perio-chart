@@ -35,11 +35,15 @@ import {
   ssoCreateAccount,
   ssoFinish,
   ssoStart,
+  syncGetSetting,
+  syncSetSetting,
   updateAdminSettings,
   type AdminSettings,
   type AuthConfig,
   type AuthUser,
   type SsoBindRequired,
+  type SyncConflictItem,
+  type SyncDataChangedInfo,
 } from '../api';
 import {
   SSO_AUTO_FLAG,
@@ -61,11 +65,27 @@ import { AdminAuditTabs } from './AdminAudit';
 import DesktopUserGate from './DesktopUserGate';
 import SettingsPage from './SettingsPage';
 import {
+  DesktopAccountSyncRow,
+  DesktopDeveloperSettings,
+  DesktopSyncOverlay,
+  SyncStatusBar,
+} from './DesktopSync';
+import { useDesktopSync, type DesktopSyncController } from './useDesktopSync';
+import { normalizeDisplayPreferences, preferencesEqual } from './desktopSyncHelpers';
+import {
   DEFAULT_PREFERENCES,
   loadPreferences,
   savePreferences,
   type DisplayPreferences,
 } from '../preferences';
+
+export interface DesktopSyncCallbacks {
+  onDataChanged?: (info: SyncDataChangedInfo) => void;
+  onNavigateConflict?: (
+    conflict: SyncConflictItem,
+    target: 'original' | 'copy'
+  ) => Promise<void> | void;
+}
 
 const CONSENT_TEXT = (
   <>
@@ -273,18 +293,26 @@ function UserMenu({
   onPreferencesChange,
   onLogout,
   onUserChange,
+  onRequestChangePassword,
+  desktopSync,
 }: {
   user: AuthUser;
   preferences: DisplayPreferences;
   onPreferencesChange: (prefs: DisplayPreferences) => void;
   onLogout: () => void;
   onUserChange: (user: AuthUser) => void;
+  onRequestChangePassword?: () => void;
+  desktopSync?: DesktopSyncController;
 }) {
   const { message, modal } = AntdApp.useApp();
   const [adminOpen, setAdminOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const openChangePassword = () => {
+    if (onRequestChangePassword) {
+      onRequestChangePassword();
+      return;
+    }
     let current = '';
     let next = '';
     let confirm = '';
@@ -438,9 +466,12 @@ function UserMenu({
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
           onClose={() => setSettingsOpen(false)}
+          developerContent={
+            desktopSync ? <DesktopDeveloperSettings controller={desktopSync} /> : undefined
+          }
           accountContent={
             isDesktopApp ? (
-              <Space direction="vertical" size="middle">
+              <Space direction="vertical" size="middle" style={{ width: '100%' }}>
                 <span style={{ color: '#475569', fontSize: 13 }}>
                   本地用户「{user.username}」
                   {user.has_password ? '已设置密码，登录时需输入密码。' : '未设置密码，点击即可登录。'}
@@ -448,6 +479,12 @@ function UserMenu({
                 <Button onClick={openChangePassword}>
                   {user.has_password ? '修改密码' : '设置密码'}
                 </Button>
+                {desktopSync ? (
+                  <>
+                    <Divider style={{ margin: '4px 0' }} />
+                    <DesktopAccountSyncRow controller={desktopSync} />
+                  </>
+                ) : null}
               </Space>
             ) : (
               <ProfileFields
@@ -787,10 +824,157 @@ type SsoView =
   | { kind: 'pending' }
   | { kind: 'error'; message: string };
 
+function DesktopAuthShell({
+  user,
+  preferences,
+  onPreferencesChange,
+  onApplyRemotePreferences,
+  onLogout,
+  onUserChange,
+  children,
+}: {
+  user: AuthUser;
+  preferences: DisplayPreferences;
+  onPreferencesChange: (prefs: DisplayPreferences) => void;
+  onApplyRemotePreferences: (prefs: DisplayPreferences) => void;
+  onLogout: () => void;
+  onUserChange: (user: AuthUser) => void;
+  children: (
+    headerExtra: React.ReactNode,
+    preferences: DisplayPreferences,
+    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void
+  ) => React.ReactNode;
+}) {
+  const { message, modal } = AntdApp.useApp();
+  const [syncCallbacks, setSyncCallbacks] = useState<DesktopSyncCallbacks | null>(null);
+
+  const registerSyncCallbacks = useCallback((callbacks: DesktopSyncCallbacks | null) => {
+    setSyncCallbacks(callbacks);
+  }, []);
+
+  const refreshRemotePreferences = useCallback(async () => {
+    try {
+      const row = await syncGetSetting<DisplayPreferences>('display_preferences');
+      const normalized = normalizeDisplayPreferences(row?.value);
+      if (normalized) onApplyRemotePreferences(normalized);
+    } catch {
+      // Keep local preferences untouched on read failure.
+    }
+  }, [onApplyRemotePreferences]);
+
+  const handleDataChanged = useCallback(
+    (info: SyncDataChangedInfo) => {
+      syncCallbacks?.onDataChanged?.(info);
+    },
+    [syncCallbacks]
+  );
+
+  const handleNavigateConflict = useCallback(
+    (conflict: SyncConflictItem, target: 'original' | 'copy') =>
+      syncCallbacks?.onNavigateConflict?.(conflict, target),
+    [syncCallbacks]
+  );
+
+  const syncController = useDesktopSync({
+    userId: user.id,
+    hasLocalPassword: Boolean(user.has_password),
+    onDataChanged: handleDataChanged,
+    onNavigateConflict: handleNavigateConflict,
+    onPreferencesRefresh: refreshRemotePreferences,
+  });
+
+  const openChangePassword = useCallback(() => {
+    let current = '';
+    let next = '';
+    let confirm = '';
+    modal.confirm({
+      title: user.has_password
+        ? '修改密码（新密码留空则清空为无密码）'
+        : '设置密码（留空保持无密码）',
+      content: (
+        <Space direction="vertical" style={{ width: '100%' }}>
+          {user.has_password ? (
+            <Input.Password
+              placeholder="当前密码"
+              autoComplete="current-password"
+              onChange={(e) => {
+                current = e.target.value;
+              }}
+            />
+          ) : null}
+          <Input.Password
+            placeholder="新密码（至少 8 位，可留空）"
+            autoComplete="new-password"
+            onChange={(e) => {
+              next = e.target.value;
+            }}
+          />
+          <Input.Password
+            placeholder="确认新密码"
+            autoComplete="new-password"
+            onChange={(e) => {
+              confirm = e.target.value;
+            }}
+          />
+        </Space>
+      ),
+      onOk: async () => {
+        if (next !== confirm) throw new Error('两次输入的新密码不一致');
+        if (!next && user.has_password) {
+          await new Promise<void>((resolve, reject) => {
+            modal.confirm({
+              title: '安全警告：清空密码',
+              content:
+                '清空后任何人都能点击该用户直接登录，该用户的患者数据没有任何保护。确定清空吗？',
+              okText: '确定清空',
+              cancelText: '取消',
+              okButtonProps: { danger: true },
+              onOk: () => resolve(),
+              onCancel: () => reject(new Error('已取消')),
+            });
+          });
+        }
+        await changePassword(current, next);
+        message.success(next ? '密码已设置' : '密码已清空');
+        window.location.reload();
+      },
+    });
+  }, [message, modal, user.has_password]);
+
+  return (
+    <>
+      {children(
+        <>
+          <SyncStatusBar controller={syncController} />
+          <UserMenu
+            user={user}
+            preferences={preferences}
+            onPreferencesChange={onPreferencesChange}
+            onUserChange={onUserChange}
+            onLogout={onLogout}
+            onRequestChangePassword={openChangePassword}
+            desktopSync={syncController}
+          />
+        </>,
+        preferences,
+        registerSyncCallbacks
+      )}
+      <DesktopSyncOverlay
+        controller={syncController}
+        onOpenChangePassword={openChangePassword}
+      />
+    </>
+  );
+}
+
 export default function AuthGate({
   children,
 }: {
-  children: (headerExtra: React.ReactNode, preferences: DisplayPreferences) => React.ReactNode;
+  children: (
+    headerExtra: React.ReactNode,
+    preferences: DisplayPreferences,
+    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void
+  ) => React.ReactNode;
 }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -816,6 +1000,22 @@ export default function AuthGate({
       if (!user) return;
       setPrefOverride({ userId: user.id, prefs });
       savePreferences(user.id, prefs);
+      if (isDesktopApp) {
+        void syncSetSetting('display_preferences', prefs).catch(() => undefined);
+      }
+    },
+    [user],
+  );
+
+  const applyRemotePreferences = useCallback(
+    (prefs: DisplayPreferences) => {
+      if (!user) return;
+      setPrefOverride((prev) => {
+        const current = prev?.userId === user.id ? prev.prefs : loadPreferences(user.id);
+        if (preferencesEqual(current, prefs)) return prev;
+        savePreferences(user.id, prefs);
+        return { userId: user.id, prefs };
+      });
     },
     [user],
   );
@@ -998,6 +1198,22 @@ export default function AuthGate({
       return <DesktopUserGate config={config} notice={authNotice} onAuthed={onAuthed} />;
     }
     return <AuthPage config={config} notice={authNotice} onAuthed={onAuthed} />;
+  }
+  if (isDesktopApp) {
+    return (
+      <DesktopAuthShell
+        user={user}
+        preferences={preferences}
+        onPreferencesChange={updatePreferences}
+        onApplyRemotePreferences={applyRemotePreferences}
+        onUserChange={setUser}
+        onLogout={() => {
+          void logout().finally(() => setUser(null));
+        }}
+      >
+        {children}
+      </DesktopAuthShell>
+    );
   }
   return (
     <>

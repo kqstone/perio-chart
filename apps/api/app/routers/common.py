@@ -7,7 +7,6 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db_compat import next_server_seq
 from app.models import Chart, Patient
 
 
@@ -17,15 +16,14 @@ def not_found() -> HTTPException:
 
 
 async def touch(db: AsyncSession, row, *, bump_version: bool = True) -> None:
-    """Bump optimistic-lock version, server_seq and updated_at on a write.
+    """Bump optimistic-lock version and updated_at on a business write.
 
-    Chart writes also touch the patient row (list ordering), but must
-    not bump the patient version: that version guards basic-info edits
-    only, otherwise every chart autosave would conflict the next
-    basic-info save."""
+    server_seq is allocated separately by app.sync_changelog.append_changelog
+    (per-owner sync_owner_counters) rather than the legacy global sync_seq.
+    """
+    del db
     if bump_version:
         row.version = int(row.version or 1) + 1
-    row.server_seq = await next_server_seq(db)
     row.updated_at = datetime.now(timezone.utc)
 
 

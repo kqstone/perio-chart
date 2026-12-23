@@ -70,7 +70,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * reset path. Options exist for tests: loginDelayMs shrinks the failure
  * backoff.
  */
-export function createDesktopAuth(db, { getDbPath = () => '', loginDelayMs = 300 } = {}) {
+export function createDesktopAuth(
+  db,
+  { getDbPath = () => '', loginDelayMs = 300, isSyncBound = () => false } = {}
+) {
   let sessionUser = null; // { id, username } while logged in, else null
   let failedAttempts = 0;
 
@@ -138,12 +141,33 @@ export function createDesktopAuth(db, { getDbPath = () => '', loginDelayMs = 300
     return { user: publicUser(row) };
   }
 
+  function hasPassword(userId) {
+    if (userId === null || userId === undefined) return false;
+    const row = userById(Number(userId));
+    return Boolean(row && row.password_hash);
+  }
+
+  function requirePasswordSet() {
+    const session = requireAuth();
+    const row = userById(session.id);
+    if (!row || !row.password_hash) {
+      const err = new Error('请先设置本地密码后再登录服务器');
+      err.code = 'LOCAL_PASSWORD_REQUIRED';
+      throw err;
+    }
+    return true;
+  }
+
   return {
     hasUser() {
       return userCount() > 0;
     },
 
     userCount,
+
+    hasPassword,
+
+    requirePasswordSet,
 
     listUsers() {
       return db
@@ -246,11 +270,16 @@ export function createDesktopAuth(db, { getDbPath = () => '', loginDelayMs = 300
     },
 
     /** Set/change/clear the current user's password. Empty new password
-     *  clears it back to click-to-login. */
+     *  clears it back to click-to-login (blocked while sync-bound). */
     async changePassword(currentPassword, newPassword) {
       const session = requireAuth();
       const value = validateOptionalPassword(newPassword);
       await this.verifyCurrent(currentPassword);
+      if (!value && isSyncBound(String(session.id))) {
+        const err = new Error('当前账号已绑定服务器同步，请先解绑后再清空本地密码');
+        err.code = 'PASSWORD_CLEAR_BLOCKED_SYNC_BOUND';
+        throw err;
+      }
       const cred = value ? hashPassword(value) : { salt: null, hash: null };
       db.prepare(
         'UPDATE local_user SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?'

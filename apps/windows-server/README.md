@@ -97,4 +97,7 @@ cd apps/api && python -m app.standalone --data-dir /tmp/perio-data --port 8080
 - 单进程单机：SQLite + 进程内限流状态，不要多开实例共用一个
   数据目录；院内规模（数十医生）足够。
 - 未签名安装包可能触发 SmartScreen/杀软提示，需管理员确认放行。
-- 桌面端同步（SYNC）不在本形态内；桌面版仍是本地独立数据。
+- 桌面端同步默认开（`SYNC_ENABLED=true`，见 example.env）：桌面版
+  可绑定本机账号双向增量同步，数据仍只存本机 SQLite。已装机器
+  升级后数据目录 `.env` 不会自动补这一行，需手动加
+  `SYNC_ENABLED=true` 并重启服务；不需要同步时设为 `false`。

@@ -1,29 +1,44 @@
-import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, safeStorage, session, shell } from 'electron';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { openStore } from './db/sqlite.mjs';
 import { registerIpc } from './ipc.mjs';
 import { findProtocolUrl, parseProtocolUrl } from './protocol.mjs';
+import { createSyncAuth } from './sync/auth.mjs';
+import { createSyncEngine } from './sync/engine.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 let mainWindow = null;
 let store = null;
+let syncAuth = null;
+let syncEngine = null;
 // Hospital-queue open request waiting for the renderer (cold start, or
 // arrived before login: the workbench only mounts after login and
 // consumes this on mount).
 let pendingOpenRequest = null;
 
+function focusMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+  }
+}
+
 function handleProtocolUrl(raw) {
   const request = parseProtocolUrl(raw);
   if (!request) return;
+  if (request.action === 'focus') {
+    focusMainWindow();
+    return;
+  }
   pendingOpenRequest = request;
+  focusMainWindow();
   if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
     mainWindow.webContents.send('perio:open-patient', request);
   }
 }
@@ -47,6 +62,9 @@ function createWindow() {
     ? join(process.resourcesPath, 'dist', 'index.html')
     : resolve(__dirname, '../web/dist/index.html');
   mainWindow.loadURL(pathToFileURL(indexHtml).href);
+  mainWindow.on('focus', () => {
+    void syncEngine?.pullNow?.();
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -92,10 +110,7 @@ if (!gotLock) {
   app.on('second-instance', (_event, argv) => {
     const url = findProtocolUrl(argv);
     if (url) handleProtocolUrl(url);
-    else if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    else focusMainWindow();
   });
   // macOS delivers protocol URLs via open-url instead of argv.
   app.on('open-url', (event, url) => {
@@ -113,7 +128,7 @@ if (!gotLock) {
   const coldUrl = findProtocolUrl(process.argv);
   if (coldUrl) {
     const request = parseProtocolUrl(coldUrl);
-    if (request) pendingOpenRequest = request;
+    if (request && request.action !== 'focus') pendingOpenRequest = request;
   }
 }
 
@@ -140,8 +155,52 @@ app.whenReady().then(() => {
   } else if (legacy?.error) {
     console.warn(`[perio] 旧库导入失败，下次启动重试：${legacy.source} ${legacy.error}`);
   }
-  // Business + print channels are login-gated inside registerIpc.
+  const safeStorageCipher = {
+    isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+    encryptString: (plain) => safeStorage.encryptString(plain),
+    decryptString: (buf) => safeStorage.decryptString(buf),
+  };
+  const sendSyncStatus = (payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('perio:sync-status', payload);
+    }
+  };
+  const sendSyncDataChanged = (info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('perio:sync-data-changed', info);
+    }
+  };
+  syncAuth = createSyncAuth({
+    store,
+    cipher: safeStorageCipher,
+    openExternal: (url) => shell.openExternal(url),
+    getCurrentLocalUser: () => store.auth.currentUser(),
+    appVersion: app.getVersion(),
+    deviceName: hostname(),
+    platform: process.platform,
+    onFocusWindow: focusMainWindow,
+    onStatusChange: () => {
+      if (syncEngine) sendSyncStatus(syncEngine.status());
+    },
+  });
+  syncEngine = createSyncEngine({
+    db: store.db,
+    syncStore: store.sync,
+    syncAuth,
+    cipher: safeStorageCipher,
+    getCurrentLocalUser: () => store.auth.currentUser(),
+    onStatusChange: sendSyncStatus,
+    onDataChanged: sendSyncDataChanged,
+  });
+  // Electron main has no reliable cross-platform OS "online" event; combine
+  // powerMonitor resume + window focus pull + 30s interval timer as fallback.
+  powerMonitor.on('resume', () => {
+    void syncEngine?.notifyOnline?.();
+  });
+  // Business + print + sync channels are login-gated inside registerIpc.
   registerIpc(ipcMain, store, {
+    syncAuth,
+    syncEngine,
     printPreview: (event) => openPrintPreview(event.sender),
     consumePendingOpen: () => {
       const request = pendingOpenRequest;

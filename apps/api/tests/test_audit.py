@@ -298,3 +298,29 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
             async with db.begin_nested():
                 await db.execute(text("DELETE FROM audit_events"))
         await db.rollback()
+
+
+def test_diff_chart_states_tolerates_legacy_payload_shapes():
+    # Phase 8 E2E: imported/legacy chart payloads (scalar values under
+    # non-FDI keys, non-list site fields) must not crash audit diffing,
+    # which previously 500'd the whole sync push batch.
+    before = {
+        "chart_date": "2026-12-20",
+        "data": {"marker": "v1", "teeth": {"11": {}}, "16": _tooth([5, 4, 3])},
+        "bone_loss_percent": None, "smoking": "", "systemic": "",
+    }
+    after = {
+        "chart_date": "2026-12-20",
+        "data": {
+            "marker": "v2",
+            "teeth": {"11": {}},
+            "16": _tooth([5, 4, 2]),
+            "17": "scalar-tooth",
+            "18": {"probing_depth_buccal": "oops", "plaque": "x", "furcation_buccal": 3},
+        },
+        "bone_loss_percent": None, "smoking": "", "systemic": "",
+    }
+    changes = diff_chart_states(before, after)
+    assert any(c["label"].endswith("PD") for c in changes)
+    # Non-dict data payloads diff as empty instead of raising.
+    assert diff_chart_states({"data": "x"}, {"data": [1, 2]}) == []

@@ -4,8 +4,12 @@ The Docker deployment runs PostgreSQL; the standalone Windows install
 runs SQLite (WAL). Everything dialect-specific lives here so the rest
 of the app stays dialect-agnostic:
 
-- ``server_seq`` allocation: PG sequence ``sync_seq`` vs a single-row
-  counter table on SQLite (SQLite has no sequences).
+- Desktop-sync SQL: ``INSERT ... ON CONFLICT DO NOTHING`` exists in
+  both dialects but SQLAlchemy exposes it per-dialect
+  (``insert_on_conflict_do_nothing``). ``server_seq`` itself needs no
+  shim any more: per-owner ``sync_owner_counters`` rows allocate it on
+  both dialects (the legacy global ``sync_seq`` / ``sync_seq_state``
+  counters are retired).
 - Append-only audit triggers: plpgsql function on PG (alembic 0004)
   vs RAISE(ABORT) triggers on SQLite, plus the purge-time disable.
 - Partial unique indexes: ``postgresql_where`` is silently ignored by
@@ -25,51 +29,33 @@ from typing import Optional
 
 from sqlalchemy import DateTime, String, text
 from sqlalchemy.dialects.postgresql import UUID as _PG_UUID
+from sqlalchemy.dialects.postgresql import insert as _pg_insert
+from sqlalchemy.dialects.sqlite import insert as _sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import TypeDecorator
 
-# --- server_seq ---------------------------------------------------------
-
-# SQLite counter table. Deliberately not part of the ORM metadata: on
-# PostgreSQL the sequence is owned by the alembic chain, and a metadata
-# table would show up in PG autogenerate diffs.
-SQLITE_SEQ_DDL = (
-    "CREATE TABLE IF NOT EXISTS sync_seq_state ("
-    "id INTEGER PRIMARY KEY CHECK (id = 1), "
-    "value INTEGER NOT NULL)"
-)
-
-_SQLITE_SEQ_NEXT = text(
-    "INSERT INTO sync_seq_state (id, value) VALUES (1, 1) "
-    "ON CONFLICT (id) DO UPDATE SET value = value + 1 "
-    "RETURNING value"
-)
-_PG_SEQ_NEXT = text("SELECT nextval('sync_seq')")
+# --- dialect helpers ----------------------------------------------------
 
 
-def next_server_seq_sync(connection) -> int:
-    """Allocate the next server_seq on a sync connection.
+def is_postgresql(db: AsyncSession) -> bool:
+    return db.bind is not None and db.bind.dialect.name == "postgresql"
 
-    Used as the column default for patients/charts (the execution
-    context hands us the connection) so inserts get a value on both
-    dialects without a server-side sequence default, which SQLite
-    cannot render.
+
+def insert_on_conflict_do_nothing(db: AsyncSession, entity, values: dict, index_elements):
+    """INSERT ... ON CONFLICT (index_elements) DO NOTHING, either dialect.
+
+    PostgreSQL and SQLite both support the syntax; only the SQLAlchemy
+    construct differs. On SQLite the statement is also a write, so it
+    takes the database write lock (busy_timeout queues contenders),
+    which is what serialises sync seq allocation there in place of
+    SELECT ... FOR UPDATE (silently omitted by the SQLite dialect).
     """
-    if connection.dialect.name == "postgresql":
-        return int(connection.execute(_PG_SEQ_NEXT).scalar_one())
-    return int(connection.execute(_SQLITE_SEQ_NEXT).scalar_one())
-
-
-def server_seq_default(context) -> int:
-    return next_server_seq_sync(context.connection)
-
-
-async def next_server_seq(db: AsyncSession) -> int:
-    """Allocate the next server_seq inside an async session."""
-    bind = db.bind
-    dialect = bind.dialect.name if bind is not None else ""
-    stmt = _PG_SEQ_NEXT if dialect == "postgresql" else _SQLITE_SEQ_NEXT
-    return int((await db.execute(stmt)).scalar_one())
+    insert = _pg_insert if is_postgresql(db) else _sqlite_insert
+    return (
+        insert(entity)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=index_elements)
+    )
 
 
 # --- append-only audit triggers ----------------------------------------

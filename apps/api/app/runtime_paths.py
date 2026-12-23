@@ -58,9 +58,14 @@ def find_example_env() -> Path | None:
     env = os.environ.get("PERIO_EXAMPLE_ENV", "").strip()
     if env:
         candidates.append(Path(env).expanduser())
+    # Source checkout: bundle_dir()/program_dir() are the repo root,
+    # whose example.env is the Docker one -- the standalone example
+    # must win. In the frozen bundle this path does not exist and the
+    # bundled example.env (the standalone one, see perio-server.spec)
+    # or the staged copy next to the service is used.
+    candidates.append(bundle_dir() / "apps" / "windows-server" / "example.env")
     candidates.append(program_dir() / "example.env")
     candidates.append(bundle_dir() / "example.env")
-    candidates.append(bundle_dir() / "apps" / "windows-server" / "example.env")
     for candidate in candidates:
         if candidate.is_file():
             return candidate

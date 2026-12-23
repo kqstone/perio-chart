@@ -23,6 +23,12 @@ from app.models import Chart
 from app.routers.common import get_owned_chart, get_owned_patient, latest_chart, touch
 from app.schemas import ChartCreatePayload, ChartUpdatePayload, DeletePayload
 from app.serializers import chart_detail
+from app.sync_changelog import (
+    append_changelog,
+    chart_fields,
+    diff_chart_fields,
+    serialize_value,
+)
 
 router = APIRouter(tags=["charts"])
 
@@ -68,7 +74,17 @@ async def create_chart(
     )
     db.add(chart)
     await db.flush()
-    await touch(db, patient, bump_version=False)
+    chart.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="chart",
+        entity_id=chart.id,
+        op="upsert",
+        entity_version=int(chart.version or 1),
+        changed_fields=chart_fields(chart, include_updated_at=True),
+        actor_user_id=user.id,
+    )
+    patient.updated_at = datetime.now(timezone.utc)
     async with safe_audit(db):
         snap = await save_snapshot(db, chart=chart, user=user, reason="create")
         await record_event(
@@ -121,6 +137,7 @@ async def update_chart(
             },
         )
     before = chart_state(chart)
+    before_sync = chart_fields(chart)
     base_version = int(chart.version or 1)
     fields = payload.model_fields_set
     if "chart_date" in fields and payload.chart_date is not None:
@@ -135,8 +152,21 @@ async def update_chart(
         chart.systemic = payload.systemic
     if "visible_items" in fields:
         chart.visible_items = payload.visible_items
-    await touch(db, chart)
-    await touch(db, patient, bump_version=False)
+    changed_sync = diff_chart_fields(before_sync, chart_fields(chart))
+    if changed_sync:
+        await touch(db, chart)
+        changed_sync["updated_at"] = serialize_value(chart.updated_at)
+        chart.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="chart",
+            entity_id=chart.id,
+            op="upsert",
+            entity_version=int(chart.version or 1),
+            changed_fields=changed_sync,
+            actor_user_id=user.id,
+        )
+        patient.updated_at = datetime.now(timezone.utc)
     after = chart_state(chart)
     async with safe_audit(db):
         if payload.force_overwrite:
@@ -183,9 +213,20 @@ async def delete_chart(
     async with safe_audit(db):
         await flush_chart_buffers(db, chart_id, user=user, request=request)
         snap = await save_snapshot(db, chart=chart, user=user, reason="pre_delete")
-    chart.deleted_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    chart.deleted_at = now
     await touch(db, chart)
-    await touch(db, patient, bump_version=False)
+    chart.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="chart",
+        entity_id=chart.id,
+        op="delete",
+        entity_version=int(chart.version or 1),
+        changed_fields=None,
+        actor_user_id=user.id,
+    )
+    patient.updated_at = now
     async with safe_audit(db):
         await record_event(
             db, owner_id=user.id, user=user, entity_type="chart",

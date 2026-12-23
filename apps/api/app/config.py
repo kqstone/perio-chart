@@ -96,6 +96,31 @@ class Settings(BaseSettings):
     # memory (the db backend speaks PostgreSQL), Postgres keeps db.
     AUTH_STATE_BACKEND: str = ""
 
+    # Desktop sync master switch & OAuth/PKCE parameters
+    SYNC_ENABLED: bool = False  # Phase 1-3 开发完成灰度时置 True
+    SYNC_OAUTH_CLIENT_ID: str = "perio-chart-desktop"
+    SYNC_AUTH_CODE_TTL_SECONDS: int = 60
+    SYNC_ACCESS_TOKEN_TTL_SECONDS: int = 900       # 15 min
+    SYNC_REFRESH_TOKEN_SLIDING_DAYS: int = 30
+    SYNC_REFRESH_TOKEN_MAX_DAYS: int = 90
+    SYNC_REFRESH_GRACE_SECONDS: int = 20           # 15-30s weak-network retry window
+    SYNC_OAUTH_SESSION_TTL_SECONDS: int = 600      # authorize -> confirm browser cookie TTL
+
+    # Changelog & maintenance (retention default seeded into app_settings)
+    SYNC_CHANGELOG_RETENTION_DAYS: int = 90
+    SYNC_CHANGELOG_COMPACT_AFTER_HOURS: int = 24
+    SYNC_CHANGELOG_MAX_ROWS_PER_OWNER: int = 50000
+    SYNC_CHANGELOG_COMPACT_TRIGGER_ROWS: int = 10000
+    SYNC_IDEMPOTENCY_RETENTION_DAYS: int = 30
+
+    # Sync API limits
+    SYNC_PUSH_MAX_MUTATIONS: int = 50
+    SYNC_PUSH_MAX_BYTES: int = 524288              # 512 KiB
+    SYNC_PULL_DEFAULT_LIMIT: int = 200
+    SYNC_PULL_MAX_LIMIT: int = 500
+    SYNC_SNAPSHOT_DEFAULT_LIMIT: int = 200
+    SYNC_SNAPSHOT_MAX_LIMIT: int = 500
+
     @model_validator(mode="after")
     def assemble_db_url(self) -> "Settings":
         if not self.DATABASE_URL:

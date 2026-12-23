@@ -155,3 +155,143 @@ async def test_edit_lock_lease_roundtrip(client, mail_codes):
         headers=headers,
     )
     assert res.status_code == 200, res.text
+
+
+@sqlite_only
+async def test_sqlite_v1_to_v2_sync_upgrade(tmp_path):
+    """Pre-sync v1 DB: conflict_of_id added, per-owner counters backfilled.
+
+    Legacy server_seq was a global counter, so current_seq and
+    min_available_seq both start at the owner's max existing seq: new
+    writes continue past it, and a pull cursor below it gets 410
+    (snapshot resync) instead of missing pre-sync data. The retired
+    sync_seq_state table is dropped; rerunning init is a no-op.
+    """
+    import uuid
+
+    from sqlalchemy import text as sql_text
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.sqlite_init import SQLITE_SCHEMA_VERSION, init_sqlite_db
+    from app.sync_changelog import append_changelog
+
+    owner_a, owner_b = uuid.uuid4(), uuid.uuid4()
+    url = f"sqlite+aiosqlite:///{(tmp_path / 'v1.db').as_posix()}"
+    engine = create_async_engine(url).execution_options(
+        schema_translate_map={"auth": None}
+    )
+    try:
+        async with engine.begin() as conn:
+            # Minimal v1 shape: only what the migration reads.
+            await conn.execute(
+                sql_text(
+                    "CREATE TABLE patients (id VARCHAR(32) PRIMARY KEY, "
+                    "owner_id VARCHAR(32) NOT NULL, server_seq INTEGER NOT NULL)"
+                )
+            )
+            await conn.execute(
+                sql_text(
+                    "CREATE TABLE charts (id VARCHAR(32) PRIMARY KEY, "
+                    "owner_id VARCHAR(32) NOT NULL, server_seq INTEGER NOT NULL)"
+                )
+            )
+            await conn.execute(
+                sql_text(
+                    "CREATE TABLE sync_seq_state (id INTEGER PRIMARY KEY, "
+                    "value INTEGER NOT NULL)"
+                )
+            )
+            await conn.execute(
+                sql_text("INSERT INTO sync_seq_state VALUES (1, 41)")
+            )
+            await conn.execute(
+                sql_text(
+                    "CREATE TABLE perio_schema_version (id INTEGER PRIMARY KEY, "
+                    "version INTEGER NOT NULL)"
+                )
+            )
+            await conn.execute(
+                sql_text("INSERT INTO perio_schema_version VALUES (1, 1)")
+            )
+            for owner, seqs in ((owner_a, (3, 41)), (owner_b, (7,))):
+                for seq in seqs:
+                    await conn.execute(
+                        sql_text(
+                            "INSERT INTO patients VALUES (:id, :owner, :seq)"
+                        ),
+                        {"id": uuid.uuid4().hex, "owner": owner.hex, "seq": seq},
+                    )
+            await conn.execute(
+                sql_text("INSERT INTO charts VALUES (:id, :owner, 40)"),
+                {"id": uuid.uuid4().hex, "owner": owner_a.hex},
+            )
+
+        assert await init_sqlite_db(engine) == SQLITE_SCHEMA_VERSION == 2
+        # Idempotent rerun (every service start).
+        assert await init_sqlite_db(engine) == 2
+
+        async with engine.connect() as conn:
+            version = (
+                await conn.execute(
+                    sql_text("SELECT version FROM perio_schema_version WHERE id = 1")
+                )
+            ).scalar_one()
+            assert version == 2
+            chart_cols = {
+                row[1]
+                for row in (
+                    await conn.execute(sql_text("PRAGMA table_info(charts)"))
+                ).all()
+            }
+            assert "conflict_of_id" in chart_cols
+            tables = {
+                row[0]
+                for row in (
+                    await conn.execute(
+                        sql_text(
+                            "SELECT name FROM sqlite_master WHERE type = 'table'"
+                        )
+                    )
+                ).all()
+            }
+            assert "sync_seq_state" not in tables
+            for name in (
+                "oauth_auth_codes",
+                "sync_devices",
+                "sync_refresh_tokens",
+                "sync_owner_counters",
+                "sync_changelog",
+                "sync_idempotency_keys",
+                "user_settings",
+            ):
+                assert name in tables
+            counters = {
+                row[0]: (row[1], row[2])
+                for row in (
+                    await conn.execute(
+                        sql_text(
+                            "SELECT owner_id, current_seq, min_available_seq "
+                            "FROM sync_owner_counters"
+                        )
+                    )
+                ).all()
+            }
+            assert counters[owner_a.hex] == (41, 41)
+            assert counters[owner_b.hex] == (7, 7)
+
+        # Next allocation continues past the legacy global max.
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with maker() as db:
+            seq = await append_changelog(
+                db,
+                owner_id=owner_a,
+                entity_type="patient",
+                entity_id=uuid.uuid4(),
+                op="upsert",
+                entity_version=1,
+                changed_fields={"name": "升级后"},
+            )
+            await db.commit()
+            assert seq == 42
+    finally:
+        await engine.dispose()

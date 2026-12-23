@@ -12,7 +12,15 @@ import './workbench.css';
 const tree = (
   <ConfigProvider locale={zhCN} theme={{ token: { colorPrimary: '#0d9488', borderRadius: 8 } }}>
     <AntdApp>
-      <AuthGate>{(headerExtra, preferences) => <App headerExtra={headerExtra} preferences={preferences} />}</AuthGate>
+      <AuthGate>
+        {(headerExtra, preferences, registerSyncCallbacks) => (
+          <App
+            headerExtra={headerExtra}
+            preferences={preferences}
+            onRegisterSyncCallbacks={registerSyncCallbacks}
+          />
+        )}
+      </AuthGate>
     </AntdApp>
   </ConfigProvider>
 );
