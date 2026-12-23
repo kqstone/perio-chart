@@ -14,6 +14,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { currentVersion, LATEST_VERSION, runMigrations } from './migrations.mjs';
 import { createDesktopAuth } from './auth.mjs';
 import { AUDIT_CAP, MAX_CHANGES, diffChartStates, diffPatient, summarize } from './audit.mjs';
+import {
+  ALL_CHART_DIRTY_FIELDS_JSON,
+  ALL_PATIENT_DIRTY_FIELDS_JSON,
+  mergeDirtyFields,
+} from '../sync/fields.mjs';
+import { createSyncStore } from '../sync/store.mjs';
 
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
@@ -48,6 +54,49 @@ function nowIso() {
 
 function escapeLike(q) {
   return q.replace(/[\\%_]/g, '\\$&');
+}
+
+function changedPatientFields(row, next) {
+  const changed = [];
+  if (next.record_no !== row.record_no) changed.push('record_no');
+  if (next.name !== row.name) changed.push('name');
+  if (next.gender !== row.gender) changed.push('gender');
+  if (next.birth_date !== row.birth_date) changed.push('birth_date');
+  if (next.phone !== (row.phone || '')) changed.push('phone');
+  if (next.id_card !== (row.id_card || '')) changed.push('id_card');
+  return changed;
+}
+
+function changedChartFields(row, next) {
+  const changed = [];
+  if (next.patient_id !== row.patient_id) changed.push('patient_id');
+  if (next.chart_date !== row.chart_date) changed.push('chart_date');
+  if (next.data_json !== row.data_json) changed.push('data');
+  const oldBone = row.bone_loss_percent == null ? null : Number(row.bone_loss_percent);
+  const newBone = next.bone_loss_percent == null ? null : Number(next.bone_loss_percent);
+  if (oldBone !== newBone) changed.push('bone_loss_percent');
+  if ((next.smoking ?? '') !== (row.smoking ?? '')) changed.push('smoking');
+  if ((next.systemic ?? '') !== (row.systemic ?? '')) changed.push('systemic');
+  if ((next.visible_items_json ?? null) !== (row.visible_items_json ?? null)) {
+    changed.push('visible_items');
+  }
+  return changed;
+}
+
+function computeNextDirty(row, changed) {
+  if (!changed.length) {
+    return {
+      dirty: Number(row.dirty ?? 0),
+      dirty_fields: row.dirty_fields ?? null,
+      local_rev: Number(row.local_rev ?? 0),
+    };
+  }
+  const base = Number(row.dirty ?? 0) === 0 ? '[]' : row.dirty_fields;
+  return {
+    dirty: 1,
+    dirty_fields: mergeDirtyFields(base, changed),
+    local_rev: Number(row.local_rev ?? 0) + 1,
+  };
 }
 
 export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
@@ -90,7 +139,12 @@ export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
 }
 
 export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
-  const auth = createDesktopAuth(db, { getDbPath: () => dbPath, loginDelayMs });
+  const sync = createSyncStore(db);
+  const auth = createDesktopAuth(db, {
+    getDbPath: () => dbPath,
+    loginDelayMs,
+    isSyncBound: (userId) => sync.isBound(userId),
+  });
 
   // Current data scope: logged-in user's id as text, or null for the
   // ownerless bucket. `owner_id IS ?` matches both (SQLite IS is
@@ -121,6 +175,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       smoking: row.smoking,
       systemic: row.systemic,
       visible_items: parseVisibleItems(row.visible_items_json),
+      conflict_of_id: row.conflict_of_id ?? null,
       version: Number(row.version ?? 1),
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -160,9 +215,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
   }
 
   function touchPatient(id) {
-    db.prepare(
-      'UPDATE patients SET updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
-    ).run(nowIso(), id);
+    // Only refresh updated_at for list ordering; do not bump version or
+    // mark patient dirty (avoids sync noise and spurious conflicts).
+    db.prepare('UPDATE patients SET updated_at = ? WHERE id = ?').run(nowIso(), id);
   }
 
   function recordNoTaken(recordNo, excludeId = null) {
@@ -340,6 +395,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     db,
     dbPath,
     auth,
+    sync,
+    currentOwnerId: ownerId,
 
     configGet() {
       // Desktop is always local-auth: startup picks/creates a local
@@ -392,14 +449,17 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       db.exec('BEGIN');
       try {
         db.prepare(
-          `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+          `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+             local_rev = local_rev + 1
            WHERE owner_id = ? AND deleted_at IS NULL`
         ).run(ts, ts, owner);
         db.prepare(
-          `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+          `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+             local_rev = local_rev + 1
            WHERE owner_id = ? AND deleted_at IS NULL`
         ).run(ts, ts, owner);
         db.prepare('DELETE FROM local_edit_audit_buffer WHERE owner_id = ?').run(owner);
+        sync.clearOwnerSyncData(owner);
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
@@ -478,9 +538,22 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const id = randomUUID();
       const ts = nowIso();
       db.prepare(
-        `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, phone, id_card, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, ownerId(), recordNo, name, payload.gender || '', payload.birth_date || '', String(payload.phone || '').trim(), String(payload.id_card || '').trim().toUpperCase(), ts, ts);
+        `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, phone, id_card,
+           dirty, dirty_fields, local_rev, base_version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
+      ).run(
+        id,
+        ownerId(),
+        recordNo,
+        name,
+        payload.gender || '',
+        payload.birth_date || '',
+        String(payload.phone || '').trim(),
+        String(payload.id_card || '').trim().toUpperCase(),
+        ALL_PATIENT_DIRTY_FIELDS_JSON,
+        ts,
+        ts
+      );
       auditSafe(() => recordEvent({
         patientId: id, entityType: 'patient', entityId: id, action: 'patient.create',
         summary: summarize('patient.create', [], recordNo),
@@ -500,17 +573,32 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       if (recordNo !== row.record_no && recordNoTaken(recordNo, id)) {
         throw new Error(`病历号 "${recordNo}" 已存在`);
       }
+      const next = {
+        record_no: recordNo,
+        name,
+        gender: payload.gender !== undefined ? payload.gender : row.gender,
+        birth_date: payload.birth_date !== undefined ? payload.birth_date : row.birth_date,
+        phone: payload.phone !== undefined ? String(payload.phone).trim() : row.phone || '',
+        id_card:
+          payload.id_card !== undefined
+            ? String(payload.id_card).trim().toUpperCase()
+            : row.id_card || '',
+      };
+      const syncState = computeNextDirty(row, changedPatientFields(row, next));
       db.prepare(
         `UPDATE patients SET record_no = ?, name = ?, gender = ?, birth_date = ?, phone = ?, id_card = ?,
-           updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?`
+           updated_at = ?, version = version + 1, dirty = ?, dirty_fields = ?, local_rev = ? WHERE id = ?`
       ).run(
-        recordNo,
-        name,
-        payload.gender !== undefined ? payload.gender : row.gender,
-        payload.birth_date !== undefined ? payload.birth_date : row.birth_date,
-        payload.phone !== undefined ? String(payload.phone).trim() : row.phone || '',
-        payload.id_card !== undefined ? String(payload.id_card).trim().toUpperCase() : row.id_card || '',
+        next.record_no,
+        next.name,
+        next.gender,
+        next.birth_date,
+        next.phone,
+        next.id_card,
         nowIso(),
+        syncState.dirty,
+        syncState.dirty_fields,
+        syncState.local_rev,
         id
       );
       auditSafe(() => {
@@ -537,10 +625,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       });
       const ts = nowIso();
       db.prepare(
-        'UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
+        `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+           local_rev = local_rev + 1 WHERE id = ?`
       ).run(ts, ts, id);
       db.prepare(
-        `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+        `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+           local_rev = local_rev + 1
          WHERE patient_id = ? AND deleted_at IS NULL`
       ).run(ts, ts, id);
       auditSafe(() => recordEvent({
@@ -627,7 +717,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               });
               const ts = nowIso();
               db.prepare(
-                `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+                `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+                   local_rev = local_rev + 1
                  WHERE patient_id = ? AND deleted_at IS NULL`
               ).run(ts, ts, row.id);
             }
@@ -635,26 +726,60 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           const patientId = row ? row.id : randomUUID();
           const ts = nowIso();
           if (row) {
+            const next = {
+              record_no: row.record_no,
+              name,
+              gender: item.gender || '',
+              birth_date: item.birth_date || '',
+              phone: String(item.phone || '').trim(),
+              id_card: String(item.id_card || '').trim().toUpperCase(),
+            };
+            const syncState = computeNextDirty(row, changedPatientFields(row, next));
             db.prepare(
               `UPDATE patients SET name = ?, gender = ?, birth_date = ?, phone = ?, id_card = ?, updated_at = ?,
-                 version = version + 1, dirty = 1 WHERE id = ?`
-            ).run(name, item.gender || '', item.birth_date || '', String(item.phone || '').trim(), String(item.id_card || '').trim().toUpperCase(), ts, patientId);
+                 version = version + 1, dirty = ?, dirty_fields = ?, local_rev = ? WHERE id = ?`
+            ).run(
+              next.name,
+              next.gender,
+              next.birth_date,
+              next.phone,
+              next.id_card,
+              ts,
+              syncState.dirty,
+              syncState.dirty_fields,
+              syncState.local_rev,
+              patientId
+            );
           } else {
             db.prepare(
-              `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, phone, id_card, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            ).run(patientId, ownerId(), recordNo, name, item.gender || '', item.birth_date || '', String(item.phone || '').trim(), String(item.id_card || '').trim().toUpperCase(), ts, ts);
+              `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, phone, id_card,
+                 dirty, dirty_fields, local_rev, base_version, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
+            ).run(
+              patientId,
+              ownerId(),
+              recordNo,
+              name,
+              item.gender || '',
+              item.birth_date || '',
+              String(item.phone || '').trim(),
+              String(item.id_card || '').trim().toUpperCase(),
+              ALL_PATIENT_DIRTY_FIELDS_JSON,
+              ts,
+              ts
+            );
           }
           const charts = Array.isArray(item.charts) ? item.charts : [];
           for (const c of charts) {
             const pra = normalizePra(c, {});
             db.prepare(
               `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-                 smoking, systemic, visible_items_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                 smoking, systemic, visible_items_json, dirty, dirty_fields, local_rev, base_version,
+                 created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
             ).run(randomUUID(), ownerId(), patientId, c.chart_date || ts.slice(0, 10),
               JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking,
-              pra.systemic, normalizeVisibleItemsPayload(c, null), ts, ts);
+              pra.systemic, normalizeVisibleItemsPayload(c, null), ALL_CHART_DIRTY_FIELDS_JSON, ts, ts);
           }
           result[status] += 1;
           result.charts += charts.length;
@@ -695,10 +820,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           });
           const ts = nowIso();
           db.prepare(
-            'UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
+            `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+               local_rev = local_rev + 1 WHERE id = ?`
           ).run(ts, ts, row.id);
           db.prepare(
-            `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1
+            `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+               local_rev = local_rev + 1
              WHERE patient_id = ? AND deleted_at IS NULL`
           ).run(ts, ts, row.id);
           auditSafe(() => recordEvent({
@@ -736,8 +863,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const ts = nowIso();
       db.prepare(
         `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-           smoking, systemic, visible_items_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           smoking, systemic, visible_items_json, dirty, dirty_fields, local_rev, base_version,
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
       ).run(
         id,
         ownerId(),
@@ -748,6 +876,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         pra.smoking,
         pra.systemic,
         normalizeVisibleItemsPayload(payload, null),
+        ALL_CHART_DIRTY_FIELDS_JSON,
         ts,
         ts
       );
@@ -787,19 +916,32 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const pra = normalizePra(payload, row);
       const before = chartState(row);
       const baseVersion = Number(row.version ?? 1);
+      const next = {
+        patient_id: row.patient_id,
+        chart_date: payload.chart_date ?? row.chart_date,
+        data_json: payload.data !== undefined ? JSON.stringify(payload.data) : row.data_json,
+        bone_loss_percent: pra.bone_loss_percent,
+        smoking: pra.smoking,
+        systemic: pra.systemic,
+        visible_items_json: normalizeVisibleItemsPayload(payload, row.visible_items_json),
+      };
+      const syncState = computeNextDirty(row, changedChartFields(row, next));
       db.prepare(
         `UPDATE charts SET chart_date = ?, data_json = ?, bone_loss_percent = ?,
            smoking = ?, systemic = ?, visible_items_json = ?,
-           updated_at = ?, version = version + 1, dirty = 1
+           updated_at = ?, version = version + 1, dirty = ?, dirty_fields = ?, local_rev = ?
          WHERE id = ?`
       ).run(
-        payload.chart_date ?? row.chart_date,
-        payload.data !== undefined ? JSON.stringify(payload.data) : row.data_json,
-        pra.bone_loss_percent,
-        pra.smoking,
-        pra.systemic,
-        normalizeVisibleItemsPayload(payload, row.visible_items_json),
+        next.chart_date,
+        next.data_json,
+        next.bone_loss_percent,
+        next.smoking,
+        next.systemic,
+        next.visible_items_json,
         nowIso(),
+        syncState.dirty,
+        syncState.dirty_fields,
+        syncState.local_rev,
         id
       );
       touchPatient(row.patient_id);
@@ -832,7 +974,8 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       });
       const ts = nowIso();
       db.prepare(
-        'UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1 WHERE id = ?'
+        `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+           local_rev = local_rev + 1 WHERE id = ?`
       ).run(ts, ts, id);
       touchPatient(row.patient_id);
       auditSafe(() => recordEvent({
@@ -923,8 +1066,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               }
               takenRecordNos.add(recordNo);
               db.prepare(
-                `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+                `INSERT INTO patients (id, owner_id, record_no, name, gender, birth_date,
+                   dirty, dirty_fields, local_rev, base_version, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
               ).run(
                 id,
                 targetOwner,
@@ -932,6 +1076,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
                 p.name || '未命名患者',
                 p.gender || '',
                 p.birth_date || '',
+                ALL_PATIENT_DIRTY_FIELDS_JSON,
                 p.created_at || nowIso(),
                 p.updated_at || nowIso()
               );
@@ -941,8 +1086,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               if (!patientId) continue;
               db.prepare(
                 `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-                   smoking, systemic, visible_items_json, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                   smoking, systemic, visible_items_json, dirty, dirty_fields, local_rev, base_version,
+                   created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
               ).run(
                 randomUUID(),
                 targetOwner,
@@ -953,6 +1099,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
                 c.smoking || '',
                 c.systemic || '',
                 c.visible_items_json ?? null,
+                ALL_CHART_DIRTY_FIELDS_JSON,
                 c.created_at || nowIso(),
                 c.updated_at || nowIso()
               );

@@ -464,3 +464,34 @@ export function consumePendingHospitalOpen(): Promise<null> {
 export function onHospitalOpenPatient(): () => void {
   return () => {};
 }
+
+// Desktop sync is Electron-only; web never renders or calls these.
+function desktopSyncOnly(): Promise<never> {
+  return Promise.reject(new Error('桌面同步仅在桌面客户端可用'));
+}
+export const syncStatus = desktopSyncOnly;
+export const syncLogin = desktopSyncOnly;
+export const syncCancelLogin = desktopSyncOnly;
+export const syncLogout = desktopSyncOnly;
+export const syncGetServerUrl = desktopSyncOnly;
+export const syncSetServerUrl = desktopSyncOnly;
+export const syncDiscardRebind = desktopSyncOnly;
+export const syncGetSetting = (): Promise<null> => Promise.resolve(null);
+export const syncSetSetting = (): Promise<null> => Promise.resolve(null);
+export const syncNow = desktopSyncOnly;
+export const syncEngineStatus = desktopSyncOnly;
+export const syncConflicts = (): Promise<never[]> => Promise.resolve([]);
+export const syncMarkConflictRead = desktopSyncOnly;
+export const syncRetryFailed = desktopSyncOnly;
+export const syncDiscardFailed = desktopSyncOnly;
+export const syncPreflight = (): Promise<null> => Promise.resolve(null);
+export const syncPreparePreflightReset = desktopSyncOnly;
+export const syncResolvePreflight = desktopSyncOnly;
+export const syncPrepareRebind = desktopSyncOnly;
+export const syncConfirmRebind = desktopSyncOnly;
+export function onSyncStatus(): () => void {
+  return () => {};
+}
+export function onSyncDataChanged(): () => void {
+  return () => {};
+}

@@ -54,6 +54,13 @@ test('crud, search, soft delete, pra inheritance', (t) => {
   assert.deepEqual(store.chartsGet(chart2.id).visible_items, ['pd', 'bop']);
   assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: [] }), /录入项目/);
   assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: ['nope'] }), /录入项目/);
+  assert.equal(store.chartsGet(chart2.id).conflict_of_id, null);
+  store.db.prepare('UPDATE charts SET conflict_of_id = ? WHERE id = ?').run(chart.id, chart2.id);
+  assert.equal(store.chartsGet(chart2.id).conflict_of_id, chart.id);
+  assert.equal(
+    store.patientsGet(patient.id).charts.find((c) => c.id === chart2.id).conflict_of_id,
+    chart.id
+  );
   assert.equal(store.patientsGet(patient.id).charts.length, 2);
 
   store.chartsDelete(chart2.id);
@@ -272,4 +279,45 @@ test('legacy import never merges into a database that already has patients', (t)
   const again = openStore({ dataDir: dir });
   assert.equal(again.legacyImportResult.skipped, 'has-patients');
   assert.equal(again.patientsList('', 20, 0).total, 1);
+});
+
+test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelist and notifyLocalWrite', async (t) => {
+  const { createIpcHandlers } = await import('../ipc.mjs');
+  const store = openStore({ dataDir: tempDir(t), loginDelayMs: 1 });
+  store.authCreateUser('doctor', 'Pass1234!');
+  let notifyCount = 0;
+  const handlers = createIpcHandlers(store, {
+    syncEngine: {
+      notifyLocalWrite() {
+        notifyCount += 1;
+      },
+    },
+  });
+
+  assert.throws(() => handlers['perio:syncGetSetting']({}, 'other_key'), /不支持/);
+  assert.throws(() => handlers['perio:syncSetSetting']({}, 'other_key', {}), /不支持/);
+  assert.throws(
+    () => handlers['perio:syncSetSetting']({}, 'display_preferences', 'bad'),
+    /格式不正确/
+  );
+  assert.equal(handlers['perio:syncGetSetting']({}, 'display_preferences'), null);
+
+  const saved = handlers['perio:syncSetSetting']({}, 'display_preferences', {
+    invertLingual: true,
+    hideToothChart: 0,
+    hideEntryItemsPanel: 1,
+    extra: 'ignored',
+  });
+  assert.equal(notifyCount, 1);
+  assert.deepEqual(saved.value, {
+    invertLingual: true,
+    hideToothChart: false,
+    hideEntryItemsPanel: true,
+  });
+  const loaded = handlers['perio:syncGetSetting']({}, 'display_preferences');
+  assert.deepEqual(loaded.value, {
+    invertLingual: true,
+    hideToothChart: false,
+    hideEntryItemsPanel: true,
+  });
 });

@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import get_db
 from app.schemas import AdminResetPasswordPayload, AdminSettingsPayload
-from app.settings_store import get_registration_settings, update_registration_settings
+from app.settings_store import (
+    get_admin_settings,
+    get_registration_settings,
+    update_registration_settings,
+)
+from app.sync_auth import revoke_all_user_sync_devices
 
 router = APIRouter(tags=["config"])
 
@@ -41,7 +46,7 @@ async def public_config(db: AsyncSession = Depends(get_db)):
 
 @router.get("/api/admin/settings")
 async def admin_settings(_admin=Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    return await get_registration_settings(db)
+    return await get_admin_settings(db)
 
 
 @router.put("/api/admin/settings")
@@ -51,7 +56,10 @@ async def put_admin_settings(
     db: AsyncSession = Depends(get_db),
 ):
     return await update_registration_settings(
-        db, allow_register=payload.allowRegister, require_approval=payload.requireApproval
+        db,
+        allow_register=payload.allowRegister,
+        require_approval=payload.requireApproval,
+        sync_changelog_retention_days=payload.syncChangelogRetentionDays,
     )
 
 
@@ -71,5 +79,8 @@ async def admin_reset_password(
     user.hashed_password = hash_password(payload.password)
     user.password_set = True
     user.password_must_change = False
+    # Host reset bypasses account-kit's on_password_changed hook, so revoke
+    # desktop sync devices explicitly within the same transaction.
+    await revoke_all_user_sync_devices(db, user_id, reason="password_changed")
     await db.commit()
     return {"ok": True}

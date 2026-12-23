@@ -25,6 +25,7 @@
       "*.mjs",
       "preload.cjs",
       "db/**",
+      "sync/**",
       "package.json"
     ],
     "extraResources": [
