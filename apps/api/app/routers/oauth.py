@@ -1,13 +1,13 @@
 """OAuth 2.1 + PKCE endpoints under /api/v1/oauth/.
 
-Login flow (revised from contract 5.2 to reuse existing login protections):
-- GET /api/v1/oauth/authorize without a valid perio_oauth_sid cookie renders
-  a minimal HTML login page. Its inline JS posts username/password to the
-  existing /api/v1/auth/login endpoint, then exchanges the web Bearer JWT at
-  POST /api/v1/oauth/session for the short-lived perio_oauth_sid cookie, and
-  reloads to show the authorization confirmation page.
-- No SSO button and no in-page captcha this phase (428 captcha responses
-  prompt the user to sign in on the web app first or retry later).
+Login flow:
+- Web login (password/register/SSO) syncs the perio_oauth_sid cookie via
+  POST /api/v1/oauth/session, so GET /authorize with a valid cookie shows
+  the account confirmation page directly (approve or log in as another).
+- Without a valid cookie, /authorize redirects to the web app login page
+  (/app/?oauth_return=...) reusing its register link (scheme B) and SSO;
+  after login the web app re-syncs the cookie and returns to /authorize.
+  Switch-account uses prompt=login to force the login form.
 
 Security headers: strict CSP, Cache-Control: no-store, X-Frame-Options: DENY,
 X-Content-Type-Options: nosniff, Referrer-Policy: no-referrer.
@@ -65,10 +65,6 @@ router = APIRouter(
 _CSP_STATIC = (
     "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; "
     "base-uri 'none'; frame-ancestors 'none'"
-)
-_CSP_LOGIN = (
-    "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; "
-    "style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 
@@ -151,89 +147,6 @@ def _error_page(message: str, *, status_code: int = 400) -> HTMLResponse:
     return _html_response(_page("授权错误 - Perio Chart", inner), status_code=status_code)
 
 
-def _login_page(notice: Optional[str] = None) -> HTMLResponse:
-    notice_html = ""
-    if notice:
-        notice_html = f"<div class=\"err\">{html.escape(notice, quote=True)}</div>"
-    inner = f"""
-<h1>登录 Perio Chart</h1>
-<p>登录后将确认是否授权桌面客户端同步您的病例数据。</p>
-{notice_html}
-<form id="login-form" autocomplete="on">
-  <label for="username">用户名</label>
-  <input id="username" name="username" type="text" required autocomplete="username">
-  <label for="password">密码</label>
-  <input id="password" name="password" type="password" required autocomplete="current-password">
-  <div id="err" class="err hidden" role="alert"></div>
-  <div class="btns">
-    <button id="submit-btn" class="primary" type="submit">登录</button>
-  </div>
-</form>
-<script>
-(function(){{
-  var form = document.getElementById('login-form');
-  var errEl = document.getElementById('err');
-  var btn = document.getElementById('submit-btn');
-  function showErr(msg){{
-    errEl.textContent = msg;
-    errEl.classList.remove('hidden');
-  }}
-  form.addEventListener('submit', async function(e){{
-    e.preventDefault();
-    errEl.classList.add('hidden');
-    btn.disabled = true;
-    try {{
-      var username = document.getElementById('username').value.trim();
-      var password = document.getElementById('password').value;
-      var body = new URLSearchParams({{username: username, password: password}});
-      var loginRes = await fetch('/api/v1/auth/login', {{
-        method: 'POST',
-        headers: {{'Content-Type': 'application/x-www-form-urlencoded'}},
-        body: body.toString(),
-        credentials: 'same-origin'
-      }});
-      if (loginRes.status === 428) {{
-        showErr('需要图形验证码。当前授权页暂不支持验证码，请先在网页端登录处理或稍后重试。');
-        return;
-      }}
-      var loginData = null;
-      try {{ loginData = await loginRes.json(); }} catch (_) {{}}
-      if (!loginRes.ok || !loginData || !loginData.access_token) {{
-        var detail = (loginData && loginData.detail);
-        var msg = (typeof detail === 'string') ? detail
-          : (detail && detail.message) ? detail.message
-          : '登录失败，请检查用户名和密码';
-        showErr(msg);
-        return;
-      }}
-      var sessRes = await fetch('/api/v1/oauth/session', {{
-        method: 'POST',
-        headers: {{'Authorization': 'Bearer ' + loginData.access_token}},
-        credentials: 'same-origin'
-      }});
-      if (!sessRes.ok) {{
-        var sessData = null;
-        try {{ sessData = await sessRes.json(); }} catch (_) {{}}
-        var sdetail = sessData && sessData.detail;
-        showErr((sdetail && sdetail.message) || '创建授权会话失败，请稍后重试。');
-        return;
-      }}
-      window.location.reload();
-    }} catch (_) {{
-      showErr('网络异常，请稍后重试。');
-    }} finally {{
-      btn.disabled = false;
-    }}
-  }});
-}})();
-</script>
-"""
-    return _html_response(
-        _page("登录授权 - Perio Chart", inner),
-        status_code=200,
-        csp=_CSP_LOGIN,
-    )
-
 
 def _confirm_page(
     *,
@@ -284,7 +197,7 @@ def _confirm_page(
     <button class="primary" type="submit" name="decision" value="approve">确认授权</button>
   </div>
   <div style="text-align:center">
-    <button class="link" type="submit" name="decision" value="switch">切换其他账号</button>
+    <button class="link" type="submit" name="decision" value="switch">登录其他账号</button>
   </div>
 </form>
 """
@@ -293,6 +206,19 @@ def _confirm_page(
         status_code=200,
         csp=_csp_confirm(params.redirect_uri),
     )
+
+
+def _web_login_redirect(params: AuthorizeParams, *, prompt_login: bool = False) -> RedirectResponse:
+    authorize_qs = urlencode({
+        "response_type": "code", "client_id": params.client_id,
+        "redirect_uri": params.redirect_uri, "code_challenge": params.code_challenge,
+        "code_challenge_method": params.code_challenge_method,
+        "state": params.state, "scope": params.scope,
+    })
+    query = {"oauth_return": f"/api/v1/oauth/authorize?{authorize_qs}"}
+    if prompt_login:
+        query["prompt"] = "login"
+    return RedirectResponse(f"/app/?{urlencode(query)}", status_code=302, headers=_NO_STORE_HEADERS)
 
 
 def _clear_session_cookie(response, request: Request) -> None:
@@ -365,6 +291,13 @@ async def create_oauth_session(
     return res
 
 
+@router.delete("/session")
+async def delete_oauth_session(request: Request):
+    res = JSONResponse({"ok": True}, status_code=200, headers=_NO_STORE_HEADERS)
+    _clear_session_cookie(res, request)
+    return res
+
+
 @router.get("/authorize")
 async def oauth_authorize(
     request: Request,
@@ -394,26 +327,24 @@ async def oauth_authorize(
     raw_cookie = request.cookies.get(OAUTH_SESSION_COOKIE)
     session = parse_oauth_session_cookie(raw_cookie)
     if session is None:
-        return _login_page()
+        return _web_login_redirect(params)
 
     user_id, csrf_token = session
     user = await get_user_by_id(db, user_id)
     if user is None:
-        res = _login_page(notice="登录会话已失效，请重新登录。")
+        res = _web_login_redirect(params, prompt_login=True)
         _clear_session_cookie(res, request)
         return res
     try:
         assert_login_allowed(user)
     except AccountError:
-        res = _login_page(notice="当前账号不可用，请重新登录。")
+        res = _web_login_redirect(params, prompt_login=True)
         _clear_session_cookie(res, request)
         return res
     if bool(user.is_admin):
-        # Admins live in /admin/ only; desktop sync OAuth is a
-        # workbench-domain flow and refuses them outright.
-        res = _error_page(
-            "管理员账号不能授权桌面客户端同步，请使用普通用户账号。", status_code=403
-        )
+        # Admins cannot authorize desktop sync; send them to log in
+        # as another (normal) account instead of a dead end.
+        res = _web_login_redirect(params, prompt_login=True)
         _clear_session_cookie(res, request)
         return res
 
@@ -453,18 +384,7 @@ async def oauth_authorize_confirm(
 
     decision = (form.get("decision") or "").strip().lower()
     if decision == "switch":
-        query = urlencode(
-            {
-                "response_type": "code",
-                "client_id": params.client_id,
-                "redirect_uri": params.redirect_uri,
-                "code_challenge": params.code_challenge,
-                "code_challenge_method": params.code_challenge_method,
-                "state": params.state,
-                "scope": params.scope,
-            }
-        )
-        res = RedirectResponse(f"/api/v1/oauth/authorize?{query}", status_code=303)
+        res = _web_login_redirect(params, prompt_login=True)
         _clear_session_cookie(res, request)
         return res
 
