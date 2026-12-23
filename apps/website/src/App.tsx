@@ -371,21 +371,51 @@ export function App() {
           </div>
         </div>
 
+        <div className="show">
+          <div>
+            <h3>当次统计</h3>
+            <p>一张表录完，PD 分布、BOP、菌斑、缺失牙与简化 PSR 六分区自动汇总。</p>
+            <ul>
+              <li>PD 四色分布与均值、≥4/≥5/≥6 位点数</li>
+              <li>BOP / PCR 环形图，松动与根分叉分级</li>
+              <li>示例病例：PD 均值 3.1mm，BOP 19%</li>
+            </ul>
+          </div>
+          <div className="frame">
+            <img src="/stats-current.png" alt="当次统计（示例病例）" />
+          </div>
+        </div>
+
         <div className="show rev">
           <div className="frame">
-            <img src="/stats.png" alt="指标变化趋势" />
+            <img src="/stats-trends.png" alt="指标变化（示例病例）" />
           </div>
           <div>
-            <h3>指标变化趋势</h3>
+            <h3>指标变化</h3>
             <p>
-              BOP 出血位点、PD≥4mm 与 ≥6mm 位点、菌斑 PI
-              四项指标历次对比，变化多少一眼看清。
+              BOP、菌斑、PD 均值与深袋位点、GM、缺失牙、松动/根分叉、PRA
+              分层八项历次趋势，变化多少一眼看清。
             </p>
             <ul>
-              <li>四张趋势图 + 历次对比表</li>
+              <li>八张趋势卡 + 历次检查表</li>
               <li>较上次变化自动标注</li>
-              <li>示例：BOP 53% → 26%，深袋 57 → 4</li>
+              <li>示例病例：BOP 降至 19%，深袋位点持续减少</li>
             </ul>
+          </div>
+        </div>
+
+        <div className="show">
+          <div>
+            <h3>单牙历次对比</h3>
+            <p>在历次牙位图上点一颗牙，该牙历次牙位图、PD/BOP/PI 变化与位点表并排对比。</p>
+            <ul>
+              <li>历次单牙图并排，颊舌侧同屏</li>
+              <li>PD 均值/最深位点与 BOP/PI 阳性数趋势</li>
+              <li>示例病例：16 最深 PD 7 → 6 → 5mm</li>
+            </ul>
+          </div>
+          <div className="frame">
+            <img src="/stats-tooth.png" alt="单牙历次对比（示例病例）" />
           </div>
         </div>
       </section>
