@@ -199,7 +199,7 @@ async def test_full_auth_code_pkce_flow_and_headers(sync_on, mail_codes):
     async with await _fresh_client() as c:
         await _register(c, mail_codes, uname, email)
 
-        # 1. No cookie -> minimal login HTML with inline JS CSP.
+        # 1. No cookie -> redirect to web login (register link + SSO there).
         login_page = await c.get(
             "/api/v1/oauth/authorize",
             params={
@@ -210,14 +210,13 @@ async def test_full_auth_code_pkce_flow_and_headers(sync_on, mail_codes):
                 "code_challenge_method": "S256",
                 "state": state,
             },
+            follow_redirects=False,
         )
-        assert login_page.status_code == 200
-        assert "/api/v1/auth/login" in login_page.text
-        assert "/api/v1/oauth/session" in login_page.text
-        assert "428" in login_page.text
-        assert "script-src 'unsafe-inline'" in login_page.headers["content-security-policy"]
+        assert login_page.status_code == 302
+        loc = login_page.headers["location"]
+        assert loc.startswith("/app/?oauth_return=")
+        assert "prompt" not in loc
         assert login_page.headers["cache-control"] == "no-store"
-        assert login_page.headers["x-frame-options"] == "DENY"
 
         # 2. Login via existing auth endpoint -> POST /api/v1/oauth/session.
         web_token = await login(c, uname, USER_PW)
@@ -415,8 +414,9 @@ async def test_authorize_deny_and_switch_account(sync_on, mail_codes):
             },
             follow_redirects=False,
         )
-        assert sw.status_code == 303
-        assert sw.headers["location"].startswith("/api/v1/oauth/authorize?")
+        assert sw.status_code == 302
+        assert sw.headers["location"].startswith("/app/?oauth_return=")
+        assert "prompt=login" in sw.headers["location"]
 
 
 async def test_invalid_redirect_uri_and_plain_pkce_rejected(sync_on):

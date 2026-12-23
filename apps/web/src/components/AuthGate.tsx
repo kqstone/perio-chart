@@ -370,6 +370,8 @@ function AuthPage({
   const startSso = async () => {
     setSsoStarting(true);
     try {
+      const target = oauthReturnTarget();
+      if (target) sessionStorage.setItem(OAUTH_RETURN_KEY, target);
       const { url } = await ssoStart();
       window.location.assign(url);
     } catch (err) {
@@ -430,6 +432,14 @@ function AuthPage({
             <Button type="link" block onClick={() => setMode('reset')}>
               忘记密码
             </Button>
+            {config.allowRegister ? (
+              <p style={{ textAlign: 'center', margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
+                还没有账号？
+                <Button type="link" style={{ padding: '0 2px' }} onClick={() => setMode('register')}>
+                  立即注册
+                </Button>
+              </p>
+            ) : null}
           </>
         ) : mode === 'reset' ? (
           <>
@@ -770,6 +780,30 @@ function DesktopAuthShell({
   );
 }
 
+const OAUTH_RETURN_KEY = 'perio_oauth_return';
+
+function oauthReturnTarget(): string | null {
+  const fromQuery = new URLSearchParams(window.location.search).get('oauth_return');
+  const raw = fromQuery || sessionStorage.getItem(OAUTH_RETURN_KEY);
+  if (!raw || !raw.startsWith('/api/v1/oauth/authorize?')) return null;
+  return raw;
+}
+
+async function syncOauthCookie(): Promise<boolean> {
+  const token = getAuthToken();
+  if (!token) return false;
+  try {
+    const res = await fetch('/api/v1/oauth/session', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export default function AuthGate({
   children,
 }: {
@@ -784,6 +818,9 @@ export default function AuthGate({
   const [ready, setReady] = useState(false);
   const [ssoView, setSsoView] = useState<SsoView>({ kind: 'none' });
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
+  const [forceLogin, setForceLogin] = useState(
+    () => !isDesktopApp && new URLSearchParams(window.location.search).get('prompt') === 'login'
+  );
   // Display preferences are per user (web account / desktop local user):
   // loaded from storage for the current user, overrides kept per user id.
   const [prefOverride, setPrefOverride] = useState<{
@@ -829,7 +866,17 @@ export default function AuthGate({
     sessionStorage.removeItem(SSO_AUTO_FLAG);
     setSsoView({ kind: 'none' });
     setAuthNotice(undefined);
+    setForceLogin(false);
     setUser(authed);
+    if (!isDesktopApp && !authed.is_admin) {
+      const target = oauthReturnTarget();
+      void syncOauthCookie().then((ok) => {
+        if (target && ok) {
+          sessionStorage.removeItem(OAUTH_RETURN_KEY);
+          window.location.replace(target);
+        }
+      });
+    }
     if (isDesktopApp) {
       setConfig((prev) => (prev ? { ...prev, hasUser: true } : prev));
     }
@@ -917,7 +964,20 @@ export default function AuthGate({
         setConfig(cfg);
         if (cfg.authMode === 'local') {
           const me = await fetchMe().catch(() => null);
-          if (!cancelled && me?.user) setUser(me.user);
+          if (!cancelled && me?.user) {
+            setUser(me.user);
+            if (!isDesktopApp && !me.user.is_admin) {
+              const target = oauthReturnTarget();
+              const promptLogin =
+                new URLSearchParams(window.location.search).get('prompt') === 'login';
+              void syncOauthCookie().then((ok) => {
+                if (target && ok && !promptLogin) {
+                  sessionStorage.removeItem(OAUTH_RETURN_KEY);
+                  window.location.replace(target);
+                }
+              });
+            }
+          }
         }
       } catch {
         if (!cancelled) {
@@ -973,6 +1033,8 @@ export default function AuthGate({
       try {
         const status = await fetchSsoStatus();
         if (!status.enabled) return;
+        const target = oauthReturnTarget();
+        if (target) sessionStorage.setItem(OAUTH_RETURN_KEY, target);
         const { url } = await ssoStart();
         window.location.assign(url);
       } catch {
@@ -1025,7 +1087,7 @@ export default function AuthGate({
     );
   }
   if (config.authMode === 'none') return <>{children(null, DEFAULT_PREFERENCES)}</>;
-  if (!user) {
+  if (!user || forceLogin) {
     if (isDesktopApp) {
       return <DesktopUserGate config={config} notice={authNotice} onAuthed={onAuthed} />;
     }
@@ -1063,6 +1125,10 @@ export default function AuthGate({
           onPreferencesChange={updatePreferences}
           onUserChange={setUser}
           onLogout={() => {
+            void fetch('/api/v1/oauth/session', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+            }).catch(() => undefined);
             void logout().finally(() => setUser(null));
           }}
         />,
