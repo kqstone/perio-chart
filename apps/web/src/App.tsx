@@ -87,7 +87,6 @@ import {
   type PatientSummary,
   type HospitalOpenRequest,
 } from './api';
-import { parseIdCard } from './idCard';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
@@ -700,33 +699,6 @@ export default function App({
             const page = await fetchPatientsPage(request.card, 20, 0);
             const hit = page.items.find((item) => item.record_no === request.card);
             if (hit) {
-              // Existing patient: backfill a missing ID card (and the
-              // birth date / gender derived from it) instead of
-              // discarding what the plugin carried over. Never
-              // silently overwrite a different stored ID card.
-              if (request.idCard && !hit.id_card) {
-                const parsed = parseIdCard(request.idCard);
-                try {
-                  await updatePatient(hit.id, {
-                    name: hit.name,
-                    record_no: hit.record_no,
-                    gender: hit.gender || parsed?.gender || '',
-                    birth_date: hit.birth_date || parsed?.birthDate || '',
-                    phone: hit.phone || request.phone || '',
-                    id_card: request.idCard,
-                    expected_version: hit.version,
-                  });
-                  message.success('已补全身份证号');
-                } catch {
-                  message.warning('身份证号补全失败，可在基本信息中手填');
-                }
-              } else if (
-                request.idCard &&
-                hit.id_card &&
-                hit.id_card.toUpperCase() !== request.idCard.toUpperCase()
-              ) {
-                message.warning('插件身份证号与已存不一致，未覆盖，请核对基本信息');
-              }
               await openPatient(hit.id);
               return;
             }
