@@ -3,6 +3,7 @@ import { Card, Empty, Tag } from 'antd';
 import {
   PerioChartBoard,
   normalizeVisibleItems,
+  siteDisplayOrder,
   type ChartData,
   type PerioItem,
   type ToothData,
@@ -231,8 +232,11 @@ const ReadOnlyArch: React.FC<{
   </div>
 );
 
-const fmtTriple = (t?: readonly (number | null)[]) =>
-  (t ?? [null, null, null]).map((v) => (v == null ? '·' : v)).join(' · ');
+// Screen order like the chart above it: right quadrants distal-first.
+const fmtTriple = (fdi: number, t?: readonly (number | null)[]) =>
+  siteDisplayOrder(fdi)
+    .map((i) => { const v = t?.[i]; return v == null ? '·' : v; })
+    .join(' · ');
 
 const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: boolean }> = ({ rows, fdi, invertLingual }) => {
   const items = rows.map((r) => ({ row: r, tooth: r.data[String(fdi)] }));
@@ -311,8 +315,8 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
             return (
               <tr key={row.chartId}>
                 <td>{row.chartDate}</td>
-                <td>{fmtTriple(tooth?.probing_depth_buccal)}</td>
-                <td>{fmtTriple(tooth?.probing_depth_lingual)}</td>
+                <td>{fmtTriple(fdi, tooth?.probing_depth_buccal)}</td>
+                <td>{fmtTriple(fdi, tooth?.probing_depth_lingual)}</td>
                 <td>{gm.length ? Math.max(...gm) : '·'}</td>
                 <td>{bopCount[i]}/{piCount[i]}</td>
                 <td>{tooth?.mobility != null ? ROMAN[tooth.mobility] : '·'}</td>
