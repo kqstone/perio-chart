@@ -24,6 +24,8 @@ export interface StatsRow extends ExamStats {
   /** PRA for this exam (its own bone-loss/smoking/systemic snapshot). */
   pra: PraResult;
   praInputs: PraInputs;
+  /** Source exam dates when this row represents a merged view. */
+  mergedSources?: string[];
 }
 
 const PD_COLORS = ['#22c55e', '#eab308', '#f87171', '#b91c1c'];
@@ -403,7 +405,14 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
                 className={`stats-history-row${expandedId === r.chartId ? ' sel' : ''}`}
                 onClick={() => setExpandedId(expandedId === r.chartId ? null : r.chartId)}
               >
-                <td><b>{r.chartDate}</b></td>
+                <td>
+                  <b>{r.chartDate}</b>
+                  {r.mergedSources && r.mergedSources.length >= 2 ? (
+                    <Tag color="cyan" style={{ marginLeft: 6, marginInlineEnd: 0 }}>
+                      合并·{r.mergedSources.length}
+                    </Tag>
+                  ) : null}
+                </td>
                 <td>{r.missingTeeth}</td>
                 <td>{r.bopPercent}%</td>
                 <td>{r.plaquePercent}%</td>
