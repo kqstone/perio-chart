@@ -62,6 +62,20 @@ export interface PerioMessages {
   noOriginal: string;
   originalImage: string;
   recognitionDraft: string;
+  pdLabel: string;
+  pdTitle: string;
+  gmLabel: string;
+  gmTitle: string;
+  bopLabel: string;
+  bopTitle: string;
+  piLabel: string;
+  piTitle: string;
+  mobLabel: string;
+  mobTitle: string;
+  furcLabel: string;
+  furcTitle: string;
+  calLabel: string;
+  calTitle: string;
 }
 
 const ZH: PerioMessages = {
@@ -88,6 +102,13 @@ const ZH: PerioMessages = {
   recognitionAssistTitle: '辅助录入，不会自动保存。左侧对照原图，黄格为低置信，请核对后再点保存。',
   modelCalls: '次模型调用', originalChart: '牙周检查表原件', noOriginal: '未提供原图',
   originalImage: '原图', recognitionDraft: '识别草稿（可改）',
+  pdLabel: 'PD', pdTitle: '探诊深度（Probing Depth）',
+  gmLabel: 'GM', gmTitle: '龈缘位置（Gingival Margin）',
+  bopLabel: 'BOP', bopTitle: '探诊出血（Bleeding on Probing）',
+  piLabel: 'PI', piTitle: '菌斑指数（Plaque Index）',
+  mobLabel: 'MOB', mobTitle: '松动度（Mobility）',
+  furcLabel: 'FURC', furcTitle: '根分叉病变（Furcation Involvement）',
+  calLabel: 'CAL', calTitle: '临床附着水平（Clinical Attachment Level）',
 };
 
 const EN: PerioMessages = {
@@ -114,6 +135,13 @@ const EN: PerioMessages = {
   recognitionAssistTitle: 'Assisted entry, not auto-saved. Original on the left; yellow cells are low confidence.',
   modelCalls: 'model calls', originalChart: 'Original periodontal chart', noOriginal: 'No original image',
   originalImage: 'Original', recognitionDraft: 'Recognition draft (editable)',
+  pdLabel: 'PD', pdTitle: 'Probing Depth',
+  gmLabel: 'GM', gmTitle: 'Gingival Margin',
+  bopLabel: 'BOP', bopTitle: 'Bleeding on Probing',
+  piLabel: 'PI', piTitle: 'Plaque Index',
+  mobLabel: 'MOB', mobTitle: 'Mobility',
+  furcLabel: 'FURC', furcTitle: 'Furcation Involvement',
+  calLabel: 'CAL', calTitle: 'Clinical Attachment Level',
 };
 
 export const PERIO_MESSAGES: Record<PerioLocale, PerioMessages> = { zh: ZH, en: EN };

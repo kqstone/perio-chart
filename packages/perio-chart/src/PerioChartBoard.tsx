@@ -152,10 +152,11 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
+  const { messages } = usePerioI18n();
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
   const rows = useMemo(
-    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly),
-    [isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly],
+    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly, messages),
+    [isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly, messages],
   );
   const primaryColor = isUpper ? '#1677ff' : '#722ed1';
   const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
@@ -290,7 +291,6 @@ export const PerioChartBoard: React.FC<{
   const lowerLeft = pick(LOWER_LEFT_TEETH);
   const showUpper = upperRight.length + upperLeft.length > 0;
   const showLower = lowerRight.length + lowerLeft.length > 0;
-  const fullBoard = !only;
   return (
   <PerioI18nProvider locale={locale ?? outer.locale} messages={locale || messages ? messages : outer.messages}>
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
@@ -301,17 +301,6 @@ export const PerioChartBoard: React.FC<{
           paddingBottom: 16,
         }}
       >
-        {/* Header widths must match the tooth columns (8 per side + 1px
-            midline); anything wider stretches the board and leaves a blank
-            strip on the right when the whole chart is fit-scaled. */}
-        {fullBoard && (
-        <div style={{ display: 'flex', marginBottom: 4, paddingLeft: hideRowLabels ? 0 : 80 }}>
-          <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
-          <div style={{ width: 1 }} />
-          <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
-        </div>
-        )}
-
         {showUpper && (
         <ArchRow
           rightTeeth={upperRight}

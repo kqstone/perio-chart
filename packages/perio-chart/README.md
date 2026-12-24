@@ -104,8 +104,18 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 
 ### 范围与注意
 
-- 覆盖范围：检查表录入标签、牙齿类型选择面板、触摸键盘、工作台的保存/图片识别文案、识别对照。纸质表模板管理（`PerioTemplatesPage` / `PerioTemplateEditor`）暂未接入，仍为中文。
-- 指标缩写 PD / GM / BOP / PI / MOB / FURC 与左右标识 Right / Left 两种语言下相同，不随 `locale` 变化。
+- 覆盖范围：检查表录入标签与牙位图行标签、指标悬停全称、牙齿类型选择面板、触摸键盘、工作台的保存/图片识别文案、识别对照。纸质表模板管理（`PerioTemplatesPage` / `PerioTemplateEditor`）暂未接入，仍为中文。
+- 指标标签与 hover 全称已纳入 `PerioMessages`（共 14 个键）：`pdLabel` / `pdTitle`、`gmLabel` / `gmTitle`、`bopLabel` / `bopTitle`、`piLabel` / `piTitle`、`mobLabel` / `mobTitle`、`furcLabel` / `furcTitle`、`calLabel` / `calTitle`。缩写默认中英一致（`PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL`），可通过 `messages` 覆盖（如 `{ gmLabel: 'REC' }`）。中文 hover 默认显示「中文全称（英文全称）」，英文 hover 显示英文全称：
+  - `pdTitle`：探诊深度（Probing Depth） / Probing Depth
+  - `gmTitle`：龈缘位置（Gingival Margin） / Gingival Margin
+  - `bopTitle`：探诊出血（Bleeding on Probing） / Bleeding on Probing
+  - `piTitle`：菌斑指数（Plaque Index） / Plaque Index
+  - `mobTitle`：松动度（Mobility） / Mobility
+  - `furcTitle`：根分叉病变（Furcation Involvement） / Furcation Involvement
+  - `calTitle`：临床附着水平（Clinical Attachment Level） / Clinical Attachment Level
+- 牙位图行标签按侧别走字典：颊侧（`buccal`）→ 颊侧 / Buccal，上颌内侧（`palatal`）→ 腭侧 / Palatal，下颌内侧（`lingual`）→ 舌侧 / Lingual。
+- 触摸键盘位点标签在英文下以空格分隔侧别与位点（如 `16 Buccal Mesial PD`），中文保持无空格（如 `16 颊侧近中 PD`）。
+- 检查表上方的 `Right` / `Left` 表头整行已删除（整表、单牙、仅牙位图均不再显示）；字典中的 `right` / `left` 键保留以维持兼容。
 - Ant Design 自身组件（日期选择、分页等）的语言由宿主的 `ConfigProvider locale` 控制，与本包 `locale` 互不影响，英文界面需两边都设置（如 `antd/locale/en_US`）。
 - 第三种语言暂无内置字典：以 `'en'` 为基底，通过 `messages` 传入全部键的译文即可（键清单见 `PerioMessages` 类型），未传的键回落英文/中文。
 
@@ -230,8 +240,18 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 
 ### Scope and notes
 
-- Covered: chart entry labels, the tooth-type picker, the touch keypad, workspace save/image-recognition copy, and recognition comparison. Paper-chart template management (`PerioTemplatesPage` / `PerioTemplateEditor`) is not localized yet and stays Chinese.
-- Index abbreviations PD / GM / BOP / PI / MOB / FURC and the Right / Left markers are identical in both languages.
+- Covered: chart entry and tooth-chart row labels, index hover tooltips, the tooth-type picker, the touch keypad, workspace save/image-recognition copy, and recognition comparison. Paper-chart template management (`PerioTemplatesPage` / `PerioTemplateEditor`) is not localized yet and stays Chinese.
+- Index labels and hover titles are configurable via 14 keys in `PerioMessages`: `pdLabel` / `pdTitle`, `gmLabel` / `gmTitle`, `bopLabel` / `bopTitle`, `piLabel` / `piTitle`, `mobLabel` / `mobTitle`, `furcLabel` / `furcTitle`, and `calLabel` / `calTitle`. Abbreviations default to `PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` in both locales and can be overridden via `messages` (e.g. `{ gmLabel: 'REC' }`). Chinese hover titles default to `中文全称（English Full Name）`, and English hover titles show the English full name:
+  - `pdTitle`: 探诊深度（Probing Depth） / Probing Depth
+  - `gmTitle`: 龈缘位置（Gingival Margin） / Gingival Margin
+  - `bopTitle`: 探诊出血（Bleeding on Probing） / Bleeding on Probing
+  - `piTitle`: 菌斑指数（Plaque Index） / Plaque Index
+  - `mobTitle`: 松动度（Mobility） / Mobility
+  - `furcTitle`: 根分叉病变（Furcation Involvement） / Furcation Involvement
+  - `calTitle`: 临床附着水平（Clinical Attachment Level） / Clinical Attachment Level
+- Tooth-chart row labels follow the dictionary by side: buccal → 颊侧 / Buccal, upper inner → 腭侧 / Palatal, lower inner → 舌侧 / Lingual.
+- Touch keypad site labels use a space between side and site in English (e.g. `16 Buccal Mesial PD`) and no space in Chinese (e.g. `16 颊侧近中 PD`).
+- The `Right` / `Left` header row above the chart board has been removed (for full board, single-tooth, and `chartOnly` views). The `right` / `left` message keys remain for compatibility.
 - Ant Design's own components (date pickers, pagination, …) follow the host's `ConfigProvider locale`, independent of this package's `locale`; an English UI needs both (e.g. `antd/locale/en_US`).
 - No built-in third language: start from `'en'` and pass a full translation through `messages` (keys are listed in the `PerioMessages` type); omitted keys fall back to English/Chinese.
 
