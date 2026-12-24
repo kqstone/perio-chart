@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   App as AntdApp,
+  Badge,
   Button,
   Card,
   Checkbox,
@@ -23,6 +24,7 @@ import {
   ArrowLeftOutlined,
   CalendarOutlined,
   CloseOutlined,
+  DiffOutlined,
   DownloadOutlined,
   DeleteOutlined,
   DownOutlined,
@@ -1566,6 +1568,16 @@ export default function App({
     }));
   };
 
+  const handleMergedDisplayDateChange = (viewId: string, nextDisplayDate: string) => {
+    if (!activePatient) return;
+    setMergedViewsByPatient((prev) => ({
+      ...prev,
+      [activePatient.id]: (prev[activePatient.id] ?? []).map((v) =>
+        v.id === viewId ? { ...v, displayDate: nextDisplayDate } : v,
+      ),
+    }));
+  };
+
   const handleUnmergeView = (view: MergedView) => {
     if (!activePatient) return;
     setMergedViewsByPatient((prev) => ({
@@ -2633,34 +2645,36 @@ export default function App({
                               >
                                 <span className="date-item-text">{view.displayDate}</span>
                               </button>
-                              {!chartSelectMode ? (
-                                <div className="date-merged-actions">
-                                  <button
-                                    type="button"
-                                    className="date-icon-btn"
-                                    aria-label={view.collapsed ? '展开源检查' : '折叠源检查'}
-                                    title={view.collapsed ? '展开源检查' : '折叠源检查'}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleToggleMergeCollapsed(view.id);
-                                    }}
-                                  >
-                                    {view.collapsed ? <RightOutlined /> : <DownOutlined />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="date-icon-btn is-unmerge"
-                                    aria-label="取消合并"
-                                    title="取消合并（恢复源检查）"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleUnmergeView(view);
-                                    }}
-                                  >
-                                    <SplitCellsOutlined />
-                                  </button>
-                                </div>
-                              ) : null}
+                              <div className="date-merged-actions">
+                                <button
+                                  type="button"
+                                  className="date-icon-btn"
+                                  disabled={chartSelectMode}
+                                  aria-label={view.collapsed ? '展开源检查' : '折叠源检查'}
+                                  title={view.collapsed ? '展开源检查' : '折叠源检查'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (chartSelectMode) return;
+                                    handleToggleMergeCollapsed(view.id);
+                                  }}
+                                >
+                                  {view.collapsed ? <RightOutlined /> : <DownOutlined />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="date-icon-btn is-unmerge"
+                                  disabled={chartSelectMode}
+                                  aria-label="取消合并"
+                                  title="取消合并（恢复源检查）"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (chartSelectMode) return;
+                                    handleUnmergeView(view);
+                                  }}
+                                >
+                                  <SplitCellsOutlined />
+                                </button>
+                              </div>
                             </div>
                             {!view.collapsed
                               ? sources.map((s) => renderSourceOrSingleRow(s, true))
@@ -2701,75 +2715,116 @@ export default function App({
                 <section className="chart-main">
                   <div className="chart-toolbar">
                     {isMergedViewActive && activeMergedView && activeMergedDerived ? (
+                      (() => {
+                        const uniqueSourceDates = Array.from(
+                          new Set(activeMergedDerived.orderedSources.map((s) => s.chart_date)),
+                        );
+                        const mergedDateOptions = uniqueSourceDates.includes(
+                          activeMergedView.displayDate,
+                        )
+                          ? uniqueSourceDates
+                          : [activeMergedView.displayDate, ...uniqueSourceDates];
+                        const totalConflicts = activeMergedDerived.conflicts.length;
+                        const pendingConflicts = activeMergedDerived.conflicts.filter(
+                          (c) => !c.resolved,
+                        ).length;
+                        return (
+                          <>
+                            <span className="toolbar-label">
+                              <CalendarOutlined /> 合并日期
+                            </span>
+                            <Select
+                              value={activeMergedView.displayDate}
+                              style={{ width: 150 }}
+                              aria-label="合并日期"
+                              options={mergedDateOptions.map((d) => ({ value: d, label: d }))}
+                              onChange={(nextDate) =>
+                                handleMergedDisplayDateChange(activeMergedView.id, nextDate)
+                              }
+                            />
+                            {totalConflicts > 0 ? (
+                              <Badge count={pendingConflicts} size="small">
+                                <Tooltip
+                                  title={
+                                    pendingConflicts > 0
+                                      ? `调整合并（待处理 ${pendingConflicts} 处冲突）`
+                                      : '调整合并'
+                                  }
+                                >
+                                  <Button
+                                    icon={<DiffOutlined />}
+                                    aria-label="调整合并"
+                                    onClick={() => void handleEditMergedView(activeMergedView)}
+                                  />
+                                </Tooltip>
+                              </Badge>
+                            ) : null}
+                            <Tooltip title="取消合并">
+                              <Button
+                                icon={<SplitCellsOutlined />}
+                                aria-label="取消合并"
+                                onClick={() => handleUnmergeView(activeMergedView)}
+                              />
+                            </Tooltip>
+                          </>
+                        );
+                      })()
+                    ) : (
                       <>
-                        <span className="toolbar-label">
-                          <CalendarOutlined /> 合并日期
-                        </span>
-                        <Input
-                          type="date"
-                          value={activeMergedView.displayDate}
-                          readOnly
-                          disabled
-                          style={{ width: 150 }}
-                        />
-                        <Tag color="cyan" className="toolbar-conflict-tag">
-                          合并·{activeMergedDerived.orderedSources.length}（只读）
-                        </Tag>
-                      </>
-                    ) : activeChart ? (
-                      <>
-                        <span className="toolbar-label">
-                          <CalendarOutlined /> 检查日期
-                        </span>
-                        <Input
-                          type="date"
-                          value={chartDate}
-                          disabled={readOnly}
-                          onChange={(e) => handleDateChange(e.target.value)}
-                          style={{ width: 150 }}
-                        />
-                        {activeChart.conflict_of_id ? (
-                          <Tag color="orange" className="toolbar-conflict-tag">
-                            {formatChartConflictLabel(activeChart.created_at)}
-                          </Tag>
+                        {activeChart ? (
+                          <>
+                            <span className="toolbar-label">
+                              <CalendarOutlined /> 检查日期
+                            </span>
+                            <Input
+                              type="date"
+                              value={chartDate}
+                              disabled={readOnly}
+                              onChange={(e) => handleDateChange(e.target.value)}
+                              style={{ width: 150 }}
+                            />
+                            {activeChart.conflict_of_id ? (
+                              <Tag color="orange" className="toolbar-conflict-tag">
+                                {formatChartConflictLabel(activeChart.created_at)}
+                              </Tag>
+                            ) : null}
+                          </>
                         ) : null}
+                        <Tooltip title="扫码导入">
+                          <Button
+                            icon={<ScanOutlined />}
+                            aria-label="扫码导入"
+                            disabled={effectiveReadOnly}
+                            onClick={() => setScanQrOpen(true)}
+                          />
+                        </Tooltip>
+                        <Tooltip title="撤销">
+                          <Button
+                            icon={<UndoOutlined />}
+                            disabled={!activeChart || effectiveReadOnly || !history.canUndo}
+                            onClick={handleUndo}
+                            aria-label="撤销"
+                          />
+                        </Tooltip>
+                        <Tooltip title="重做">
+                          <Button
+                            icon={<RedoOutlined />}
+                            disabled={!activeChart || effectiveReadOnly || !history.canRedo}
+                            onClick={handleRedo}
+                            aria-label="重做"
+                          />
+                        </Tooltip>
+                        <Button
+                          icon={<HistoryOutlined />}
+                          disabled={!activeChart || isMergedViewActive}
+                          onClick={() => void openChartAudit()}
+                        >
+                          历史
+                        </Button>
                       </>
-                    ) : null}
-                    <Tooltip title="扫码导入">
-                      <Button
-                        icon={<ScanOutlined />}
-                        aria-label="扫码导入"
-                        disabled={effectiveReadOnly}
-                        onClick={() => setScanQrOpen(true)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="撤销">
-                      <Button
-                        icon={<UndoOutlined />}
-                        disabled={!activeChart || effectiveReadOnly || !history.canUndo}
-                        onClick={handleUndo}
-                        aria-label="撤销"
-                      />
-                    </Tooltip>
-                    <Tooltip title="重做">
-                      <Button
-                        icon={<RedoOutlined />}
-                        disabled={!activeChart || effectiveReadOnly || !history.canRedo}
-                        onClick={handleRedo}
-                        aria-label="重做"
-                      />
-                    </Tooltip>
-                    <Button
-                      icon={<HistoryOutlined />}
-                      disabled={!activeChart || isMergedViewActive}
-                      onClick={() => void openChartAudit()}
-                    >
-                      历史
-                    </Button>
+                    )}
                     <span className="toolbar-spacer" />
-                    {isMergedViewActive ? (
-                      <span className="autosave-status">只读派生视图</span>
-                    ) : readOnly ? (
+                    {isMergedViewActive ? null : readOnly ? (
                       <span className="autosave-status">只读</span>
                     ) : autoSave.status === 'dirty' ? (
                       <span className="dirty-dot">● 未保存</span>
@@ -2870,31 +2925,6 @@ export default function App({
                       />
                     </Tooltip>
                   </div>
-
-                  {isMergedViewActive && activeMergedView && activeMergedDerived ? (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      style={{ marginBottom: 12 }}
-                      title={`合并预览 · 只读（来源：${activeMergedDerived.orderedSources.map((s) => s.chart_date).join('、')}），修改请进入源检查或调整冲突`}
-                      action={
-                        <Space>
-                          <Button
-                            size="small"
-                            onClick={() => void handleEditMergedView(activeMergedView)}
-                          >
-                            调整合并
-                          </Button>
-                          <Button
-                            size="small"
-                            onClick={() => handleUnmergeView(activeMergedView)}
-                          >
-                            取消合并
-                          </Button>
-                        </Space>
-                      }
-                    />
-                  ) : null}
 
                   {autoSave.status === 'conflict' && activeChart ? (
                     <Alert

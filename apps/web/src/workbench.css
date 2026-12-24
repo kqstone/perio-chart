@@ -1347,8 +1347,9 @@ body { background: #f8fafc; }
   font-size: 11px;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
-.date-icon-btn:hover { color: #0f766e; background: #ccfbf1; }
-.date-icon-btn.is-unmerge:hover { color: #0d9488; background: #e6fffa; }
+.date-icon-btn:hover:not(:disabled) { color: #0f766e; background: #ccfbf1; }
+.date-icon-btn.is-unmerge:hover:not(:disabled) { color: #0d9488; background: #e6fffa; }
+.date-icon-btn:disabled { cursor: not-allowed; opacity: 0.55; }
 
 /* ---- Merge conflict table modal --------------------------------------- */
 .merge-conflict-modal .ant-modal-body {
