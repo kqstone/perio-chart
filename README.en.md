@@ -66,7 +66,7 @@ Things worth knowing:
 - **Database variables**: `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` only take effect when the data volume is first initialized. Editing `.env` later does not change the database account.
 - **Data and backups**: data lives in the `perio-db` volume; keep it when upgrading. The api container runs database migrations on start (two Alembic chains: account-kit and business tables). Manual backup: `docker exec perio-chart-db pg_dump -U perio perio > backup.sql`. PostgreSQL is only on the compose network.
 - **HTTPS**: the container serves plain HTTP. That is fine on a LAN or over Tailscale. For a public domain, put a reverse proxy in front for TLS, e.g. Caddy: `perio.example.com { reverse_proxy 127.0.0.1:8080 }`.
-- **Image tags**: two images, `ghcr.io/kqstone/perio-chart-api` and `ghcr.io/kqstone/perio-chart-web`. Pushes to `main` publish `edge` and `sha-<short>`; a `v*` tag publishes the semver version and `latest` (amd64 + arm64). The bundled `docker-compose.yml` uses `latest`; switch to `edge` to follow development builds.
+- **Image tags**: two images, `ghcr.io/kqstone/perio-chart-api` and `ghcr.io/kqstone/perio-chart-web`. Pushes to `main` publish `latest` and `sha-<short>`; a `v*` tag publishes the semver version and `latest` (amd64 + arm64). The bundled `docker-compose.yml` uses `latest`, matching the publishing side; pin a semver or `sha-<short>` tag for a fixed version.
 
 
 ### Desktop and Android downloads

@@ -35,7 +35,6 @@ COMPONENTS = {
             "pnpm-workspace.yaml",
             ".github/workflows/android-release.yml",
             ".github/workflows/unified-release.yml",
-            "scripts/unified_release.py",
         ],
         "seed_tag_prefixes": ("mobile-v",),
     },
@@ -54,7 +53,6 @@ COMPONENTS = {
             "pnpm-workspace.yaml",
             ".github/workflows/desktop-release.yml",
             ".github/workflows/unified-release.yml",
-            "scripts/unified_release.py",
         ],
         "seed_tag_prefixes": ("client-v", "desktop-v"),
     },
@@ -70,7 +68,6 @@ COMPONENTS = {
             "pnpm-workspace.yaml",
             ".github/workflows/windows-server.yml",
             ".github/workflows/unified-release.yml",
-            "scripts/unified_release.py",
         ],
         "seed_tag_prefixes": (),
     },
@@ -318,7 +315,7 @@ def cmd_publish(args):
         "",
         "Deployment: docker-compose.yml + example.env (cp example.env .env).",
         f"Docker images for this commit: {manifest['docker_images']['api']}, "
-        f"{manifest['docker_images']['web']} (also :edge).",
+        f"{manifest['docker_images']['web']} (also :latest).",
     ]
     notes = "\n".join(notes_lines)
 

@@ -66,7 +66,7 @@ docker compose up -d
 - **数据库变量**：`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 只在数据卷首次初始化时生效，之后改 `.env` 不会改库里的账号。
 - **数据与备份**：数据在 `perio-db` 卷里，升级镜像保留该卷即可；api 启动时自动跑数据库迁移（account-kit 与业务表两条 Alembic 链）。手动备份：`docker exec perio-chart-db pg_dump -U perio perio > backup.sql`。PostgreSQL 只在 compose 内网，不对外。
 - **HTTPS**：容器本身只提供 HTTP。局域网或 Tailscale 内可以直接用；要挂公网域名，在前面加一层反向代理做 TLS，例如 Caddy：`perio.example.com { reverse_proxy 127.0.0.1:8080 }`。
-- **镜像标签**：两个镜像 `ghcr.io/kqstone/perio-chart-api` 与 `ghcr.io/kqstone/perio-chart-web`。`main` 分支推送发布 `edge` 和 `sha-<short>`，打 `v*` tag 时发布语义版本和 `latest`（amd64 + arm64）。`docker-compose.yml` 默认用 `latest`；想跟最新开发版就改成 `edge`。
+- **镜像标签**：两个镜像 `ghcr.io/kqstone/perio-chart-api` 与 `ghcr.io/kqstone/perio-chart-web`。`main` 分支推送发布 `latest` 和 `sha-<short>`，打 `v*` tag 时发布语义版本和 `latest`（amd64 + arm64）。`docker-compose.yml` 默认用 `latest`，与发布侧一致；需要固定版本时改用语义版本或 `sha-<short>`。
 
 
 ### 桌面版 / 安卓版下载

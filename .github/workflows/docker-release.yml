@@ -64,7 +64,7 @@ jobs:
             VERSION="${GITHUB_REF_NAME#v}"
             echo "tags=${IMAGE}:${VERSION},${IMAGE}:latest" >> "$GITHUB_OUTPUT"
           else
-            echo "tags=${IMAGE}:edge,${IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            echo "tags=${IMAGE}:latest,${IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
       - uses: docker/build-push-action@v6
         if: github.ref != 'refs/heads/main' || steps.changes.outputs.app == 'true'
