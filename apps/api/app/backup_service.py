@@ -1142,6 +1142,13 @@ def _install_sqlite_candidate(candidate: Path, live: Path) -> None:
         info = _sqlite_info(live, full=True)
         if info["integrity"] != "ok" or not info["compatible"]:
             raise BackupError("恢复后校验失败，已回滚到恢复前数据库", status_code=500)
+        # Candidate was checkpointed to DELETE mode for a clean copy;
+        # the live database runs WAL (persistent in the file header).
+        conn = sqlite3.connect(live)
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        finally:
+            conn.close()
     except BaseException:
         install_tmp.unlink(missing_ok=True)
         if had_live and rollback.is_file():

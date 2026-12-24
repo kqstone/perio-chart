@@ -68,7 +68,7 @@ async def test_web_defaults_and_config_whitelist(client, backup_env):
     assert res.status_code == 200, res.text
     config = res.json()["config"]
     assert config["mode"] == "web"
-    assert config["dbType"] == "sqlite"
+    assert config["dbType"] == backup_service.db_type()
     assert config["enabled"] is False  # web default off
     assert config["time"] == "02:30"
     assert config["retain"] == 14
@@ -189,7 +189,10 @@ async def test_manual_backup_meta_and_list(client, backup_env):
     assert item["integrity"] == "ok"
     assert item["compatible"] is True
     assert item["protected"] is False
-    assert item["schemaVersion"] == 2
+    if backup_service.db_type() == "sqlite":
+        assert item["schemaVersion"] == 2
+    else:
+        assert item["schemaVersion"]  # alembic stamps, e.g. 0009_.../0001_...
     path = backup_env["backups"] / item["filename"]
     assert path.is_file()
     assert item["sizeBytes"] == path.stat().st_size
@@ -198,7 +201,7 @@ async def test_manual_backup_meta_and_list(client, backup_env):
     meta = json.loads(Path(str(path) + ".meta.json").read_text())
     assert meta["source"] == "manual"
     assert meta["sha256"] == item["sha256"]
-    assert meta["dbType"] == "sqlite"
+    assert meta["dbType"] == backup_service.db_type()
     assert not any("secret" in k.lower() or "password" in k.lower()
                    or "env" in k.lower() for k in meta)
 
@@ -235,7 +238,9 @@ async def test_manual_backup_meta_and_list(client, backup_env):
 async def test_legacy_backup_without_meta_is_listed(client, backup_env):
     admin = await _admin(client)
     item = await _run_backup(client, admin)
-    legacy = backup_env["backups"] / "perio-backup-20200101-000000.db"
+    legacy = backup_env["backups"] / (
+        "perio-backup-20200101-000000" + Path(item["filename"]).suffix
+    )
     shutil.copyfile(backup_env["backups"] / item["filename"], legacy)
     res = await client.get("/api/admin/backups", headers=admin)
     by_name = {i["filename"]: i for i in res.json()["items"]}
@@ -243,7 +248,8 @@ async def test_legacy_backup_without_meta_is_listed(client, backup_env):
     assert old["source"] == "manual"  # unknown legacy source, never cleaned
     assert old["integrity"] == "ok"
     assert old["compatible"] is True
-    assert old["schemaVersion"] == 2
+    if backup_service.db_type() == "sqlite":
+        assert old["schemaVersion"] == 2
     assert old["sha256"] == hashlib.sha256(legacy.read_bytes()).hexdigest()
 
 
@@ -289,24 +295,26 @@ async def test_upload_validation(client, backup_env):
     item = await _run_backup(client, admin)
     content = (backup_env["backups"] / item["filename"]).read_bytes()
 
-    # Garbage .db rejected.
+    ext = Path(item["filename"]).suffix  # .db (sqlite) / .dump (postgres)
+    wrong_ext = ".dump" if ext == ".db" else ".db"
+    # Garbage with the right extension rejected.
     res = await client.post(
         "/api/admin/backups/upload",
-        files={"file": ("junk.db", b"not a database", "application/octet-stream")},
+        files={"file": (f"junk{ext}", b"not a database", "application/octet-stream")},
         headers=admin,
     )
     assert res.status_code == 400, res.text
-    # Wrong type for a SQLite deployment rejected.
+    # Wrong type for this deployment rejected.
     res = await client.post(
         "/api/admin/backups/upload",
-        files={"file": ("backup.dump", content, "application/octet-stream")},
+        files={"file": (f"backup{wrong_ext}", content, "application/octet-stream")},
         headers=admin,
     )
     assert res.status_code == 400, res.text
     # Valid backup accepted as source=upload.
     res = await client.post(
         "/api/admin/backups/upload",
-        files={"file": ("uploaded.db", content, "application/octet-stream")},
+        files={"file": (f"uploaded{ext}", content, "application/octet-stream")},
         headers=admin,
     )
     assert res.status_code == 200, res.text
@@ -315,22 +323,24 @@ async def test_upload_validation(client, backup_env):
     # Duplicate name refused, no silent overwrite.
     res = await client.post(
         "/api/admin/backups/upload",
-        files={"file": ("uploaded.db", content, "application/octet-stream")},
+        files={"file": (f"uploaded{ext}", content, "application/octet-stream")},
         headers=admin,
     )
     assert res.status_code == 409
     # Meta with a mismatched checksum rejected.
-    bad_meta = json.dumps({"sha256": "0" * 64, "dbType": "sqlite"}).encode()
+    bad_meta = json.dumps(
+        {"sha256": "0" * 64, "dbType": backup_service.db_type()}
+    ).encode()
     res = await client.post(
         "/api/admin/backups/upload",
         files={
-            "file": ("uploaded2.db", content, "application/octet-stream"),
-            "meta": ("uploaded2.db.meta.json", bad_meta, "application/json"),
+            "file": (f"uploaded2{ext}", content, "application/octet-stream"),
+            "meta": (f"uploaded2{ext}.meta.json", bad_meta, "application/json"),
         },
         headers=admin,
     )
     assert res.status_code == 400, res.text
-    assert not (backup_env["backups"] / "uploaded2.db").exists()
+    assert not (backup_env["backups"] / f"uploaded2{ext}").exists()
 
 
 # --- retention + mutual exclusion -------------------------------------------
@@ -442,9 +452,19 @@ def test_pg_tool_missing_is_explicit(monkeypatch):
 async def test_cli_backup_db_source_upgrade(backup_env, tmp_path):
     """CLI backup-db reuses the service and records --source upgrade."""
     data_dir = tmp_path / "cli-data"
+    data_dir.mkdir(parents=True)
+    # A minimal live SQLite db, as an installed standalone would have;
+    # DATABASE_URL from a PostgreSQL CI job must not leak into the CLI.
+    import sqlite3
+
+    conn = sqlite3.connect(data_dir / "perio.db")
+    conn.execute("CREATE TABLE t (id INTEGER)")
+    conn.commit()
+    conn.close()
     env = dict(os.environ)
     for key in ("PERIO_DATA_DIR", "PERIO_STANDALONE", "PERIO_ENV_FILE",
-                "PERIO_BACKUP_DIR", "PERIO_BACKUP_ALLOWED_DIRS"):
+                "PERIO_BACKUP_DIR", "PERIO_BACKUP_ALLOWED_DIRS",
+                "DATABASE_URL"):
         env.pop(key, None)
     proc = subprocess.run(
         [sys.executable, "-m", "app.standalone", "backup-db",
