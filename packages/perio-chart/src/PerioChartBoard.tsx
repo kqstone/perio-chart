@@ -19,6 +19,7 @@ import {
   type ToothFieldValue,
 } from './types';
 import { normalizeVisibleItems, type PerioItem } from './visibleItems';
+import { PerioI18nProvider, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
 
 const UPPER_RIGHT_TEETH = UPPER_TEETH_LEFT_TO_RIGHT.slice(0, 8);
@@ -273,8 +274,12 @@ export const PerioChartBoard: React.FC<{
   /** Click on any tooth cell (chart-only selection). */
   onToothSelect?: (fdi: number) => void;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
+  /** UI language. Defaults to 'zh' (unchanged). */
+  locale?: PerioLocale;
+  /** Override individual UI strings. */
+  messages?: Partial<PerioMessages>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
+}> = ({ chartData, locale = 'zh', messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
   const items = normalizeVisibleItems(visibleItems);
   const only = teeth ? new Set(teeth) : null;
   const pick = (list: number[]) => (only ? list.filter((fdi) => only.has(fdi)) : list);
@@ -286,6 +291,7 @@ export const PerioChartBoard: React.FC<{
   const showLower = lowerRight.length + lowerLeft.length > 0;
   const fullBoard = !only;
   return (
+  <PerioI18nProvider locale={locale} messages={messages}>
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
     <div className={`perio-section${chartOnly ? ' perio-chart-only' : ''}`}>
       <div
@@ -349,5 +355,6 @@ export const PerioChartBoard: React.FC<{
       </div>
     </div>
   </TouchKeypadProvider>
+  </PerioI18nProvider>
   );
 };

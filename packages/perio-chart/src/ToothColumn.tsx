@@ -15,6 +15,7 @@ import { gmShortcutValue } from './gmEntry';
 import { TouchKeypadProvider } from './TouchKeypad';
 import { isTouchPointer, useTouchKeypad, type EntryTarget } from './touchKeypadLogic';
 import { normalizeVisibleItems, type PerioItem } from './visibleItems';
+import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 
 interface ToothColumnProps {
   fdi: number;
@@ -27,6 +28,8 @@ interface ToothColumnProps {
   /** Entry items to show; hidden items render no rows. Defaults to all. */
   visibleItems?: readonly PerioItem[] | null;
   uncertain?: ToothUncertain;
+  locale?: PerioLocale;
+  messages?: Partial<PerioMessages>;
   onChange: (
     fdi: number,
     field: keyof ToothData,
@@ -37,7 +40,7 @@ interface ToothColumnProps {
 // Roman numeral display for furcation
 const FURCATION_LABELS = ['0', 'I', 'II', 'III', 'IV'];
 
-const SITE_NAMES = ['近中', '正中', '远中'];
+const siteNames = (m: PerioMessages) => [m.mesial, m.middle, m.distal];
 
 // Click events carry the pointer type in modern browsers: only touch/pen
 // taps open the touch keypad; mouse clicks keep the original behaviour.
@@ -45,8 +48,8 @@ function clickIsTouch(e: React.MouseEvent): boolean {
   return isTouchPointer((e.nativeEvent as PointerEvent).pointerType);
 }
 
-function sideName(isUpper: boolean, side: 'buccal' | 'lingual'): string {
-  return side === 'buccal' ? '颊侧' : isUpper ? '腭侧' : '舌侧';
+function sideName(isUpper: boolean, side: 'buccal' | 'lingual', m: PerioMessages): string {
+  return side === 'buccal' ? m.buccal : isUpper ? m.palatal : m.lingual;
 }
 
 function siteEntryLabels(
@@ -54,9 +57,10 @@ function siteEntryLabels(
   isUpper: boolean,
   side: 'buccal' | 'lingual',
   kindLabel: string,
+  m: PerioMessages,
 ): [string, string, string] {
-  return SITE_NAMES.map(
-    (site) => `${fdi} ${sideName(isUpper, side)}${site} ${kindLabel}`,
+  return siteNames(m).map(
+    (site) => `${fdi} ${sideName(isUpper, side, m)}${site} ${kindLabel}`,
   ) as [string, string, string];
 }
 
@@ -415,34 +419,57 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
   );
 });
 
-const ToothTypePicker = memo(({ current, onChange, children }: {
+const ToothTypePicker = memo(({ fdi, current, onChange, children }: {
+  fdi: number;
   current: ToothType;
   onChange: (t: ToothType) => void;
   children: React.ReactNode;
 }) => {
+  const { messages: m, toothTypeLabel } = usePerioI18n();
+  const [open, setOpen] = useState(false);
+  const types = Object.keys(TOOTH_TYPE_CONFIG) as ToothType[];
+  const pick = (type: ToothType) => { onChange(type); setOpen(false); };
   const content = (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, width: 180 }}>
-      {(Object.keys(TOOTH_TYPE_CONFIG) as ToothType[]).map(type => (
-        <div
+    <div className="perio-tooth-type-picker" role="radiogroup" aria-label={m.toothTypeTitle}>
+      {types.map((type, idx) => (
+        <button
           key={type}
-          onClick={() => onChange(type)}
-          style={{
-            padding: '4px 8px',
-            borderRadius: 4,
-            cursor: 'pointer',
-            background: current === type ? '#e6f4ff' : '#f5f5f5',
-            border: current === type ? '1px solid #1677ff' : '1px solid transparent',
-            fontSize: 11,
-            whiteSpace: 'nowrap',
+          type="button"
+          role="radio"
+          aria-checked={current === type}
+          className={`perio-tooth-type-option${current === type ? ' is-selected' : ''}${type === 'missing' ? ' is-missing' : ''}`}
+          onClick={() => pick(type)}
+          onKeyDown={(e) => {
+            const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1
+              : e.key === 'ArrowDown' ? 3 : e.key === 'ArrowUp' ? -3 : 0;
+            if (!delta) return;
+            e.preventDefault();
+            const next = types[(idx + delta + types.length) % types.length];
+            const el = (e.currentTarget.parentElement?.children[
+              types.indexOf(next)] as HTMLElement | undefined);
+            el?.focus();
           }}
         >
-          {TOOTH_TYPE_CONFIG[type].symbol} {TOOTH_TYPE_CONFIG[type].label}
-        </div>
+          {current === type && <span className="perio-tooth-type-check">✓</span>}
+          <span className="perio-tooth-type-thumb">
+            {/* Buccal view of the clicked tooth: upper crown down, lower crown up. */}
+            <ToothSvg fdi={fdi} side="buccal" toothType={type} />
+            {type === 'missing' && <span className="tooth-svg-missing-x">✕</span>}
+          </span>
+          <span className="perio-tooth-type-label">{toothTypeLabel(type)}</span>
+        </button>
       ))}
     </div>
   );
   return (
-    <Popover content={content} title="牙齿类型" trigger="click" placement="bottom">
+    <Popover
+      content={content}
+      title={<span>{m.toothTypeTitle}<span style={{ float: 'right', color: '#888' }}>{fdi}</span></span>}
+      trigger="click"
+      placement="bottom"
+      open={open}
+      onOpenChange={setOpen}
+    >
       {children}
     </Popover>
   );
@@ -460,6 +487,7 @@ const FdiNumber = memo(({ fdi, data, hideToothChart, readOnly, onTypeChange }: {
   readOnly?: boolean;
   onTypeChange: (t: ToothType) => void;
 }) => {
+  const { toothTypeLabel } = usePerioI18n();
   const number = (
     <div
       className={`tooth-fdi${readOnly ? '' : ' tooth-fdi-clickable'}`}
@@ -470,13 +498,13 @@ const FdiNumber = memo(({ fdi, data, hideToothChart, readOnly, onTypeChange }: {
   return (
     <div className="tooth-fdi-wrap">
       {readOnly ? number : (
-        <ToothTypePicker current={data.tooth_type} onChange={onTypeChange}>
+        <ToothTypePicker fdi={fdi} current={data.tooth_type} onChange={onTypeChange}>
           {number}
         </ToothTypePicker>
       )}
       {hideToothChart && (
         <div className="tooth-type-small">
-          {data.tooth_type !== 'natural' ? TOOTH_TYPE_CONFIG[data.tooth_type].label : ''}
+          {data.tooth_type !== 'natural' ? toothTypeLabel(data.tooth_type) : ''}
         </div>
       )}
     </div>
@@ -529,6 +557,7 @@ export interface ToothRowCellProps {
 }
 
 export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, hideToothChart = false, bopVisible = true, selected = false, onSelect, uncertain, onChange }: ToothRowCellProps) => {
+  const { messages: m } = usePerioI18n();
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
@@ -569,7 +598,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           disabled={isIndicesDisabled}
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
-          entryLabels={siteEntryLabels(fdi, isUpper, side, 'PD')}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, 'PD', m)}
         />
       );
       break;
@@ -589,7 +618,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           disabled={isIndicesDisabled}
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
-          entryLabels={siteEntryLabels(fdi, isUpper, side, 'GM')}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, 'GM', m)}
         />
       );
       break;
@@ -617,7 +646,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           disabled={isIndicesDisabled}
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
-          entryLabels={siteEntryLabels(fdi, isUpper, side, 'BOP')}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, 'BOP', m)}
         />
       );
       break;
@@ -637,7 +666,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
             disabled={isIndicesDisabled}
             uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined}
             tabIndices={tabs}
-            entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI')}
+            entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI', m)}
           />
         );
       } else {
@@ -653,7 +682,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
             disabled={isIndicesDisabled}
             uncertain={uncertain?.plaque?.[3]}
             tabIndex={tab}
-            entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`}
+            entryLabel={`${fdi} ${sideName(isUpper, 'lingual', m)} PI`}
           />
         );
       }
@@ -676,7 +705,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
               }}
               disabled={isFurcationDisabled}
               tabIndex={getSiteTabIndex(801, fdi, isUpper, side, i, furcVals.length)}
-              entryLabel={`${fdi} ${sideName(isUpper, side)}${furcVals.length > 1 ? (i === 0 ? '近中' : '远中') : ''} FURC`}
+              entryLabel={`${fdi} ${sideName(isUpper, side, m)}${furcVals.length > 1 ? (i === 0 ? m.mesial : m.distal) : ''} FURC`}
             />
           ))}
         </div>
@@ -691,7 +720,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
             {isMissing && <span className="tooth-svg-missing-x">✕</span>}
           </div>
         ) : (
-          <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
+          <ToothTypePicker fdi={fdi} current={data.tooth_type} onChange={handleToothType}>
             <div className={`tooth-svg-slot ${cfg.className}`}>
               <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} invertLingual={invertLingual} />
               {isMissing && <span className="tooth-svg-missing-x">✕</span>}
@@ -727,7 +756,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
       className={cellClass}
       data-fdi={fdi}
       onClick={onSelect ? () => onSelect(fdi) : undefined}
-      title={onSelect ? `${fdi} 历次对比` : undefined}
+      title={onSelect ? `${fdi} ${m.historyCompare}` : undefined}
     >
       {content}
     </div>
@@ -750,7 +779,11 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
 
 // ─── Main ToothColumn ────────────────────────────────────────────────────────
 
-export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hideToothChart = false, visibleItems, uncertain, onChange }: ToothColumnProps) => {
+export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hideToothChart = false, visibleItems, uncertain, locale, messages, onChange }: ToothColumnProps) => {
+  const outer = usePerioI18n();
+  const m = locale || messages
+    ? resolvePerioMessages(locale ?? outer.locale, messages)
+    : outer.messages;
   const visible = new Set(normalizeVisibleItems(visibleItems));
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
@@ -875,7 +908,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
 
   const renderToothSide = (side: 'buccal' | 'lingual') =>
     hideToothChart ? null : (
-    <ToothTypePicker current={data.tooth_type} onChange={handleToothType}>
+    <ToothTypePicker fdi={fdi} current={data.tooth_type} onChange={handleToothType}>
       <div className={`tooth-svg-slot ${cfg.className}`}>
         <ToothSvg fdi={fdi} side={side} toothType={data.tooth_type} invertLingual={invertLingual} />
         {isMissing && <span className="tooth-svg-missing-x">✕</span>}
@@ -895,16 +928,16 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
             onChange={(val) => handleFurcLingual(i, val)}
             disabled={isFurcationDisabled}
             tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
-            entryLabel={`${fdi} ${sideName(isUpper, 'lingual')}${furcLingual.length > 1 ? (i === 0 ? '近中' : '远中') : ''} FURC`}
+            entryLabel={`${fdi} ${sideName(isUpper, 'lingual', m)}${furcLingual.length > 1 ? (i === 0 ? m.mesial : m.distal) : ''} FURC`}
           />
         ))}
     </div>
   );
   const lingualPdFirstRows = [
-    <ProbingRow key="pd" values={data.probing_depth_lingual} bopValues={visible.has('bop') ? data.bleeding_lingual : undefined} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD')} />,
-    <RecessionRow key="gm" values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM')} />,
-    <BleedingRow key="bop" values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP')} />,
-    <PlaqueLingualRow key="pi" value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual')} PI`} />,
+    <ProbingRow key="pd" values={data.probing_depth_lingual} bopValues={visible.has('bop') ? data.bleeding_lingual : undefined} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'PD', m)} />,
+    <RecessionRow key="gm" values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'GM', m)} />,
+    <BleedingRow key="bop" values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', 'BOP', m)} />,
+    <PlaqueLingualRow key="pi" value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual', m)} PI`} />,
     lingualFurcation,
   ];
   const lingualPdFirst = isUpper !== invertLingual;
@@ -914,29 +947,30 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
   const buccalFurcation = visible.has('furc') ? (
     <div className="furcation-placeholder">
       {hasFurcation && (
-        <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} 颊侧 FURC`} />
+        <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} ${m.buccal} FURC`} />
       )}
     </div>
   ) : null;
 
   // Furcation rendered inline within each side's section
   return (
+    <PerioI18nProvider locale={locale ?? outer.locale} messages={messages}>
     <TouchKeypadProvider>
     <div className={`perio-tooth-col ${data.tooth_type !== 'natural' ? data.tooth_type : ''}`}>
       {isUpper ? (
         <>
           {/* Buccal section (top for upper) */}
           {visible.has('pd') ? (
-          <ProbingRow values={data.probing_depth_buccal} bopValues={visible.has('bop') ? data.bleeding_buccal : undefined} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PD')} />
+          <ProbingRow values={data.probing_depth_buccal} bopValues={visible.has('bop') ? data.bleeding_buccal : undefined} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PD', m)} />
           ) : null}
           {visible.has('gm') ? (
-          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'GM')} />
+          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'GM', m)} />
           ) : null}
           {visible.has('bop') ? (
-          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'BOP')} />
+          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'BOP', m)} />
           ) : null}
           {visible.has('pi') ? (
-          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI')} />
+          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI', m)} />
           ) : null}
           {/* Buccal furcation placeholder — fixed height for all teeth */}
           {buccalFurcation}
@@ -959,21 +993,22 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
           {buccalFurcation}
           {/* Buccal section (bottom for lower) */}
           {visible.has('pi') ? (
-          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI')} />
+          <PlaqueBuccalRow values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PI', m)} />
           ) : null}
           {visible.has('bop') ? (
-          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'BOP')} />
+          <BleedingRow values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'BOP', m)} />
           ) : null}
           {visible.has('gm') ? (
-          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'GM')} />
+          <RecessionRow values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'GM', m)} />
           ) : null}
           {visible.has('pd') ? (
-          <ProbingRow values={data.probing_depth_buccal} bopValues={visible.has('bop') ? data.bleeding_buccal : undefined} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PD')} />
+          <ProbingRow values={data.probing_depth_buccal} bopValues={visible.has('bop') ? data.bleeding_buccal : undefined} onChange={handleProbingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_buccal} tabIndices={pdBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', 'PD', m)} />
           ) : null}
         </>
       )}
     </div>
     </TouchKeypadProvider>
+    </PerioI18nProvider>
   );
 }, (prev, next) => {
   return prev.fdi === next.fdi &&
@@ -983,6 +1018,8 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
     prev.uncertain === next.uncertain &&
     prev.invertLingual === next.invertLingual &&
     prev.hideToothChart === next.hideToothChart &&
+    prev.locale === next.locale &&
+    prev.messages === next.messages &&
     normalizeVisibleItems(prev.visibleItems).join() ===
       normalizeVisibleItems(next.visibleItems).join();
 });

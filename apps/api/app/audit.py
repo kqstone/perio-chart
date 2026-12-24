@@ -36,7 +36,7 @@ PLAQUE_LABELS = ["近中", "颊侧", "远中", "舌侧"]
 TOOTH_TYPE_LABELS = {
     "natural": "天然牙",
     "implant": "种植体",
-    "crown": "烤瓷冠",
+    "crown": "冠修复",
     "bridge": "桥体",
     "removable": "活动义齿",
     "missing": "缺失",
