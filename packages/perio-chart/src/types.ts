@@ -36,6 +36,22 @@ export type ChartData = Record<string, ToothData>;
 export const UPPER_TEETH_LEFT_TO_RIGHT = [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28];
 export const LOWER_TEETH_LEFT_TO_RIGHT = [48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38];
 
+// Site triples are stored anatomically [mesial, center, distal] for every
+// tooth. On screen the patient's right quadrants (18-11, 48-41) sit left of
+// the midline with mesial towards it, so their cells/markers must render
+// distal-first: display order [2, 1, 0]. Left quadrants render [0, 1, 2].
+// Data, QR and DSL order never change; only rendering uses this.
+export const isRightSideTooth = (fdi: number) => {
+  const quadrant = Math.floor(fdi / 10);
+  return quadrant === 1 || quadrant === 4;
+};
+const SITE_ORDER_LEFT: readonly [number, number, number] = [0, 1, 2];
+const SITE_ORDER_RIGHT: readonly [number, number, number] = [2, 1, 0];
+export const siteDisplayOrder = (
+  fdi: number,
+): readonly [number, number, number] =>
+  isRightSideTooth(fdi) ? SITE_ORDER_RIGHT : SITE_ORDER_LEFT;
+
 // Molars that have furcation
 const UPPER_MOLARS = new Set([16, 17, 18, 26, 27, 28]);
 const LOWER_MOLARS = new Set([36, 37, 38, 46, 47, 48]);

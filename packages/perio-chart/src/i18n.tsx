@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- npm 包对外同时导出 Provider、hook 与字典/函数，fast refresh 约束不适用于库入口 */
 import React, { createContext, useContext, useMemo } from 'react';
 import type { ToothType } from './types';
 
