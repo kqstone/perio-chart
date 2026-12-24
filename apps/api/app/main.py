@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -37,7 +38,20 @@ async def lifespan(_app: FastAPI):
             await load_persisted_runtime_settings(db)
     except Exception:
         logger.exception("could not load persisted runtime settings")
-    yield
+    # In-process auto-backup scheduler (desktop default on 02:30,
+    # web default off; missed slots catch up at startup). Single
+    # worker deployments only, same assumption as SQLite itself.
+    from app.backup_service import scheduler_loop
+
+    backup_task = asyncio.create_task(scheduler_loop())
+    try:
+        yield
+    finally:
+        backup_task.cancel()
+        try:
+            await backup_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="Perio Chart API", version="0.1.0", lifespan=lifespan)

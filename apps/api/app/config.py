@@ -63,6 +63,16 @@ class Settings(BaseSettings):
     # ./downloads read-only here; drop new .exe/.apk files in, no restart).
     DOWNLOAD_PATH: str = "/app/downloads"
 
+    # Admin backup/restore (app.backup_service). Web/Docker: backups
+    # and backup-settings.json live in PERIO_BACKUP_DIR (mount a
+    # volume there); the admin may only switch to a directory listed
+    # in PERIO_BACKUP_ALLOWED_DIRS (comma-separated whitelist, the
+    # default directory is always allowed). Desktop standalone keeps
+    # settings in <data_dir>/backup-settings.json and defaults the
+    # backup directory to <data_dir>/backups, ignoring these two.
+    PERIO_BACKUP_DIR: str = "/app/backups"
+    PERIO_BACKUP_ALLOWED_DIRS: str = ""
+
     PUBLIC_BASE_URL: str = ""
     CORS_ORIGINS: str = ""
 
