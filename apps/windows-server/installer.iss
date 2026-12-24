@@ -153,7 +153,7 @@ begin
   DbPath := ExpandConstant(DataDir + '\perio.db');
   if FileExists(ExePath) and FileExists(DbPath) then
   begin
-    if not Exec(ExePath, 'backup-db --data-dir "' +
+    if not Exec(ExePath, 'backup-db --source upgrade --data-dir "' +
       ExpandConstant(DataDir) + '"', '', SW_HIDE, ewWaitUntilTerminated,
       ResultCode) or (ResultCode <> 0) then
       Result := '升级前数据库备份失败，已中止安装。' +

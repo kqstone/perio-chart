@@ -3,6 +3,7 @@
 Usage:
     python -m app.standalone [--data-dir DIR] [--host H] [--port P]
     python -m app.standalone backup-db [--data-dir DIR] [--output FILE]
+                                       [--source upgrade|manual]
     python -m app.standalone reset-admin [--data-dir DIR]
     python -m app.standalone --init-only [--data-dir DIR]
 
@@ -22,9 +23,7 @@ import logging.handlers
 import os
 import secrets
 import shutil
-import sqlite3
 import sys
-from datetime import datetime
 from pathlib import Path
 
 from app.env_file import parse_env_file, update_env_file
@@ -136,34 +135,31 @@ def _sqlite_db_path(data_dir: Path) -> Path:
     return data_dir / "perio.db"
 
 
-def backup_db(data_dir: Path, output: str | None) -> Path:
-    """Consistent online backup via the SQLite backup API.
+def backup_db(
+    data_dir: Path, output: str | None, source: str = "manual"
+) -> Path:
+    """Consistent online backup via app.backup_service.
 
-    Safe while the service is running (WAL included); the installer
-    calls this before an upgrade replaces program files.
+    Safe while the service is running (WAL included) and mutually
+    exclusive with manual/auto backups and restores in the service.
+    The installer calls this with --source upgrade before replacing
+    program files (upgrade backups keep the newest 5); a plain CLI
+    run is a manual backup and is never auto-cleaned. Only the
+    database plus its .meta.json sidecar are written, never .env.
     """
     _prepare_environment(data_dir)
     src_path = _sqlite_db_path(data_dir)
     if not src_path.is_file():
         raise SystemExit(f"database not found: {src_path}")
-    if output:
-        dest = Path(output).expanduser()
-    else:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        dest = data_dir / "backups" / f"perio-backup-{stamp}.db"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    src = sqlite3.connect(f"file:{src_path.as_posix()}?mode=ro", uri=True)
+    from app.backup_service import BackupError, create_backup
+
     try:
-        dst = sqlite3.connect(dest)
-        try:
-            src.backup(dst)
-            result = dst.execute("PRAGMA integrity_check").fetchone()
-            if not result or result[0] != "ok":
-                raise SystemExit(f"backup integrity check failed: {result}")
-        finally:
-            dst.close()
-    finally:
-        src.close()
+        item = create_backup(
+            source, output=Path(output).expanduser() if output else None
+        )
+    except BackupError as exc:
+        raise SystemExit(exc.detail) from exc
+    dest = Path(item["directory"]) / item["filename"]
     print(dest)
     return dest
 
@@ -351,6 +347,13 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command")
     backup = sub.add_parser("backup-db", help="online-backup the SQLite database")
     backup.add_argument("--output", default=None)
+    backup.add_argument(
+        "--source",
+        choices=("upgrade", "manual"),
+        default="manual",
+        help="upgrade: pre-upgrade safety backup (keeps newest 5); "
+        "manual: never auto-cleaned (default)",
+    )
     backup.add_argument("--data-dir", default="", dest="data_dir_sub")
     reset = sub.add_parser("reset-admin", help="reset the admin password (local console)")
     reset.add_argument("--data-dir", default="", dest="data_dir_sub")
@@ -359,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     chosen = getattr(args, "data_dir_sub", "") or args.data_dir
     data_dir = Path(chosen).expanduser() if chosen else default_data_dir()
     if args.command == "backup-db":
-        backup_db(data_dir, args.output)
+        backup_db(data_dir, args.output, source=args.source)
         return 0
     if args.command == "reset-admin":
         return reset_admin(data_dir)

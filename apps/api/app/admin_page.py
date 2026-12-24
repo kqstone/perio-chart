@@ -57,7 +57,7 @@ var reexchangeTried=0;
 async function api(path,opts){
   opts=opts||{};var headers={'X-Perio-Admin':'1'};
   if(token())headers['Authorization']='Bearer '+token();
-  if(opts.body&&typeof opts.body!=='string'){headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body)}
+  if(opts.body&&typeof opts.body!=='string'&&!(window.FormData&&opts.body instanceof FormData)){headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body)}
   var res=await fetch(path,Object.assign({},opts,{headers:Object.assign(headers,opts.headers||{}),credentials:'same-origin'}));
   var body=await res.json().catch(function(){return{}});
   if(res.status===401&&state.meta&&state.meta.desktopExchangeAvailable&&
@@ -178,7 +178,7 @@ function renderLogin(captcha){
 function renderShell(){
   document.getElementById('who').textContent=state.user?state.user.username:'';
   document.getElementById('logoutBtn').style.display='';
-  var tabs=[['status','系统状态'],['users','用户管理'],['settings','系统设置'],['audit','审计日志']];
+  var tabs=[['status','系统状态'],['users','用户管理'],['settings','系统设置'],['backups','数据备份'],['audit','审计日志']];
   if(state.meta.mode==='desktop')tabs.push(['desktop','桌面运行']);
   document.getElementById('root').innerHTML=
     '<nav>'+tabs.map(function(t){
@@ -187,7 +187,7 @@ function renderShell(){
   document.querySelectorAll('nav button').forEach(function(b){
     b.onclick=function(){state.tab=b.getAttribute('data-tab');renderShell()};
   });
-  ({status:renderStatus,users:renderUsers,settings:renderSettings,audit:renderAudit,desktop:renderDesktop})[state.tab]();
+  ({status:renderStatus,users:renderUsers,settings:renderSettings,backups:renderBackups,audit:renderAudit,desktop:renderDesktop})[state.tab]();
 }
 async function renderStatus(){
   var el=document.getElementById('panel');
@@ -341,6 +341,120 @@ async function renderSettings(){
     };
   }catch(e){el.innerHTML='<div class="card err">'+esc(e.message)+'</div>'}
 }
+
+async function renderBackups(){
+  var el=document.getElementById('panel');
+  try{
+    var data=await api('/api/admin/backups');var c=data.config||{};var items=data.items||[];
+    var sourceLabel={manual:'手动',auto:'自动',upgrade:'升级前','pre-restore':'恢复前',upload:'上传',cli:'命令行'};
+    var dirField;
+    if(c.mode==='desktop'){
+      dirField='<div class="row"><div style="flex:3"><input id="backupDir" value="'+esc(c.directory||'')+'"></div>'+
+        '<div style="flex:1"><button id="chooseBackupDir">选择文件夹…</button></div></div>'+
+        '<div class="note">选择文件夹仅限服务器本机操作；网络盘/U 盘请确认可用性与保管安全。切换后旧目录备份仍只读展示。</div>';
+    }else if(c.allowedDirectories&&c.allowedDirectories.length){
+      dirField='<select id="backupDir">'+c.allowedDirectories.map(function(d){
+        return '<option '+(d===c.directory?'selected ':'')+'value="'+esc(d)+'">'+esc(d)+'</option>'}).join('')+'</select>'+
+        '<div class="note">Web/Docker 版只能选择部署时挂载的白名单目录。</div>';
+    }else{
+      dirField='<input id="backupDir" value="'+esc(c.directory||'')+'" disabled>'+
+        '<div class="note">Web/Docker 版备份目录由部署挂载决定，未配置白名单时不可修改。</div>';
+    }
+    var rows=items.map(function(b){
+      return '<tr><td>'+esc(b.createdAt||'')+'<div class="note">'+esc(b.filename)+'</div></td>'+
+      '<td>'+esc(sourceLabel[b.source]||b.source||'—')+'</td><td>'+fmtBytes(b.sizeBytes)+'</td>'+
+      '<td>'+(b.integrity==='ok'?'<span class="tag">完整</span>':'<span class="tag warn">'+esc(b.integrity||'未校验')+'</span>')+
+      (b.compatible===false?'<span class="tag red">不兼容</span>':'')+'</td>'+
+      '<td><button class="small" data-bact="download" data-file="'+esc(b.filename)+'">下载</button> '+
+      '<button class="small" data-bact="verify" data-file="'+esc(b.filename)+'">校验</button> '+
+      '<button class="small" data-bact="restore" data-file="'+esc(b.filename)+'" '+(b.compatible===false?'disabled':'')+'>恢复</button> '+
+      '<button class="small" data-bact="delete" data-file="'+esc(b.filename)+'">删除</button></td></tr>';
+    }).join('');
+    el.innerHTML='<div class="card"><h2>数据备份与恢复</h2>'+
+    '<p class="note">备份仅包含数据库与校验元数据，不包含 .env 密钥、日志和下载包；恢复到新机器时需另行保管/重建密钥配置。</p>'+
+    (c.lastError?'<p class="err">最近自动备份失败：'+esc(c.lastError)+'</p>':'')+
+    '<div class="row"><div><label>自动备份</label><div class="switch"><input type="checkbox" id="backupEnabled" '+(c.enabled?'checked':'')+'><span>'+(c.enabled?'开':'关')+'</span></div></div>'+
+    '<div><label>每天时间</label><input type="time" id="backupTime" value="'+esc(c.time||'02:30')+'"></div>'+
+    '<div><label>自动备份保留份数</label><input type="number" id="backupRetain" min="3" max="365" value="'+esc(c.retain||14)+'"></div></div>'+
+    '<label>备份文件夹</label>'+dirField+
+    '<p><button class="primary" id="saveBackupConfig">保存备份设置</button> '+
+    '<button id="runBackup">立即备份</button> '+
+    '<label style="display:inline-block;margin:0"><span class="note">上传备份恢复：</span><input type="file" id="uploadBackup" accept=".db,.dump" style="width:auto"></label></p>'+
+    '<p class="note">数据库类型：'+esc(c.dbType||'—')+'；上次成功：'+esc(c.lastSuccessAt||'暂无')+'。手动备份不自动清理；升级前/恢复前备份各保留 5 份。</p></div>'+
+    '<div class="card"><h2>备份列表</h2>'+
+    (items.length?'<table><tr><th>时间/文件</th><th>来源</th><th>大小</th><th>状态</th><th>操作</th></tr>'+rows+'</table>'
+      :'<p class="note">暂无备份，点击「立即备份」创建第一份。</p>')+'</div>';
+    document.getElementById('saveBackupConfig').onclick=async function(){
+      try{await api('/api/admin/backups/config',{method:'PUT',body:{
+        enabled:document.getElementById('backupEnabled').checked,
+        time:document.getElementById('backupTime').value,
+        retain:Number(document.getElementById('backupRetain').value),
+        directory:document.getElementById('backupDir').value}});
+        msg('备份设置已保存','ok');renderBackups()}
+      catch(e){msg(e.message,'err')}
+    };
+    document.getElementById('runBackup').onclick=async function(){
+      this.disabled=true;msg('正在备份…');
+      try{var r=await api('/api/admin/backups/run',{method:'POST',body:{}});
+        msg('备份完成：'+(r.filename||r.file||'')+'（'+fmtBytes(r.sizeBytes)+'）','ok');renderBackups()}
+      catch(e){msg(e.message,'err');this.disabled=false}
+    };
+    var choose=document.getElementById('chooseBackupDir');
+    if(choose)choose.onclick=async function(){
+      try{
+        await api('/api/admin/backups/choose-directory',{method:'POST',body:{}});
+        msg('已通知托盘管理器打开文件夹选择器，请在服务器本机选择…');
+        for(var i=0;i<60;i++){
+          await new Promise(function(r){setTimeout(r,1000)});
+          var r=await api('/api/admin/backups/choose-directory');
+          if(!r.pending){if(r.path){document.getElementById('backupDir').value=r.path;msg('已选择文件夹，确认无误后保存设置','ok')}else msg('未选择文件夹','err');return}
+        }
+        msg('等待选择超时，请确认托盘管理器正在运行','err');
+      }catch(e){msg(e.message,'err')}
+    };
+    document.getElementById('uploadBackup').onchange=async function(){
+      if(!this.files.length)return;
+      var fd=new FormData();fd.append('file',this.files[0]);msg('正在上传并校验…');
+      try{await api('/api/admin/backups/upload',{method:'POST',body:fd});
+        msg('备份已上传并通过校验，可在列表中恢复','ok');renderBackups()}
+      catch(e){msg(e.message,'err')}
+    };
+    el.querySelectorAll('[data-bact]').forEach(function(b){
+      b.onclick=function(){backupAction(b.getAttribute('data-bact'),b.getAttribute('data-file'))};
+    });
+  }catch(e){el.innerHTML='<div class="card err">'+esc(e.message)+'</div>'}
+}
+async function backupAction(act,file){
+  try{
+    if(act==='download'){
+      var headers={'X-Perio-Admin':'1'};if(token())headers['Authorization']='Bearer '+token();
+      var res=await fetch('/api/admin/backups/'+encodeURIComponent(file)+'/download',{headers:headers,credentials:'same-origin'});
+      if(!res.ok)throw new Error('下载失败（'+res.status+'）');
+      var blob=await res.blob();var a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);a.download=file;a.click();URL.revokeObjectURL(a.href);return;
+    }
+    if(act==='verify'){
+      var v=await api('/api/admin/backups/'+encodeURIComponent(file)+'/verify',{method:'POST',body:{}});
+      msg(v.integrity==='ok'?'校验通过：'+file:'校验异常：'+(v.integrity||file),v.integrity==='ok'?'ok':'err');renderBackups();return;
+    }
+    if(act==='delete'){
+      if(!await confirmBox('删除备份','确定删除备份「'+esc(file)+'」吗？此操作不可恢复。','删除',true))return;
+      await api('/api/admin/backups/'+encodeURIComponent(file),{method:'DELETE'});
+      msg('备份已删除','ok');renderBackups();return;
+    }
+    if(act==='restore'){
+      var v=await promptBox('恢复备份：'+file,[
+        {key:'password',label:'管理员密码（二次确认）',type:'password',autocomplete:'current-password'},
+        {key:'confirmText',label:'输入「恢复」确认覆盖当前数据库'}],'恢复');
+      if(!v)return;
+      if(v.confirmText!=='恢复'){msg('确认文本不正确，未恢复','err');return}
+      msg('正在恢复，恢复前会自动备份当前数据库…');
+      await api('/api/admin/backups/restore',{method:'POST',body:{filename:file,password:v.password,confirmText:v.confirmText}});
+      setToken(null);sessionStorage.setItem(NO_AUTO,'1');
+      msg('恢复完成，所有会话已失效，请重新登录','ok');state.user=null;renderLogin();return;
+    }
+  }catch(e){msg(e.message,'err')}
+}
 async function renderAudit(){
   var el=document.getElementById('panel');
   try{
@@ -379,7 +493,7 @@ async function renderDesktop(){
     '<p><button id="checkPort">检测端口占用</button> <button class="primary" id="saveListen">保存并重启服务</button></p>'+
     '<p class="note">保存后经托盘管理器重启服务并自动重连新端口；若新端口被占用，服务启动时自动回退旧端口。改端口后请同步确认 Windows 防火墙入站规则。</p>'+
     '<h3>数据与服务</h3><p>'+
-    '<button id="backupBtn">立即备份数据库</button> '+
+    '<button id="backupBtn">数据备份与恢复</button> '+
     '<button id="openDirBtn">打开数据文件夹</button> '+
     '<button id="restartBtn">重启服务</button></p>'+
     '<p class="note">开机自启与托盘：在系统托盘的 PerioChart 图标菜单里开关「开机自启」；关闭管理器窗口只最小化到托盘，不停止服务。打开文件夹/重启经托盘管理器执行，管理器未运行时请先从开始菜单打开 PerioChart 管理。</p>'+
@@ -402,11 +516,7 @@ async function renderDesktop(){
         pollReconnect(p.port,r.previousPort);
       }catch(e){msg(e.message,'err')}
     };
-    document.getElementById('backupBtn').onclick=async function(){
-      try{var r=await api('/api/admin/desktop/backup',{method:'POST',body:{}});
-        msg('备份完成：'+r.file+'（'+fmtBytes(r.sizeBytes)+'）','ok')}
-      catch(e){msg(e.message,'err')}
-    };
+    document.getElementById('backupBtn').onclick=function(){state.tab='backups';renderShell()};
     document.getElementById('openDirBtn').onclick=async function(){
       try{await api('/api/admin/desktop/request',{method:'POST',body:{action:'open-data-dir'}});
         msg('已通知托盘管理器打开数据文件夹','ok')}

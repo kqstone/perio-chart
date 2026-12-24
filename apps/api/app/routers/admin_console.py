@@ -8,6 +8,7 @@ APIs; mode/capability metadata drives what the shell renders.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -15,11 +16,17 @@ import shutil
 import socket
 import time
 import uuid
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +37,8 @@ from account_kit.deps import require_admin, user_from_access_token
 from account_kit.i18n import AccountError
 from account_kit.models import User
 from account_kit.service import get_user_by_id
-from app import error_log
+from app import backup_service, error_log
+from app.audit import record_event, safe_audit
 from app.admin_auth import (
     ADMIN_COOKIE,
     admin_cookie_value_for,
@@ -400,6 +408,321 @@ async def admin_revoke_sessions(
     return {"ok": True, "devicesRevoked": devices}
 
 
+# --- backup / restore -------------------------------------------------------
+#
+# All logic lives in app.backup_service (shared with the scheduler,
+# the CLI and the legacy desktop alias below). Backups contain the
+# database + meta.json sidecar only, never .env. Every operation is
+# audit-logged (filename/source/directory only, never passwords).
+
+
+def _backup_http(exc: backup_service.BackupError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+async def _audit_backup(db, admin, action: str, summary: str, metadata: dict):
+    try:
+        async with safe_audit(db):
+            await record_event(
+                db,
+                owner_id=admin.id,
+                user=admin,
+                entity_type="backup",
+                entity_id=None,
+                action=action,
+                summary=summary,
+                metadata=metadata,
+            )
+        await db.commit()
+    except Exception:  # noqa: BLE001 - audit must not break the operation
+        logger.exception("backup audit write failed for %s", action)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+
+
+@router.get("/api/admin/backups")
+async def list_backups(_admin=Depends(require_admin)):
+    return await asyncio.to_thread(backup_service.list_backups)
+
+
+class BackupConfigPayload(BaseModel):
+    enabled: bool
+    time: str = Field(min_length=5, max_length=5)
+    retain: int = Field(ge=3, le=365)
+    directory: str = Field(min_length=1, max_length=1024)
+
+
+@router.put("/api/admin/backups/config")
+async def update_backup_config(
+    payload: BackupConfigPayload,
+    request: Request,
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        config = await asyncio.to_thread(
+            backup_service.update_config,
+            enabled=payload.enabled,
+            time=payload.time,
+            retain=payload.retain,
+            directory=payload.directory,
+            is_loopback=is_local_request(request),
+        )
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    await _audit_backup(
+        db, admin, "backup.config_update", "修改备份设置",
+        {"enabled": config["enabled"], "time": config["time"],
+         "retain": config["retain"], "directory": config["directory"]},
+    )
+    return {"ok": True, "config": config}
+
+
+@router.post("/api/admin/backups/run")
+async def run_backup(
+    admin=Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    try:
+        item = await asyncio.to_thread(backup_service.create_backup, "manual")
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    await _audit_backup(
+        db, admin, "backup.create", f"手动备份 {item['filename']}",
+        {"filename": item["filename"], "source": item["source"],
+         "directory": item["directory"], "sizeBytes": item["sizeBytes"]},
+    )
+    return {"ok": True, "file": item["filename"], **item, "item": item}
+
+
+@router.post("/api/admin/backups/choose-directory")
+async def choose_backup_directory(
+    request: Request,
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ask the tray manager to open a folder picker (desktop loopback).
+
+    The manager consumes admin-request-choose-backup-dir.txt and
+    writes the picked path to backup-dir-choice.json; the console
+    polls the GET below, then saves via PUT config (which re-checks
+    loopback + writability), so choosing alone changes nothing.
+    """
+    _require_desktop()
+    _require_desktop_local(request)
+    data_dir = _data_dir()
+    if data_dir is None:
+        raise HTTPException(status_code=500, detail="数据目录未配置")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "backup-dir-choice.json").unlink(missing_ok=True)
+    (data_dir / "admin-request-choose-backup-dir.txt").write_text(
+        datetime.now(timezone.utc).isoformat(), encoding="utf-8"
+    )
+    await _audit_backup(
+        db, admin, "backup.choose_directory", "请求选择备份文件夹", {}
+    )
+    return {"ok": True, "pending": True, "path": None}
+
+
+@router.get("/api/admin/backups/choose-directory")
+async def backup_directory_choice(
+    request: Request, _admin=Depends(require_admin)
+):
+    _require_desktop()
+    _require_desktop_local(request)
+    data_dir = _data_dir()
+    if data_dir is None:
+        raise HTTPException(status_code=500, detail="数据目录未配置")
+    choice = data_dir / "backup-dir-choice.json"
+    if choice.is_file():
+        path = None
+        try:
+            parsed = json.loads(choice.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                path = parsed.get("path") or parsed.get("directory")
+            elif isinstance(parsed, str):
+                path = parsed
+        except (OSError, ValueError):
+            path = None
+        return {"pending": False, "path": str(path) if path else None}
+    pending = (data_dir / "admin-request-choose-backup-dir.txt").is_file()
+    return {"pending": pending, "path": None}
+
+
+_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
+
+
+@router.post("/api/admin/backups/upload")
+async def upload_backup(
+    file: UploadFile = File(...),
+    meta: UploadFile | None = File(default=None),
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    config = backup_service.load_config()
+    directory = Path(config["directory"])
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = directory / f".upload-{uuid.uuid4().hex}.tmp"
+    try:
+        size = 0
+        with open(tmp, "wb") as fh:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413, detail="上传备份超过 2GB 上限"
+                    )
+                fh.write(chunk)
+        meta_bytes = await meta.read(1024 * 1024) if meta is not None else None
+        item = await asyncio.to_thread(
+            backup_service.finalize_upload, tmp, file.filename or "", meta_bytes
+        )
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    await _audit_backup(
+        db, admin, "backup.upload", f"上传备份 {item['filename']}",
+        {"filename": item["filename"], "directory": item["directory"],
+         "sizeBytes": item["sizeBytes"]},
+    )
+    return {"ok": True, "file": item["filename"], **item, "item": item}
+
+
+class RestorePayload(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+    confirmText: str = Field(max_length=32)
+
+
+@router.post("/api/admin/backups/restore")
+async def restore_backup(payload: RestorePayload, request: Request):
+    """Restore after re-verifying the admin password + confirm text.
+
+    Deliberately no require_admin/get_db dependencies: those hold a
+    database session (and thus the SQLite file) open for the whole
+    request, which would block the atomic file replacement on
+    Windows. Authentication is done manually and the session closed
+    before the restore starts; the same allowlist/2FA checks as
+    require_admin are applied.
+    """
+    from account_kit.security import verify_password
+
+    from app.db import async_session_maker
+
+    auth = request.headers.get("authorization") or ""
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not token:
+        token = request.cookies.get(ADMIN_COOKIE) or ""
+    if not token:
+        raise HTTPException(status_code=401, detail="未登录")
+    async with async_session_maker() as db:
+        try:
+            user = await user_from_access_token(db, token)
+        except AccountError as exc:
+            raise HTTPException(
+                status_code=401, detail="会话无效或已过期，请重新登录"
+            ) from exc
+        if not user.is_admin:
+            raise HTTPException(status_code=403, detail="需要管理员权限")
+        config = get_config()
+        allowlist = tuple(ip for ip in (config.admin_ip_allowlist or ()) if ip)
+        if allowlist:
+            from account_kit.captcha import client_ip
+
+            if client_ip(config, request) not in allowlist:
+                raise HTTPException(status_code=403, detail="管理员 IP 不在白名单内")
+        if config.admin_require_2fa:
+            from account_kit.two_factor.service import is_enabled
+
+            if not await is_enabled(db, user.id):
+                raise HTTPException(status_code=403, detail="管理员需要启用两步验证")
+        if payload.confirmText != "恢复":
+            raise HTTPException(
+                status_code=400, detail="确认文本不正确，请输入「恢复」"
+            )
+        if not getattr(user, "password_set", True) or not user.hashed_password:
+            raise HTTPException(
+                status_code=403, detail="管理员账号未设置密码，不能执行恢复"
+            )
+        if not verify_password(payload.password, user.hashed_password):
+            raise HTTPException(status_code=401, detail="管理员密码不正确")
+        admin = SimpleNamespace(
+            id=user.id, username=user.username, is_admin=True
+        )
+    # Session closed above; restore disposes the engine, atomically
+    # replaces the database and invalidates every session.
+    try:
+        result = await backup_service.restore_backup(payload.filename)
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    async with async_session_maker() as db:
+        await _audit_backup(
+            db, admin, "backup.restore", f"恢复备份 {result['filename']}",
+            {"filename": result["filename"],
+             "preRestoreBackup": result["preRestoreBackup"]},
+        )
+    response = JSONResponse(result)
+    clear_admin_cookie(response, request)
+    return response
+
+
+@router.post("/api/admin/backups/{filename}/verify")
+async def verify_backup(
+    filename: str,
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        item = await asyncio.to_thread(backup_service.verify_backup, filename)
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    await _audit_backup(
+        db, admin, "backup.verify", f"校验备份 {item['filename']}",
+        {"filename": item["filename"], "ok": item["ok"],
+         "integrity": item["integrity"]},
+    )
+    return item
+
+
+@router.get("/api/admin/backups/{filename}/download")
+async def download_backup(
+    filename: str,
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        path = backup_service.resolve_backup(filename)
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    await _audit_backup(
+        db, admin, "backup.download", f"下载备份 {path.name}",
+        {"filename": path.name, "directory": str(path.parent)},
+    )
+    return FileResponse(
+        path, filename=path.name, media_type="application/octet-stream"
+    )
+
+
+@router.delete("/api/admin/backups/{filename}")
+async def delete_backup(
+    filename: str,
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        item = await asyncio.to_thread(backup_service.delete_backup, filename)
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    await _audit_backup(
+        db, admin, "backup.delete", f"删除备份 {item['filename']}",
+        {"filename": item["filename"], "source": item["source"],
+         "directory": item["directory"]},
+    )
+    return {"ok": True, "filename": item["filename"]}
+
+
 # --- desktop operations -----------------------------------------------------
 
 
@@ -496,19 +819,36 @@ async def desktop_listen(
 
 
 @router.post("/api/admin/desktop/backup")
-async def desktop_backup(request: Request, _admin=Depends(require_admin)):
+async def desktop_backup(
+    request: Request,
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Legacy alias for POST /api/admin/backups/run (desktop loopback).
+
+    Kept for the tray manager; goes through the same backup_service
+    (configured directory, meta sidecar, mutual exclusion) and keeps
+    the original {ok, file, sizeBytes} response shape.
+    """
     _require_desktop()
     _require_desktop_local(request)
-    data_dir = _data_dir()
-    if data_dir is None:
-        raise HTTPException(status_code=500, detail="数据目录未配置")
-    from app.standalone import backup_db
-
     try:
-        dest = backup_db(data_dir, None)
-    except SystemExit as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    return {"ok": True, "file": dest.name, "sizeBytes": dest.stat().st_size}
+        item = await asyncio.to_thread(backup_service.create_backup, "manual")
+    except backup_service.BackupError as exc:
+        raise _backup_http(exc) from exc
+    await _audit_backup(
+        db, admin, "backup.create", f"手动备份 {item['filename']}",
+        {"filename": item["filename"], "source": item["source"],
+         "directory": item["directory"], "sizeBytes": item["sizeBytes"],
+         "via": "desktop-alias"},
+    )
+    return {
+        "ok": True,
+        "file": item["filename"],
+        "filename": item["filename"],
+        "sizeBytes": item["sizeBytes"],
+        "item": item,
+    }
 
 
 @router.post("/api/admin/desktop/request")

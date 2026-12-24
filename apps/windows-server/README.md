@@ -35,7 +35,8 @@
      普通用户只能用工作台。在管理界面可看系统状态、管用户
      （新建/审批/禁用/重置密码/撤销会话）、改注册与同步设置、
      改监听端口（占用检测 + 重启重连，失败自动回退旧端口）、
-     备份数据库。开机自启在托盘菜单开关。
+     数据备份与恢复（自动备份默认开、每天 02:30、保留 14 份，
+     可选备份文件夹，恢复需二次输密）。开机自启在托盘菜单开关。
 
 ## 日常运维
 
@@ -44,7 +45,7 @@
 | 启动/停止/重启 | `services.msc` 里找 PerioChart Server，或管理员 PowerShell `Restart-Service PerioChartService` |
 | 改配置 | 编辑 `C:\ProgramData\PerioChart\.env`（注释见随包 `example.env`），重启服务生效 |
 | 看日志 | `C:\ProgramData\PerioChart\logs\`（服务日志 + perio-server.log） |
-| 手动备份 | `& "C:\Program Files\PerioChart\PerioChartServer.exe" backup-db`，备份落到数据目录 `backups\`（服务运行中也可执行，在线一致性备份） |
+| 手动备份 | `& "C:\Program Files\PerioChart\PerioChartServer.exe" backup-db`，备份落到管理界面所选文件夹（默认数据目录 `backups\`，服务运行中也可执行，在线一致性备份）；日常备份/恢复/自动备份在管理界面「数据备份」页 |
 | 忘记管理员密码 | 服务器本机管理员终端运行 `PerioChartServer.exe reset-admin` 按提示重置 |
 | 发布桌面/安卓包 | 把 `.exe`/`.apk` 放进数据目录 `downloads\`，官网下载页自动出现最新版 |
 
@@ -52,10 +53,10 @@
 变更日志保留天数（默认 90）都在管理界面改并即时生效；`.env`
 里只是初始值。无 SMTP 时忘记密码由管理员在管理界面重置。
 
-**备份提醒**：升级前安装器会自动备份数据库，但这防不了硬盘
-损坏。请把 `C:\ProgramData\PerioChart` 纳入院内定期备份
-（至少 `perio.db` 与 `.env`；备份前可先跑一次 `backup-db`
-拿到一致性单文件）。
+**备份提醒**：自动备份默认开启，升级前安装器也会自动备份；
+备份仅含数据库与校验元数据，不含 `.env` 密钥。硬盘损坏仍需
+异地保管：建议把备份文件夹选到另一块盘/院内备份位置，并另行
+保管 `.env`。
 
 ## 升级
 

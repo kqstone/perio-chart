@@ -9,6 +9,7 @@ Close button minimizes to tray. The console can ask this manager
 the data folder, neither of which the service process can do
 visibly from session 0.
 """
+import json
 import os
 import sys
 import threading
@@ -156,9 +157,34 @@ def main() -> int:
         window.show()
         window.restore()
 
+    def choose_backup_dir():
+        path = ""
+        try:
+            result = window.create_file_dialog(webview.FOLDER_DIALOG)
+            if result:
+                path = str(result[0])
+        except Exception:
+            try:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                root = tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                path = filedialog.askdirectory(title="选择 PerioChart 备份文件夹") or ""
+                root.destroy()
+            except Exception:
+                path = ""
+        try:
+            (DATA_DIR / "backup-dir-choice.json").write_text(
+                json.dumps({"path": path}), encoding="utf-8"
+            )
+        except OSError:
+            pass
+
     def request_poll_thread():
         while not state["quitting"]:
-            for action in ("restart-service", "open-data-dir"):
+            for action in ("restart-service", "open-data-dir", "choose-backup-dir"):
                 req = DATA_DIR / f"admin-request-{action}.txt"
                 try:
                     fresh = time.time() - req.stat().st_mtime < 600
@@ -170,7 +196,9 @@ def main() -> int:
                     pass
                 if not fresh:
                     continue
-                if action == "restart-service":
+                if action == "choose-backup-dir":
+                    choose_backup_dir()
+                elif action == "restart-service":
                     sc("stop")
                     time.sleep(2)
                     sc("start")
