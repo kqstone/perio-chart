@@ -2519,9 +2519,6 @@ export default function App({
                         >
                           取消
                         </button>
-                        <span className="date-select-count">
-                          已选 {selectedChartIds.length}
-                        </span>
                         <button
                           type="button"
                           className="date-select-link"
@@ -2635,7 +2632,6 @@ export default function App({
                                 }}
                               >
                                 <span className="date-item-text">{view.displayDate}</span>
-                                <span className="date-merge-badge">合并·{sources.length}</span>
                               </button>
                               {!chartSelectMode ? (
                                 <div className="date-merged-actions">

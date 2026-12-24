@@ -1277,7 +1277,6 @@ body { background: #f8fafc; }
   cursor: pointer;
 }
 .date-select-link:hover { text-decoration: underline; }
-.date-select-count { color: #0f766e; font-weight: 600; }
 .date-select-hint {
   margin: 6px 2px 0;
   font-size: 11px;
@@ -1321,16 +1320,6 @@ body { background: #f8fafc; }
 .date-item.is-source-child.on {
   border-color: #0d9488;
   background: #f0fdfa;
-}
-.date-merge-badge {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: #ccfbf1;
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
 }
 .date-merged-actions {
   display: inline-flex;
