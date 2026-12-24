@@ -45,12 +45,77 @@ export function App() {
 }
 ```
 
+## 多语言（i18n）
+
+包内置中英双语字典，零新依赖（不用 i18next）。语言由宿主决定并传入：包不读 `localStorage`、不探测浏览器语言，也不保存用户选择。不传任何参数时默认中文（`'zh'`），与旧版渲染完全一致，原有接口不变。
+
+### 方式一：组件 prop（单个组件）
+
+`PerioChartWorkspace`、`PerioChartBoard`、`PerioRecognizeCompare`、`ToothColumn` 都接受可选 prop `locale?: 'zh' | 'en'` 和 `messages?: Partial<PerioMessages>`（覆盖个别文案）：
+
+```tsx
+<PerioChartWorkspace
+  locale="en"
+  messages={{ toothTypeCrown: 'Crown Restoration' }} // 只覆盖这一条，其余用英文
+  initialChartData={buildChartData()}
+  onSave={onSave}
+/>
+```
+
+文案合并顺序：中文兜底 → `locale` 对应字典 → `messages` 覆盖。`messages` 建议定义在组件外或用 `useMemo` 保持引用稳定，避免无谓重渲染。
+
+### 方式二：Provider（多个组件统一语言）
+
+页面里有多个本包组件时，用 `PerioI18nProvider` 包一层，内部组件自动继承，不必逐个传 prop：
+
+```tsx
+import { PerioI18nProvider, PerioChartBoard, PerioRecognizeCompare } from '@kqstone/perio-chart';
+
+<PerioI18nProvider locale={lang} messages={customMessages}>
+  <PerioChartBoard chartData={data} onToothChange={onToothChange} />
+  <PerioRecognizeCompare /* ... */ />
+</PerioI18nProvider>
+```
+
+组件自身的 `locale` / `messages` prop 优先于 Provider：不传时完整继承 Provider；传了任一 prop 时按 prop 重新合并（只传 `messages` 沿用 Provider 的语言、只传 `locale` 切换语言），Provider 的覆盖文案不再叠加。
+
+宿主自己的组件可读当前语言与文案：
+
+```tsx
+import { usePerioI18n, getToothTypeLabel } from '@kqstone/perio-chart';
+
+const { locale, messages, toothTypeLabel } = usePerioI18n(); // 须在 PerioI18nProvider 内；无 Provider 时返回中文默认
+getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
+```
+
+### 导出清单
+
+| 导出 | 说明 |
+|---|---|
+| `PerioLocale`（类型） | `'zh' \| 'en'` |
+| `PerioMessages`（类型） | 全部文案键（牙齿类型、颊/舌/腭侧、近中/正中/远中、触摸键盘、工作台保存/识别文案等） |
+| `PERIO_MESSAGES` | 内置字典 `{ zh, en }`，可取来做宿主自己的合并 |
+| `PerioI18nProvider` | `{ locale?, messages?, children }`，`locale` 默认 `'zh'` |
+| `usePerioI18n()` | 返回 `PerioI18nValue`：`{ locale, messages, toothTypeLabel(type) }` |
+| `resolvePerioMessages(locale?, overrides?)` | 按上述合并顺序得到完整文案表 |
+| `getToothTypeLabel(type, locale?, overrides?)` | 单个牙齿类型标签 |
+
+牙齿类型标签：天然牙 / Natural、种植体 / Implant、冠修复 / Crown、桥体 / Pontic、活动义齿 / Removable、缺失 / Missing。仅显示文案变化，数据里的类型 key（`natural` / `implant` / `crown` / `bridge` / `removable` / `missing`）、二维码与 DSL 均不变。
+
+### 范围与注意
+
+- 覆盖范围：检查表录入标签、牙齿类型选择面板、触摸键盘、工作台的保存/图片识别文案、识别对照。纸质表模板管理（`PerioTemplatesPage` / `PerioTemplateEditor`）暂未接入，仍为中文。
+- 指标缩写 PD / GM / BOP / PI / MOB / FURC 与左右标识 Right / Left 两种语言下相同，不随 `locale` 变化。
+- Ant Design 自身组件（日期选择、分页等）的语言由宿主的 `ConfigProvider locale` 控制，与本包 `locale` 互不影响，英文界面需两边都设置（如 `antd/locale/en_US`）。
+- 第三种语言暂无内置字典：以 `'en'` 为基底，通过 `messages` 传入全部键的译文即可（键清单见 `PerioMessages` 类型），未传的键回落英文/中文。
+
 ## 主要导出
 
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
 - 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `BuildChartDataOptions` / `ChartData` / `ToothData` 类型。
 - 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
 - 撤销/重做：`useChartHistory`（快照栈，上限 50 步；同位点连续修改按 `coalesceKey` 合并，扫码/语音批量改用 `transaction: true` 算一步；宿主把 data 与自有输入一起打包成快照，`undo()`/`redo()` 返回快照由宿主应用）。`PerioChartWorkspace` 可选 prop `syncChartData` 供宿主在撤销/导入后同步数据不重挂载。
+- 多语言：`PerioI18nProvider`、`usePerioI18n`、`PERIO_MESSAGES`、`resolvePerioMessages`、`getToothTypeLabel` 及 `PerioLocale` / `PerioMessages` 类型（见上文「多语言」）。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
 完整清单以仓库的 `packages/perio-chart/src/index.ts` 为准。PRA、统计趋势、患者管理在仓库的 `apps/web` 里，不在这个包内。
@@ -106,12 +171,77 @@ export function App() {
 }
 ```
 
+## Internationalization (i18n)
+
+Built-in Chinese/English dictionaries, no new dependency (no i18next). The host owns the language choice: the package never reads `localStorage`, never sniffs the browser language, and does not persist the selection. With no props the UI defaults to Chinese (`'zh'`), rendering exactly as before; existing APIs are unchanged.
+
+### Option 1: component props (single component)
+
+`PerioChartWorkspace`, `PerioChartBoard`, `PerioRecognizeCompare` and `ToothColumn` all accept optional `locale?: 'zh' | 'en'` and `messages?: Partial<PerioMessages>` (per-string overrides):
+
+```tsx
+<PerioChartWorkspace
+  locale="en"
+  messages={{ toothTypeCrown: 'Crown Restoration' }} // overrides one string, rest stay English
+  initialChartData={buildChartData()}
+  onSave={onSave}
+/>
+```
+
+Merge order: Chinese fallback → the `locale` dictionary → `messages` overrides. Define `messages` outside the component or memoize it to keep the reference stable.
+
+### Option 2: provider (one language for several components)
+
+Wrap the page in `PerioI18nProvider` and inner components inherit it — no per-component props needed:
+
+```tsx
+import { PerioI18nProvider, PerioChartBoard, PerioRecognizeCompare } from '@kqstone/perio-chart';
+
+<PerioI18nProvider locale={lang} messages={customMessages}>
+  <PerioChartBoard chartData={data} onToothChange={onToothChange} />
+  <PerioRecognizeCompare /* ... */ />
+</PerioI18nProvider>
+```
+
+A component's own `locale` / `messages` props win over the provider: pass neither to inherit fully; pass either to re-merge from the props (`messages` alone keeps the provider's language, `locale` alone switches language), without stacking the provider's overrides.
+
+Host components can read the current language and strings:
+
+```tsx
+import { usePerioI18n, getToothTypeLabel } from '@kqstone/perio-chart';
+
+const { locale, messages, toothTypeLabel } = usePerioI18n(); // inside PerioI18nProvider; Chinese defaults without one
+getToothTypeLabel('crown', 'en'); // 'Crown', no React context needed
+```
+
+### Exports
+
+| Export | Description |
+|---|---|
+| `PerioLocale` (type) | `'zh' \| 'en'` |
+| `PerioMessages` (type) | All message keys (tooth types, buccal/lingual/palatal, mesial/middle/distal, touch keypad, workspace save/recognition copy, …) |
+| `PERIO_MESSAGES` | Built-in dictionaries `{ zh, en }` for host-side merging |
+| `PerioI18nProvider` | `{ locale?, messages?, children }`, `locale` defaults to `'zh'` |
+| `usePerioI18n()` | Returns `PerioI18nValue`: `{ locale, messages, toothTypeLabel(type) }` |
+| `resolvePerioMessages(locale?, overrides?)` | Full message table using the merge order above |
+| `getToothTypeLabel(type, locale?, overrides?)` | A single tooth-type label |
+
+Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 桥体 / Pontic, 活动义齿 / Removable, 缺失 / Missing. Display copy only — the stored type keys (`natural` / `implant` / `crown` / `bridge` / `removable` / `missing`), QR payloads and the DSL are unchanged.
+
+### Scope and notes
+
+- Covered: chart entry labels, the tooth-type picker, the touch keypad, workspace save/image-recognition copy, and recognition comparison. Paper-chart template management (`PerioTemplatesPage` / `PerioTemplateEditor`) is not localized yet and stays Chinese.
+- Index abbreviations PD / GM / BOP / PI / MOB / FURC and the Right / Left markers are identical in both languages.
+- Ant Design's own components (date pickers, pagination, …) follow the host's `ConfigProvider locale`, independent of this package's `locale`; an English UI needs both (e.g. `antd/locale/en_US`).
+- No built-in third language: start from `'en'` and pass a full translation through `messages` (keys are listed in the `PerioMessages` type); omitted keys fall back to English/Chinese.
+
 ## Main exports
 
 - Components: `PerioChartWorkspace` (full workspace with summary stats, save, and image-recognition comparison), `PerioChartBoard` (chart grid), `ToothColumn` (single tooth), `PerioRecognizeCompare`, `PerioTemplatesPage` / `PerioTemplateEditor` (paper-chart recognition templates).
 - Data helpers: `buildChartData`, `createDefaultChartData`, `mergeChartFillEmpty`, `chartHasMeaningfulData`, and the `BuildChartDataOptions` / `ChartData` / `ToothData` types.
 - QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
 - Undo/redo: `useChartHistory` (snapshot stack, 50 steps; same-site edits merge by `coalesceKey`, batch changes such as QR/voice import use `transaction: true` as one step; the host bundles chart data with its own inputs and applies snapshots returned by `undo()`/`redo()`). The optional `syncChartData` prop on `PerioChartWorkspace` lets the host push data back after undo/import without remounting.
+- i18n: `PerioI18nProvider`, `usePerioI18n`, `PERIO_MESSAGES`, `resolvePerioMessages`, `getToothTypeLabel`, and the `PerioLocale` / `PerioMessages` types (see "Internationalization" above).
 - Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, etc.
 
 See `packages/perio-chart/src/index.ts` in the repo for the full list. PRA, trend charts and patient management live in the repo's `apps/web`, not in this package.

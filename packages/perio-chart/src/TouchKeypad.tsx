@@ -14,6 +14,7 @@ import {
   type KeypadPlacement,
   type TouchKeypadContextValue,
 } from './touchKeypadLogic';
+import { usePerioI18n, type PerioMessages } from './i18n';
 
 const ROMAN = ['0', 'I', 'II', 'III', 'IV'];
 
@@ -31,28 +32,25 @@ function neighbourCell(currentTabIndex: number | undefined, dir: 1 | -1): HTMLEl
   return dir === 1 ? (cells[0] ?? null) : (cells[cells.length - 1] ?? null);
 }
 
-function displayValue(target: EntryTarget): string {
+function displayValue(target: EntryTarget, m: PerioMessages): string {
   const { kind, value } = target;
-  if (kind === 'bop' || kind === 'pi') return value ? '阳性' : '阴性';
-  if (value == null) return '空';
+  if (kind === 'bop' || kind === 'pi') return value ? m.positive : m.negative;
+  if (value == null) return m.empty;
   if (kind === 'mob' || kind === 'furc') return ROMAN[Number(value)] ?? String(value);
   return String(value);
 }
 
-const KIND_HINT: Record<EntryKind, string> = {
-  pd: '点数字录入并自动跳下一格；两位数先点 +10 再点个位',
-  gm: '点数字录入并自动跳下一格；负值先点「− 负」，两位数先点 +10',
-  bop: '点阳性 / 阴性录入并自动跳下一格',
-  pi: '点阳性 / 阴性录入并自动跳下一格',
-  mob: '点分级录入并自动跳下一格',
-  furc: '点分级录入并自动跳下一格',
-};
+const kindHint = (m: PerioMessages): Record<EntryKind, string> => ({
+  pd: m.hintPd, gm: m.hintGm, bop: m.hintToggle, pi: m.hintToggle,
+  mob: m.hintGrade, furc: m.hintGrade,
+});
 
 export const TouchKeypadProvider: React.FC<{
   /** False in read-only boards: tapping cells never opens the panel. */
   enabled?: boolean;
   children: React.ReactNode;
 }> = ({ enabled = true, children }) => {
+  const { messages: m } = usePerioI18n();
   const [target, setTarget] = useState<EntryTarget | null>(null);
   const [activeEl, setActiveEl] = useState<HTMLElement | null>(null);
   const [placement, setPlacement] = useState<KeypadPlacement>('bottom');
@@ -220,30 +218,30 @@ export const TouchKeypadProvider: React.FC<{
             {keyButton('+10', () => setPlus10((v) => !v), {
               className: `perio-keypad-plus10 ${plus10 ? 'is-on' : ''}`,
             })}
-            {keyButton('− 负', () => setNegative((v) => !v), {
+            {keyButton(m.negativeButton, () => setNegative((v) => !v), {
               className: `perio-keypad-negative ${negative ? 'is-on' : ''}`,
               disabled: kind === 'pd',
-              ariaLabel: kind === 'pd' ? '负号（PD 不可用）' : '负号切换',
+              ariaLabel: kind === 'pd' ? m.negativeUnavailablePd : m.negativeToggle,
             })}
           </div>
           <div className="perio-keypad-actions">
-            {keyButton('清空', () => commitAndAdvance(null))}
-            {keyButton('⌫ 退格', () => commitStay(null))}
-            {keyButton('下一格 ›', () => move(1), { className: 'perio-keypad-next' })}
+            {keyButton(m.clear, () => commitAndAdvance(null))}
+            {keyButton(m.backspace, () => commitStay(null))}
+            {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
           </div>
         </>
       );
     } else if (kind === 'bop' || kind === 'pi') {
       keys = (
         <div className="perio-keypad-choices">
-          {keyButton('阳性', () => commitAndAdvance(true), {
+          {keyButton(m.positive, () => commitAndAdvance(true), {
             className: `perio-keypad-positive ${value === true ? 'is-on' : ''}`,
           })}
-          {keyButton('阴性', () => commitAndAdvance(false), {
+          {keyButton(m.negative, () => commitAndAdvance(false), {
             className: `perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`,
           })}
-          {keyButton('清空', () => commitAndAdvance(false))}
-          {keyButton('下一格 ›', () => move(1), { className: 'perio-keypad-next' })}
+          {keyButton(m.clear, () => commitAndAdvance(false))}
+          {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
         </div>
       );
     } else {
@@ -257,10 +255,10 @@ export const TouchKeypadProvider: React.FC<{
               })}
             </React.Fragment>
           ))}
-          {keyButton('清空', () => commitAndAdvance(null), {
+          {keyButton(m.clear, () => commitAndAdvance(null), {
             className: value == null ? 'perio-keypad-clear-on' : '',
           })}
-          {keyButton('下一格 ›', () => move(1), { className: 'perio-keypad-next' })}
+          {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
         </div>
       );
     }
@@ -273,17 +271,17 @@ export const TouchKeypadProvider: React.FC<{
         <div
           className={`perio-touch-keypad perio-touch-keypad-${placement}`}
           role="group"
-          aria-label={`触摸录入键盘 ${target.label}`}
+          aria-label={`${m.keypadAria} ${target.label}`}
         >
           <div className="perio-keypad-head">
             <span className="perio-keypad-title">
-              正在录入 <strong>{target.label}</strong>
+              {m.entering} <strong>{target.label}</strong>
             </span>
-            <span className="perio-keypad-current">{displayValue(target)}</span>
-            <span className="perio-keypad-hint">{KIND_HINT[target.kind]}</span>
+            <span className="perio-keypad-current">{displayValue(target, m)}</span>
+            <span className="perio-keypad-hint">{kindHint(m)[target.kind]}</span>
             <span className="perio-keypad-head-actions">
-              {keyButton('‹ 上一格', () => move(-1), { className: 'perio-keypad-nav' })}
-              {keyButton('×', close, { className: 'perio-keypad-close', ariaLabel: '关闭键盘' })}
+              {keyButton(m.prevCell, () => move(-1), { className: 'perio-keypad-nav' })}
+              {keyButton('×', close, { className: 'perio-keypad-close', ariaLabel: m.closeKeypad })}
             </span>
           </div>
           {keys}

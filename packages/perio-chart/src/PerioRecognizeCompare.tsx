@@ -4,6 +4,7 @@ import { PerioChartBoard } from './PerioChartBoard';
 import { groupUncertainByTooth } from './types';
 import type { ChartData, ToothData, ToothFieldValue } from './types';
 import type { PerioItem } from './visibleItems';
+import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
 
 const { Text } = Typography;
@@ -19,10 +20,11 @@ const DefaultSourcePane: React.FC<{
   fileName?: string;
   fileType?: string | null;
 }> = ({ objectUrl, fileName, fileType }) => {
+  const { messages: m } = usePerioI18n();
   if (objectUrl && isPdfName(fileName, fileType)) {
     return (
       <iframe
-        title={fileName || '牙周检查表原件'}
+        title={fileName || m.originalChart}
         src={objectUrl}
         style={{ width: '100%', height: '70vh', border: 0, background: '#fff' }}
       />
@@ -32,12 +34,12 @@ const DefaultSourcePane: React.FC<{
     return (
       <img
         src={objectUrl}
-        alt={fileName || '牙周检查表原件'}
+        alt={fileName || m.originalChart}
         style={{ width: '100%', display: 'block' }}
       />
     );
   }
-  return <Text type="secondary">未提供原图{fileName ? `：${fileName}` : ''}</Text>;
+  return <Text type="secondary">{m.noOriginal}{fileName ? `：${fileName}` : ''}</Text>;
 };
 
 export const PerioRecognizeCompare: React.FC<{
@@ -55,6 +57,8 @@ export const PerioRecognizeCompare: React.FC<{
   footer?: React.ReactNode;
   sourceLabel?: string;
   boardLabel?: string;
+  locale?: PerioLocale;
+  messages?: Partial<PerioMessages>;
 }> = ({
   chartData,
   cellConfidence,
@@ -68,30 +72,37 @@ export const PerioRecognizeCompare: React.FC<{
   visibleItems,
   warnings,
   footer,
-  sourceLabel = '原图',
-  boardLabel = '识别草稿（可改）',
+  sourceLabel,
+  boardLabel,
+  locale,
+  messages,
 }) => {
+  const outer = usePerioI18n();
+  const m = locale || messages ? resolvePerioMessages(locale ?? outer.locale, messages) : outer.messages;
   const uncertainByTooth = useMemo(
     () => groupUncertainByTooth(cellConfidence || {}),
     [cellConfidence],
   );
 
   return (
+    <PerioI18nProvider locale={locale ?? outer.locale} messages={messages}>
     <div>
       <div className="perio-compare">
         <div className="perio-compare-source">
-          <div className="perio-compare-source-label">{sourceLabel}</div>
+          <div className="perio-compare-source-label">{sourceLabel ?? m.originalImage}</div>
           {sourcePane ?? (
             <DefaultSourcePane objectUrl={objectUrl} fileName={fileName} fileType={fileType} />
           )}
         </div>
         <div className="perio-compare-board">
-          <div className="perio-compare-source-label">{boardLabel}</div>
+          <div className="perio-compare-source-label">{boardLabel ?? m.recognitionDraft}</div>
           <PerioChartBoard
             chartData={chartData}
             compact={compact}
             invertLingual={invertLingual}
             visibleItems={visibleItems}
+            locale={locale ?? outer.locale}
+            messages={messages}
             uncertainByTooth={uncertainByTooth}
             onToothChange={onToothChange}
           />
@@ -106,5 +117,6 @@ export const PerioRecognizeCompare: React.FC<{
       ) : null}
       {footer ? <div style={{ marginTop: 8 }}>{footer}</div> : null}
     </div>
+    </PerioI18nProvider>
   );
 };

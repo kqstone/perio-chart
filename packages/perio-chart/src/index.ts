@@ -37,6 +37,8 @@ export type {
   UseChartHistoryResult,
 } from './useChartHistory';
 export { PerioChartBoard } from './PerioChartBoard';
+export { PERIO_MESSAGES, PerioI18nProvider, getToothTypeLabel, resolvePerioMessages, usePerioI18n } from './i18n';
+export type { PerioI18nValue, PerioLocale, PerioMessages } from './i18n';
 export { ALL_PERIO_ITEMS, PERIO_ITEM_LABELS, normalizeVisibleItems } from './visibleItems';
 export type { PerioItem } from './visibleItems';
 export { ToothColumn } from './ToothColumn';
