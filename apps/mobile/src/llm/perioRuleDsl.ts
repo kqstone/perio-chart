@@ -169,7 +169,8 @@ export type DslDiagnosticCode =
   | 'NON_PROBABLE_IGNORED'
   | 'OUT_OF_SCOPE'
   | 'KEEP_SKIPPED'
-  | 'MISSING_CLEARED';
+  | 'MISSING_CLEARED'
+  | 'DELTA_NO_BASE';
 
 export interface DslDiagnostic {
   code: DslDiagnosticCode;
@@ -225,7 +226,15 @@ export type DepthRuleValue =
       buccal: [number | null, number | null, number | null];
       lingual: [number | null, number | null, number | null];
     }
-  | { kind: 'clear' };
+  | { kind: 'clear' }
+  | {
+      kind: 'delta';
+      /** +1 = increase existing values, -1 = decrease existing values. */
+      sign: 1 | -1;
+      min: number;
+      max: number;
+      randomMode?: DslRandomMode;
+    };
 
 export interface FlagOp {
   sites: SiteCoord[];
@@ -1258,6 +1267,61 @@ function parseDepthValue(
   return null;
 }
 
+/**
+ * Parse a relative delta magnitude (`-= 1-4~s` / `+= 2`): the amount each
+ * already-recorded site moves, sampled per site when a range is given.
+ * Magnitude is always non-negative; direction comes from the operator.
+ */
+function parseDeltaValue(
+  rawValue: string,
+  sign: 1 | -1,
+  field: 'PD' | 'REC',
+  diagnostics: DslDiagnostic[],
+  warnings: string[],
+  line: number,
+  tooth?: number,
+): DepthRuleValue | null {
+  const range = parseRangeValue(rawValue, field, diagnostics, warnings, line, tooth);
+  if (!range) {
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'INVALID_VALUE',
+      severity: 'error',
+      line,
+      tooth,
+      message: `无法解析相对增减量 "${rawValue.trim()}"`,
+      hint: '相对增减示例: PD: 11 ALL -= 1-4~s（在原值上随机减少1-4mm）或 PD: 11 ALL += 2',
+    });
+    return null;
+  }
+  if (range.min < 0) {
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'INVALID_VALUE',
+      severity: 'error',
+      line,
+      tooth,
+      message: `相对增减量不能为负数 "${rawValue.trim()}"，方向由 += / -= 决定`,
+      hint: '示例: PD: 11 ALL -= 1-4~s',
+    });
+    return null;
+  }
+  return {
+    kind: 'delta',
+    sign,
+    min: range.min,
+    max: range.max,
+    ...(range.randomMode ? { randomMode: range.randomMode } : {}),
+  };
+}
+
+/** Split `lhs -= rhs` / `lhs += rhs`; returns null when no delta operator. */
+function splitDeltaOperator(
+  text: string,
+): { lhs: string; sign: 1 | -1; rhs: string } | null {
+  const match = text.match(/^(.*?)\s*(\+=|-=)\s*(.+)$/);
+  if (!match) return null;
+  return { lhs: match[1].trim(), sign: match[2] === '+=' ? 1 : -1, rhs: match[3].trim() };
+}
+
 function splitTargetAndSites(lhs: string): { toothSpec: string; siteSpec: string } {
   const tokens = lhs.trim().split(/\s+/).filter(Boolean);
   if (tokens.length <= 1) {
@@ -1610,7 +1674,7 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
         continue;
       }
 
-      const sepMatch = clause.match(/^([A-Z_]+)\s*([:=])\s*(.*)$/i);
+      const sepMatch = clause.match(/^([A-Z_]+)\s*(\+=|-=|[:=])\s*(.*)$/i);
       if (!sepMatch) {
         pushDiagnostic(diagnostics, warnings, {
           code: 'INVALID_LINE',
@@ -1650,15 +1714,26 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
           const fieldKey = isRec ? 'REC' : 'PD';
           let siteSpec = 'ALL';
           let valStr = rhsRaw;
+          let deltaSign: 1 | -1 | null = sep === '+=' ? 1 : sep === '-=' ? -1 : null;
           if (sep === ':') {
-            const eqIdx = rhsRaw.indexOf('=');
-            if (eqIdx !== -1) {
-              siteSpec = rhsRaw.slice(0, eqIdx).trim() || 'ALL';
-              valStr = rhsRaw.slice(eqIdx + 1).trim();
+            const delta = splitDeltaOperator(rhsRaw);
+            if (delta) {
+              siteSpec = delta.lhs || 'ALL';
+              valStr = delta.rhs;
+              deltaSign = delta.sign;
+            } else {
+              const eqIdx = rhsRaw.indexOf('=');
+              if (eqIdx !== -1) {
+                siteSpec = rhsRaw.slice(0, eqIdx).trim() || 'ALL';
+                valStr = rhsRaw.slice(eqIdx + 1).trim();
+              }
             }
           }
           const parsedSites = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-          const val = parseDepthValue(valStr, siteSpec, fieldKey, diagnostics, warnings, line, singleTooth);
+          const val =
+            deltaSign !== null
+              ? parseDeltaValue(valStr, deltaSign, fieldKey, diagnostics, warnings, line, singleTooth)
+              : parseDepthValue(valStr, siteSpec, fieldKey, diagnostics, warnings, line, singleTooth);
           if (val) {
             if (isRec) {
               program.recRules.push({ teeth, sites: parsedSites.sites, value: val, mode, line });
@@ -1890,33 +1965,36 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
       case 'PD':
       case 'REC':
       case 'GM': {
+        const delta = splitDeltaOperator(body);
         const eqIdx = body.indexOf('=');
-        if (eqIdx === -1) {
+        if (!delta && eqIdx === -1) {
           pushDiagnostic(diagnostics, warnings, {
             code: 'MISSING_EQUALS',
             severity: 'error',
             line,
             message: `${cmd} 指令缺少 "=": ${stmt}`,
-            hint: `示例: ${cmd}: 16 PROX = 5-8`,
+            hint: `示例: ${cmd}: 16 PROX = 5-8；相对增减: ${cmd}: 11 ALL -= 1-4~s`,
           });
           break;
         }
-        const lhs = body.slice(0, eqIdx).trim();
-        const rhs = body.slice(eqIdx + 1).trim();
+        const lhs = delta ? delta.lhs : body.slice(0, eqIdx).trim();
+        const rhs = delta ? delta.rhs : body.slice(eqIdx + 1).trim();
         const { toothSpec, siteSpec } = splitTargetAndSites(lhs);
         const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
         const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
         const { sites } = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
         const isRec = cmd === 'REC' || cmd === 'GM';
-        const val = parseDepthValue(
-          rhs,
-          siteSpec,
-          isRec ? 'REC' : 'PD',
-          diagnostics,
-          warnings,
-          line,
-          singleTooth,
-        );
+        const val = delta
+          ? parseDeltaValue(rhs, delta.sign, isRec ? 'REC' : 'PD', diagnostics, warnings, line, singleTooth)
+          : parseDepthValue(
+              rhs,
+              siteSpec,
+              isRec ? 'REC' : 'PD',
+              diagnostics,
+              warnings,
+              line,
+              singleTooth,
+            );
         if (teeth.length > 0 && val) {
           if (isRec) {
             program.recRules.push({ teeth, sites, value: val, mode, line });
@@ -2236,6 +2314,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
 
   const affectedTeethSet = new Set<number>();
   let keepSkippedCount = 0;
+  let deltaAppliedSites = 0;
+  let deltaSkippedEmptySites = 0;
 
   const noteKeepSkipped = (line: number, fdi: number, label: string) => {
     keepSkippedCount += 1;
@@ -2355,6 +2435,62 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     return true;
   };
 
+  /**
+   * Relative delta (`-= 1-4~s`): move each already-recorded site by a sampled
+   * amount, clamped to the field range. Empty (null) sites stay empty — a
+   * delta never fabricates a base value. Delta inherently modifies existing
+   * records, so @KEEP does not block it.
+   */
+  const applyDeltaSite = (
+    tooth: ToothData,
+    fdi: number,
+    field: 'PD' | 'REC',
+    site: SiteCoord,
+    value: Extract<DepthRuleValue, { kind: 'delta' }>,
+    line: number,
+  ): boolean => {
+    const arr =
+      field === 'PD'
+        ? site.side === 'buccal'
+          ? tooth.probing_depth_buccal
+          : tooth.probing_depth_lingual
+        : site.side === 'buccal'
+          ? tooth.recession_buccal
+          : tooth.recession_lingual;
+    const current = arr[site.index];
+    if (current == null) {
+      deltaSkippedEmptySites += 1;
+      return false;
+    }
+    const amount = sampleRangeValue(
+      value,
+      baseSeed,
+      legacyRng,
+      fdi,
+      site.side,
+      site.index,
+      field === 'PD' ? 1 : 2,
+    );
+    const minAllowed = field === 'REC' ? GM_SIGN_CONTRACT.minMm : PD_LIMITS.minMm;
+    const maxAllowed = field === 'REC' ? GM_SIGN_CONTRACT.maxMm : PD_LIMITS.maxMm;
+    const next = Math.min(maxAllowed, Math.max(minAllowed, current + value.sign * amount));
+    arr[site.index] = next === 0 ? 0 : next;
+    deltaAppliedSites += 1;
+    void line;
+    return true;
+  };
+
+  const noteDeltaNoBase = (line: number, fdi: number, label: string) => {
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'DELTA_NO_BASE',
+      severity: 'warning',
+      line,
+      tooth: fdi,
+      message: `${fdi} ${label} 无已录入位点，相对增减无原值可改，已跳过`,
+      hint: '先录入该牙数值，再说增加/减少；或直接说改成具体数值',
+    });
+  };
+
   if (scopeFieldsSet.has('PD')) {
     for (const rule of program.pdRules) {
       const mode = resolveMode(rule.mode);
@@ -2375,7 +2511,15 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         }
 
         let changed = false;
-        if (rule.value.kind === 'clear') {
+        if (rule.value.kind === 'delta') {
+          let applied = 0;
+          for (const site of rule.sites) {
+            if (applyDeltaSite(tooth, fdi, 'PD', site, rule.value, line)) applied += 1;
+            assignedPdSites.add(`${fdi}.${site.side}.${site.index}`);
+          }
+          if (applied === 0) noteDeltaNoBase(line, fdi, 'PD');
+          changed = applied > 0;
+        } else if (rule.value.kind === 'clear') {
           for (const site of rule.sites) {
             writeDepthSite(tooth, fdi, 'PD', site.side, site.index, null, 'ovr', line);
             assignedPdSites.add(`${fdi}.${site.side}.${site.index}`);
@@ -2449,7 +2593,14 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         }
 
         let changed = false;
-        if (rule.value.kind === 'clear') {
+        if (rule.value.kind === 'delta') {
+          let applied = 0;
+          for (const site of rule.sites) {
+            if (applyDeltaSite(tooth, fdi, 'REC', site, rule.value, line)) applied += 1;
+          }
+          if (applied === 0) noteDeltaNoBase(line, fdi, 'GM');
+          changed = applied > 0;
+        } else if (rule.value.kind === 'clear') {
           for (const site of rule.sites) {
             writeDepthSite(tooth, fdi, 'REC', site.side, site.index, null, 'ovr', line);
             changed = true;
@@ -2867,7 +3018,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     summaryLines.push(`缺失牙：${program.missingTeeth.filter((t) => scopeTeethSet.has(t)).join(', ')}`);
   }
   if (scopeFieldsSet.has('PD') && program.pdRules.length > 0) {
-    summaryLines.push(`异常 PD 规则：${program.pdRules.length} 条`);
+    summaryLines.push(`PD 规则：${program.pdRules.length} 条`);
   }
   if (program.defaultPdRange !== null && pdDefaultFilledSites > 0) {
     summaryLines.push(
@@ -2881,6 +3032,12 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     summaryLines.push(
       `未提及牙：${unmentionedTeethFilled} 颗按健康默认填（${[...involvedFields].join('/')}）`,
     );
+  }
+  if (deltaAppliedSites > 0) {
+    summaryLines.push(`相对增减已应用 ${deltaAppliedSites} 个位点`);
+  }
+  if (deltaSkippedEmptySites > 0 && deltaAppliedSites === 0) {
+    summaryLines.push(`相对增减跳过 ${deltaSkippedEmptySites} 个未录入位点（无原值）`);
   }
   if (keepSkippedCount > 0) {
     summaryLines.push(`按 @KEEP 保留原值：${keepSkippedCount} 处`);
@@ -2980,6 +3137,7 @@ export function buildPerioLlmSystemPrompt(options?: {
     '- 增量录入默认 @KEEP（只填空白位点，不覆盖已有记录）；只有用户明确说修改/重测已有值时，才在对应行前加 @OVR（或独立行写 @OVR）。',
     '- 当用户只针对特定牙位修改（如“修改右上1-7”），首行输出 SCOPE_TEETH: 11-17。',
     '- 当用户只针对特定指数修改（如“只改PD”），输出 SCOPE_FIELDS: PD。',
+    '- 相对增减（重要）：用户说“减少/降低/加深/增加 X mm”“随机减少1-4mm”这类在原值上增减的，必须用相对增减语法 @OVR PD: 11 ALL -= 1-4~s，本地会按每个位点的原值逐点计算。严禁自行猜测原值并换算成绝对值区间（如把“减少1-4”写成 = 2-5）；你不知道各位点原值。未录入位点本地会自动跳过。',
     ...constraints,
     ...chartContextSection,
     ...incrementalSection,
@@ -2993,6 +3151,7 @@ export function buildPerioLlmSystemPrompt(options?: {
     'PD_DEFAULT: <min>-<max>[~s|~t|~adj]',
     '[@OVR|@KEEP] PD: <牙位> <位点> = <单值 | min-max[~s|~t|~adj] | 颊3点/舌3点 | _ | CLR>',
     '[@OVR|@KEEP] GM: <牙位> <位点> = <单值 | min-max[~s|~t|~adj] | 颊3点/舌3点 | _ | CLR>',
+    '相对增减: @OVR PD: <牙位> <位点> -= <单值 | min-max[~s|~t|~adj]>（在已录入原值上减少；增加用 +=；GM 同理）',
     '[@OVR|@KEEP] BOP: <牙位> <位点 | +MB,-DB | NONE | _ | CLR>',
     '[@OVR|@KEEP] PI: <牙位> <位点 | +M,-D | NONE | _ | CLR>',
     '[@OVR|@KEEP] MOB: <牙位> = <0|1|2|3 | _ | CLR>',
@@ -3038,5 +3197,11 @@ export function buildPerioLlmSystemPrompt(options?: {
     'MOB: 46 = 1',
     'FURC: 46 B = 2',
     'BOP: 21 NONE',
+    '',
+    '【示例 6（相对增减，禁止换算成绝对值）】',
+    '输入：11的PD随机减少1-4mm，46颊侧PD加深2mm',
+    '输出：',
+    '@OVR PD: 11 ALL -= 1-4~s',
+    '@OVR PD: 46 B += 2',
   ].join('\n');
 }

@@ -602,3 +602,75 @@ describe('prompt context summary and new syntax guidance', () => {
     expect(prompt).toContain(String(ALL_FDI_TEETH.length - 32 + 18)); // '18'
   });
 });
+
+describe('relative delta (+= / -=)', () => {
+  const baseWith11 = () => {
+    const chart = createDefaultChartData();
+    chart['11'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [6, 5, 7],
+      probing_depth_lingual: [6, null, 4],
+    };
+    return chart;
+  };
+
+  it('随机减少1-4mm: each recorded site drops by 1-4, empty stays empty', () => {
+    const res = applyPerioRuleDsl('@OVR PD: 11 ALL -= 1-4~s', {
+      baseChart: baseWith11(),
+      resetScopedFields: false,
+      seed: 42,
+    });
+    const before = { b: [6, 5, 7], l: [6, null, 4] as Array<number | null> };
+    res.chartData['11'].probing_depth_buccal.forEach((v, i) => {
+      expect(v).not.toBeNull();
+      expect(before.b[i] - (v as number)).toBeGreaterThanOrEqual(1);
+      expect(before.b[i] - (v as number)).toBeLessThanOrEqual(4);
+    });
+    expect(res.chartData['11'].probing_depth_lingual[1]).toBeNull();
+    expect(res.summaryLines.join('；')).toContain('相对增减已应用 5 个位点');
+    expect(res.summaryLines.join('；')).not.toContain('异常 PD');
+    expect((res.diagnostics ?? []).filter((d) => d.severity === 'error')).toEqual([]);
+  });
+
+  it('fixed increase clamps at range max and works in compound lines', () => {
+    const chart = baseWith11();
+    chart['11'].probing_depth_buccal = [19, 5, 7];
+    const res = applyPerioRuleDsl('11 PD:B+=2', {
+      baseChart: chart,
+      resetScopedFields: false,
+      autoFillMentionedSites: false,
+    });
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([20, 7, 9]);
+    expect(res.chartData['11'].probing_depth_lingual).toEqual([6, null, 4]);
+  });
+
+  it('delta without base values warns DELTA_NO_BASE and fabricates nothing', () => {
+    const res = applyPerioRuleDsl('@OVR PD: 11 ALL -= 1-4~s', {
+      baseChart: createDefaultChartData(),
+      resetScopedFields: false,
+      autoFillMentionedSites: false,
+    });
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([null, null, null]);
+    expect((res.diagnostics ?? []).some((d) => d.code === 'DELTA_NO_BASE')).toBe(true);
+  });
+
+  it('GM delta and negative magnitude rejection', () => {
+    const chart = createDefaultChartData();
+    chart['16'] = { ...createDefaultToothData(), recession_buccal: [2, 1, 0] };
+    const res = applyPerioRuleDsl('@OVR GM: 16 B -= 1', {
+      baseChart: chart,
+      resetScopedFields: false,
+    });
+    expect(res.chartData['16'].recession_buccal).toEqual([1, 0, -1]);
+
+    const bad = parsePerioRuleDsl('PD: 11 ALL -= -2');
+    expect(bad.pdRules).toEqual([]);
+    expect((bad.diagnostics ?? []).some((d) => d.severity === 'error')).toBe(true);
+  });
+
+  it('prompt teaches relative delta and forbids absolute conversion', () => {
+    const prompt = buildPerioLlmSystemPrompt({ incremental: true });
+    expect(prompt).toContain('@OVR PD: 11 ALL -= 1-4~s');
+    expect(prompt).toContain('严禁自行猜测原值并换算成绝对值区间');
+  });
+});
