@@ -24,6 +24,12 @@ import {
 } from '../llm/perioRuleDsl';
 import { convertTextToPerioDsl } from '../llm/llmClient';
 import { guardPdDefault, resolveEntryMode } from '../llm/applyVoiceEntry';
+import {
+  buildChartStructureSummary,
+  getPreviousRound,
+  hasContinuationCue,
+  setPreviousRound,
+} from '../llm/entryContext';
 import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
 
@@ -146,6 +152,8 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
     try {
+      const previousRound = getPreviousRound();
+      const carriedOver = Boolean(previousRound) && hasContinuationCue(speechText);
       const output = await convertTextToPerioDsl({
         inputText: speechText,
         config,
@@ -153,10 +161,13 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
         uiScopeFields: resolvedUiScopeFields,
         currentChart,
         incremental: entryMode.incremental,
+        previousRound: carriedOver && previousRound ? previousRound : undefined,
+        chartStructureSummary: buildChartStructureSummary(currentChart),
       });
       const guarded = guardPdDefault(output, speechText, entryMode.incremental);
       setDslText(guarded.dslText);
       setSeed((s) => s + 1);
+      setPreviousRound({ inputText: speechText, dslText: guarded.dslText });
       if (guarded.stripped) {
         message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
       } else {
@@ -171,6 +182,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
   const handleApply = () => {
     if (!previewResult) return;
+    if (speechText.trim() && dslText.trim()) {
+      setPreviousRound({ inputText: speechText, dslText });
+    }
     onApplyChart(
       previewResult.chartData,
       previewResult.summaryLines.join('；') || `已更新 ${previewResult.affectedTeeth.length} 颗牙`,

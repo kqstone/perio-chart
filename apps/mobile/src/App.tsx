@@ -22,6 +22,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ZoomableBoard } from './components/ZoomableBoard';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
 import { generateAndApplyEntry } from './llm/applyVoiceEntry';
+import { clearPreviousRound } from './llm/entryContext';
 import { normalizeVoiceText } from './llm/voiceNormalize';
 import {
   loadLlmConfig,
@@ -182,6 +183,7 @@ function MobileWorkspace() {
       onOk: () => {
         setUndoSnapshot(chartData);
         setChartData(createDefaultChartData());
+        clearPreviousRound();
         message.success('已新建空白检查表');
       },
     });

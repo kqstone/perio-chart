@@ -2,6 +2,13 @@ import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
 import { convertTextToPerioDsl } from './llmClient';
 import {
+  buildChartStructureSummary,
+  getPreviousRound,
+  hasContinuationCue,
+  setPreviousRound,
+  type PreviousRound,
+} from './entryContext';
+import {
   applyPerioRuleDsl,
   formatDiagnosticsForRepair,
   hashStringToSeed,
@@ -66,6 +73,8 @@ export interface GenerateAndApplyOptions {
   autoFillMentionedSites: boolean;
   uiScopeTeeth?: number[] | null;
   uiScopeFields?: PerioDslField[] | null;
+  /** Optional override for the stored previous round (useful for tests). */
+  previousRound?: PreviousRound | null;
   /** Injectable for tests; defaults to the real LLM call. */
   convertFn?: typeof convertTextToPerioDsl;
 }
@@ -76,6 +85,7 @@ export interface GenerateAndApplyResult {
   incremental: boolean;
   pdDefaultStripped: boolean;
   summaryText: string;
+  carriedOver: boolean;
   repairAttempted?: boolean;
   repairSucceeded?: boolean;
 }
@@ -87,6 +97,11 @@ export async function generateAndApplyEntry(
   const mode = resolveEntryMode(options.currentChart, options);
   const convert = options.convertFn ?? convertTextToPerioDsl;
   const stableSeed = hashStringToSeed(options.inputText);
+  const candidatePreviousRound =
+    options.previousRound !== undefined ? options.previousRound : getPreviousRound();
+  const carriedOver = Boolean(candidatePreviousRound) && hasContinuationCue(options.inputText);
+  const carriedPreviousRound = carriedOver ? candidatePreviousRound : undefined;
+  const chartStructureSummary = buildChartStructureSummary(options.currentChart);
 
   const rawDsl = await convert({
     inputText: options.inputText,
@@ -95,6 +110,8 @@ export async function generateAndApplyEntry(
     uiScopeFields: options.uiScopeFields,
     currentChart: options.currentChart,
     incremental: mode.incremental,
+    previousRound: carriedPreviousRound ?? undefined,
+    chartStructureSummary,
   });
 
   const applyWithGuard = (candidateRaw: string) => {
@@ -136,6 +153,8 @@ export async function generateAndApplyEntry(
         uiScopeFields: options.uiScopeFields,
         currentChart: options.currentChart,
         incremental: mode.incremental,
+        previousRound: carriedPreviousRound ?? undefined,
+        chartStructureSummary,
       });
       const candidate = applyWithGuard(repairedRaw);
       const repairedErrors = (candidate.result.diagnostics ?? []).filter((d) => d.severity === 'error');
@@ -148,6 +167,11 @@ export async function generateAndApplyEntry(
     }
   }
 
+  setPreviousRound({
+    inputText: options.inputText,
+    dslText: best.dslText,
+  });
+
   const summaryText =
     best.result.summaryLines.join('；') || `已更新 ${best.result.affectedTeeth.length} 颗牙`;
   return {
@@ -156,6 +180,7 @@ export async function generateAndApplyEntry(
     incremental: mode.incremental,
     pdDefaultStripped: best.stripped,
     summaryText,
+    carriedOver,
     repairAttempted,
     repairSucceeded,
   };
