@@ -1278,7 +1278,13 @@ body { background: #f8fafc; }
 }
 .date-select-link:hover { text-decoration: underline; }
 .date-select-hint {
-  margin: 6px 2px 0;
+  /* .date-list is width:max-content; keep this hint from stretching the
+     column in select mode — wrap to the width set by the date rows. */
+  width: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0 0;
+  padding: 0 2px;
   font-size: 11px;
   line-height: 1.45;
   color: #64748b;
