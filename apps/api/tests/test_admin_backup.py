@@ -138,9 +138,12 @@ async def test_desktop_defaults_and_directory_rules(client, desktop_env):
     )
     assert res.status_code == 403, res.text
     # System/install directories are refused even from loopback.
+    system_dir = (
+        r"C:\Windows\perio-backups" if os.name == "nt" else "/usr/local/backups"
+    )
     res = await client.put(
         "/api/admin/backups/config",
-        json={**payload, "directory": "/usr/local/backups"},
+        json={**payload, "directory": system_dir},
         headers={**admin, "Host": "127.0.0.1"},
     )
     assert res.status_code == 400, res.text
