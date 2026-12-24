@@ -1,10 +1,11 @@
 name: Docker Release
 
+# Docker images build from main only (latest + sha-<short>). A v*
+# tag push only publishes npm; the tagged commit already built its
+# images when it landed on main, so rebuilding here was duplicate.
 on:
   push:
     branches: [main]
-    tags:
-      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -32,8 +33,8 @@ jobs:
             dockerfile: apps/web/Dockerfile
     steps:
       - uses: actions/checkout@v4
-      # Path filter as a step (not a trigger filter) so v* tag pushes
-      # always build even when the tagged commit touches no app files.
+      # Path filter as a step so the job still reports a status when
+      # nothing app-related changed.
       - uses: dorny/paths-filter@v3
         id: changes
         if: github.ref == 'refs/heads/main'
@@ -60,12 +61,7 @@ jobs:
         id: tags
         run: |
           IMAGE=${{ matrix.image }}
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            echo "tags=${IMAGE}:${VERSION},${IMAGE}:latest" >> "$GITHUB_OUTPUT"
-          else
-            echo "tags=${IMAGE}:latest,${IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tags=${IMAGE}:latest,${IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         if: github.ref != 'refs/heads/main' || steps.changes.outputs.app == 'true'
         with:
