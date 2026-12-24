@@ -3,7 +3,6 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 export interface AsrStatusResult {
   nativeSupported: boolean;
   modelReady: boolean;
-  offlineModelReady: boolean;
   downloading: boolean;
   listening: boolean;
   hasMicPermission: boolean;
@@ -20,12 +19,24 @@ export interface AsrTextEvent {
   text: string;
 }
 
+export interface AsrVolumeEvent {
+  rms: number; // normalized RMS 0..1
+  level: number; // meter level 0..1
+  elapsedMs: number;
+}
+
 export interface AsrErrorEvent {
   message: string;
 }
 
 export interface AsrStateEvent {
   listening: boolean;
+  timedOut?: boolean;
+}
+
+export interface AsrStopResult {
+  text: string;
+  timedOut?: boolean;
 }
 
 export interface SherpaAsrPlugin {
@@ -34,14 +45,14 @@ export interface SherpaAsrPlugin {
   warmUp(): Promise<{ warmed: boolean }>;
   deleteModel(): Promise<{ deleted: boolean }>;
   startListening(): Promise<{ started: boolean }>;
-  stopListening(): Promise<{ text: string }>;
+  stopListening(): Promise<AsrStopResult>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (event: AsrDownloadProgressEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
-    eventName: 'partialResult',
-    listenerFunc: (event: AsrTextEvent) => void,
+    eventName: 'volumeLevel',
+    listenerFunc: (event: AsrVolumeEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'finalResult',
@@ -68,7 +79,6 @@ export const SherpaAsr: SherpaAsrPlugin = {
       return {
         nativeSupported: false,
         modelReady: false,
-        offlineModelReady: false,
         downloading: false,
         listening: false,
         hasMicPermission: false,
@@ -114,4 +124,3 @@ export const SherpaAsr: SherpaAsrPlugin = {
     return NativeSherpaAsr.addListener(eventName, listenerFunc);
   },
 };
-
