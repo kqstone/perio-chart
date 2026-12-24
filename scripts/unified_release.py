@@ -331,8 +331,9 @@ def cmd_publish(args):
 
     created = False
     try:
+        # Formal release (not prerelease) so GitHub surfaces it as Latest.
         run(["gh", "release", "create", args.tag, *files,
-             "--draft", "--prerelease",
+             "--draft",
              "--target", head,
              "--title", f"PerioChart {args.tag}",
              "--notes", notes], capture=False)
@@ -344,7 +345,8 @@ def cmd_publish(args):
         expected = {Path(f).name: Path(f).stat().st_size for f in files}
         if landed != expected:
             raise SystemExit(f"asset mismatch: landed={landed} expected={expected}")
-        run(["gh", "release", "edit", args.tag, "--draft=false"],
+        run(["gh", "release", "edit", args.tag, "--draft=false",
+             "--prerelease=false", "--latest"],
             capture=False)
     except BaseException:
         if created:
