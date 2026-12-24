@@ -46,7 +46,7 @@ export const isUpperMolar = (fdi: number) => UPPER_MOLARS.has(fdi);
 export const TOOTH_TYPE_CONFIG: Record<ToothType, { label: string; symbol: string; className: string }> = {
   natural:   { label: '天然牙', symbol: '🦷', className: 'natural-tooth'  },
   implant:   { label: '种植体', symbol: '⬛', className: 'implant-tooth'  },
-  crown:     { label: '烤瓷冠', symbol: '👑', className: 'crown-tooth'    },
+  crown:     { label: '冠修复', symbol: '👑', className: 'crown-tooth'    },
   bridge:    { label: '桥体',   symbol: '🌉', className: 'bridge-tooth'   },
   removable: { label: '活动义齿', symbol: '↕', className: 'removable-tooth' },
   missing:   { label: '缺失',   symbol: '✕',  className: 'missing-tooth'  },
