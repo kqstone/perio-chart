@@ -151,6 +151,8 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
         config,
         uiScopeTeeth: resolvedUiScopeTeeth,
         uiScopeFields: resolvedUiScopeFields,
+        currentChart,
+        incremental: entryMode.incremental,
       });
       const guarded = guardPdDefault(output, speechText, entryMode.incremental);
       setDslText(guarded.dslText);
@@ -187,7 +189,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
     >
       <Flex vertical gap={12}>
         {entryMode.incremental ? (
-          <Alert type="info" showIcon title="增量录入：仅修改提及的牙位及指数，未提及保持原样" />
+          <Alert type="info" showIcon title="增量录入：默认 @KEEP 仅填空位点，明确改/重测时使用 @OVR 覆盖" />
         ) : null}
 
         <TextArea
@@ -299,9 +301,30 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
         {previewResult ? (
           <Flex vertical gap={6}>
-            {previewResult.warnings.length > 0 ? (
-              <Alert type="warning" showIcon title={previewResult.warnings.join('；')} />
+            {previewResult.diagnostics?.some((d) => d.severity === 'error') ? (
+              <Alert
+                type="error"
+                showIcon
+                title={previewResult.diagnostics
+                  .filter((d) => d.severity === 'error')
+                  .map((d) => `第${d.line}行：${d.message}`)
+                  .join('；')}
+              />
             ) : null}
+            {previewResult.diagnostics
+              ? previewResult.diagnostics.some((d) => d.severity === 'warning') && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={previewResult.diagnostics
+                      .filter((d) => d.severity === 'warning')
+                      .map((d) => d.message)
+                      .join('；')}
+                  />
+                )
+              : previewResult.warnings.length > 0 && (
+                  <Alert type="warning" showIcon title={previewResult.warnings.join('；')} />
+                )}
             <Space wrap size={[6, 6]}>
               <Tag color="blue">影响牙位: {previewResult.affectedTeeth.length} 颗</Tag>
               {previewResult.summaryLines.map((line) => (

@@ -1,5 +1,11 @@
+import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
-import { buildPerioLlmSystemPrompt, normalizeAsrText, type PerioDslField } from './perioRuleDsl';
+import {
+  buildPerioLlmSystemPrompt,
+  normalizeAsrText,
+  type ChartTypeSummary,
+  type PerioDslField,
+} from './perioRuleDsl';
 
 export interface LlmPreset {
   id: string;
@@ -57,6 +63,9 @@ export interface ConvertTextToDslOptions {
   config: LlmConfig;
   uiScopeTeeth?: number[] | null;
   uiScopeFields?: PerioDslField[] | null;
+  currentChart?: ChartData;
+  chartSummary?: string | ChartTypeSummary;
+  incremental?: boolean;
   signal?: AbortSignal;
 }
 
@@ -66,6 +75,9 @@ export async function convertTextToPerioDsl({
   config,
   uiScopeTeeth,
   uiScopeFields,
+  currentChart,
+  chartSummary,
+  incremental,
   signal,
 }: ConvertTextToDslOptions): Promise<string> {
   const userText = normalizeAsrText(inputText).trim();
@@ -80,7 +92,13 @@ export async function convertTextToPerioDsl({
   }
 
   const url = normalizeCompletionsUrl(config.baseUrl);
-  const systemPrompt = buildPerioLlmSystemPrompt({ uiScopeTeeth, uiScopeFields });
+  const systemPrompt = buildPerioLlmSystemPrompt({
+    uiScopeTeeth,
+    uiScopeFields,
+    currentChart,
+    chartSummary,
+    incremental,
+  });
 
   const response = await fetch(url, {
     method: 'POST',
