@@ -36,18 +36,23 @@ describe('REC and PD depth lines', () => {
     expect(buccal.recSegments[0]).toHaveLength(3);
 
     const cejBuccal = svgYToPixelY(16, 62);
-    // Upper buccal: roots UP, so positive REC/PD decreases Y, negative REC increases Y
-    expect(buccal.recSegments[0][0].y).toBeCloseTo(cejBuccal, 1);
+    // Upper buccal: roots UP, so positive REC/PD decreases Y, negative REC increases Y.
+    // 16 is a right-quadrant tooth: points run distal, center, mesial on
+    // screen, i.e. REC [-1, 2, 0] for stored [0, 2, -1].
+    expect(buccal.recSegments[0][0].y).toBeCloseTo(cejBuccal + 1 * DEPTH_PX_PER_MM, 1);
     expect(buccal.recSegments[0][1].y).toBeCloseTo(cejBuccal - 2 * DEPTH_PX_PER_MM, 1);
-    expect(buccal.recSegments[0][2].y).toBeCloseTo(cejBuccal + 1 * DEPTH_PX_PER_MM, 1);
+    expect(buccal.recSegments[0][2].y).toBeCloseTo(cejBuccal, 1);
     expect(buccal.pdSegments[0][1].y).toBeCloseTo(cejBuccal - (2 + 4) * DEPTH_PX_PER_MM, 1);
 
     const lingual = buildQuadrantDepthLines([18, 17, 16, 15], chart, 'lingual');
     const cejLingual = svgYToPixelY(16, 62);
     // Upper lingual: crown DOWN like buccal (no lingual reversal), roots UP,
     // so positive REC/PD decreases Y
-    expect(lingual.recSegments[0][0].y).toBeCloseTo(cejLingual - 1 * DEPTH_PX_PER_MM, 1);
-    expect(lingual.pdSegments[0][0].y).toBeCloseTo(cejLingual - (1 + 3) * DEPTH_PX_PER_MM, 1);
+    // Screen-first point is distal: stored REC [1,0,0] / PD [3,2,2].
+    expect(lingual.recSegments[0][0].y).toBeCloseTo(cejLingual, 1);
+    expect(lingual.pdSegments[0][0].y).toBeCloseTo(cejLingual - 2 * DEPTH_PX_PER_MM, 1);
+    expect(lingual.recSegments[0][2].y).toBeCloseTo(cejLingual - 1 * DEPTH_PX_PER_MM, 1);
+    expect(lingual.pdSegments[0][2].y).toBeCloseTo(cejLingual - (1 + 3) * DEPTH_PX_PER_MM, 1);
   });
 
   it('connects adjacent recorded teeth and breaks across unrecorded or missing teeth', () => {
@@ -119,8 +124,9 @@ describe('REC and PD depth lines', () => {
 
     const upperLingual = buildQuadrantDepthLines([16], chart, 'lingual');
     expect(upperLingual.furcationMarkers).toHaveLength(2);
-    expect(upperLingual.furcationMarkers[0]).toMatchObject({ grade: 1, pointing: 'down' });
-    expect(upperLingual.furcationMarkers[1]).toMatchObject({ grade: 3, pointing: 'down' });
+    // Stored [mesial 1, distal 3]; right quadrant screen order is distal first.
+    expect(upperLingual.furcationMarkers[0]).toMatchObject({ grade: 3, pointing: 'down' });
+    expect(upperLingual.furcationMarkers[1]).toMatchObject({ grade: 1, pointing: 'down' });
 
     const lowerBuccal = buildQuadrantDepthLines([46], chart, 'buccal');
     expect(lowerBuccal.furcationMarkers).toHaveLength(1);
@@ -143,10 +149,10 @@ describe('REC and PD depth lines', () => {
     // 6 REC points + 6 reversed PD points
     expect(fill.points).toHaveLength(12);
     expect(fill.stops).toHaveLength(6);
-    expect(fill.stops[0].color).toBe(getPdSeverityStop(2).color);
-    // PD=4 without BOP stays green
-    expect(fill.stops[1].color).toBe(getPdSeverityStop(3).color);
-    expect(fill.stops[2].color).toBe(getPdSeverityStop(6).color);
+    // 11 stored [2,4,6] renders distal-first [6,4,2]; PD=4 without BOP green.
+    expect(fill.stops[0].color).toBe(getPdSeverityStop(6).color);
+    expect(fill.stops[1].color).toBe(getPdSeverityStop(4).color);
+    expect(fill.stops[2].color).toBe(getPdSeverityStop(2).color);
     // Midline gap of 1px applied to second tooth (21)
     expect(fill.points[3].x - fill.points[0].x).toBe(51);
   });

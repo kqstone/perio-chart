@@ -25,6 +25,16 @@ import type {
   SsoFinishResult,
   SsoStatus,
 } from './index';
+import type {
+  MergedViewCreatePayload,
+  MergedViewDeletePayload,
+  MergedViewRecord,
+  MergedViewUpdatePayload,
+} from '../mergeCharts';
+import {
+  normalizeMergedViewList,
+  normalizeMergedViewRecord,
+} from '../mergedViewPersistence';
 
 export interface DesktopAuthStatus {
   hasUser: boolean;
@@ -216,6 +226,27 @@ export interface PerioDesktopApi {
   chartsGet(id: string): Promise<ChartDetail>;
   chartsUpdate(id: string, payload: ChartUpdatePayload): Promise<ChartDetail>;
   chartsDelete(id: string): Promise<{ deleted: boolean }>;
+  // Merged views: same names/signatures as the api layer (camelCase
+  // record fields), backed by the local SQLite merged_views table.
+  // The mergedViews* spellings are the current preload names; wrappers
+  // below accept either until the contract is unified.
+  fetchMergedViews?: (patientId: string) => Promise<MergedViewRecord[]>;
+  createMergedView?: (
+    patientId: string,
+    payload: MergedViewCreatePayload
+  ) => Promise<MergedViewRecord>;
+  updateMergedView?: (
+    id: string,
+    payload: MergedViewUpdatePayload
+  ) => Promise<MergedViewRecord>;
+  deleteMergedView?: (
+    id: string,
+    payload?: MergedViewDeletePayload
+  ) => Promise<{ deleted: boolean }>;
+  mergedViewsList?: (patientId: string) => Promise<unknown>;
+  mergedViewsCreate?: (patientId: string, payload: unknown) => Promise<unknown>;
+  mergedViewsUpdate?: (id: string, payload: unknown) => Promise<unknown>;
+  mergedViewsDelete?: (id: string) => Promise<{ deleted: boolean }>;
   auditPatient(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
   auditChart(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
   auditRecord(id: string, action: string): Promise<{ recorded: boolean }>;
@@ -322,6 +353,50 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
 
 export function deleteChart(id: string): Promise<{ deleted: boolean }> {
   return api().chartsDelete(id);
+}
+
+export async function fetchMergedViews(patientId: string): Promise<MergedViewRecord[]> {
+  const a = api();
+  const fn = a.fetchMergedViews ?? a.mergedViewsList;
+  if (!fn) throw new Error('桌面数据接口不可用：合并视图');
+  return normalizeMergedViewList(await fn(patientId));
+}
+
+export async function createMergedView(
+  patientId: string,
+  payload: MergedViewCreatePayload
+): Promise<MergedViewRecord> {
+  const a = api();
+  const fn = a.createMergedView ?? a.mergedViewsCreate;
+  if (!fn) throw new Error('桌面数据接口不可用：合并视图');
+  const record = normalizeMergedViewRecord(await fn(patientId, payload));
+  if (!record) throw new Error('创建合并视图失败：桌面端未返回合并视图');
+  return record;
+}
+
+export async function updateMergedView(
+  id: string,
+  payload: MergedViewUpdatePayload
+): Promise<MergedViewRecord> {
+  const a = api();
+  const fn = a.updateMergedView ?? a.mergedViewsUpdate;
+  if (!fn) throw new Error('桌面数据接口不可用：合并视图');
+  // The desktop store reads expected_version; camelCase is accepted for
+  // the other fields. Send both spellings of the version guard.
+  const wire = { ...payload, expected_version: payload.expectedVersion };
+  const record = normalizeMergedViewRecord(await fn(id, wire));
+  if (!record) throw new Error('更新合并视图失败：桌面端未返回合并视图');
+  return record;
+}
+
+export function deleteMergedView(
+  id: string,
+  payload?: MergedViewDeletePayload
+): Promise<{ deleted: boolean }> {
+  const a = api();
+  if (a.deleteMergedView) return a.deleteMergedView(id, payload);
+  if (a.mergedViewsDelete) return a.mergedViewsDelete(id);
+  throw new Error('桌面数据接口不可用：合并视图');
 }
 
 export function fetchPatientAudit(id: string): Promise<{ items: AuditEventItem[] }> {

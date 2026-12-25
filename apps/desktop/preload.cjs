@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld('perioApi', {
   chartsGet: (id) => ipcRenderer.invoke('perio:chartsGet', id),
   chartsUpdate: (id, payload) => ipcRenderer.invoke('perio:chartsUpdate', id, payload),
   chartsDelete: (id) => ipcRenderer.invoke('perio:chartsDelete', id),
+  mergedViewsList: (patientId) => ipcRenderer.invoke('perio:mergedViewsList', patientId),
+  mergedViewsGet: (id) => ipcRenderer.invoke('perio:mergedViewsGet', id),
+  mergedViewsCreate: (patientId, payload) =>
+    ipcRenderer.invoke('perio:mergedViewsCreate', patientId, payload),
+  mergedViewsUpdate: (id, payload) => ipcRenderer.invoke('perio:mergedViewsUpdate', id, payload),
+  mergedViewsDelete: (id, payload) => ipcRenderer.invoke('perio:mergedViewsDelete', id, payload),
   auditPatient: (id, limit) => ipcRenderer.invoke('perio:auditPatient', id, limit),
   auditChart: (id, limit) => ipcRenderer.invoke('perio:auditChart', id, limit),
   auditRecord: (id, action) => ipcRenderer.invoke('perio:auditRecord', id, action),

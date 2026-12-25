@@ -3,6 +3,7 @@ import { Card, Empty, Tag } from 'antd';
 import {
   PerioChartBoard,
   normalizeVisibleItems,
+  siteDisplayOrder,
   type ChartData,
   type PerioItem,
   type ToothData,
@@ -23,6 +24,8 @@ export interface StatsRow extends ExamStats {
   /** PRA for this exam (its own bone-loss/smoking/systemic snapshot). */
   pra: PraResult;
   praInputs: PraInputs;
+  /** Source exam dates when this row represents a merged view. */
+  mergedSources?: string[];
 }
 
 const PD_COLORS = ['#22c55e', '#eab308', '#f87171', '#b91c1c'];
@@ -231,8 +234,11 @@ const ReadOnlyArch: React.FC<{
   </div>
 );
 
-const fmtTriple = (t?: readonly (number | null)[]) =>
-  (t ?? [null, null, null]).map((v) => (v == null ? '·' : v)).join(' · ');
+// Screen order like the chart above it: right quadrants distal-first.
+const fmtTriple = (fdi: number, t?: readonly (number | null)[]) =>
+  siteDisplayOrder(fdi)
+    .map((i) => { const v = t?.[i]; return v == null ? '·' : v; })
+    .join(' · ');
 
 const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: boolean }> = ({ rows, fdi, invertLingual }) => {
   const items = rows.map((r) => ({ row: r, tooth: r.data[String(fdi)] }));
@@ -311,8 +317,8 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
             return (
               <tr key={row.chartId}>
                 <td>{row.chartDate}</td>
-                <td>{fmtTriple(tooth?.probing_depth_buccal)}</td>
-                <td>{fmtTriple(tooth?.probing_depth_lingual)}</td>
+                <td>{fmtTriple(fdi, tooth?.probing_depth_buccal)}</td>
+                <td>{fmtTriple(fdi, tooth?.probing_depth_lingual)}</td>
                 <td>{gm.length ? Math.max(...gm) : '·'}</td>
                 <td>{bopCount[i]}/{piCount[i]}</td>
                 <td>{tooth?.mobility != null ? ROMAN[tooth.mobility] : '·'}</td>
@@ -399,7 +405,14 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
                 className={`stats-history-row${expandedId === r.chartId ? ' sel' : ''}`}
                 onClick={() => setExpandedId(expandedId === r.chartId ? null : r.chartId)}
               >
-                <td><b>{r.chartDate}</b></td>
+                <td>
+                  <b>{r.chartDate}</b>
+                  {r.mergedSources && r.mergedSources.length >= 2 ? (
+                    <Tag color="cyan" style={{ marginLeft: 6, marginInlineEnd: 0 }}>
+                      合并·{r.mergedSources.length}
+                    </Tag>
+                  ) : null}
+                </td>
                 <td>{r.missingTeeth}</td>
                 <td>{r.bopPercent}%</td>
                 <td>{r.plaquePercent}%</td>

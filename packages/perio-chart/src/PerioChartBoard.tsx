@@ -19,6 +19,7 @@ import {
   type ToothFieldValue,
 } from './types';
 import { normalizeVisibleItems, type PerioItem } from './visibleItems';
+import { PerioI18nProvider, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
 
 const UPPER_RIGHT_TEETH = UPPER_TEETH_LEFT_TO_RIGHT.slice(0, 8);
@@ -151,10 +152,11 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
   uncertainByTooth: ReturnType<typeof groupUncertainByTooth>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
+  const { messages } = usePerioI18n();
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
   const rows = useMemo(
-    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly),
-    [isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly],
+    () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly, messages),
+    [isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly, messages],
   );
   const primaryColor = isUpper ? '#1677ff' : '#722ed1';
   const secondaryColor = isUpper ? '#722ed1' : '#1677ff';
@@ -273,8 +275,13 @@ export const PerioChartBoard: React.FC<{
   /** Click on any tooth cell (chart-only selection). */
   onToothSelect?: (fdi: number) => void;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
+  /** UI language. Defaults to the enclosing PerioI18nProvider, else 'zh'. */
+  locale?: PerioLocale;
+  /** Override individual UI strings. */
+  messages?: Partial<PerioMessages>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
+}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
+  const outer = usePerioI18n();
   const items = normalizeVisibleItems(visibleItems);
   const only = teeth ? new Set(teeth) : null;
   const pick = (list: number[]) => (only ? list.filter((fdi) => only.has(fdi)) : list);
@@ -284,8 +291,8 @@ export const PerioChartBoard: React.FC<{
   const lowerLeft = pick(LOWER_LEFT_TEETH);
   const showUpper = upperRight.length + upperLeft.length > 0;
   const showLower = lowerRight.length + lowerLeft.length > 0;
-  const fullBoard = !only;
   return (
+  <PerioI18nProvider locale={locale ?? outer.locale} messages={locale || messages ? messages : outer.messages}>
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
     <div className={`perio-section${chartOnly ? ' perio-chart-only' : ''}`}>
       <div
@@ -294,17 +301,6 @@ export const PerioChartBoard: React.FC<{
           paddingBottom: 16,
         }}
       >
-        {/* Header widths must match the tooth columns (8 per side + 1px
-            midline); anything wider stretches the board and leaves a blank
-            strip on the right when the whole chart is fit-scaled. */}
-        {fullBoard && (
-        <div style={{ display: 'flex', marginBottom: 4, paddingLeft: hideRowLabels ? 0 : 80 }}>
-          <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Right</div>
-          <div style={{ width: 1 }} />
-          <div style={{ width: 8 * TOOTH_COL_WIDTH, textAlign: 'center', fontSize: 11, color: '#1677ff', fontWeight: 600 }}>Left</div>
-        </div>
-        )}
-
         {showUpper && (
         <ArchRow
           rightTeeth={upperRight}
@@ -349,5 +345,6 @@ export const PerioChartBoard: React.FC<{
       </div>
     </div>
   </TouchKeypadProvider>
+  </PerioI18nProvider>
   );
 };

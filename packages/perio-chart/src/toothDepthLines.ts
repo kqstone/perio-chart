@@ -5,7 +5,7 @@ export { getPdSeverity, getPdSeverityLevel, getPdSeverityStop, pdSeverityCellSty
 export type { PdSeverity, PdSeverityLevel } from './pdSeverity';
 import type { ChartData, ToothData } from './types';
 import { normalizeVisibleItems, type PerioItem } from './visibleItems';
-import { createDefaultToothData, isMolar, isUpperMolar, normalizePlaque } from './types';
+import { createDefaultToothData, isMolar, isRightSideTooth, isUpperMolar, normalizePlaque, siteDisplayOrder } from './types';
 
 export const TOOTH_COL_WIDTH = 50;
 export const TOOTH_SVG_HEIGHT = 112;
@@ -174,22 +174,23 @@ export function buildQuadrantDepthLines(
 
       const bopY = Number((cejPxY + coronalDir * 7).toFixed(2));
       const bopVals = side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual;
-      for (let i = 0; i < 3; i++) {
+      // xs are screen positions; right quadrants map distal->mesial.
+      siteDisplayOrder(fdi).forEach((i, pos) => {
         if (visible.has('bop') && bopVals[i]) {
-          bopDots.push({ x: Number(xs[i].toFixed(2)), y: bopY });
+          bopDots.push({ x: Number(xs[pos].toFixed(2)), y: bopY });
         }
-      }
+      });
 
       const plaqueY = Number((cejPxY + coronalDir * 16).toFixed(2));
       const plaque = normalizePlaque(data.plaque);
       if (!visible.has('pi')) {
         // plaque markers hidden
       } else if (side === 'buccal') {
-        for (let i = 0; i < 3; i++) {
+        siteDisplayOrder(fdi).forEach((i, pos) => {
           if (plaque[i]) {
-            plaqueDots.push({ x: Number(xs[i].toFixed(2)), y: plaqueY });
+            plaqueDots.push({ x: Number(xs[pos].toFixed(2)), y: plaqueY });
           }
-        }
+        });
       } else if (plaque[3]) {
         plaqueDots.push({ x: Number(centerX.toFixed(2)), y: plaqueY });
       }
@@ -204,8 +205,9 @@ export function buildQuadrantDepthLines(
 
         if (isUpperMolar(fdi) && side === 'lingual') {
           const offsets = [-11, 11];
-          offsets.forEach((off, idx) => {
-            const grade = furcVals?.[idx] ?? 0;
+          const furcOrder = isRightSideTooth(fdi) ? [1, 0] : [0, 1];
+          offsets.forEach((off, pos) => {
+            const grade = furcVals?.[furcOrder[pos]] ?? 0;
             if (grade >= 1 && grade <= 4) {
               furcationMarkers.push({
                 x: Number((centerX + off).toFixed(2)),
@@ -249,18 +251,20 @@ export function buildQuadrantDepthLines(
     const dx = getSiteHalfSpread(fdi);
     const xs = [centerX - dx, centerX, centerX + dx];
 
-    for (let i = 0; i < 3; i++) {
+    // Push in screen order so the polyline runs left->right; on right
+    // quadrants that is distal, center, mesial (data indices 2, 1, 0).
+    siteDisplayOrder(fdi).forEach((i, pos) => {
       // Blank (null) sites sit on the CEJ for line continuity; a measured
       // 0 is recorded, so an all-zero side still draws its lines.
       const gm = recVals[i] ?? 0;
       const pd = pdVals[i] ?? 0;
       const gmY = cejPxY + apicalDir * gm * DEPTH_PX_PER_MM;
       const pdY = gmY + apicalDir * pd * DEPTH_PX_PER_MM;
-      currentRec.push({ x: Number(xs[i].toFixed(2)), y: Number(gmY.toFixed(2)) });
-      currentPd.push({ x: Number(xs[i].toFixed(2)), y: Number(pdY.toFixed(2)) });
+      currentRec.push({ x: Number(xs[pos].toFixed(2)), y: Number(gmY.toFixed(2)) });
+      currentPd.push({ x: Number(xs[pos].toFixed(2)), y: Number(pdY.toFixed(2)) });
       currentPdVals.push(pd);
       currentBopVals.push(visible.has('bop') && Boolean((side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual)[i]));
-    }
+    });
   });
 
   flushSegment();

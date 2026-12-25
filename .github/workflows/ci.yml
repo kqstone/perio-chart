@@ -1,7 +1,10 @@
 name: CI
 
+# Push CI only on main; PRs cover branch validation. Tag pushes
+# (v*) only publish npm, they must not re-run CI/Docker.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

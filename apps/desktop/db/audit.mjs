@@ -4,7 +4,7 @@
 const SITE_LABELS = ['近中', '中央', '远中'];
 const PLAQUE_LABELS = ['近中', '颊侧', '远中', '舌侧'];
 const TOOTH_TYPE_LABELS = {
-  natural: '天然牙', implant: '种植体', crown: '烤瓷冠',
+  natural: '天然牙', implant: '种植体', crown: '冠修复',
   bridge: '桥体', removable: '活动义齿', missing: '缺失',
 };
 const SMOKING_LABELS = { '': '未记录', none: '不吸烟', light: '吸烟<20支/天', heavy: '吸烟≥20支/天' };

@@ -264,7 +264,7 @@ async def test_preflight_snapshot_and_pull_handoff(client, sync_on):
         res = await client.get("/api/v1/sync/preflight", params=params, headers=auth(tok_a))
         assert res.status_code == 200, res.text
         body = res.json()
-        assert body["counts"] == {"patients": 2, "charts": 3, "app_settings": 1}
+        assert body["counts"] == {"patients": 2, "charts": 3, "merged_views": 0, "app_settings": 1}
         pf_items.extend(body["items"])
         if not body["has_more"]:
             break

@@ -10,6 +10,7 @@ Gender = Literal["male", "female", ""]
 Smoking = Literal["", "none", "light", "heavy"]
 Systemic = Literal["", "none", "present"]
 PerioItem = Literal["pd", "gm", "bop", "pi", "mob", "furc"]
+MergeStrategy = Literal["worst", "latest", "earliest"]
 
 
 class PatientPayload(BaseModel):
@@ -65,6 +66,32 @@ class ChartUpdatePayload(BaseModel):
     force_overwrite: bool = False
 
 
+class MergedViewCreatePayload(BaseModel):
+    source_ids: list[uuid.UUID] = Field(min_length=2, max_length=1000)
+    # Defaults to the earliest source chart_date when omitted.
+    display_date: Optional[date] = None
+    strategy: MergeStrategy = "worst"
+    resolutions: dict[str, uuid.UUID] = Field(default_factory=dict)
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class MergedViewUpdatePayload(BaseModel):
+    source_ids: Optional[list[uuid.UUID]] = Field(
+        default=None, min_length=2, max_length=1000
+    )
+    display_date: Optional[date] = None
+    strategy: Optional[MergeStrategy] = None
+    resolutions: Optional[dict[str, uuid.UUID]] = None
+    # Optimistic lock, same contract as chart updates.
+    expected_version: Optional[int] = None
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class MergedViewDeletePayload(BaseModel):
+    lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+    expected_version: Optional[int] = None
+
+
 class LockPayload(BaseModel):
     holder_id: str = Field(min_length=1, max_length=64)
 
@@ -105,12 +132,22 @@ class PatientBatchIdsPayload(BaseModel):
 
 
 class ExportedChart(BaseModel):
+    # Package-local reference (v2) that merged_views.source_refs point
+    # at; never a database id. Absent in v1 packages.
+    export_id: Optional[str] = Field(default=None, max_length=64)
     chart_date: date
     data: dict[str, Any] = Field(default_factory=dict)
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Smoking = ""
     systemic: Systemic = ""
     visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
+
+
+class ExportedMergedView(BaseModel):
+    source_refs: list[str] = Field(min_length=2, max_length=1000)
+    display_date: date
+    strategy: MergeStrategy = "worst"
+    resolutions: dict[str, str] = Field(default_factory=dict)
 
 
 class ExportedPatient(BaseModel):
@@ -121,11 +158,14 @@ class ExportedPatient(BaseModel):
     phone: str = Field(default="", max_length=32)
     id_card: str = Field(default="", max_length=32)
     charts: list[ExportedChart] = Field(default_factory=list, max_length=1000)
+    merged_views: list[ExportedMergedView] = Field(
+        default_factory=list, max_length=1000
+    )
 
 
 class PatientExportPackage(BaseModel):
     format: Literal["perio-chart-patient-export"] = "perio-chart-patient-export"
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     exported_at: Optional[str] = None
     patients: list[ExportedPatient] = Field(min_length=1, max_length=500)
 

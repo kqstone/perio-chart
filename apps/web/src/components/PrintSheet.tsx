@@ -26,7 +26,9 @@ export const PrintSheet: React.FC<{
   invertLingual?: boolean;
   /** Entry items shown for this chart; print hides the rest too. */
   visibleItems?: readonly PerioItem[] | null;
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems }) => {
+  /** Source exam dates when printing a derived merged chart. */
+  mergedSources?: readonly string[];
+}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => {
   const visible = new Set(normalizeVisibleItems(visibleItems));
   const allStatItems: Array<{ label: string; value: string; item?: PerioItem }> = [
     { label: '缺失牙', value: `${stats.missingTeeth}` },
@@ -49,7 +51,14 @@ export const PrintSheet: React.FC<{
       <span>性别：{genderLabel(gender)}</span>
       <span>出生日期：{birthDate.trim() || '未知'}</span>
     </div>
-    <div className="print-sheet-date">检查日期：{chartDate.trim() || '未知'}</div>
+    <div className="print-sheet-date">
+      检查日期：{chartDate.trim() || '未知'}
+      {mergedSources && mergedSources.length >= 2 ? (
+        <span className="print-sheet-merged-note">
+          （合并视图·{mergedSources.length}，来源：{mergedSources.join('、')}）
+        </span>
+      ) : null}
+    </div>
     <div className="print-sheet-board">
       <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} visibleItems={visibleItems} onToothChange={() => undefined} />
     </div>

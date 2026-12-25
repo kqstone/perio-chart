@@ -181,7 +181,7 @@ test('patient batch export/import conflicts and delete', (t) => {
   assert.equal(store.patientsGet(a.id).name, '甲改');
   assert.equal(store.patientsGet(a.id).charts.length, 1);
 
-  assert.deepEqual(store.patientsBatchDelete([a.id, b.id]), { deleted: 2, charts: 1 });
+  assert.deepEqual(store.patientsBatchDelete([a.id, b.id]), { deleted: 2, charts: 1, merged_views: 0 });
   assert.equal(store.patientsList('B00', 20, 0).total, 2);
 });
 

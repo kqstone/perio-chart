@@ -226,9 +226,9 @@ async def test_sqlite_v1_to_v2_sync_upgrade(tmp_path):
                 {"id": uuid.uuid4().hex, "owner": owner_a.hex},
             )
 
-        assert await init_sqlite_db(engine) == SQLITE_SCHEMA_VERSION == 2
+        assert await init_sqlite_db(engine) == SQLITE_SCHEMA_VERSION == 3
         # Idempotent rerun (every service start).
-        assert await init_sqlite_db(engine) == 2
+        assert await init_sqlite_db(engine) == 3
 
         async with engine.connect() as conn:
             version = (
@@ -236,7 +236,7 @@ async def test_sqlite_v1_to_v2_sync_upgrade(tmp_path):
                     sql_text("SELECT version FROM perio_schema_version WHERE id = 1")
                 )
             ).scalar_one()
-            assert version == 2
+            assert version == 3
             chart_cols = {
                 row[1]
                 for row in (

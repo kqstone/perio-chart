@@ -16,6 +16,7 @@ import { createDesktopAuth } from './auth.mjs';
 import { AUDIT_CAP, MAX_CHANGES, diffChartStates, diffPatient, summarize } from './audit.mjs';
 import {
   ALL_CHART_DIRTY_FIELDS_JSON,
+  ALL_MERGED_VIEW_DIRTY_FIELDS_JSON,
   ALL_PATIENT_DIRTY_FIELDS_JSON,
   mergeDirtyFields,
 } from '../sync/fields.mjs';
@@ -24,6 +25,42 @@ import { createSyncStore } from '../sync/store.mjs';
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
 const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'];
+export const MERGE_STRATEGIES = Object.freeze(['worst', 'latest', 'earliest']);
+
+function makeStoreError(code, message, extra = {}) {
+  const err = new Error(message);
+  err.code = code;
+  Object.assign(err, extra);
+  return err;
+}
+
+function parseJsonArray(json) {
+  if (Array.isArray(json)) return json;
+  if (typeof json !== 'string' || !json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonObject(json) {
+  if (json && typeof json === 'object' && !Array.isArray(json)) return json;
+  if (typeof json !== 'string' || !json) return {};
+  try {
+    const parsed = JSON.parse(json);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function isValidDateString(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
 
 function parseVisibleItems(json) {
   if (!json) return null;
@@ -80,6 +117,16 @@ function changedChartFields(row, next) {
   if ((next.visible_items_json ?? null) !== (row.visible_items_json ?? null)) {
     changed.push('visible_items');
   }
+  return changed;
+}
+
+function changedMergedViewFields(row, next) {
+  const changed = [];
+  if (next.patient_id !== row.patient_id) changed.push('patient_id');
+  if (next.source_ids_json !== row.source_ids_json) changed.push('source_ids');
+  if (next.display_date !== row.display_date) changed.push('display_date');
+  if (next.strategy !== row.strategy) changed.push('strategy');
+  if (next.resolutions_json !== row.resolutions_json) changed.push('resolutions');
   return changed;
 }
 
@@ -166,6 +213,200 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       .get(id, ownerId());
   }
 
+  // --- merged views -------------------------------------------------
+  // Active = not soft-deleted and not a sync conflict copy
+  // (conflict_of_id IS NULL). Only active views are listed, occupy
+  // their sources, block source deletion, and are exported.
+  function mergedViewRow(id, { includeConflictCopy = false } = {}) {
+    const row = db
+      .prepare(
+        'SELECT * FROM merged_views WHERE id = ? AND owner_id IS ? AND deleted_at IS NULL'
+      )
+      .get(id, ownerId());
+    if (!row) return undefined;
+    if (!includeConflictCopy && row.conflict_of_id != null) return undefined;
+    return row;
+  }
+
+  function activeMergedViewRows(patientId) {
+    return db
+      .prepare(
+        `SELECT * FROM merged_views
+         WHERE patient_id = ? AND owner_id IS ? AND deleted_at IS NULL
+           AND conflict_of_id IS NULL
+         ORDER BY display_date DESC, created_at DESC, id DESC`
+      )
+      .all(patientId, ownerId());
+  }
+
+  function mergedViewSummary(row) {
+    return {
+      id: row.id,
+      patient_id: row.patient_id,
+      source_ids: parseJsonArray(row.source_ids_json).map(String),
+      display_date: row.display_date,
+      strategy: row.strategy,
+      resolutions: parseJsonObject(row.resolutions_json),
+      conflict_of_id: row.conflict_of_id ?? null,
+      version: Number(row.version ?? 1),
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  function mergedViewsForPatient(patientId) {
+    return activeMergedViewRows(patientId).map(mergedViewSummary);
+  }
+
+  // Validate + normalize a create/update payload against local state.
+  // Canonical payload keys are snake_case (REST-aligned); camelCase
+  // aliases from the web MergedView shape are accepted on input.
+  function normalizeMergedViewPayload(patientId, payload, existing = null) {
+    const body = payload && typeof payload === 'object' ? payload : {};
+    const has = (...keys) => keys.some((k) => k in body && body[k] !== undefined);
+    const pick = (...keys) => {
+      for (const k of keys) if (k in body && body[k] !== undefined) return body[k];
+      return undefined;
+    };
+
+    let sourceIds;
+    if (has('source_ids', 'sourceIds')) {
+      const raw = pick('source_ids', 'sourceIds');
+      if (!Array.isArray(raw)) {
+        throw makeStoreError('INVALID_MERGED_VIEW', '合并视图来源检查不合法');
+      }
+      sourceIds = [...new Set(raw.map((v) => String(v)))];
+    } else if (existing) {
+      sourceIds = parseJsonArray(existing.source_ids_json).map(String);
+    } else {
+      sourceIds = [];
+    }
+    if (sourceIds.length < 2) {
+      throw makeStoreError('INVALID_MERGED_VIEW', '合并视图至少需要 2 张来源检查表');
+    }
+
+    const sourceRows = sourceIds.map((chartId) => {
+      const chart = chartRow(chartId);
+      if (!chart || chart.patient_id !== patientId) {
+        throw makeStoreError(
+          'INVALID_MERGED_VIEW_SOURCE',
+          `合并视图来源检查不存在或不属于该患者：${chartId}`,
+          { source_id: chartId }
+        );
+      }
+      return chart;
+    });
+
+    // Same-source mutual exclusion (editing excludes itself).
+    const conflicting = [];
+    const occupied = new Set();
+    for (const other of activeMergedViewRows(patientId)) {
+      if (existing && other.id === existing.id) continue;
+      const otherSources = parseJsonArray(other.source_ids_json).map(String);
+      const overlap = otherSources.filter((id) => sourceIds.includes(id));
+      if (overlap.length) {
+        conflicting.push(other.id);
+        for (const id of overlap) occupied.add(id);
+      }
+    }
+    if (conflicting.length) {
+      throw makeStoreError(
+        'MERGED_VIEW_SOURCE_CONFLICT',
+        `来源检查已被其他合并视图占用（合并视图：${conflicting.join('、')}），请先解除合并`,
+        { status: 409, merged_view_ids: conflicting, source_ids: [...occupied] }
+      );
+    }
+
+    const strategy = has('strategy')
+      ? String(body.strategy)
+      : existing
+        ? existing.strategy
+        : 'worst';
+    if (!MERGE_STRATEGIES.includes(strategy)) {
+      throw makeStoreError('INVALID_MERGED_VIEW', '合并策略不合法');
+    }
+
+    let displayDate;
+    if (has('display_date', 'displayDate')) {
+      displayDate = String(pick('display_date', 'displayDate') ?? '');
+    } else if (existing) {
+      displayDate = existing.display_date;
+    } else {
+      displayDate = '';
+    }
+    if (!displayDate) {
+      displayDate = sourceRows.map((c) => c.chart_date).sort()[0] || '';
+    }
+    if (!isValidDateString(displayDate)) {
+      throw makeStoreError('INVALID_MERGED_VIEW', '合并视图展示日期不合法');
+    }
+
+    let resolutions;
+    if (has('resolutions')) {
+      if (!body.resolutions || typeof body.resolutions !== 'object' || Array.isArray(body.resolutions)) {
+        throw makeStoreError('INVALID_MERGED_VIEW', '合并冲突裁决不合法');
+      }
+      resolutions = {};
+      for (const [key, value] of Object.entries(body.resolutions)) {
+        const sourceId = String(value);
+        if (!sourceIds.includes(sourceId)) {
+          throw makeStoreError(
+            'INVALID_MERGED_VIEW',
+            `合并冲突裁决指向非来源检查：${key}`,
+            { conflict_key: key }
+          );
+        }
+        resolutions[String(key)] = sourceId;
+      }
+    } else if (existing) {
+      // Keep prior resolutions that still point at a current source.
+      resolutions = {};
+      for (const [key, value] of Object.entries(parseJsonObject(existing.resolutions_json))) {
+        if (sourceIds.includes(String(value))) resolutions[key] = String(value);
+      }
+    } else {
+      resolutions = {};
+    }
+
+    return {
+      patient_id: patientId,
+      source_ids: sourceIds,
+      source_ids_json: JSON.stringify(sourceIds),
+      display_date: displayDate,
+      strategy,
+      resolutions,
+      resolutions_json: JSON.stringify(resolutions),
+    };
+  }
+
+  function assertChartNotInMergedView(chartId, patientId) {
+    const ids = activeMergedViewRows(patientId)
+      .filter((row) => parseJsonArray(row.source_ids_json).map(String).includes(chartId))
+      .map((row) => row.id);
+    if (ids.length) {
+      throw makeStoreError(
+        'CHART_IN_MERGED_VIEW',
+        `该检查表是合并视图的来源，不能直接删除（合并视图：${ids.join('、')}），请先解除合并`,
+        { status: 409, merged_view_ids: ids }
+      );
+    }
+  }
+
+  // Cascade used by patient deletion / import overwrite / user deletion:
+  // soft-delete every merged view of the patient (active + conflict
+  // copies) in the caller's transaction context.
+  function softDeleteMergedViewsForPatient(patientId, ts) {
+    const info = db
+      .prepare(
+        `UPDATE merged_views SET deleted_at = ?, updated_at = ?, version = version + 1,
+           dirty = CASE WHEN conflict_of_id IS NULL THEN 1 ELSE dirty END,
+           local_rev = local_rev + 1
+         WHERE patient_id = ? AND owner_id IS ? AND deleted_at IS NULL`
+      )
+      .run(ts, ts, patientId, ownerId());
+    return Number(info.changes ?? 0);
+  }
+
   function chartSummary(row) {
     return {
       id: row.id,
@@ -201,6 +442,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       created_at: row.created_at,
       updated_at: row.updated_at,
       charts: charts.map(chartSummary),
+      merged_views: mergedViewsForPatient(row.id),
     };
   }
 
@@ -421,9 +663,13 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         // era / pre-multi-user) so nothing is stranded.
         const owner = String(result.user.id);
         for (const table of [
-          'patients', 'charts', 'local_audit_events',
+          'patients', 'charts', 'merged_views', 'local_audit_events',
           'local_chart_snapshots', 'local_edit_audit_buffer',
         ]) {
+          const exists = db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+            .get(table);
+          if (!exists) continue; // unmigrated legacy DB in tests
           db.prepare(`UPDATE ${table} SET owner_id = ? WHERE owner_id IS NULL`).run(owner);
         }
       }
@@ -448,6 +694,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const ts = nowIso();
       db.exec('BEGIN');
       try {
+        db.prepare(
+          `UPDATE merged_views SET deleted_at = ?, updated_at = ?, version = version + 1,
+             dirty = CASE WHEN conflict_of_id IS NULL THEN 1 ELSE dirty END,
+             local_rev = local_rev + 1
+           WHERE owner_id = ? AND deleted_at IS NULL`
+        ).run(ts, ts, owner);
         db.prepare(
           `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
              local_rev = local_rev + 1
@@ -624,15 +876,25 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         for (const c of charts) saveSnapshot(c, 'pre_delete');
       });
       const ts = nowIso();
-      db.prepare(
-        `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
-           local_rev = local_rev + 1 WHERE id = ?`
-      ).run(ts, ts, id);
-      db.prepare(
-        `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
-           local_rev = local_rev + 1
-         WHERE patient_id = ? AND deleted_at IS NULL`
-      ).run(ts, ts, id);
+      db.exec('BEGIN');
+      try {
+        // Cascade: merged views go with the patient (no 409 here —
+        // that guard is only for deleting a single source chart).
+        softDeleteMergedViewsForPatient(id, ts);
+        db.prepare(
+          `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+             local_rev = local_rev + 1
+           WHERE patient_id = ? AND deleted_at IS NULL`
+        ).run(ts, ts, id);
+        db.prepare(
+          `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+             local_rev = local_rev + 1 WHERE id = ?`
+        ).run(ts, ts, id);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
       auditSafe(() => recordEvent({
         patientId: id, entityType: 'patient', entityId: id, action: 'patient.delete',
         summary: summarize('patient.delete', [], row.record_no),
@@ -651,24 +913,52 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
           `SELECT * FROM charts WHERE patient_id = ? AND deleted_at IS NULL
            ORDER BY chart_date ASC, created_at ASC`
         ).all(id);
+        // v2: package-local export_id per chart so merged_views can
+        // reference sources without exposing DB ids; reordering the
+        // charts array cannot silently remap a reference.
+        const exportIdByChartId = new Map(charts.map((c, i) => [c.id, `c${i}`]));
+        const mergedViews = [];
+        for (const view of activeMergedViewRows(id)) {
+          const sourceIds = parseJsonArray(view.source_ids_json).map(String);
+          if (sourceIds.length < 2 || sourceIds.some((sid) => !exportIdByChartId.has(sid))) {
+            continue; // non-exportable zombie (source gone); never emit dangling refs
+          }
+          const resolutions = {};
+          for (const [key, value] of Object.entries(parseJsonObject(view.resolutions_json))) {
+            if (exportIdByChartId.has(String(value))) {
+              resolutions[key] = exportIdByChartId.get(String(value));
+            }
+          }
+          mergedViews.push({
+            source_refs: sourceIds.map((sid) => exportIdByChartId.get(sid)),
+            display_date: view.display_date,
+            strategy: view.strategy,
+            resolutions,
+          });
+        }
         auditSafe(() => recordEvent({
           patientId: id, entityType: 'patient', entityId: id, action: 'patient.export',
           summary: `患者 ${row.record_no} 批量导出（含 ${charts.length} 张检查表）`,
-          metadata: { chart_count: charts.length, batch_size: ids.length },
+          metadata: {
+            chart_count: charts.length, batch_size: ids.length,
+            merged_view_count: mergedViews.length,
+          },
         }));
         return {
           record_no: row.record_no, name: row.name, gender: row.gender,
           birth_date: row.birth_date, phone: row.phone || '', id_card: row.id_card || '',
           charts: charts.map((c) => ({
+            export_id: exportIdByChartId.get(c.id),
             chart_date: c.chart_date, data: JSON.parse(c.data_json || '{}'),
             bone_loss_percent: c.bone_loss_percent == null ? null : Number(c.bone_loss_percent),
             smoking: c.smoking || '', systemic: c.systemic || '',
             visible_items: parseVisibleItems(c.visible_items_json),
           })),
+          merged_views: mergedViews,
         };
       });
       return {
-        format: 'perio-chart-patient-export', schema_version: 1,
+        format: 'perio-chart-patient-export', schema_version: 2,
         exported_at: nowIso(), patients,
       };
     },
@@ -676,15 +966,84 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     patientsBatchImport(payload) {
       const pkg = payload?.package;
       const strategy = payload?.conflict_strategy || 'skip';
-      if (!pkg || pkg.format !== 'perio-chart-patient-export' || pkg.schema_version !== 1
+      // v2 carries merged_views via package-local export_id refs;
+      // v1 (no merged_views / export_id) imports charts only.
+      if (!pkg || pkg.format !== 'perio-chart-patient-export'
+          || ![1, 2].includes(pkg.schema_version)
           || !Array.isArray(pkg.patients) || !pkg.patients.length) {
         throw new Error('导入文件格式不正确');
       }
       if (!['skip', 'overwrite', 'rename'].includes(strategy)) throw new Error('冲突处理方式不合法');
-      const result = { imported: 0, overwritten: 0, renamed: 0, skipped: 0, charts: 0, details: [] };
+
+      // Preflight the whole package before writing anything: any bad
+      // merged-view reference blocks the entire import (no silent loss
+      // of merge relations), regardless of per-patient skip strategy.
+      const prepared = pkg.patients.map((item) => {
+        const charts = Array.isArray(item?.charts) ? item.charts : [];
+        const chartByExportId = new Map();
+        if (pkg.schema_version === 2) {
+          for (const c of charts) {
+            const exportId = typeof c?.export_id === 'string' ? c.export_id : '';
+            if (!exportId || chartByExportId.has(exportId)) {
+              throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件检查表引用（export_id）缺失或重复');
+            }
+            chartByExportId.set(exportId, c);
+          }
+        }
+        const rawViews = pkg.schema_version === 2 && Array.isArray(item?.merged_views)
+          ? item.merged_views
+          : [];
+        const occupiedRefs = new Set();
+        const mergedViews = rawViews.map((view) => {
+          const refs = Array.isArray(view?.source_refs)
+            ? [...new Set(view.source_refs.map(String))]
+            : [];
+          if (refs.length < 2 || refs.some((r) => !chartByExportId.has(r))) {
+            throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件合并视图来源引用不完整');
+          }
+          for (const r of refs) {
+            if (occupiedRefs.has(r)) {
+              throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件合并视图来源重复占用');
+            }
+            occupiedRefs.add(r);
+          }
+          const viewStrategy = view.strategy === undefined ? 'worst' : String(view.strategy);
+          if (!MERGE_STRATEGIES.includes(viewStrategy)) {
+            throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件合并策略不合法');
+          }
+          let displayDate = view.display_date ? String(view.display_date) : '';
+          if (!displayDate) {
+            displayDate = refs
+              .map((r) => chartByExportId.get(r)?.chart_date || '')
+              .filter(Boolean)
+              .sort()[0] || '';
+          }
+          if (!isValidDateString(displayDate)) {
+            throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件合并视图展示日期不合法');
+          }
+          const resolutions = {};
+          const rawResolutions = view.resolutions ?? {};
+          if (!rawResolutions || typeof rawResolutions !== 'object' || Array.isArray(rawResolutions)) {
+            throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件合并冲突裁决不合法');
+          }
+          for (const [key, value] of Object.entries(rawResolutions)) {
+            if (!refs.includes(String(value))) {
+              throw makeStoreError('INVALID_IMPORT_PACKAGE', '导入文件合并冲突裁决指向非来源检查');
+            }
+            resolutions[String(key)] = String(value);
+          }
+          return { source_refs: refs, display_date: displayDate, strategy: viewStrategy, resolutions };
+        });
+        return { item, charts, mergedViews };
+      });
+
+      const result = {
+        imported: 0, overwritten: 0, renamed: 0, skipped: 0,
+        charts: 0, merged_views: 0, details: [],
+      };
       db.exec('BEGIN');
       try {
-        for (const item of pkg.patients) {
+        for (const { item, charts, mergedViews } of prepared) {
           const originalRecordNo = String(item.record_no || '').trim();
           const name = String(item.name || '').trim();
           if (!originalRecordNo || !name) throw new Error('导入患者缺少姓名或病历号');
@@ -716,6 +1075,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
                 for (const c of old) saveSnapshot(c, 'pre_overwrite');
               });
               const ts = nowIso();
+              softDeleteMergedViewsForPatient(row.id, ts);
               db.prepare(
                 `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
                    local_rev = local_rev + 1
@@ -769,25 +1129,51 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               ts
             );
           }
-          const charts = Array.isArray(item.charts) ? item.charts : [];
+          const newIdByExportId = new Map();
           for (const c of charts) {
             const pra = normalizePra(c, {});
+            const chartId = randomUUID();
+            if (typeof c.export_id === 'string' && c.export_id) {
+              newIdByExportId.set(c.export_id, chartId);
+            }
             db.prepare(
               `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
                  smoking, systemic, visible_items_json, dirty, dirty_fields, local_rev, base_version,
                  created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
-            ).run(randomUUID(), ownerId(), patientId, c.chart_date || ts.slice(0, 10),
+            ).run(chartId, ownerId(), patientId, c.chart_date || ts.slice(0, 10),
               JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking,
               pra.systemic, normalizeVisibleItemsPayload(c, null), ALL_CHART_DIRTY_FIELDS_JSON, ts, ts);
           }
+          for (const view of mergedViews) {
+            const sourceIds = view.source_refs.map((r) => newIdByExportId.get(r));
+            const resolutions = {};
+            for (const [key, ref] of Object.entries(view.resolutions)) {
+              resolutions[key] = newIdByExportId.get(ref);
+            }
+            db.prepare(
+              `INSERT INTO merged_views (id, owner_id, patient_id, source_ids_json, display_date,
+                 strategy, resolutions_json, conflict_of_id, dirty, dirty_fields, local_rev,
+                 base_version, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, 1, NULL, ?, ?)`
+            ).run(randomUUID(), ownerId(), patientId, JSON.stringify(sourceIds),
+              view.display_date, view.strategy, JSON.stringify(resolutions),
+              ALL_MERGED_VIEW_DIRTY_FIELDS_JSON, ts, ts);
+          }
           result[status] += 1;
           result.charts += charts.length;
-          result.details.push({ record_no: originalRecordNo, status, saved_record_no: recordNo, charts: charts.length });
+          result.merged_views += mergedViews.length;
+          result.details.push({
+            record_no: originalRecordNo, status, saved_record_no: recordNo,
+            charts: charts.length, merged_views: mergedViews.length,
+          });
           auditSafe(() => recordEvent({
             patientId, entityType: 'patient', entityId: patientId, action: 'patient.import',
             summary: `患者 ${recordNo} 批量导入（${status}，${charts.length} 张检查表）`,
-            metadata: { status, chart_count: charts.length, conflict_strategy: strategy },
+            metadata: {
+              status, chart_count: charts.length,
+              merged_view_count: mergedViews.length, conflict_strategy: strategy,
+            },
           }));
         }
         db.exec('COMMIT');
@@ -807,6 +1193,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         return row;
       });
       let chartTotal = 0;
+      let mergedViewTotal = 0;
       db.exec('BEGIN');
       try {
         for (const row of rows) {
@@ -819,14 +1206,15 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             for (const c of charts) saveSnapshot(c, 'pre_delete');
           });
           const ts = nowIso();
-          db.prepare(
-            `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
-               local_rev = local_rev + 1 WHERE id = ?`
-          ).run(ts, ts, row.id);
+          mergedViewTotal += softDeleteMergedViewsForPatient(row.id, ts);
           db.prepare(
             `UPDATE charts SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
                local_rev = local_rev + 1
              WHERE patient_id = ? AND deleted_at IS NULL`
+          ).run(ts, ts, row.id);
+          db.prepare(
+            `UPDATE patients SET deleted_at = ?, updated_at = ?, version = version + 1, dirty = 1,
+               local_rev = local_rev + 1 WHERE id = ?`
           ).run(ts, ts, row.id);
           auditSafe(() => recordEvent({
             patientId: row.id, entityType: 'patient', entityId: row.id, action: 'patient.delete',
@@ -839,7 +1227,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         db.exec('ROLLBACK');
         throw err;
       }
-      return { deleted: rows.length, charts: chartTotal };
+      return { deleted: rows.length, charts: chartTotal, merged_views: mergedViewTotal };
     },
 
     chartsCreate(patientId, payload) {
@@ -967,6 +1355,10 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     chartsDelete(id) {
       const row = chartRow(id);
       if (!row) throw new Error('未找到');
+      // A source chart of an active merged view cannot be deleted
+      // directly (409); delete the merged view first. Patient-level
+      // cascade deletion bypasses this guard by design.
+      assertChartNotInMergedView(id, row.patient_id);
       let snapshotId = null;
       auditSafe(() => {
         flushBuffer(id);
@@ -983,6 +1375,100 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         action: 'chart.delete',
         summary: summarize('chart.delete', [], patientRow(row.patient_id)?.record_no || ''),
         snapshotId,
+      }));
+      return { deleted: true };
+    },
+
+    // --- merged views CRUD (IPC: mergedViewsList/Create/Get/Update/Delete)
+    mergedViewsList(patientId) {
+      if (!patientRow(patientId)) throw new Error('未找到');
+      return { items: mergedViewsForPatient(patientId) };
+    },
+
+    mergedViewsGet(id) {
+      const row = mergedViewRow(id);
+      if (!row) throw new Error('未找到');
+      return mergedViewSummary(row);
+    },
+
+    mergedViewsCreate(patientId, payload = {}) {
+      const patient = patientRow(patientId);
+      if (!patient) throw new Error('未找到');
+      const next = normalizeMergedViewPayload(patientId, payload);
+      const id = randomUUID();
+      const ts = nowIso();
+      db.prepare(
+        `INSERT INTO merged_views (id, owner_id, patient_id, source_ids_json, display_date,
+           strategy, resolutions_json, conflict_of_id, dirty, dirty_fields, local_rev,
+           base_version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, 1, NULL, ?, ?)`
+      ).run(id, ownerId(), patientId, next.source_ids_json, next.display_date,
+        next.strategy, next.resolutions_json, ALL_MERGED_VIEW_DIRTY_FIELDS_JSON, ts, ts);
+      touchPatient(patientId);
+      auditSafe(() => recordEvent({
+        patientId, entityType: 'merged_view', entityId: id,
+        action: 'merged_view.create',
+        summary: `患者 ${patient.record_no} 新建合并视图（${next.source_ids.length} 张来源检查表）`,
+        metadata: { source_count: next.source_ids.length, strategy: next.strategy },
+        newVersion: 1,
+      }));
+      return mergedViewSummary(mergedViewRow(id));
+    },
+
+    mergedViewsUpdate(id, payload = {}) {
+      const row = mergedViewRow(id);
+      if (!row) throw new Error('未找到');
+      const expectedVersion = payload.expected_version ?? payload.expectedVersion;
+      if (
+        expectedVersion != null &&
+        Number(expectedVersion) !== Number(row.version ?? 1)
+      ) {
+        throw makeStoreError('VERSION_CONFLICT', '合并视图已被其他设备修改', {
+          version: Number(row.version ?? 1),
+        });
+      }
+      const next = normalizeMergedViewPayload(row.patient_id, payload, row);
+      const syncState = computeNextDirty(row, changedMergedViewFields(row, next));
+      db.prepare(
+        `UPDATE merged_views SET source_ids_json = ?, display_date = ?, strategy = ?,
+           resolutions_json = ?, updated_at = ?, version = version + 1,
+           dirty = ?, dirty_fields = ?, local_rev = ?
+         WHERE id = ?`
+      ).run(next.source_ids_json, next.display_date, next.strategy,
+        next.resolutions_json, nowIso(), syncState.dirty,
+        syncState.dirty_fields, syncState.local_rev, id);
+      touchPatient(row.patient_id);
+      auditSafe(() => recordEvent({
+        patientId: row.patient_id, entityType: 'merged_view', entityId: id,
+        action: 'merged_view.update', summary: '修改合并视图',
+        metadata: { source_count: next.source_ids.length, strategy: next.strategy },
+        baseVersion: Number(row.version ?? 1),
+        newVersion: Number(row.version ?? 1) + 1,
+      }));
+      return mergedViewSummary(mergedViewRow(id));
+    },
+
+    mergedViewsDelete(id, payload = {}) {
+      const row = mergedViewRow(id);
+      if (!row) throw new Error('未找到');
+      const expectedVersion = payload?.expected_version ?? payload?.expectedVersion;
+      if (
+        expectedVersion != null &&
+        Number(expectedVersion) !== Number(row.version ?? 1)
+      ) {
+        throw makeStoreError('VERSION_CONFLICT', '合并视图已被其他设备修改', {
+          version: Number(row.version ?? 1),
+        });
+      }
+      const ts = nowIso();
+      db.prepare(
+        `UPDATE merged_views SET deleted_at = ?, updated_at = ?, version = version + 1,
+           dirty = 1, local_rev = local_rev + 1 WHERE id = ?`
+      ).run(ts, ts, id);
+      touchPatient(row.patient_id);
+      auditSafe(() => recordEvent({
+        patientId: row.patient_id, entityType: 'merged_view', entityId: id,
+        action: 'merged_view.delete', summary: '删除合并视图（来源检查表保留）',
       }));
       return { deleted: true };
     },
