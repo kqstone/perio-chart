@@ -123,7 +123,7 @@ export const CurrentStatsPanel: React.FC<{
   const bar = (n: number) =>
     stats.probableTeeth > 0 ? Math.min(100, Math.round((n / stats.probableTeeth) * 100)) : 0;
   if (compact) {
-    const showFoot = visible.has('mob') || visible.has('furc');
+    const showFoot = visible.has('mob') || visible.has('furc') || visible.has('ktw') || visible.has('sup');
     return (
       <div className="current-stats is-compact">
         <div className="current-stats-main">
@@ -181,6 +181,20 @@ export const CurrentStatsPanel: React.FC<{
                 <div className="stats-mini">
                   <span>根分叉 ≥I · {stats.furcationTeeth} 颗</span>
                   <div className="stats-bar"><i style={{ width: `${bar(stats.furcationTeeth)}%`, background: '#9333ea' }} /></div>
+                </div>
+              ) : null}
+              {visible.has('ktw') ? (
+                <div className="stats-mini">
+                  <span>
+                    KTW 均值 {stats.ktw.mean != null ? `${stats.ktw.mean}mm` : '—'} · &lt;2: {stats.ktw.lt2Count} · =0: {stats.ktw.eq0Count} ({stats.ktw.recordedTeeth}/{stats.ktw.eligibleTeeth})
+                  </span>
+                </div>
+              ) : null}
+              {visible.has('sup') ? (
+                <div className="stats-mini">
+                  <span>
+                    SUP {stats.sup.hasData ? `${stats.sup.percent?.toFixed(1)}% (${stats.sup.positiveSites}/${stats.sup.totalSites})` : '—'}
+                  </span>
                 </div>
               ) : null}
             </div>
@@ -284,6 +298,31 @@ export const CurrentStatsPanel: React.FC<{
             <div className="stats-bar"><i style={{ width: `${bar(stats.furcationTeeth)}%`, background: '#9333ea' }} /></div>
           </div>
         ) : null}
+        {visible.has('ktw') ? (
+          <div className="stats-mini">
+            <span>
+              KTW 覆盖率 {stats.ktw.coveragePercent != null ? `${stats.ktw.coveragePercent}%` : '—'}（{stats.ktw.recordedTeeth}/{stats.ktw.eligibleTeeth}）
+            </span>
+            <small className="stats-muted">
+              均值 {stats.ktw.mean != null ? `${stats.ktw.mean}mm` : '—'} · 最小 {stats.ktw.min != null ? `${stats.ktw.min}mm` : '—'} · &lt;2mm: {stats.ktw.lt2Count} · =0: {stats.ktw.eq0Count} · AG=0: {stats.ktw.agZeroCount}
+              {stats.ktw.implant.recordedTeeth > 0
+                ? ` · 种植 KMW 均值 ${stats.ktw.implant.mean ?? '—'}mm`
+                : ''}
+            </small>
+          </div>
+        ) : null}
+        {visible.has('sup') ? (
+          <div className="stats-mini">
+            <span>
+              SUP {stats.sup.hasData ? `${stats.sup.percent?.toFixed(1)}%` : '—'}
+            </span>
+            <small className="stats-muted">
+              {stats.sup.hasData
+                ? `阳性 ${stats.sup.positiveSites}/${stats.sup.totalSites} 位点（${stats.sup.positiveTeeth} 牙）· BOP+SUP ${stats.sup.coPositiveSites}`
+                : '未检查（与 0.0% 阴性区分）'}
+            </small>
+          </div>
+        ) : null}
         {visible.has('pd') ? (
           <div className="stats-mini stats-psr">
             <span>简化 PSR 六分区 · 最高 {stats.psrMax == null ? 'X' : stats.psrMax} 分</span>
@@ -305,23 +344,77 @@ export const CurrentStatsPanel: React.FC<{
   );
 };
 
-function Sparkline({ values, color }: { values: number[]; color: string }) {
+function buildSegments(
+  values: ReadonlyArray<number | null>,
+  toPt: (v: number, i: number) => { x: number; y: number },
+): Array<Array<{ x: number; y: number }>> {
+  const segments: Array<Array<{ x: number; y: number }>> = [];
+  let cur: Array<{ x: number; y: number }> = [];
+  values.forEach((v, i) => {
+    if (v == null || !Number.isFinite(v)) {
+      if (cur.length > 0) {
+        segments.push(cur);
+        cur = [];
+      }
+      return;
+    }
+    cur.push(toPt(v, i));
+  });
+  if (cur.length > 0) segments.push(cur);
+  return segments;
+}
+
+function Sparkline({
+  values,
+  color,
+  secondaryValues,
+  secondaryColor,
+  fixedMin,
+  fixedMax,
+}: {
+  values: ReadonlyArray<number | null>;
+  color: string;
+  secondaryValues?: ReadonlyArray<number | null>;
+  secondaryColor?: string;
+  fixedMin?: number;
+  fixedMax?: number;
+}) {
   const w = 150;
   const h = 64;
-  const max = Math.max(...values, 1);
-  const min = Math.min(...values, 0);
+  const allNums = [...values, ...(secondaryValues ?? [])].filter(
+    (v): v is number => v != null && Number.isFinite(v),
+  );
+  const max = fixedMax ?? Math.max(...allNums, 1);
+  const min = fixedMin ?? Math.min(...allNums, 0);
   const span = max - min || 1;
-  const pts = values.map((v, i) => ({
-    x: values.length === 1 ? w / 2 : 14 + (i * (w - 28)) / (values.length - 1),
+  const len = Math.max(values.length, secondaryValues?.length ?? 0);
+  const toPt = (v: number, i: number) => ({
+    x: len <= 1 ? w / 2 : 14 + (i * (w - 28)) / (len - 1),
     y: 8 + (1 - (v - min) / span) * (h - 20),
-  }));
+  });
+  const primarySegs = buildSegments(values, toPt);
+  const secondarySegs = secondaryValues ? buildSegments(secondaryValues, toPt) : [];
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="trend-svg" aria-hidden="true">
-      {pts.length > 1 ? (
-        <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
-      ) : null}
-      {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={2} fill={color} />
+      {primarySegs.map((seg, si) => (
+        <React.Fragment key={`p-${si}`}>
+          {seg.length > 1 ? (
+            <polyline points={seg.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+          ) : null}
+          {seg.map((p, i) => (
+            <circle key={i} cx={p.x} cy={p.y} r={2} fill={color} />
+          ))}
+        </React.Fragment>
+      ))}
+      {secondaryColor && secondarySegs.map((seg, si) => (
+        <React.Fragment key={`s-${si}`}>
+          {seg.length > 1 ? (
+            <polyline points={seg.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={secondaryColor} strokeWidth={1.5} strokeDasharray="3 2" strokeLinejoin="round" strokeLinecap="round" />
+          ) : null}
+          {seg.map((p, i) => (
+            <rect key={i} x={p.x - 1.8} y={p.y - 1.8} width={3.6} height={3.6} fill={secondaryColor} transform={`rotate(45 ${p.x} ${p.y})`} />
+          ))}
+        </React.Fragment>
       ))}
     </svg>
   );
@@ -478,11 +571,30 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
       return d === 0 ? '较上次持平' : `较上次 ${d > 0 ? '+' : ''}${d}${unit}`;
     };
     return [
-      { title: 'BOP 出血占比', value: `${latest.bopPercent}%`, delta: delta(latest.bopPercent, prev?.bopPercent, '%'), color: '#0d9488', values: rows.map((r) => r.bopPercent) },
+      {
+        title: 'BOP / SUP 阳性率',
+        value: `${latest.bopPercent}% / ${latest.sup.hasData ? `${latest.sup.percent?.toFixed(1)}%` : '—'}`,
+        delta: delta(latest.bopPercent, prev?.bopPercent, '%'),
+        color: '#dc2626',
+        values: rows.map((r) => r.bopPercent),
+        secondaryValues: rows.map((r) => (r.sup.hasData ? r.sup.percent : null)),
+        secondaryColor: '#eab308',
+        fixedMin: 0,
+        fixedMax: 100,
+      },
       { title: '菌斑 PCR', value: `${latest.plaquePercent}%`, delta: delta(latest.plaquePercent, prev?.plaquePercent, '%'), color: '#d97706', values: rows.map((r) => r.plaquePercent) },
       { title: 'PD 均值', value: `${latest.pdMean}mm`, delta: delta(latest.pdMean, prev?.pdMean), color: '#2563eb', values: rows.map((r) => r.pdMean) },
       { title: 'PD ≥4/≥5/≥6 位点', value: `${latest.pd4Plus}/${latest.pd5Plus}/${latest.pd6Plus}`, delta: delta(latest.pd4Plus, prev?.pd4Plus), color: '#dc2626', values: rows.map((r) => r.pd4Plus) },
       { title: 'GM 最大', value: `${latest.recMax}mm`, delta: delta(latest.recMax, prev?.recMax), color: '#9333ea', values: rows.map((r) => r.recMax) },
+      {
+        title: 'KTW 均值 / <2mm 牙数',
+        value: latest.ktw.mean != null ? `${latest.ktw.mean}mm / ${latest.ktw.lt2Count}牙` : '—',
+        delta: latest.ktw.recordedTeeth > 0 ? `覆盖 ${latest.ktw.recordedTeeth}/${latest.ktw.eligibleTeeth} · =0: ${latest.ktw.eq0Count}` : null,
+        color: '#0d9488',
+        values: rows.map((r) => r.ktw.mean),
+        secondaryValues: rows.map((r) => (r.ktw.recordedTeeth > 0 ? r.ktw.lt2Count : null)),
+        secondaryColor: '#d97706',
+      },
       { title: '缺失牙', value: `${latest.missingTeeth} 颗`, delta: delta(latest.missingTeeth, prev?.missingTeeth), color: '#64748b', values: rows.map((r) => r.missingTeeth) },
       { title: '松动 / 根分叉牙', value: `${latest.mobilityTeeth} / ${latest.furcationTeeth} 颗`, delta: delta(latest.mobilityTeeth, prev?.mobilityTeeth), color: '#f59e0b', values: rows.map((r) => r.mobilityTeeth + r.furcationTeeth) },
       {
@@ -508,7 +620,14 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
               {t.value}
               {t.delta ? <small className="trend-delta">{t.delta}</small> : null}
             </p>
-            <Sparkline values={t.values} color={t.color} />
+            <Sparkline
+              values={t.values}
+              color={t.color}
+              secondaryValues={'secondaryValues' in t ? t.secondaryValues : undefined}
+              secondaryColor={'secondaryColor' in t ? t.secondaryColor : undefined}
+              fixedMin={'fixedMin' in t ? t.fixedMin : undefined}
+              fixedMax={'fixedMax' in t ? t.fixedMax : undefined}
+            />
             {'detail' in t && t.detail ? <div className="trend-detail">{t.detail}</div> : null}
             <div className="trend-dates">
               <span>{rows[0].chartDate}</span>
@@ -520,7 +639,7 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
       <Card size="small" title="历次检查">
         <table className="stats-table">
           <thead>
-            <tr><th>检查日期</th><th>缺失牙</th><th>BOP</th><th>PCR</th><th>PD 均值</th><th>PRA 分层</th><th /></tr>
+            <tr><th>检查日期</th><th>缺失牙</th><th>BOP</th><th>SUP</th><th>PCR</th><th>PD 均值</th><th>KTW 均值</th><th>PRA 分层</th><th /></tr>
           </thead>
           <tbody>
             {[...rows].reverse().map((r) => (
@@ -539,8 +658,10 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
                 </td>
                 <td>{r.missingTeeth}</td>
                 <td>{r.bopPercent}%</td>
+                <td>{r.sup.hasData ? `${r.sup.percent?.toFixed(1)}%` : '—'}</td>
                 <td>{r.plaquePercent}%</td>
                 <td>{r.pdMean}</td>
+                <td>{r.ktw.mean != null ? `${r.ktw.mean}mm` : '—'}</td>
                 <td>
                   {r.pra.overall ? (
                     <Tag color={r.pra.overall === 'low' ? 'green' : r.pra.overall === 'moderate' ? 'gold' : 'red'}>

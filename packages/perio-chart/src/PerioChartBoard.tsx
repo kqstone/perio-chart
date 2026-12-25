@@ -49,7 +49,7 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingu
   visibleItems?: readonly PerioItem[] | null;
 }) => {
   const gradientBaseId = useId();
-  const { recSegments, pdSegments, depthFills, bopDots, plaqueDots, furcationMarkers } = useMemo(
+  const { recSegments, pdSegments, depthFills, bopDots, supDots, plaqueDots, furcationMarkers, ktwSegments } = useMemo(
     () => buildQuadrantDepthLines(teeth, chartData, side, midlineGap, invertLingual, visibleItems),
     [teeth, chartData, side, midlineGap, invertLingual, visibleItems],
   );
@@ -57,8 +57,10 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingu
     recSegments.length === 0 &&
     pdSegments.length === 0 &&
     bopDots.length === 0 &&
+    supDots.length === 0 &&
     plaqueDots.length === 0 &&
-    furcationMarkers.length === 0
+    furcationMarkers.length === 0 &&
+    ktwSegments.length === 0
   ) {
     return null;
   }
@@ -115,6 +117,25 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingu
       ))}
       {bopDots.map((pt, i) => (
         <circle key={`bop-${i}`} cx={pt.x} cy={pt.y} r={3.4} className="tooth-dot-bop" />
+      ))}
+      {supDots.map((pt, i) => {
+        // Co-positive with BOP: smaller yellow diamond centered inside the
+        // red BOP circle (drawn above); SUP-only keeps the full-size diamond.
+        const half = pt.coPositiveWithBop ? 2.4 : 3.9;
+        return (
+          <polygon
+            key={`sup-${i}`}
+            points={`${pt.x},${pt.y - half} ${pt.x + half},${pt.y} ${pt.x},${pt.y + half} ${pt.x - half},${pt.y}`}
+            className={pt.coPositiveWithBop ? 'tooth-dot-sup on-bop' : 'tooth-dot-sup'}
+          />
+        );
+      })}
+      {ktwSegments.map((seg, i) => (
+        <polyline
+          key={`ktw-${i}`}
+          points={toPointsAttr(seg)}
+          className="depth-line-ktw"
+        />
       ))}
       {plaqueDots.map((pt, i) => (
         <circle key={`plq-${i}`} cx={pt.x} cy={pt.y} r={3.4} className="tooth-dot-plaque" />

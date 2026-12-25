@@ -1,6 +1,8 @@
 import { validateServerUrl } from './sync/store.mjs';
 
 const ALLOWED_SYNC_SETTING_KEYS = new Set(['display_preferences']);
+const ALL_PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc', 'ktw', 'sup'];
+const DEFAULT_PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'];
 
 function normalizeDisplayPreferencesSetting(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -10,6 +12,12 @@ function normalizeDisplayPreferencesSetting(value) {
     invertLingual: Boolean(value.invertLingual),
     hideToothChart: Boolean(value.hideToothChart),
     hideEntryItemsPanel: Boolean(value.hideEntryItemsPanel),
+    defaultEntryItems: (() => {
+      if (!Array.isArray(value.defaultEntryItems)) return [...DEFAULT_PERIO_ITEMS];
+      const wanted = new Set(value.defaultEntryItems);
+      const normalized = ALL_PERIO_ITEMS.filter((item) => wanted.has(item));
+      return normalized.length ? normalized : [...DEFAULT_PERIO_ITEMS];
+    })(),
   };
 }
 

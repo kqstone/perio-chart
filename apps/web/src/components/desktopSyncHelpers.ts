@@ -1,5 +1,8 @@
 import type { SyncEngineStatus, SyncPreflightSummary } from '../api';
-import type { DisplayPreferences } from '../preferences';
+import {
+  normalizeDefaultEntryItems,
+  type DisplayPreferences,
+} from '../preferences';
 
 export const DEFAULT_SYNC_SERVER_URL = 'https://periochart.gingiva.top:18443';
 export const REBIND_CONFIRM_TEXT = '清空并换绑';
@@ -344,7 +347,8 @@ export function isValidDisplayPreferences(raw: unknown): raw is DisplayPreferenc
   return (
     typeof obj.invertLingual === 'boolean' ||
     typeof obj.hideToothChart === 'boolean' ||
-    typeof obj.hideEntryItemsPanel === 'boolean'
+    typeof obj.hideEntryItemsPanel === 'boolean' ||
+    Array.isArray(obj.defaultEntryItems)
   );
 }
 
@@ -354,6 +358,7 @@ export function normalizeDisplayPreferences(raw: unknown): DisplayPreferences | 
     invertLingual: raw.invertLingual === true,
     hideToothChart: raw.hideToothChart === true,
     hideEntryItemsPanel: raw.hideEntryItemsPanel === true,
+    defaultEntryItems: normalizeDefaultEntryItems(raw.defaultEntryItems),
   };
 }
 
@@ -361,6 +366,8 @@ export function preferencesEqual(a: DisplayPreferences, b: DisplayPreferences): 
   return (
     a.invertLingual === b.invertLingual &&
     a.hideToothChart === b.hideToothChart &&
-    a.hideEntryItemsPanel === b.hideEntryItemsPanel
+    a.hideEntryItemsPanel === b.hideEntryItemsPanel &&
+    a.defaultEntryItems.length === b.defaultEntryItems.length &&
+    a.defaultEntryItems.every((item, idx) => item === b.defaultEntryItems[idx])
   );
 }

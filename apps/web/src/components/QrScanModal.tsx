@@ -498,6 +498,17 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
                   <Tag>缺失牙: {decoded.summary.missingTeeth}</Tag>
                   <Tag color="orange">PD≥4mm 位点: {decoded.summary.pd4PlusSites}</Tag>
                   <Tag color="red">BOP 位点: {decoded.summary.bopSites}</Tag>
+                  {decoded.summary.ktwRecordedTeeth ? (
+                    <Tag color={decoded.summary.ktwLt2Teeth ? 'gold' : 'default'}>
+                      KTW: {decoded.summary.ktwRecordedTeeth}牙
+                      {decoded.summary.ktwLt2Teeth ? ` (<2mm: ${decoded.summary.ktwLt2Teeth})` : ''}
+                    </Tag>
+                  ) : null}
+                  {decoded.summary.supExamined ? (
+                    <Tag color={decoded.summary.supPositiveSites ? 'volcano' : 'green'}>
+                      SUP+: {decoded.summary.supPositiveSites ?? 0} 位点
+                    </Tag>
+                  ) : null}
                 </Space>
               </Descriptions.Item>
             </Descriptions>

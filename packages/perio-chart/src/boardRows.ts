@@ -46,13 +46,19 @@ export function getArchRowSpecs(
     const pdFirstRows: ArchRowSpec[] = [
       { key: `${prefix}-pd`, label: messages.pdLabel, hint: messages.pdTitle, row: 'pd', side, colorRole },
       { key: `${prefix}-rec`, label: messages.gmLabel, hint: messages.gmTitle, row: 'rec', side, colorRole },
+      // KTW is buccal-only (1 value per tooth), placed adjacent to GM.
+      ...(side === 'buccal'
+        ? [{ key: `${prefix}-ktw`, label: messages.ktwLabel, hint: messages.ktwTitle, row: 'ktw' as const, side, colorRole }]
+        : []),
       ...(showCal ? [cal] : []),
       { key: `${prefix}-bop`, label: messages.bopLabel, hint: messages.bopTitle, row: 'bop', side, colorRole },
+      // SUP sits immediately adjacent to BOP on both buccal and lingual sides.
+      { key: `${prefix}-sup`, label: messages.supLabel, hint: messages.supTitle, row: 'sup', side, colorRole },
       { key: `${prefix}-plq`, label: messages.piLabel, hint: messages.piTitle, row: 'plq', side, colorRole },
       { key: `${prefix}-furc`, label: messages.furcLabel, hint: messages.furcTitle, row: 'furc', side, colorRole },
     ];
     const rowItem: Partial<Record<ToothRowKind, PerioItem>> = {
-      pd: 'pd', rec: 'gm', bop: 'bop', plq: 'pi', furc: 'furc',
+      pd: 'pd', rec: 'gm', ktw: 'ktw', bop: 'bop', sup: 'sup', plq: 'pi', furc: 'furc',
     };
     const shown = pdFirstRows.filter((spec) => {
       const item = rowItem[spec.row];

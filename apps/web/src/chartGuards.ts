@@ -21,6 +21,9 @@ const KNOWN_TOOTH_FIELDS = new Set<string>([
   'furcation_buccal',
   'furcation_lingual',
   'plaque',
+  'keratinized_tissue_width',
+  'suppuration_buccal',
+  'suppuration_lingual',
 ]);
 
 const NULLABLE_ARRAY_FIELDS = [
@@ -125,6 +128,17 @@ export function isChartContentEmpty(
       return false;
     }
 
+    if (tooth.keratinized_tissue_width !== null && tooth.keratinized_tissue_width !== undefined) {
+      return false;
+    }
+
+    for (const field of ['suppuration_buccal', 'suppuration_lingual'] as const) {
+      const value = tooth[field];
+      if (value !== undefined) {
+        return false;
+      }
+    }
+
     for (const field of NULLABLE_ARRAY_FIELDS) {
       const value = tooth[field];
       if (value === null || value === undefined) continue;
@@ -194,6 +208,19 @@ export function summarizeChartContent(
         toothHasData = true;
         itemCount += 1;
         labelSet.add('松动');
+      }
+      if (tooth.keratinized_tissue_width !== null && tooth.keratinized_tissue_width !== undefined) {
+        toothHasData = true;
+        itemCount += 1;
+        labelSet.add('KTW');
+      }
+      for (const f of ['suppuration_buccal', 'suppuration_lingual'] as const) {
+        const arr = tooth[f];
+        if (Array.isArray(arr)) {
+          toothHasData = true;
+          itemCount += Math.max(1, arr.filter((v) => v === true).length);
+          labelSet.add('SUP');
+        }
       }
       const pdFields = ['probing_depth_buccal', 'probing_depth_lingual'] as const;
       for (const f of pdFields) {

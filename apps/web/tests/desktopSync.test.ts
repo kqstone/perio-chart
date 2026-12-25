@@ -171,12 +171,14 @@ describe('desktopSyncHelpers', () => {
       invertLingual: true,
       hideToothChart: false,
       hideEntryItemsPanel: false,
+      defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
     });
     expect(
       preferencesEqual(prefs!, {
         invertLingual: true,
         hideToothChart: false,
         hideEntryItemsPanel: false,
+        defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
       })
     ).toBe(true);
     expect(
@@ -184,7 +186,15 @@ describe('desktopSyncHelpers', () => {
         invertLingual: false,
         hideToothChart: false,
         hideEntryItemsPanel: false,
+        defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
       })
     ).toBe(false);
+    expect(
+      normalizeDisplayPreferences({ defaultEntryItems: ['sup', 'pd', 'nope', 'ktw'] })
+        ?.defaultEntryItems
+    ).toEqual(['pd', 'ktw', 'sup']);
+    expect(
+      normalizeDisplayPreferences({ defaultEntryItems: [] })?.defaultEntryItems
+    ).toEqual(['pd', 'gm', 'bop', 'pi', 'mob', 'furc']);
   });
 });

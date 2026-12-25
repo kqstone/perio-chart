@@ -207,7 +207,7 @@ describe('measured zero vs blank', () => {
     };
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(2);
+    expect(decoded.version).toBe(3);
     expect(decoded.chartData['16'].probing_depth_buccal).toEqual([0, 3, null]);
     expect(decoded.chartData['16'].recession_buccal).toEqual([0, -3, null]);
     expect(decoded.chartData['16'].recession_lingual).toEqual([-19, -13, 20]);

@@ -244,7 +244,7 @@ async def test_export_v2_import_remap_v1_and_bad_ref_blocks_whole_package(client
     )
     assert res.status_code == 200, res.text
     pkg = res.json()
-    assert pkg["schema_version"] == 2
+    assert pkg["schema_version"] == 3
     exported = pkg["patients"][0]
     assert [c["export_id"] for c in exported["charts"]] == ["c0", "c1", "c2"]
     assert exported["merged_views"] == [

@@ -1,4 +1,12 @@
-import { normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
+import {
+  computeKtwStats,
+  computeSupStats,
+  normalizeVisibleItems,
+  type ChartData,
+  type KtwStats,
+  type PerioItem,
+  type SupStats,
+} from '@kqstone/perio-chart';
 
 /**
  * Per-exam statistics and PRA (Lang & Tonetti 2003) for the
@@ -55,6 +63,10 @@ export interface ExamStats {
   psrSextants: Array<{ score: number | null; asterisk: boolean }>;
   /** Highest sextant score; standard PSR has no total or risk grade. */
   psrMax: number | null;
+  /** Supplementary KTW (KMW for implants) statistics; does not alter PRA/PSR. */
+  ktw: KtwStats;
+  /** Supplementary SUP statistics; does not alter PRA/PSR. */
+  sup: SupStats;
 }
 
 // Standard PSR sextants (third molars excluded), display order:
@@ -191,6 +203,8 @@ export function computeExamStats(data: ChartData): ExamStats {
     recMaxLabel,
     psrSextants,
     psrMax,
+    ktw: computeKtwStats(data),
+    sup: computeSupStats(data),
   };
 }
 

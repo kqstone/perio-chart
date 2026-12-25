@@ -8,7 +8,8 @@ import {
   TOOTH_TYPE_CONFIG,
   UPPER_TEETH_LEFT_TO_RIGHT,
 } from './types';
-import type { SiteTriple, ToothData, ToothType, ToothUncertain } from './types';
+import type { SiteTriple, ToothData, ToothFieldValue, ToothType, ToothUncertain } from './types';
+import { KTW_MAX, KTW_MIN, normalizeKtw } from './types';
 import { computeCalValue } from './calValue';
 import { getPdSeverityLevel, pdSeverityCellStyle } from './pdSeverity';
 import { gmShortcutValue } from './gmEntry';
@@ -33,7 +34,7 @@ interface ToothColumnProps {
   onChange: (
     fdi: number,
     field: keyof ToothData,
-    value: ToothType | number | null | number[] | Array<number | null> | boolean[],
+    value: ToothFieldValue,
   ) => void;
 }
 
@@ -229,6 +230,219 @@ const BleedingRow = memo(({ values, onChange, disabled, uncertain, tabIndices, e
     ))}
   </div>
 ));
+
+// SUP (suppuration) dot row: mirrors BOP 3-site layout, using a distinct yellow
+// diamond shape (plaque stays an orange dot) (accessible for color-blind & grayscale print).
+// Unexamined (`values === undefined`) stays visually distinct from examined false.
+const SupDot = memo(({ active, examined, uncertain, disabled, tabIndex, onToggle, onMarkBoth, entry }: {
+  active: boolean;
+  examined: boolean;
+  uncertain?: boolean;
+  disabled?: boolean;
+  tabIndex?: number;
+  onToggle: () => void;
+  onMarkBoth: () => void;
+  entry?: EntryTarget;
+}) => {
+  const chordRef = useRef(false);
+  const keypad = useTouchKeypad();
+  return (
+    <div
+      className={`sup-dot ${examined ? 'examined' : 'unexamined'} ${active ? 'active' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
+      tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+      data-perio-entry="true"
+      aria-label={entry?.label}
+      onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
+      onClick={(e) => {
+        if (disabled) return;
+        if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
+        else { onToggle(); keypad.close(); }
+      }}
+      onKeyDown={(e) => {
+        if (disabled) return;
+        if (e.key === 'Control') { chordRef.current = false; return; }
+        if (e.ctrlKey || e.metaKey || e.altKey) { chordRef.current = true; return; }
+        if (e.key === 'b' || e.key === 'B' || (e.key === ' ' && e.shiftKey)) {
+          e.preventDefault();
+          if (!e.repeat) onMarkBoth();
+          return;
+        }
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.repeat) onToggle();
+        }
+      }}
+      onKeyUp={(e) => {
+        if (disabled || e.key !== 'Control' || chordRef.current) return;
+        e.preventDefault();
+        onToggle();
+      }}
+    />
+  );
+});
+
+const SuppurationRow = memo(({ values, onChange, onMarkBoth, onNoSupAndNext, disabled, uncertain, tabIndices, entryLabels, siteOrder = [0, 1, 2] }: {
+  values?: [boolean, boolean, boolean];
+  siteOrder?: readonly number[];
+  onChange: (idx: number, val: boolean) => void;
+  onMarkBoth: (idx: number) => void;
+  onNoSupAndNext: () => void;
+  disabled?: boolean;
+  uncertain?: [boolean, boolean, boolean];
+  tabIndices?: [number, number, number];
+  entryLabels?: [string, string, string];
+}) => {
+  const examined = Array.isArray(values);
+  return (
+    <div className="suppuration-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
+      {siteOrder.map((i) => {
+        const siteVal = examined ? Boolean(values[i]) : undefined;
+        return (
+          <SupDot
+            key={i}
+            active={Boolean(siteVal)}
+            examined={examined}
+            uncertain={uncertain?.[i]}
+            disabled={disabled}
+            tabIndex={tabIndices?.[i]}
+            entry={entryLabels ? {
+              kind: 'sup',
+              label: entryLabels[i],
+              value: siteVal,
+              tabIndex: tabIndices?.[i],
+              commit: (val) => onChange(i, val === true),
+              onMarkBopAndSup: () => onMarkBoth(i),
+              onNoSupAndNext,
+            } : undefined}
+            onToggle={() => { onChange(i, !siteVal); focusNextTabIndex(tabIndices?.[i]); }}
+            onMarkBoth={() => { onMarkBoth(i); focusNextTabIndex(tabIndices?.[i]); }}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
+// KTW / KMW single buccal cell (integer 0..15 mm).
+// null = unrecorded (blank); 0 = measured 0 mm (bold emphasized).
+// Decision #4: only KTW < 2 is warning; KTW === 2 and above are normal color.
+const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLabel }: {
+  value: number | null;
+  isImplant: boolean;
+  onChange: (val: number | null) => void;
+  disabled?: boolean;
+  tabIndex?: number;
+  entryLabel?: string;
+}) => {
+  const { messages: m } = usePerioI18n();
+  const [draftOne, setDraftOne] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const keypad = useTouchKeypad();
+  const normVal = normalizeKtw(value);
+
+  const clearTimer = () => {
+    if (timerRef.current != null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  const commit = (next: number | null, advance: boolean) => {
+    clearTimer();
+    setDraftOne(false);
+    if (next == null) {
+      onChange(null);
+    } else if (next >= KTW_MIN && next <= KTW_MAX) {
+      onChange(next);
+    }
+    if (advance) focusNextTabIndex(tabIndex);
+  };
+
+  const entry: EntryTarget | undefined = entryLabel ? {
+    kind: 'ktw',
+    label: entryLabel,
+    value: normVal,
+    tabIndex,
+    commit: (val) => onChange(val == null ? null : normalizeKtw(Number(val))),
+  } : undefined;
+
+  const severityClass =
+    normVal === 0 ? 'ktw-zero' : normVal != null && normVal < 2 ? 'ktw-low' : '';
+  const baseTitle = isImplant ? m.kmwTitle : m.ktwTitle;
+  const titleText =
+    normVal === 0
+      ? `${baseTitle} · ${m.ktwZeroWarning}`
+      : normVal != null && normVal > 10
+        ? `${baseTitle} · ${m.ktwHighHint}`
+        : normVal == null
+          ? `${baseTitle} · ${m.ktwUnrecorded}`
+          : `${baseTitle}: ${normVal} mm`;
+
+  return (
+    <div className="ktw-cell-wrap">
+      <input
+        type="text"
+        readOnly
+        inputMode="none"
+        data-perio-entry="true"
+        value={draftOne ? '1' : normVal == null ? '' : normVal}
+        tabIndex={tabIndex}
+        title={titleText}
+        aria-label={entryLabel ?? baseTitle}
+        className={`ktw-input ${severityClass} ${normVal != null && normVal >= 10 ? 'two-digit' : ''}`.trim()}
+        disabled={disabled}
+        onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
+        onClick={(e) => {
+          if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget);
+          else keypad.close();
+        }}
+        onBlur={() => {
+          if (draftOne) {
+            commit(1, false);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (disabled || e.altKey || e.metaKey) return;
+          if (e.key === 'Backspace' || e.key === 'Delete') {
+            e.preventDefault();
+            commit(null, false);
+            return;
+          }
+          if (e.key === 'Enter' && draftOne) {
+            e.preventDefault();
+            commit(1, true);
+            return;
+          }
+          if (!/^[0-9]$/.test(e.key)) return;
+          e.preventDefault();
+          const digit = Number(e.key);
+          if (e.ctrlKey) {
+            const val = 10 + digit;
+            if (val <= KTW_MAX) commit(val, true);
+            return;
+          }
+          if (draftOne) {
+            if (digit <= 5) {
+              commit(10 + digit, true);
+            } else {
+              commit(1, true);
+            }
+            return;
+          }
+          if (digit === 1) {
+            clearTimer();
+            setDraftOne(true);
+            timerRef.current = window.setTimeout(() => {
+              commit(1, true);
+            }, 650);
+            return;
+          }
+          commit(digit, true);
+        }}
+      />
+    </div>
+  );
+});
 
 const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndices, entryLabels, siteOrder = [0, 1, 2] }: {
   values: [boolean, boolean, boolean];
@@ -534,7 +748,7 @@ const FdiNumber = memo(({ fdi, data, hideToothChart, readOnly, onTypeChange }: {
 
 // ─── Row-oriented cell for PerioChartBoard ──────────────────────────────────
 
-export type ToothRowKind = 'pd' | 'rec' | 'cal' | 'bop' | 'plq' | 'furc' | 'svg' | 'fdi' | 'mob';
+export type ToothRowKind = 'pd' | 'rec' | 'ktw' | 'cal' | 'bop' | 'sup' | 'plq' | 'furc' | 'svg' | 'fdi' | 'mob';
 
 const CalRow = memo(({ pdValues, gmValues, disabled, siteOrder = [0, 1, 2] }: {
   pdValues: SiteTriple;
@@ -574,7 +788,7 @@ export interface ToothRowCellProps {
   onChange: (
     fdi: number,
     field: keyof ToothData,
-    value: ToothType | number | null | number[] | Array<number | null> | boolean[],
+    value: ToothFieldValue,
   ) => void;
 }
 
@@ -590,8 +804,13 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
   const handleToothType = useCallback(
     (t: ToothType) => {
       onChange(fdi, 'tooth_type', t);
-      // Implants have no furcation: clear any recorded FURC on switch.
-      if (t === 'implant') {
+      if (t === 'missing') {
+        // Missing tooth clears KTW and SUP (alongside UI disabling).
+        onChange(fdi, 'keratinized_tissue_width', null);
+        onChange(fdi, 'suppuration_buccal', undefined);
+        onChange(fdi, 'suppuration_lingual', undefined);
+      } else if (t === 'implant') {
+        // Implants have no furcation: clear FURC only; preserve KTW (KMW) and SUP.
         onChange(fdi, 'furcation_buccal', null);
         onChange(fdi, 'furcation_lingual', null);
       }
@@ -653,6 +872,20 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
       );
       break;
     }
+    case 'ktw': {
+      const ktwTabIndex = 1201 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
+      content = (
+        <KtwCell
+          value={data.keratinized_tissue_width ?? null}
+          isImplant={data.tooth_type === 'implant'}
+          onChange={(val) => onChange(fdi, 'keratinized_tissue_width', val)}
+          disabled={isIndicesDisabled}
+          tabIndex={ktwTabIndex}
+          entryLabel={`${fdi} ${data.tooth_type === 'implant' ? 'KMW' : m.ktwLabel}`}
+        />
+      );
+      break;
+    }
     case 'bop': {
       const field = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
       const values = data[field];
@@ -669,6 +902,45 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           uncertain={uncertain?.[field]}
           tabIndices={tabs}
           entryLabels={siteEntryLabels(fdi, isUpper, side, m.bopLabel, locale, m)}
+        />
+      );
+      break;
+    }
+    case 'sup': {
+      const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
+      const otherField = side === 'buccal' ? 'suppuration_lingual' : 'suppuration_buccal';
+      const bopField = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
+      const tabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1401, fdi, isUpper, side, i)) as [number, number, number];
+      content = (
+        <SuppurationRow siteOrder={siteDisplayOrder(fdi)}
+          values={data[field]}
+          onChange={(i, v) => {
+            const next = (Array.isArray(data[field]) ? [...data[field]!] : [false, false, false]) as [boolean, boolean, boolean];
+            next[i] = v;
+            onChange(fdi, field, next);
+            if (!Array.isArray(data[otherField])) {
+              onChange(fdi, otherField, [false, false, false]);
+            }
+          }}
+          onMarkBoth={(i) => {
+            const nextBop = [...data[bopField]] as [boolean, boolean, boolean];
+            nextBop[i] = true;
+            onChange(fdi, bopField, nextBop);
+            const nextSup = (Array.isArray(data[field]) ? [...data[field]!] : [false, false, false]) as [boolean, boolean, boolean];
+            nextSup[i] = true;
+            onChange(fdi, field, nextSup);
+            if (!Array.isArray(data[otherField])) {
+              onChange(fdi, otherField, [false, false, false]);
+            }
+          }}
+          onNoSupAndNext={() => {
+            onChange(fdi, 'suppuration_buccal', [false, false, false]);
+            onChange(fdi, 'suppuration_lingual', [false, false, false]);
+          }}
+          disabled={isIndicesDisabled}
+          uncertain={uncertain?.[field]}
+          tabIndices={tabs}
+          entryLabels={siteEntryLabels(fdi, isUpper, side, m.supLabel, locale, m)}
         />
       );
       break;
@@ -902,14 +1174,62 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
   const handleToothType = useCallback(
     (t: ToothType) => {
       onChange(fdi, 'tooth_type', t);
-      if (t === 'implant') {
+      if (t === 'missing') {
+        onChange(fdi, 'keratinized_tissue_width', null);
+        onChange(fdi, 'suppuration_buccal', undefined);
+        onChange(fdi, 'suppuration_lingual', undefined);
+      } else if (t === 'implant') {
         onChange(fdi, 'furcation_buccal', null);
         onChange(fdi, 'furcation_lingual', null);
       }
     },
     [fdi, onChange]);
 
+  const handleSupBuccal = useCallback(
+    (i: number, v: boolean) => {
+      const next = (Array.isArray(data.suppuration_buccal) ? [...data.suppuration_buccal] : [false, false, false]) as [boolean, boolean, boolean];
+      next[i] = v;
+      onChange(fdi, 'suppuration_buccal', next);
+      if (!Array.isArray(data.suppuration_lingual)) {
+        onChange(fdi, 'suppuration_lingual', [false, false, false]);
+      }
+    }, [fdi, onChange, data.suppuration_buccal, data.suppuration_lingual]);
+
+  const handleSupLingual = useCallback(
+    (i: number, v: boolean) => {
+      const next = (Array.isArray(data.suppuration_lingual) ? [...data.suppuration_lingual] : [false, false, false]) as [boolean, boolean, boolean];
+      next[i] = v;
+      onChange(fdi, 'suppuration_lingual', next);
+      if (!Array.isArray(data.suppuration_buccal)) {
+        onChange(fdi, 'suppuration_buccal', [false, false, false]);
+      }
+    }, [fdi, onChange, data.suppuration_buccal, data.suppuration_lingual]);
+
+  const handleSupBothBuccal = useCallback(
+    (i: number) => {
+      const nextBop = [...data.bleeding_buccal] as [boolean, boolean, boolean];
+      nextBop[i] = true;
+      onChange(fdi, 'bleeding_buccal', nextBop);
+      handleSupBuccal(i, true);
+    }, [fdi, onChange, data.bleeding_buccal, handleSupBuccal]);
+
+  const handleSupBothLingual = useCallback(
+    (i: number) => {
+      const nextBop = [...data.bleeding_lingual] as [boolean, boolean, boolean];
+      nextBop[i] = true;
+      onChange(fdi, 'bleeding_lingual', nextBop);
+      handleSupLingual(i, true);
+    }, [fdi, onChange, data.bleeding_lingual, handleSupLingual]);
+
+  const handleNoSup = useCallback(() => {
+    onChange(fdi, 'suppuration_buccal', [false, false, false]);
+    onChange(fdi, 'suppuration_lingual', [false, false, false]);
+  }, [fdi, onChange]);
+
   const mobTabIndex = 1001 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
+  const ktwTabIndex = 1201 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
+  const supBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1401, fdi, isUpper, 'buccal', i)) as [number, number, number];
+  const supLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1401, fdi, isUpper, 'lingual', i)) as [number, number, number];
   const pdBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1, fdi, isUpper, 'buccal', i)) as [number, number, number];
   const pdLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1, fdi, isUpper, 'lingual', i)) as [number, number, number];
   const recBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(201, fdi, isUpper, 'buccal', i)) as [number, number, number];
@@ -964,6 +1284,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
     <ProbingRow siteOrder={siteDisplayOrder(fdi)} key="pd" values={data.probing_depth_lingual} bopValues={visible.has('bop') ? data.bleeding_lingual : undefined} onChange={handleProbingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.probing_depth_lingual} tabIndices={pdLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', m.pdLabel, effectiveLocale, m)} />,
     <RecessionRow siteOrder={siteDisplayOrder(fdi)} key="gm" values={data.recession_lingual} onChange={handleRecessionLingual} disabled={isIndicesDisabled} uncertain={uncertain?.recession_lingual} tabIndices={recLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', m.gmLabel, effectiveLocale, m)} />,
     <BleedingRow siteOrder={siteDisplayOrder(fdi)} key="bop" values={data.bleeding_lingual} onChange={handleBleedingLingual} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_lingual} tabIndices={bopLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', m.bopLabel, effectiveLocale, m)} />,
+    <SuppurationRow siteOrder={siteDisplayOrder(fdi)} key="sup" values={data.suppuration_lingual} onChange={handleSupLingual} onMarkBoth={handleSupBothLingual} onNoSupAndNext={handleNoSup} disabled={isIndicesDisabled} uncertain={uncertain?.suppuration_lingual} tabIndices={supLingualTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'lingual', m.supLabel, effectiveLocale, m)} />,
     <PlaqueLingualRow key="pi" value={plaque[3]} onChange={handlePlaqueLingual} disabled={isIndicesDisabled} uncertain={uncertain?.plaque?.[3]} tabIndex={plqLingualTab} entryLabel={`${fdi} ${sideName(isUpper, 'lingual', m)} ${m.piLabel}`} />,
     lingualFurcation,
   ];
@@ -993,8 +1314,14 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
           {visible.has('gm') ? (
           <RecessionRow siteOrder={siteDisplayOrder(fdi)} values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.gmLabel, effectiveLocale, m)} />
           ) : null}
+          {visible.has('ktw') ? (
+          <KtwCell value={data.keratinized_tissue_width ?? null} isImplant={data.tooth_type === 'implant'} onChange={(val) => onChange(fdi, 'keratinized_tissue_width', val)} disabled={isIndicesDisabled} tabIndex={ktwTabIndex} entryLabel={`${fdi} ${data.tooth_type === 'implant' ? 'KMW' : m.ktwLabel}`} />
+          ) : null}
           {visible.has('bop') ? (
           <BleedingRow siteOrder={siteDisplayOrder(fdi)} values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.bopLabel, effectiveLocale, m)} />
+          ) : null}
+          {visible.has('sup') ? (
+          <SuppurationRow siteOrder={siteDisplayOrder(fdi)} values={data.suppuration_buccal} onChange={handleSupBuccal} onMarkBoth={handleSupBothBuccal} onNoSupAndNext={handleNoSup} disabled={isIndicesDisabled} uncertain={uncertain?.suppuration_buccal} tabIndices={supBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.supLabel, effectiveLocale, m)} />
           ) : null}
           {visible.has('pi') ? (
           <PlaqueBuccalRow siteOrder={siteDisplayOrder(fdi)} values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.piLabel, effectiveLocale, m)} />
@@ -1022,8 +1349,14 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
           {visible.has('pi') ? (
           <PlaqueBuccalRow siteOrder={siteDisplayOrder(fdi)} values={[plaque[0], plaque[1], plaque[2]]} onChange={handlePlaqueBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.plaque ? [uncertain.plaque[0], uncertain.plaque[1], uncertain.plaque[2]] : undefined} tabIndices={plqBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.piLabel, effectiveLocale, m)} />
           ) : null}
+          {visible.has('sup') ? (
+          <SuppurationRow siteOrder={siteDisplayOrder(fdi)} values={data.suppuration_buccal} onChange={handleSupBuccal} onMarkBoth={handleSupBothBuccal} onNoSupAndNext={handleNoSup} disabled={isIndicesDisabled} uncertain={uncertain?.suppuration_buccal} tabIndices={supBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.supLabel, effectiveLocale, m)} />
+          ) : null}
           {visible.has('bop') ? (
           <BleedingRow siteOrder={siteDisplayOrder(fdi)} values={data.bleeding_buccal} onChange={handleBleedingBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.bleeding_buccal} tabIndices={bopBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.bopLabel, effectiveLocale, m)} />
+          ) : null}
+          {visible.has('ktw') ? (
+          <KtwCell value={data.keratinized_tissue_width ?? null} isImplant={data.tooth_type === 'implant'} onChange={(val) => onChange(fdi, 'keratinized_tissue_width', val)} disabled={isIndicesDisabled} tabIndex={ktwTabIndex} entryLabel={`${fdi} ${data.tooth_type === 'implant' ? 'KMW' : m.ktwLabel}`} />
           ) : null}
           {visible.has('gm') ? (
           <RecessionRow siteOrder={siteDisplayOrder(fdi)} values={data.recession_buccal} onChange={handleRecessionBuccal} disabled={isIndicesDisabled} uncertain={uncertain?.recession_buccal} tabIndices={recBuccalTabs} entryLabels={siteEntryLabels(fdi, isUpper, 'buccal', m.gmLabel, effectiveLocale, m)} />

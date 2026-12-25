@@ -1,6 +1,6 @@
 # @kqstone/perio-chart
 
-牙周检查表 React 组件：全口 32 颗牙、每牙六个位点的 PD、GM、BOP、PI、MOB 和 FURC 录入，行标签悬停显示英文全称。组件是纯前端的，不联网、没有账号体系，数据存到哪里由宿主应用决定。
+牙周检查表 React 组件：全口 32 颗牙、每牙六个位点的 PD、GM、BOP、PI、MOB、FURC，以及可选的角化组织宽度 KTW（种植体对应 KMW）与溢脓 SUP 录入，行标签悬停显示英文全称。组件是纯前端的，不联网、没有账号体系，数据存到哪里由宿主应用决定。
 
 完整项目（Docker 网页版、Windows 桌面版、安卓版）见仓库：https://github.com/kqstone/perio-chart
 
@@ -119,6 +119,15 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 - Ant Design 自身组件（日期选择、分页等）的语言由宿主的 `ConfigProvider locale` 控制，与本包 `locale` 互不影响，英文界面需两边都设置（如 `antd/locale/en_US`）。
 - 第三种语言暂无内置字典：以 `'en'` 为基底，通过 `messages` 传入全部键的译文即可（键清单见 `PerioMessages` 类型），未传的键回落英文/中文。
 
+## 1.0.0 变更（破坏性）
+
+- `PerioItem` 扩展为 `'pd' | 'gm' | 'bop' | 'pi' | 'mob' | 'furc' | 'ktw' | 'sup'`；使用 `Record<PerioItem, T>` 或详尽 `switch` 的 TypeScript 消费方须补齐 `ktw` / `sup`。
+- 新增 `DEFAULT_PERIO_ITEMS`（6 项，不含 `ktw`/`sup`）；`normalizeVisibleItems()` 空值回落 `DEFAULT_PERIO_ITEMS` 以保持存量表与 A4 打印零回归。配合 `autoRevealDataItems(items, chartData)` 在检测到 KTW/SUP 数据时自动显现。
+- `ToothData` 新增可选 snake_case 字段：`keratinized_tissue_width?: number | null`（颊侧每牙 1 值，整数 `0..15` mm，`null` 未录与 `0` 真零严格区分；`< 2` 警示、`0` 加粗、`>= 2` 正常色）、`suppuration_buccal?: [boolean, boolean, boolean]`、`suppuration_lingual?: [boolean, boolean, boolean]`（缺省 `undefined` 为未检查，全 `false` 为已查阴性）。缺牙清空 KTW/SUP；种植体保留 KTW（显示 KMW）与 SUP，仍只清 FURC。SUP 阳性为黄色菱形，与菌斑 PI 的橙色圆点区分；同一位点 BOP 与 SUP 双阳时，黄色菱形缩小叠加在红色 BOP 圆中间。牙位图上 KTW 不显示数字：每牙只记一个值，颊侧以粉色虚线在每牙近中至远中画水平段（膜龈联合位置，牙龈缘向根尖 KTW mm），相邻牙的水平段再相连，未录/缺牙断开。
+- QR 编码器（`encodeChartQrPayload`）一律输出 `PC1:` **v3**；解码器兼容 v1 / v2 / v3（解 v1/v2 时 KTW 未录、SUP 未检查）。
+- 新增纯函数导出：`KTW_MIN`、`KTW_MAX`、`normalizeKtw`、`normalizeSuppurationTriple`、`hasToothKtwData`、`hasToothSupData`、`hasKtwData`、`hasSupData`、`calcAttachedGingiva`、`computeKtwStats`、`computeSupStats`、`KTW_CONFLICT_REVIEW_DIFF`、`mergeKtwValue`、`mergeSupSide`、`isDefaultVisibleItems`、`autoRevealDataItems`。
+- i18n `PerioMessages` 新增 `ktwLabel`/`ktwTitle`/`kmwTitle`/`supLabel`/`supTitle` 等键（中英同步）。
+
 ## 主要导出
 
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
@@ -140,7 +149,7 @@ MIT
 
 # @kqstone/perio-chart (English)
 
-React components for periodontal charting: probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB) and furcation involvement (FURC) at six sites per tooth; hovering a row label shows its English full name, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
+React components for periodontal charting: probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB), furcation involvement (FURC), plus optional keratinized tissue width KTW (KMW for implants) and suppuration (SUP) at six sites per tooth; hovering a row label shows its English full name, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
 
 The full project (Docker web app, Windows desktop, Android) lives in the repo: https://github.com/kqstone/perio-chart
 
@@ -254,6 +263,15 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 - The `Right` / `Left` header row above the chart board has been removed (for full board, single-tooth, and `chartOnly` views). The `right` / `left` message keys remain for compatibility.
 - Ant Design's own components (date pickers, pagination, …) follow the host's `ConfigProvider locale`, independent of this package's `locale`; an English UI needs both (e.g. `antd/locale/en_US`).
 - No built-in third language: start from `'en'` and pass a full translation through `messages` (keys are listed in the `PerioMessages` type); omitted keys fall back to English/Chinese.
+
+## Breaking changes in 1.0.0
+
+- `PerioItem` is now `'pd' | 'gm' | 'bop' | 'pi' | 'mob' | 'furc' | 'ktw' | 'sup'`. TypeScript consumers using `Record<PerioItem, T>` or exhaustive `switch` statements must handle `ktw` and `sup`.
+- Added `DEFAULT_PERIO_ITEMS` (6 items, excluding `ktw`/`sup`). `normalizeVisibleItems()` now falls back to `DEFAULT_PERIO_ITEMS` so existing charts without `visible_items` keep zero layout/print regression. Use `autoRevealDataItems(items, chartData)` to automatically surface `ktw`/`sup` when data is present.
+- `ToothData` adds optional snake_case fields: `keratinized_tissue_width?: number | null` (buccal single value, integer `0..15` mm; `null` unrecorded vs `0` measured zero; `< 2` warning, `0` bold emphasis, `>= 2` normal) and `suppuration_buccal?: [boolean, boolean, boolean]`, `suppuration_lingual?: [boolean, boolean, boolean]` (`undefined` = unexamined, all `false` = examined negative). Missing teeth clear KTW/SUP; implants keep KTW (labeled KMW) and SUP while still clearing FURC only. Positive SUP is a yellow diamond, distinct from the orange plaque (PI) dot; when a site is co-positive for BOP and SUP, a smaller yellow diamond overlays the center of the red BOP circle. On the tooth chart KTW shows no number: each tooth's single KTW value draws a horizontal pink dashed mesial-to-distal segment at the mucogingival junction (KTW mm apical to the gingival margin), adjacent teeth's segments connect, breaking at unrecorded/missing teeth.
+- `encodeChartQrPayload` now always emits `PC1:` **v3**; `decodeChartQrPayload` supports v1 / v2 / v3 (v1/v2 decode with KTW `null` and SUP `undefined`).
+- New exported helpers: `KTW_MIN`, `KTW_MAX`, `normalizeKtw`, `normalizeSuppurationTriple`, `hasToothKtwData`, `hasToothSupData`, `hasKtwData`, `hasSupData`, `calcAttachedGingiva`, `computeKtwStats`, `computeSupStats`, `KTW_CONFLICT_REVIEW_DIFF`, `mergeKtwValue`, `mergeSupSide`, `isDefaultVisibleItems`, `autoRevealDataItems`.
+- `PerioMessages` adds `ktwLabel`/`ktwTitle`/`kmwTitle`/`supLabel`/`supTitle` and related keys in both `zh` and `en`.
 
 ## Main exports
 

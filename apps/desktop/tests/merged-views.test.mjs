@@ -176,7 +176,7 @@ test('patient export v2 / import remap (shuffled), v1 compat, bad v2 blocks whol
   });
 
   const pkg = store.patientsBatchExport([patient.id]);
-  assert.equal(pkg.schema_version, 2);
+  assert.equal(pkg.schema_version, 3);
   assert.deepEqual(pkg.patients[0].charts.map((c) => c.export_id), ['c0', 'c1', 'c2', 'c3']);
   assert.deepEqual(pkg.patients[0].merged_views, [{
     source_refs: ['c0', 'c2'],

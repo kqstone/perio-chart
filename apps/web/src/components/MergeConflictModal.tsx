@@ -32,12 +32,14 @@ const STRATEGY_OPTIONS: Array<{ key: MergeStrategy; label: string }> = [
   { key: 'earliest', label: '取最早' },
 ];
 
-type TableRowKind = 'pd' | 'gm' | 'bop' | 'pi' | 'furc';
+type TableRowKind = 'pd' | 'gm' | 'ktw' | 'bop' | 'sup' | 'pi' | 'furc';
 
 const ROW_LABELS: Record<TableRowKind, string> = {
   pd: 'PD',
   gm: 'GM',
+  ktw: 'KTW',
   bop: 'BOP',
+  sup: 'SUP',
   pi: 'PI',
   furc: 'FURC',
 };
@@ -45,7 +47,9 @@ const ROW_LABELS: Record<TableRowKind, string> = {
 function sideRowOrder(isUpper: boolean, side: 'buccal' | 'lingual', invertLingual: boolean): TableRowKind[] {
   const buccalPdFirst = isUpper;
   const pdFirst = side === 'buccal' ? buccalPdFirst : invertLingual ? !buccalPdFirst : buccalPdFirst;
-  const base: TableRowKind[] = ['pd', 'gm', 'bop', 'pi', 'furc'];
+  const base: TableRowKind[] = side === 'buccal'
+    ? ['pd', 'gm', 'ktw', 'bop', 'sup', 'pi', 'furc']
+    : ['pd', 'gm', 'bop', 'sup', 'pi', 'furc'];
   return pdFirst ? base : [...base].reverse();
 }
 
@@ -68,6 +72,11 @@ const ConflictCellPopover: React.FC<{
       <div className="mc-popover-title">{conflict.label}</div>
       <div className="mc-popover-sub">各次检查值，点击即采用并关闭</div>
       <div className="mc-popover-list">
+        {conflict.needsReview ? (
+          <div style={{ fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 4, padding: '4px 8px', marginBottom: 6 }}>
+            两侧 KTW 差值 ≥ 2 mm，建议人工复核测量误差。
+          </div>
+        ) : null}
         {conflict.options.map((opt) => {
           const isAdopted = opt.sourceId === conflict.adoptedSourceId;
           const valColor = formatOptionPdColor(conflict, opt.value);
@@ -237,6 +246,10 @@ export const MergeConflictModal: React.FC<MergeConflictModalProps> = ({
       conflictKey = `${fdi}.bop.${side}.${siteIdx}`;
       const arr = side === 'buccal' ? tooth.bleeding_buccal : tooth.bleeding_lingual;
       if (!isMissing && arr[siteIdx]) display = <span className="mc-dot mc-dot-bop" />;
+    } else if (row === 'sup') {
+      conflictKey = `${fdi}.sup.${side}.${siteIdx}`;
+      const arr = side === 'buccal' ? tooth.suppuration_buccal : tooth.suppuration_lingual;
+      if (!isMissing && arr?.[siteIdx]) display = <span className="mc-dot mc-dot-sup" />;
     } else if (row === 'pi') {
       const piIdx = side === 'buccal' ? siteIdx : 3;
       conflictKey = `${fdi}.pi.${piIdx}`;
@@ -327,6 +340,46 @@ export const MergeConflictModal: React.FC<MergeConflictModalProps> = ({
       return (
         <div key={fdi} className={`mc-tooth-cell${tooth.tooth_type === 'missing' ? ' is-missing' : ''}`}>
           {renderFurcCell(fdi, tooth, side)}
+        </div>
+      );
+    }
+    if (row === 'ktw') {
+      const conflictKey = `${fdi}.ktw`;
+      const conflict = derived.conflictByKey[conflictKey];
+      const val = tooth.tooth_type === 'missing' ? null : (tooth.keratinized_tissue_width ?? null);
+      const valStyle =
+        val === 0
+          ? { color: '#b91c1c', fontWeight: 800 }
+          : val != null && val < 2
+            ? { color: '#b45309', fontWeight: 700 }
+            : undefined;
+      const el = (
+        <div
+          ref={conflict ? setCellRef(conflict.key) : undefined}
+          className={`mc-site-cell is-single${conflict ? ' is-conflict-target' : ''}${renderCellStateClass(conflict, 'tooth')}`}
+          style={valStyle}
+          title={conflict ? `${conflict.label}${conflict.resolved ? '（已处理，点击可改选）' : '（点击选择采用值）'}` : undefined}
+          role={conflict ? 'button' : undefined}
+          tabIndex={conflict ? 0 : undefined}
+        >
+          {val == null ? '' : val}
+          {conflict && !conflict.resolved ? <span className="mc-corner-fold" aria-hidden="true" /> : null}
+        </div>
+      );
+      return (
+        <div key={fdi} className={`mc-tooth-cell${tooth.tooth_type === 'missing' ? ' is-missing' : ''}`}>
+          <div className="mc-sites-row is-single">
+            {conflict ? (
+              <ConflictCellPopover
+                conflict={conflict}
+                open={openKey === conflict.key}
+                onOpenChange={(next) => setOpenKey(next ? conflict.key : openKey === conflict.key ? null : openKey)}
+                onPick={handlePick}
+              >
+                {el}
+              </ConflictCellPopover>
+            ) : el}
+          </div>
         </div>
       );
     }

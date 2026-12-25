@@ -6,6 +6,9 @@ export type ToothType = 'natural' | 'implant' | 'crown' | 'bridge' | 'removable'
 export type SiteValue = number | null;
 export type SiteTriple = [SiteValue, SiteValue, SiteValue];
 
+export const KTW_MIN = 0;
+export const KTW_MAX = 15;
+
 export interface ToothData {
   tooth_type: ToothType;
   mobility?: number | null;            // 0-3
@@ -25,6 +28,13 @@ export interface ToothData {
   furcation_lingual?: Array<number | null> | null;
   // Plaque / PCR: 4 sites [mesial, buccal, distal, lingual]
   plaque?: [boolean, boolean, boolean, boolean];
+  // Keratinized tissue width (KTW, KMW for implants): buccal mid value, integer 0-15mm.
+  // null / undefined = not recorded; 0 = measured 0 mm (no keratinized tissue).
+  keratinized_tissue_width?: number | null;
+  // Suppuration (SUP): 6 sites [MB, B, DB] / [ML, L, DL].
+  // Omitted / undefined = not examined (legacy data); array = examined (all false = negative).
+  suppuration_buccal?: [boolean, boolean, boolean];
+  suppuration_lingual?: [boolean, boolean, boolean];
 }
 
 export type ChartData = Record<string, ToothData>;
@@ -80,6 +90,7 @@ export const createDefaultToothData = (): ToothData => ({
   furcation_buccal: null,
   furcation_lingual: null,
   plaque: [false, false, false, false],
+  keratinized_tissue_width: null,
 });
 
 const plaqueBit = (value: unknown): boolean => {
@@ -121,6 +132,74 @@ export const plaqueBuccal = (plaque?: unknown): [boolean, boolean, boolean] => {
 };
 
 export const plaqueLingual = (plaque?: unknown): boolean => normalizePlaque(plaque)[3];
+
+/**
+ * Normalize KTW / KMW: integer 0..15; null / undefined / invalid -> null.
+ * Strictly preserves 0 (measured zero mm) distinct from null (unrecorded).
+ */
+export const normalizeKtw = (raw?: unknown): number | null => {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw)) return null;
+  if (raw < KTW_MIN || raw > KTW_MAX) return null;
+  return raw;
+};
+
+/**
+ * Normalize one side's suppuration array.
+ * Returns undefined when omitted/invalid (preserving "unexamined" semantics).
+ */
+export const normalizeSuppurationTriple = (
+  raw?: unknown,
+): [boolean, boolean, boolean] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  return [Boolean(raw[0]), Boolean(raw[1]), Boolean(raw[2])];
+};
+export const normalizeSuppuration = normalizeSuppurationTriple;
+
+/** True if the tooth has a recorded non-null KTW/KMW value (and is not missing). */
+export const hasToothKtwData = (tooth?: ToothData): boolean => (
+  tooth != null
+  && tooth.tooth_type !== 'missing'
+  && tooth.keratinized_tissue_width != null
+  && Number.isInteger(tooth.keratinized_tissue_width)
+);
+
+/** True if the tooth has at least one SUP side examined (even if all false). */
+export const hasToothSupData = (tooth?: ToothData): boolean => (
+  tooth != null
+  && tooth.tooth_type !== 'missing'
+  && (Array.isArray(tooth.suppuration_buccal) || Array.isArray(tooth.suppuration_lingual))
+);
+
+/** True if any non-missing tooth in the chart has a recorded KTW/KMW value (including 0). */
+export const hasKtwData = (chart?: ChartData | null): boolean => (
+  chart != null && Object.values(chart).some((tooth) => hasToothKtwData(tooth))
+);
+
+/** True if any non-missing tooth in the chart has SUP examined (even if all false). */
+export const hasSupData = (chart?: ChartData | null): boolean => (
+  chart != null && Object.values(chart).some((tooth) => hasToothSupData(tooth))
+);
+
+/**
+ * Derived attached gingiva width at the buccal center site:
+ * AG = max(0, KTW - central buccal PD). Returns null when either value is missing
+ * or the tooth is missing/non-probable. Never persisted as a redundant field.
+ */
+export const calcAttachedGingiva = (tooth?: ToothData): number | null => {
+  if (
+    !tooth
+    || tooth.tooth_type === 'missing'
+    || tooth.tooth_type === 'bridge'
+    || tooth.tooth_type === 'removable'
+  ) {
+    return null;
+  }
+  const ktw = normalizeKtw(tooth.keratinized_tissue_width);
+  const pd = tooth.probing_depth_buccal?.[1];
+  if (ktw == null || pd == null || !Number.isFinite(pd)) return null;
+  return Math.max(0, ktw - pd);
+};
 
 export const createDefaultChartData = (): ChartData => {
   const data: ChartData = {};
@@ -186,7 +265,10 @@ export const buildChartData = (
     if (!tooth) {
       return;
     }
-    data[fdi] = {
+    const isMissing = tooth.tooth_type === 'missing';
+    const supBuccal = isMissing ? undefined : normalizeSuppuration(tooth.suppuration_buccal);
+    const supLingual = isMissing ? undefined : normalizeSuppuration(tooth.suppuration_lingual);
+    const next: ToothData = {
       ...createDefaultToothData(),
       ...tooth,
       probing_depth_buccal: normalizeSiteTriple(tooth.probing_depth_buccal, legacyZeroBlank),
@@ -194,16 +276,36 @@ export const buildChartData = (
       recession_buccal: normalizeSiteTriple(tooth.recession_buccal, legacyZeroBlank),
       recession_lingual: normalizeSiteTriple(tooth.recession_lingual, legacyZeroBlank),
       plaque: normalizePlaque(tooth.plaque),
+      // Missing teeth clear KTW and SUP; implants preserve KTW (KMW) and SUP.
+      keratinized_tissue_width: isMissing ? null : normalizeKtw(tooth.keratinized_tissue_width),
       // Implants have no root furcation: drop any stale FURC values on load/import.
       ...(tooth.tooth_type === 'implant'
         ? { furcation_buccal: null, furcation_lingual: null }
         : {}),
     };
+    if (supBuccal !== undefined) {
+      next.suppuration_buccal = supBuccal;
+    } else {
+      delete next.suppuration_buccal;
+    }
+    if (supLingual !== undefined) {
+      next.suppuration_lingual = supLingual;
+    } else {
+      delete next.suppuration_lingual;
+    }
+    data[fdi] = next;
   });
   return data;
 };
 
-export type ToothFieldValue = ToothType | number | null | number[] | Array<number | null> | boolean[];
+export type ToothFieldValue =
+  | ToothType
+  | number
+  | null
+  | undefined
+  | number[]
+  | Array<number | null>
+  | boolean[];
 
 export type ToothUncertain = {
   probing_depth_buccal?: [boolean, boolean, boolean];
@@ -213,6 +315,8 @@ export type ToothUncertain = {
   recession_buccal?: [boolean, boolean, boolean];
   recession_lingual?: [boolean, boolean, boolean];
   plaque?: [boolean, boolean, boolean, boolean];
+  suppuration_buccal?: [boolean, boolean, boolean];
+  suppuration_lingual?: [boolean, boolean, boolean];
 };
 
 export const UNCERTAIN_THRESHOLD = 0.7;
@@ -237,6 +341,8 @@ export const isBlankTooth = (tooth?: ToothData) => {
     && recession.every((value) => value == null)
     && plaque.every((value) => !value)
     && furcation.every((value) => value == null)
+    && tooth.keratinized_tissue_width == null
+    && !hasToothSupData(tooth)
   );
 };
 
@@ -255,6 +361,20 @@ const mergeBoolRow = (current: boolean[], incoming?: boolean[] | null) => {
   return current.map((value, index) => value || Boolean(incoming[index]));
 };
 
+const mergeSupRow = (
+  current?: [boolean, boolean, boolean],
+  incoming?: [boolean, boolean, boolean],
+): [boolean, boolean, boolean] | undefined => {
+  if (!current && !incoming) return undefined;
+  if (!current) return [...incoming!] as [boolean, boolean, boolean];
+  if (!incoming) return [...current] as [boolean, boolean, boolean];
+  return [
+    current[0] || incoming[0],
+    current[1] || incoming[1],
+    current[2] || incoming[2],
+  ];
+};
+
 export const mergeChartFillEmpty = (current: ChartData, incoming: ChartData): ChartData => {
   const next: ChartData = { ...current };
   Object.entries(incoming).forEach(([fdi, tooth]) => {
@@ -266,7 +386,9 @@ export const mergeChartFillEmpty = (current: ChartData, incoming: ChartData): Ch
     if (existing.tooth_type === 'missing' || tooth.tooth_type === 'missing') {
       return;
     }
-    next[fdi] = {
+    const mergedSupBuccal = mergeSupRow(existing.suppuration_buccal, tooth.suppuration_buccal);
+    const mergedSupLingual = mergeSupRow(existing.suppuration_lingual, tooth.suppuration_lingual);
+    const mergedTooth: ToothData = {
       ...existing,
       tooth_type: existing.tooth_type === 'natural' ? tooth.tooth_type : existing.tooth_type,
       mobility: existing.mobility ?? tooth.mobility,
@@ -277,7 +399,20 @@ export const mergeChartFillEmpty = (current: ChartData, incoming: ChartData): Ch
       bleeding_buccal: mergeBoolRow(existing.bleeding_buccal, tooth.bleeding_buccal) as ToothData['bleeding_buccal'],
       bleeding_lingual: mergeBoolRow(existing.bleeding_lingual, tooth.bleeding_lingual) as ToothData['bleeding_lingual'],
       plaque: mergeBoolRow(normalizePlaque(existing.plaque), normalizePlaque(tooth.plaque)) as ToothData['plaque'],
+      // Only blank (null/undefined) KTW is filled; measured 0 is never overwritten.
+      keratinized_tissue_width: existing.keratinized_tissue_width ?? tooth.keratinized_tissue_width ?? null,
     };
+    if (mergedSupBuccal !== undefined) {
+      mergedTooth.suppuration_buccal = mergedSupBuccal;
+    } else {
+      delete mergedTooth.suppuration_buccal;
+    }
+    if (mergedSupLingual !== undefined) {
+      mergedTooth.suppuration_lingual = mergedSupLingual;
+    } else {
+      delete mergedTooth.suppuration_lingual;
+    }
+    next[fdi] = mergedTooth;
   });
   return next;
 };
@@ -293,6 +428,8 @@ const TRIPLE_FIELDS = new Set([
   'bleeding_lingual',
   'recession_buccal',
   'recession_lingual',
+  'suppuration_buccal',
+  'suppuration_lingual',
 ]);
 
 export const groupUncertainByTooth = (

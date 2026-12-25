@@ -58,6 +58,8 @@ const FIELD_LABELS: Record<PerioDslField, string> = {
   PLQ: 'PI 菌斑',
   TM: 'MOB 松动度',
   FI: 'FURC 根分叉',
+  KTW: 'KTW 角化组织',
+  SUP: 'SUP 溢脓',
   TYPE: '牙型/缺失',
 };
 

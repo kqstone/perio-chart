@@ -71,7 +71,9 @@ ENTITY_ORDER: tuple[str, ...] = ("patient", "chart", "merged_view", "app_setting
 VALID_GENDERS = frozenset({"male", "female", ""})
 VALID_SMOKING = frozenset({"", "none", "light", "heavy"})
 VALID_SYSTEMIC = frozenset({"", "none", "present"})
-VALID_PERIO_ITEMS = frozenset({"pd", "gm", "bop", "pi", "mob", "furc"})
+from app.schemas import preserve_optional_metric_fields, validate_chart_data_metrics
+
+VALID_PERIO_ITEMS = frozenset({"pd", "gm", "bop", "pi", "mob", "furc", "ktw", "sup"})
 
 PATIENT_WHITELIST = frozenset(
     {"record_no", "name", "gender", "birth_date", "phone", "id_card"}
@@ -442,6 +444,10 @@ def _validate_chart_patch(patch: dict[str, Any], *, is_create: bool) -> dict[str
             json.dumps(v, allow_nan=False)
         except (TypeError, ValueError):
             raise _RejectMutation("VALIDATION_ERROR", "data 必须为合法 JSON 对象")
+        try:
+            validate_chart_data_metrics(v)
+        except ValueError as exc:
+            raise _RejectMutation("VALIDATION_ERROR", str(exc))
         out["data"] = copy.deepcopy(v)
 
     if "bone_loss_percent" in patch:
@@ -475,10 +481,10 @@ def _validate_chart_patch(patch: dict[str, Any], *, is_create: bool) -> dict[str
         elif (
             not isinstance(v, list)
             or len(v) < 1
-            or len(v) > 6
+            or len(v) > 8
             or not all(isinstance(item, str) and item in VALID_PERIO_ITEMS for item in v)
         ):
-            raise _RejectMutation("VALIDATION_ERROR", "visible_items 必须为 1-6 个有效项的子集或 null")
+            raise _RejectMutation("VALIDATION_ERROR", "visible_items 必须为 1-8 个有效项的子集或 null")
         else:
             out["visible_items"] = list(v)
 
@@ -2229,7 +2235,10 @@ async def _apply_chart_mutation(
         # Edit is newer -> restore original row with updated fields
         before_audit = chart_state(existing)
         for k, v in validated.items():
-            setattr(existing, k, copy.deepcopy(v) if k in ("data", "visible_items") else v)
+            if k == "data":
+                setattr(existing, k, preserve_optional_metric_fields(existing.data, copy.deepcopy(v)))
+            else:
+                setattr(existing, k, copy.deepcopy(v) if k == "visible_items" else v)
         existing.deleted_at = None
         base_ver = int(existing.version or 1)
         existing.version = base_ver + 1
@@ -2289,7 +2298,10 @@ async def _apply_chart_mutation(
         before_sync = chart_fields(existing)
         before_audit = chart_state(existing)
         for k, v in validated.items():
-            setattr(existing, k, copy.deepcopy(v) if k in ("data", "visible_items") else v)
+            if k == "data":
+                setattr(existing, k, preserve_optional_metric_fields(existing.data, copy.deepcopy(v)))
+            else:
+                setattr(existing, k, copy.deepcopy(v) if k == "visible_items" else v)
         after_sync = chart_fields(existing)
         changed = diff_chart_fields(before_sync, after_sync, updated_at=server_now)
         if not changed:
@@ -2403,7 +2415,10 @@ async def _apply_chart_mutation(
     before_sync = chart_fields(existing)
     before_audit = chart_state(existing)
     for k, v in validated.items():
-        setattr(existing, k, copy.deepcopy(v) if k in ("data", "visible_items") else v)
+        if k == "data":
+            setattr(existing, k, preserve_optional_metric_fields(existing.data, copy.deepcopy(v)))
+        else:
+            setattr(existing, k, copy.deepcopy(v) if k == "visible_items" else v)
     after_sync = chart_fields(existing)
     changed = diff_chart_fields(before_sync, after_sync, updated_at=server_now)
     base_ver = int(existing.version or 1)

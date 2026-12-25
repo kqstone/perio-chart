@@ -63,7 +63,7 @@ export function diffChartStates(before, after) {
   }
   if (JSON.stringify(before.visible_items ?? null) !== JSON.stringify(after.visible_items ?? null)) {
     const fmt = (v) => (!v ? '全部' : v.map((x) => String(x).toUpperCase()).join('/'));
-    changes.push({ path: 'visible_items', label: '录入项目', old: fmt(before.visible_items), new: fmt(after.visible_items) });
+    changes.push({ path: 'visible_items', label: '录入指标', old: fmt(before.visible_items), new: fmt(after.visible_items) });
   }
   const aData = before.data || {};
   const bData = after.data || {};
@@ -83,10 +83,35 @@ export function diffChartStates(before, after) {
     if ((a.mobility ?? null) !== (b.mobility ?? null)) {
       changes.push({ path: `teeth.${fdi}.mobility`, label: `${fdi}牙 MOB`, old: a.mobility ?? null, new: b.mobility ?? null });
     }
+    if ((a.keratinized_tissue_width ?? null) !== (b.keratinized_tissue_width ?? null)) {
+      changes.push({
+        path: `teeth.${fdi}.keratinized_tissue_width`,
+        label: `${fdi}牙 KTW`,
+        old: a.keratinized_tissue_width ?? null,
+        new: b.keratinized_tissue_width ?? null,
+      });
+    }
     for (const [side, sideLabel] of [['buccal', '颊侧'], ['lingual', '舌侧']]) {
       siteChanges(changes, fdi, sideLabel, 'PD', `probing_depth_${side}`, a, b);
       siteChanges(changes, fdi, sideLabel, 'GM', `recession_${side}`, a, b);
       boolChanges(changes, fdi, sideLabel, 'BOP', `bleeding_${side}`, a, b);
+      const supField = `suppuration_${side}`;
+      const aHasSup = Array.isArray(a[supField]);
+      const bHasSup = Array.isArray(b[supField]);
+      if (aHasSup || bHasSup) {
+        for (let i = 0; i < 3; i += 1) {
+          const oldV = aHasSup ? (a[supField][i] ? '有' : '无') : '未查';
+          const newV = bHasSup ? (b[supField][i] ? '有' : '无') : '未查';
+          if (oldV !== newV) {
+            changes.push({
+              path: `teeth.${fdi}.${supField}.${i}`,
+              label: `${fdi}牙 ${sideLabel} ${SITE_LABELS[i]}SUP`,
+              old: oldV,
+              new: newV,
+            });
+          }
+        }
+      }
       const av = a[`furcation_${side}`] || [];
       const bv = b[`furcation_${side}`] || [];
       for (let i = 0; i < Math.max(av.length, bv.length); i += 1) {

@@ -180,8 +180,9 @@ export interface PatientExportMergedView {
 
 /**
  * Validate a patient export package before handing it to the importer.
- * v1 (charts only) and v2 (charts carry package-local `export_id`s,
- * patients may carry `merged_views` referencing them) are accepted.
+ * v1 (charts only), v2 (charts carry package-local `export_id`s,
+ * patients may carry `merged_views` referencing them), and v3 (same plus
+ * optional KTW/SUP fields on ToothData) are accepted.
  * Any broken merged-view reference blocks the whole package: silently
  * dropping a merge relation would lose clinical grouping on restore.
  * Returns an error message, or null when valid.
@@ -191,7 +192,7 @@ export function validatePatientExportPackage(pkg: unknown): string | null {
   if (pkg.format !== 'perio-chart-patient-export') {
     return '不是有效的 perio-chart 患者导出文件';
   }
-  if (pkg.schema_version !== 1 && pkg.schema_version !== 2) {
+  if (pkg.schema_version !== 1 && pkg.schema_version !== 2 && pkg.schema_version !== 3) {
     return '不是有效的 perio-chart 患者导出文件';
   }
   if (!Array.isArray(pkg.patients) || pkg.patients.length === 0) {
@@ -213,6 +214,25 @@ export function validatePatientExportPackage(pkg: unknown): string | null {
           return `导出文件中检查表引用重复：${chart.export_id}`;
         }
         exportIds.add(chart.export_id);
+      }
+      if (pkg.schema_version === 3 && isRecord(chart.data)) {
+        for (const [fdi, tooth] of Object.entries(chart.data)) {
+          if (!isRecord(tooth)) continue;
+          if ('keratinized_tissue_width' in tooth && tooth.keratinized_tissue_width !== null && tooth.keratinized_tissue_width !== undefined) {
+            const ktw = tooth.keratinized_tissue_width;
+            if (typeof ktw !== 'number' || !Number.isInteger(ktw) || ktw < 0 || ktw > 15) {
+              return `导出文件中牙位 ${fdi} 的角化组织宽度（KTW）须为 0–15 整数或 null`;
+            }
+          }
+          for (const field of ['suppuration_buccal', 'suppuration_lingual'] as const) {
+            if (field in tooth && tooth[field] !== undefined) {
+              const arr = tooth[field];
+              if (!Array.isArray(arr) || arr.length !== 3 || !arr.every((v) => typeof v === 'boolean')) {
+                return `导出文件中牙位 ${fdi} 的溢脓（${field}）须为 3 个布尔值`;
+              }
+            }
+          }
+        }
       }
     }
     const mergedViews = patient.merged_views ?? [];

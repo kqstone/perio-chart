@@ -37,7 +37,7 @@ async def test_batch_export_import_conflicts_and_delete(client, mail_codes):
     assert res.status_code == 200, res.text
     pkg = res.json()
     assert pkg["format"] == "perio-chart-patient-export"
-    assert pkg["schema_version"] == 2
+    assert pkg["schema_version"] == 3
     assert len(pkg["patients"]) == 2
     assert pkg["patients"][0]["charts"][0]["smoking"] == "light"
 

@@ -1,12 +1,16 @@
 import {
+  KTW_CONFLICT_REVIEW_DIFF,
   LOWER_TEETH_LEFT_TO_RIGHT,
   UPPER_TEETH_LEFT_TO_RIGHT,
+  autoRevealDataItems,
   buildChartData,
   createDefaultToothData,
   isBlankTooth,
   isMolar,
   isUpperMolar,
+  normalizeKtw,
   normalizePlaque,
+  normalizeSuppurationTriple,
   normalizeVisibleItems,
   type ChartData,
   type PerioItem,
@@ -96,12 +100,14 @@ export interface MergedViewDeletePayload {
   patientId?: string;
 }
 
-export type ConflictKind = 'site' | 'mob' | 'furc' | 'tooth_type' | 'pra';
+export type ConflictKind = 'site' | 'mob' | 'furc' | 'ktw' | 'tooth_type' | 'pra';
 
 export type ConflictField =
   | 'pd'
   | 'gm'
+  | 'ktw'
   | 'bop'
+  | 'sup'
   | 'pi'
   | 'mob'
   | 'furc'
@@ -133,6 +139,8 @@ export interface ConflictItem {
   defaultSourceId: string;
   adoptedSourceId: string;
   resolved: boolean;
+  /** True for KTW conflicts where max - min >= 2 mm (manual review recommended). */
+  needsReview?: boolean;
 }
 
 export interface DerivedMergeResult {
@@ -442,6 +450,64 @@ function mergePlaque(params: {
   return result;
 }
 
+function mergeSupSideSources(params: {
+  fdi: number;
+  side: 'buccal' | 'lingual';
+  activeSources: Array<{ source: MergeSourceChart; tooth: ToothData; orderIndex: number }>;
+  strategy: MergeStrategy;
+  resolutions: Record<string, string>;
+  conflicts: ConflictItem[];
+}): [boolean, boolean, boolean] | undefined {
+  const { fdi, side, activeSources, strategy, resolutions, conflicts } = params;
+  const dataField = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
+  // Only sources that actually examined SUP on this side participate;
+  // omitted/undefined stays unexamined (never silently treated as false).
+  const examined = activeSources
+    .map(({ source, tooth, orderIndex }) => ({
+      sourceId: source.id,
+      chartDate: source.chart_date,
+      orderIndex,
+      value: normalizeSuppurationTriple(tooth[dataField]),
+    }))
+    .filter((e): e is { sourceId: string; chartDate: string; orderIndex: number; value: [boolean, boolean, boolean] } =>
+      e.value !== undefined,
+    );
+  if (examined.length === 0) return undefined;
+
+  const result: [boolean, boolean, boolean] = [false, false, false];
+  for (let i = 0; i < 3; i += 1) {
+    const entries = examined.map((e) => ({
+      sourceId: e.sourceId,
+      chartDate: e.chartDate,
+      orderIndex: e.orderIndex,
+      value: Boolean(e.value[i]),
+    }));
+    const distinct = new Set(entries.map((e) => e.value));
+    if (distinct.size === 1) {
+      result[i] = entries[0].value;
+      continue;
+    }
+    const { value, conflict } = buildOrderedConflict({
+      key: `${fdi}.sup.${side}.${i}`,
+      kind: 'site',
+      field: 'sup',
+      fdi,
+      side,
+      index: i,
+      label: `${fdi} · ${sideLabelZh(fdi, side)} ${siteCode(fdi, side, i)} · SUP`,
+      entries,
+      strategy,
+      resolutions,
+      // Positive wins under 'worst'.
+      score: (v) => (v ? 1 : 0),
+      format: (v) => (v ? '阳性 (+)' : '阴性 (−)'),
+    });
+    result[i] = value;
+    conflicts.push(conflict);
+  }
+  return result;
+}
+
 function mergeFurcationSide(params: {
   fdi: number;
   side: 'buccal' | 'lingual';
@@ -697,7 +763,65 @@ export function deriveMerge(
       resolutions,
       conflicts,
     });
+    const suppuration_buccal = mergeSupSideSources({
+      fdi,
+      side: 'buccal',
+      activeSources,
+      strategy,
+      resolutions,
+      conflicts,
+    });
+    const suppuration_lingual = mergeSupSideSources({
+      fdi,
+      side: 'lingual',
+      activeSources,
+      strategy,
+      resolutions,
+      conflicts,
+    });
     const plaque = mergePlaque({ fdi, activeSources, strategy, resolutions, conflicts });
+
+    // KTW (buccal single value): smaller is worse; |max - min| >= 2 flags review.
+    let keratinized_tissue_width: number | null = null;
+    const ktwEntries = activeSources
+      .map(({ source, tooth, orderIndex }) => ({
+        sourceId: source.id,
+        chartDate: source.chart_date,
+        orderIndex,
+        value: normalizeKtw(tooth.keratinized_tissue_width),
+      }))
+      .filter((e): e is { sourceId: string; chartDate: string; orderIndex: number; value: number } =>
+        e.value != null,
+      );
+    if (ktwEntries.length > 0) {
+      const distinct = new Set(ktwEntries.map((e) => e.value));
+      if (distinct.size === 1) {
+        keratinized_tissue_width = ktwEntries[0].value;
+      } else {
+        const minVal = Math.min(...ktwEntries.map((e) => e.value));
+        const maxVal = Math.max(...ktwEntries.map((e) => e.value));
+        const needsReview = maxVal - minVal >= KTW_CONFLICT_REVIEW_DIFF;
+        const mergedKtw = buildOrderedConflict({
+          key: `${fdi}.ktw`,
+          kind: 'ktw',
+          field: 'ktw',
+          fdi,
+          side: 'buccal',
+          label: needsReview
+            ? `${fdi} · 颊侧 · ${resolvedType === 'implant' ? 'KMW' : 'KTW'}（差值 ${maxVal - minVal} mm ≥2，请复核）`
+            : `${fdi} · 颊侧 · ${resolvedType === 'implant' ? 'KMW' : 'KTW'}`,
+          entries: ktwEntries,
+          strategy,
+          resolutions,
+          // Smaller KTW is clinically worse (0 mm worst).
+          score: (v) => -v,
+          format: (v) => `${v}mm`,
+        });
+        keratinized_tissue_width = mergedKtw.value;
+        mergedKtw.conflict.needsReview = needsReview;
+        conflicts.push(mergedKtw.conflict);
+      }
+    }
 
     // 4. Furcation (cleared if resolved tooth is implant).
     const furcation_buccal =
@@ -709,7 +833,7 @@ export function deriveMerge(
         ? null
         : mergeFurcationSide({ fdi, side: 'lingual', activeSources, strategy, resolutions, conflicts });
 
-    data[fdiKey] = {
+    const mergedTooth: ToothData = {
       tooth_type: resolvedType,
       mobility,
       probing_depth_buccal,
@@ -721,7 +845,11 @@ export function deriveMerge(
       furcation_buccal,
       furcation_lingual,
       plaque,
+      keratinized_tissue_width,
     };
+    if (suppuration_buccal !== undefined) mergedTooth.suppuration_buccal = suppuration_buccal;
+    if (suppuration_lingual !== undefined) mergedTooth.suppuration_lingual = suppuration_lingual;
+    data[fdiKey] = mergedTooth;
   }
 
   // 5. PRA snapshot inputs (three fields, worst wins; PRA itself is recomputed from merged data).
@@ -818,14 +946,14 @@ export function deriveMerge(
     }
   }
 
-  // 6. Visible items: union of all sources.
+  // 6. Visible items: union of all sources + auto-reveal KTW/SUP if data exists.
   const unionItems = new Set<PerioItem>();
   for (const s of orderedSources) {
     for (const item of normalizeVisibleItems(s.visible_items)) {
       unionItems.add(item);
     }
   }
-  const visibleItems = normalizeVisibleItems([...unionItems]);
+  const visibleItems = autoRevealDataItems([...unionItems], data);
 
   const conflictByKey: Record<string, ConflictItem> = {};
   for (const c of conflicts) conflictByKey[c.key] = c;

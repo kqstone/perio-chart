@@ -52,8 +52,8 @@ test('crud, search, soft delete, pra inheritance', (t) => {
   const itemsUpdated = store.chartsUpdate(chart2.id, { visible_items: ['pd', 'bop'] });
   assert.deepEqual(itemsUpdated.visible_items, ['pd', 'bop']);
   assert.deepEqual(store.chartsGet(chart2.id).visible_items, ['pd', 'bop']);
-  assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: [] }), /录入项目/);
-  assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: ['nope'] }), /录入项目/);
+  assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: [] }), /录入指标/);
+  assert.throws(() => store.chartsUpdate(chart2.id, { visible_items: ['nope'] }), /录入指标/);
   assert.equal(store.chartsGet(chart2.id).conflict_of_id, null);
   store.db.prepare('UPDATE charts SET conflict_of_id = ? WHERE id = ?').run(chart.id, chart2.id);
   assert.equal(store.chartsGet(chart2.id).conflict_of_id, chart.id);
@@ -306,6 +306,7 @@ test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelis
     invertLingual: true,
     hideToothChart: 0,
     hideEntryItemsPanel: 1,
+    defaultEntryItems: ['sup', 'pd', 'ktw', 'nope'],
     extra: 'ignored',
   });
   assert.equal(notifyCount, 1);
@@ -313,11 +314,13 @@ test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelis
     invertLingual: true,
     hideToothChart: false,
     hideEntryItemsPanel: true,
+    defaultEntryItems: ['pd', 'ktw', 'sup'],
   });
   const loaded = handlers['perio:syncGetSetting']({}, 'display_preferences');
   assert.deepEqual(loaded.value, {
     invertLingual: true,
     hideToothChart: false,
     hideEntryItemsPanel: true,
+    defaultEntryItems: ['pd', 'ktw', 'sup'],
   });
 });

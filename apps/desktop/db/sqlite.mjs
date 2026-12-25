@@ -24,7 +24,7 @@ import { createSyncStore } from '../sync/store.mjs';
 
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
-const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'];
+const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc', 'ktw', 'sup'];
 export const MERGE_STRATEGIES = Object.freeze(['worst', 'latest', 'earliest']);
 
 function makeStoreError(code, message, extra = {}) {
@@ -77,10 +77,10 @@ function parseVisibleItems(json) {
 function normalizeVisibleItemsPayload(payload, fallbackJson) {
   if (!('visible_items' in payload)) return fallbackJson ?? null;
   if (payload.visible_items == null) return null;
-  if (!Array.isArray(payload.visible_items)) throw new Error('录入项目不合法');
+  if (!Array.isArray(payload.visible_items)) throw new Error('录入指标不合法');
   const normalized = PERIO_ITEMS.filter((item) => payload.visible_items.includes(item));
   if (!normalized.length || normalized.length !== payload.visible_items.length) {
-    throw new Error('录入项目不合法');
+    throw new Error('录入指标不合法');
   }
   return JSON.stringify(normalized);
 }
@@ -958,7 +958,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         };
       });
       return {
-        format: 'perio-chart-patient-export', schema_version: 2,
+        format: 'perio-chart-patient-export', schema_version: 3,
         exported_at: nowIso(), patients,
       };
     },
@@ -966,10 +966,10 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     patientsBatchImport(payload) {
       const pkg = payload?.package;
       const strategy = payload?.conflict_strategy || 'skip';
-      // v2 carries merged_views via package-local export_id refs;
+      // v2/v3 carry merged_views via package-local export_id refs;
       // v1 (no merged_views / export_id) imports charts only.
       if (!pkg || pkg.format !== 'perio-chart-patient-export'
-          || ![1, 2].includes(pkg.schema_version)
+          || ![1, 2, 3].includes(pkg.schema_version)
           || !Array.isArray(pkg.patients) || !pkg.patients.length) {
         throw new Error('导入文件格式不正确');
       }
@@ -981,7 +981,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       const prepared = pkg.patients.map((item) => {
         const charts = Array.isArray(item?.charts) ? item.charts : [];
         const chartByExportId = new Map();
-        if (pkg.schema_version === 2) {
+        if (pkg.schema_version >= 2) {
           for (const c of charts) {
             const exportId = typeof c?.export_id === 'string' ? c.export_id : '';
             if (!exportId || chartByExportId.has(exportId)) {
@@ -990,7 +990,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             chartByExportId.set(exportId, c);
           }
         }
-        const rawViews = pkg.schema_version === 2 && Array.isArray(item?.merged_views)
+        const rawViews = pkg.schema_version >= 2 && Array.isArray(item?.merged_views)
           ? item.merged_views
           : [];
         const occupiedRefs = new Set();

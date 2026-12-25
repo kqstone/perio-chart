@@ -46,10 +46,13 @@ import {
 } from '@ant-design/icons';
 import {
   ALL_PERIO_ITEMS,
+  DEFAULT_PERIO_ITEMS,
   PERIO_ITEM_LABELS,
   PerioChartWorkspace,
+  autoRevealDataItems,
   buildChartData,
   createDefaultChartData,
+  isDefaultVisibleItems,
   normalizeVisibleItems,
   useChartHistory,
   type ChartData,
@@ -279,6 +282,10 @@ export default function App({
   onRegisterSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void;
 }) {
   const { message, modal } = AntdApp.useApp();
+  const defaultEntryItemsForNewChart = useCallback(
+    (data?: ChartData) => autoRevealDataItems(preferences.defaultEntryItems, data),
+    [preferences.defaultEntryItems]
+  );
 
   const [view, setView] = useState<View>('home');
   const [tab, setTab] = useState<PatientTab>('basic');
@@ -404,7 +411,7 @@ export default function App({
   useEffect(() => {
     praInputsRef.current = praInputs;
   }, [praInputs]);
-  const [visibleItems, setVisibleItems] = useState<PerioItem[]>([...ALL_PERIO_ITEMS]);
+  const [visibleItems, setVisibleItems] = useState<PerioItem[]>([...DEFAULT_PERIO_ITEMS]);
   const visibleItemsRef = useRef(visibleItems);
   useEffect(() => {
     visibleItemsRef.current = visibleItems;
@@ -414,7 +421,7 @@ export default function App({
     data: createDefaultChartData(),
     chartDate: '',
     pra: { boneLossPercent: null, smoking: '', systemic: '' },
-    visibleItems: [...ALL_PERIO_ITEMS],
+    visibleItems: [...DEFAULT_PERIO_ITEMS],
   });
   const [qrUndoMeta, setQrUndoMeta] = useState<{ depth: number; time: string } | null>(null);
   const [syncData, setSyncData] = useState<{ data: ChartData; token: number } | undefined>(
@@ -723,7 +730,7 @@ export default function App({
           smoking: detail.smoking ?? '',
           systemic: detail.systemic ?? '',
         };
-        const items = normalizeVisibleItems(detail.visible_items);
+        const items = autoRevealDataItems(detail.visible_items, normalized);
         snapshotRef.current = {
           data: normalized,
           boneLossPercent: inputs.boneLossPercent,
@@ -793,10 +800,9 @@ export default function App({
       if (baseline.systemic !== current.systemic) diff.systemic = current.systemic;
       if (baseline.chartDate !== current.chartDate) diff.chart_date = current.chartDate;
       if (JSON.stringify(baseline.visibleItems) !== JSON.stringify(current.visibleItems)) {
-        diff.visible_items =
-          current.visibleItems.length === ALL_PERIO_ITEMS.length
-            ? null
-            : current.visibleItems;
+        diff.visible_items = isDefaultVisibleItems(current.visibleItems)
+          ? null
+          : current.visibleItems;
       }
       return Object.keys(diff).length > 0 ? diff : null;
     },
@@ -847,10 +853,9 @@ export default function App({
             bone_loss_percent: praInputsRef.current.boneLossPercent,
             smoking: praInputsRef.current.smoking,
             systemic: praInputsRef.current.systemic,
-            visible_items:
-              visibleItemsRef.current.length === ALL_PERIO_ITEMS.length
-                ? null
-                : visibleItemsRef.current,
+            visible_items: isDefaultVisibleItems(visibleItemsRef.current)
+              ? null
+              : visibleItemsRef.current,
           },
         };
       });
@@ -960,7 +965,7 @@ export default function App({
   const clearActiveChartState = useCallback(() => {
     const blankData = createDefaultChartData();
     const blankPra: PraInputs = { boneLossPercent: null, smoking: '', systemic: '' };
-    const blankItems: PerioItem[] = [...ALL_PERIO_ITEMS];
+    const blankItems: PerioItem[] = [...DEFAULT_PERIO_ITEMS];
     snapshotRef.current = null;
     latestChartDataRef.current = blankData;
     chartDateRef.current = '';
@@ -1335,6 +1340,7 @@ export default function App({
       const chart = await createPatientChart(created.id, {
         chart_date: getLocalTodayDate(),
         data: createDefaultChartData(),
+        visible_items: defaultEntryItemsForNewChart(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       setPatientModal({ open: false, mode: 'create' });
@@ -2383,6 +2389,7 @@ export default function App({
         chart_date: values.chart_date,
         data: values.copy_from_chart_id ? undefined : createDefaultChartData(),
         copy_from_chart_id: values.copy_from_chart_id,
+        visible_items: defaultEntryItemsForNewChart(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       message.success('已新建牙周检查表');
@@ -2454,6 +2461,7 @@ export default function App({
         const createdChart = await createPatientChart(targetPatientId, {
           chart_date: importedDate,
           data: normalizedData,
+          visible_items: defaultEntryItemsForNewChart(normalizedData),
           audit_source: 'qr_scan',
           lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
         });
@@ -2468,7 +2476,7 @@ export default function App({
         throw err;
       }
     },
-    [activePatient, loadFirstPage, message, openPatient, searchQuery]
+    [activePatient, defaultEntryItemsForNewChart, loadFirstPage, message, openPatient, searchQuery]
   );
 
   const handleApplyQrToCurrent = useCallback(
@@ -2482,9 +2490,12 @@ export default function App({
       }
       if (!activeChart || readOnly) return;
       const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
+      const nextItems = autoRevealDataItems(visibleItemsRef.current, normalizedData);
       // Overwrite preserves the target chart's own chartDate; chartDate is still
       // recorded in the atomic undo snapshot to prevent date/data tearing.
       const preservedDate = chartDateRef.current;
+      visibleItemsRef.current = nextItems;
+      setVisibleItems(nextItems);
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
       // Batch import is a single atomic undo step.
       const pushed = historyPush(
@@ -2492,7 +2503,7 @@ export default function App({
           data: normalizedData,
           chartDate: preservedDate,
           pra: praInputsRef.current,
-          visibleItems: visibleItemsRef.current,
+          visibleItems: nextItems,
         },
         { transaction: true }
       );
@@ -3670,7 +3681,7 @@ export default function App({
                             className="entry-items-title"
                             onClick={() => setItemsPanelOpen(false)}
                           >
-                            录入项目<span aria-hidden="true">▴</span>
+                            录入指标<span aria-hidden="true">▴</span>
                           </button>
                           <div className="entry-items-list">
                             {ALL_PERIO_ITEMS.map((item) => (
@@ -3694,7 +3705,7 @@ export default function App({
                           className="entry-items-collapsed"
                           onClick={() => setItemsPanelOpen(true)}
                         >
-                          ☰ 录入项目 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
+                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
                         </button>
                       )}
                     </div>
@@ -3840,6 +3851,7 @@ export default function App({
           const formatLabel = (fmt: DetectedImportFormat) => {
             if (fmt === 'perio-chart-v1') return { text: '自有 v1', color: 'blue' };
             if (fmt === 'perio-chart-v2') return { text: '自有 v2', color: 'geekblue' };
+            if (fmt === 'perio-chart-v3') return { text: '自有 v3', color: 'blue' };
             if (fmt === 'periochart.flat.v3') return { text: 'flat.v3', color: 'purple' };
             return { text: '未识别', color: 'red' };
           };

@@ -22,7 +22,12 @@ from app.merged_views import lock_patient_row, views_using_chart
 from app.models import Chart
 from app.role_guard import require_workbench_user
 from app.routers.common import get_owned_chart, get_owned_patient, latest_chart, touch
-from app.schemas import ChartCreatePayload, ChartUpdatePayload, DeletePayload
+from app.schemas import (
+    ChartCreatePayload,
+    ChartUpdatePayload,
+    DeletePayload,
+    preserve_optional_metric_fields,
+)
 from app.serializers import chart_detail
 from app.sync_changelog import (
     append_changelog,
@@ -144,7 +149,7 @@ async def update_chart(
     if "chart_date" in fields and payload.chart_date is not None:
         chart.chart_date = payload.chart_date
     if "data" in fields and payload.data is not None:
-        chart.data = payload.data
+        chart.data = preserve_optional_metric_fields(chart.data, payload.data)
     if "bone_loss_percent" in fields:
         chart.bone_loss_percent = payload.bone_loss_percent
     if "smoking" in fields and payload.smoking is not None:

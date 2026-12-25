@@ -4,13 +4,76 @@ import uuid
 from datetime import date
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Gender = Literal["male", "female", ""]
 Smoking = Literal["", "none", "light", "heavy"]
 Systemic = Literal["", "none", "present"]
-PerioItem = Literal["pd", "gm", "bop", "pi", "mob", "furc"]
+PerioItem = Literal["pd", "gm", "bop", "pi", "mob", "furc", "ktw", "sup"]
 MergeStrategy = Literal["worst", "latest", "earliest"]
+
+
+def validate_chart_data_metrics(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate optional KTW/SUP fields on ToothData entries without rejecting legacy shapes."""
+    for fdi, tooth in data.items():
+        if not isinstance(tooth, dict):
+            continue
+        if "keratinized_tissue_width" in tooth:
+            ktw = tooth["keratinized_tissue_width"]
+            if ktw is not None:
+                if isinstance(ktw, bool) or not isinstance(ktw, int) or ktw < 0 or ktw > 15:
+                    raise ValueError(
+                        f"牙位 {fdi} 的 keratinized_tissue_width 须为 0-15 整数或 null"
+                    )
+        for field in ("suppuration_buccal", "suppuration_lingual"):
+            if field in tooth:
+                val = tooth[field]
+                if val is not None:
+                    if (
+                        not isinstance(val, list)
+                        or len(val) != 3
+                        or not all(isinstance(item, bool) for item in val)
+                    ):
+                        raise ValueError(f"牙位 {fdi} 的 {field} 须为长度为 3 的布尔数组")
+    return data
+
+
+def preserve_optional_metric_fields(
+    existing_data: Optional[dict[str, Any]],
+    incoming_data: dict[str, Any],
+) -> dict[str, Any]:
+    """Protect KTW/SUP from being silently wiped by older clients omitting unknown keys.
+
+    - Missing teeth (`tooth_type == 'missing'`) are NOT preserved (missing clears KTW/SUP).
+    - Explicit `keratinized_tissue_width: null` clears KTW; omitted key keeps existing value.
+    - Explicit `suppuration_*: null` clears SUP back to omitted (unexamined) and drops the null key;
+      omitted key keeps existing array (note: an old client cannot be distinguished from a client
+      that omits SUP intentionally without an explicit null sentinel or client-version header).
+    """
+    if not isinstance(existing_data, dict):
+        return incoming_data
+    merged: dict[str, Any] = {}
+    for fdi, tooth in incoming_data.items():
+        if not isinstance(tooth, dict):
+            merged[fdi] = tooth
+            continue
+        next_tooth = dict(tooth)
+        old_tooth = existing_data.get(fdi)
+        is_missing = next_tooth.get("tooth_type") == "missing"
+        if isinstance(old_tooth, dict) and not is_missing:
+            if "keratinized_tissue_width" not in next_tooth and "keratinized_tissue_width" in old_tooth:
+                next_tooth["keratinized_tissue_width"] = old_tooth["keratinized_tissue_width"]
+            for field in ("suppuration_buccal", "suppuration_lingual"):
+                if field in next_tooth and next_tooth[field] is None:
+                    next_tooth.pop(field, None)
+                elif field not in next_tooth and isinstance(old_tooth.get(field), list):
+                    next_tooth[field] = list(old_tooth[field])
+        else:
+            for field in ("suppuration_buccal", "suppuration_lingual"):
+                if field in next_tooth and next_tooth[field] is None:
+                    next_tooth.pop(field, None)
+        merged[fdi] = next_tooth
+    return merged
 
 
 class PatientPayload(BaseModel):
@@ -42,10 +105,15 @@ class ChartCreatePayload(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None
-    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
+    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
     # Audit provenance, e.g. "qr_scan" for QR-code import.
     audit_source: Optional[str] = Field(default=None, max_length=32)
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("data")
+    @classmethod
+    def _validate_data(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return validate_chart_data_metrics(value)
 
 
 class ChartUpdatePayload(BaseModel):
@@ -54,7 +122,7 @@ class ChartUpdatePayload(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None
-    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
+    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
     # Optimistic lock: when set, the update only applies if the stored
     # version still matches; mismatch returns 409 VERSION_CONFLICT.
     expected_version: Optional[int] = None
@@ -64,6 +132,13 @@ class ChartUpdatePayload(BaseModel):
     audit_source: Optional[str] = Field(default=None, max_length=32)
     # True when the user chose "force overwrite" after a version conflict.
     force_overwrite: bool = False
+
+    @field_validator("data")
+    @classmethod
+    def _validate_data(cls, value: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        if value is not None:
+            return validate_chart_data_metrics(value)
+        return value
 
 
 class MergedViewCreatePayload(BaseModel):
@@ -140,7 +215,12 @@ class ExportedChart(BaseModel):
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Smoking = ""
     systemic: Systemic = ""
-    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=6)
+    visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
+
+    @field_validator("data")
+    @classmethod
+    def _validate_data(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return validate_chart_data_metrics(value)
 
 
 class ExportedMergedView(BaseModel):
@@ -165,7 +245,7 @@ class ExportedPatient(BaseModel):
 
 class PatientExportPackage(BaseModel):
     format: Literal["perio-chart-patient-export"] = "perio-chart-patient-export"
-    schema_version: Literal[1, 2] = 1
+    schema_version: Literal[1, 2, 3] = 1
     exported_at: Optional[str] = None
     patients: list[ExportedPatient] = Field(min_length=1, max_length=500)
 
