@@ -237,7 +237,7 @@ export function createIpcHandlers(
     handlers['perio:consumePendingOpen'] = guarded(() => consumePendingOpen());
   }
   if (printPreview) {
-    handlers['print-preview'] = guarded((event) => printPreview(event));
+    handlers['print-preview'] = guarded((event, meta) => printPreview(event, meta));
   }
   return handlers;
 }

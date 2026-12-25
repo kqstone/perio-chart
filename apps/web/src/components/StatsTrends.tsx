@@ -122,6 +122,102 @@ export const CurrentStatsPanel: React.FC<{
   const pctOf = (n: number) => (stats.pdSites > 0 ? Math.round((n / stats.pdSites) * 100) : 0);
   const bar = (n: number) =>
     stats.probableTeeth > 0 ? Math.min(100, Math.round((n / stats.probableTeeth) * 100)) : 0;
+  if (compact) {
+    const showFoot = visible.has('mob') || visible.has('furc');
+    return (
+      <div className="current-stats is-compact">
+        <div className="current-stats-main">
+          <div className="current-stats-top">
+            {visible.has('pd') ? (
+              <div className="current-stats-pd">
+                <Donut
+                  size={64}
+                  center={`${stats.pdMean}mm`}
+                  sub="PD 均值"
+                  segments={dist.map((value, i) => ({ value, color: PD_COLORS[i] }))}
+                />
+                <div className="stats-legend">
+                  <b>PD 分布</b>
+                  <span><i style={{ background: PD_COLORS[0] }} />≤4 BOP− {pctOf(dist[0])}%</span>
+                  <span><i style={{ background: PD_COLORS[1] }} />4 BOP+ {pctOf(dist[1])}%</span>
+                  <span><i style={{ background: PD_COLORS[2] }} />5mm {pctOf(dist[2])}% · ≥5 {stats.pd5Plus}</span>
+                  <span><i style={{ background: PD_COLORS[3] }} />≥6mm {pctOf(dist[3])}% · {stats.pd6Plus}</span>
+                  <span className="stats-muted">≥4 共 {stats.pd4Plus} 位点</span>
+                </div>
+              </div>
+            ) : null}
+            {visible.has('bop') || visible.has('pi') ? (
+              <div className="current-stats-rings">
+                {visible.has('bop') ? (
+                  <Ring
+                    size={52}
+                    percent={stats.bopPercent}
+                    color="#dc2626"
+                    label="BOP"
+                    detail={`出血 ${stats.bopSites}/${stats.bopTotalSites}`}
+                  />
+                ) : null}
+                {visible.has('pi') ? (
+                  <Ring
+                    size={52}
+                    percent={stats.plaquePercent}
+                    color="#d97706"
+                    label="PCR"
+                    detail={`菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}`}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {showFoot ? (
+            <div className="current-stats-foot">
+              {visible.has('mob') ? (
+                <div className="stats-mini">
+                  <span>松动 ≥I · {stats.mobilityTeeth} 颗</span>
+                  <div className="stats-bar"><i style={{ width: `${bar(stats.mobilityTeeth)}%`, background: '#f59e0b' }} /></div>
+                </div>
+              ) : null}
+              {visible.has('furc') ? (
+                <div className="stats-mini">
+                  <span>根分叉 ≥I · {stats.furcationTeeth} 颗</span>
+                  <div className="stats-bar"><i style={{ width: `${bar(stats.furcationTeeth)}%`, background: '#9333ea' }} /></div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <div className="current-stats-side">
+          <div className="stats-kpi">
+            <span>缺失牙</span>
+            <b>{stats.missingTeeth} <small>颗 / 32</small></b>
+            <div className="stats-bar"><i style={{ width: `${Math.round((stats.missingTeeth / 32) * 100)}%`, background: '#94a3b8' }} /></div>
+            {visible.has('gm') ? (
+              <>
+                <span className="stats-kpi-sub">GM 最大</span>
+                <b>{stats.recMax}mm {stats.recMaxLabel ? <small>{stats.recMaxLabel}</small> : null}</b>
+              </>
+            ) : null}
+          </div>
+          {visible.has('pd') ? (
+            <div className="stats-mini stats-psr">
+              <span className="stats-psr-title">简化 PSR 六分区 · 最高 {stats.psrMax == null ? 'X' : stats.psrMax} 分</span>
+              <div className="psr-sextants">
+                {stats.psrSextants.map((s, i) => (
+                  <span key={i} className="psr-sextant">
+                    <i style={{ background: psrColor(s.score) }}>
+                      {s.score == null ? 'X' : s.score}
+                      {s.asterisk ? '*' : ''}
+                    </i>
+                    <small>{PSR_SEXTANT_LABELS[i]}</small>
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`current-stats${compact ? ' is-compact' : ''}`}>
       <div className="current-stats-top">

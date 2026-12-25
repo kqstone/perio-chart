@@ -57,23 +57,25 @@ export const PrintSheet: React.FC<{
         <div className="print-sheet-pra-title">
           PRA 风险分层：{pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '待补充'}
         </div>
-        <div className="print-sheet-pra-radar">
-          <PraRadar pra={pra} size={64} />
-        </div>
-        <div className="print-sheet-pra-detail">
-          <table className="pra-table">
-            <tbody>
-              {pra.parameters.map((p) => (
-                <tr key={p.key}>
-                  <td>{p.label}</td>
-                  <td>{p.value}</td>
-                  <td className={p.level ? `pra-level ${p.level}` : 'pra-level missing'}>
-                    {p.level ? RISK_LABELS[p.level] : '待补充'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="print-sheet-pra-body">
+          <div className="print-sheet-pra-radar">
+            <PraRadar pra={pra} size={122} />
+          </div>
+          <div className="print-sheet-pra-detail">
+            <table className="pra-table">
+              <tbody>
+                {pra.parameters.map((p) => (
+                  <tr key={p.key}>
+                    <td>{p.label}</td>
+                    <td>{p.value}</td>
+                    <td className={p.level ? `pra-level ${p.level}` : 'pra-level missing'}>
+                      {p.level ? RISK_LABELS[p.level] : '待补充'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>

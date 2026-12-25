@@ -24,6 +24,11 @@
     "files": [
       "*.mjs",
       "preload.cjs",
+      "print-preview-preload.cjs",
+      "print-preview.html",
+      "print-preview.css",
+      "print-preview.js",
+      "vendor/pdfjs/**",
       "db/**",
       "sync/**",
       "package.json"

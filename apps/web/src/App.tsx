@@ -202,6 +202,41 @@ function chartDiffKey(prev: ChartData, next: ChartData): string | undefined {
   return changed.length === 1 ? changed[0] : undefined;
 }
 
+interface PrintPreviewMeta {
+  chartIds: string[];
+  mode: 'single' | 'all';
+}
+
+interface PrintCompletedEvent {
+  chartIds: string[];
+  mode: 'single' | 'all';
+  printedAt: number;
+}
+
+interface ElectronPrintAPI {
+  printPreview?: (meta?: PrintPreviewMeta) => Promise<unknown>;
+  onPrintCompleted?: (callback: (payload: PrintCompletedEvent) => void) => () => void;
+}
+
+function getElectronPrintAPI(): ElectronPrintAPI | undefined {
+  return (window as Window & { electronAPI?: ElectronPrintAPI }).electronAPI;
+}
+
+/**
+ * Wait until React commits and paints the print sheet DOM and webfonts are
+ * loaded before capturing printToPDF or calling window.print().
+ */
+async function waitForPrintReady(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve());
+    });
+  });
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => undefined);
+  }
+}
+
 function lockHolderId(): string {
   const key = 'perio_lock_holder_id';
   let id = sessionStorage.getItem(key);
@@ -321,6 +356,20 @@ export default function App({
     mergedSources?: string[];
   }> | null>(null);
   const [printMergedSources, setPrintMergedSources] = useState<string[] | undefined>(undefined);
+  // Desktop print audit is recorded only after the main process confirms
+  // printing succeeded (cancel/failure never writes an audit event).
+  useEffect(() => {
+    const onPrintCompleted = getElectronPrintAPI()?.onPrintCompleted;
+    if (!onPrintCompleted) return undefined;
+    return onPrintCompleted((payload) => {
+      const ids = Array.isArray(payload?.chartIds) ? payload.chartIds : [];
+      ids.forEach((id) => {
+        if (typeof id === 'string' && id) {
+          void recordChartAuditEvent(id, 'print').catch(() => undefined);
+        }
+      });
+    });
+  }, []);
   // Persisted merged-view rules, cached per patient and loaded from the
   // backend/desktop store on entering a patient. Only `collapsed` is
   // local (localStorage); the merged chart itself is always derived.
@@ -2114,21 +2163,20 @@ export default function App({
       sheets.sort((a, b) => a.chartDate.localeCompare(b.chartDate));
       setPrintSheets(sheets);
       setPrintMergedSources(undefined);
-      details.forEach((d) => {
-        void recordChartAuditEvent(d.id, 'print').catch(() => undefined);
-      });
-      window.setTimeout(() => {
-        const electronPrint = (
-          window as Window & { electronAPI?: { printPreview?: () => Promise<void> } }
-        ).electronAPI?.printPreview;
-        if (electronPrint) {
-          electronPrint().catch((err) => {
-            message.error(err instanceof Error ? err.message : '打开打印预览失败');
-          });
-        } else {
-          window.print();
-        }
-      }, 80);
+      const electronPrint = getElectronPrintAPI()?.printPreview;
+      if (electronPrint) {
+        await waitForPrintReady();
+        await electronPrint({
+          chartIds: details.map((d) => d.id),
+          mode: 'all',
+        });
+      } else {
+        details.forEach((d) => {
+          void recordChartAuditEvent(d.id, 'print').catch(() => undefined);
+        });
+        await waitForPrintReady();
+        window.print();
+      }
     } catch (err) {
       message.error(err instanceof Error ? err.message : '打印全部失败');
     }
@@ -3469,11 +3517,6 @@ export default function App({
                         aria-label="打印"
                         disabled={!activeChart && !isMergedViewActive}
                         onClick={() => {
-                          if (!isMergedViewActive && activeChart) {
-                            void recordChartAuditEvent(activeChart.id, 'print').catch(
-                              () => undefined
-                            );
-                          }
                           setPrintSheets(null);
                           if (isMergedViewActive && activeMergedDerived) {
                             setPrintData(activeMergedDerived.data);
@@ -3484,22 +3527,23 @@ export default function App({
                             setPrintData(latestChartDataRef.current);
                             setPrintMergedSources(undefined);
                           }
-                          window.setTimeout(() => {
-                            const electronPrint = (
-                              window as Window & {
-                                electronAPI?: { printPreview?: () => Promise<void> };
-                              }
-                            ).electronAPI?.printPreview;
-                            if (electronPrint) {
-                              electronPrint().catch((err) => {
+                          const chartIds =
+                            !isMergedViewActive && activeChart ? [activeChart.id] : [];
+                          const electronPrint = getElectronPrintAPI()?.printPreview;
+                          if (electronPrint) {
+                            void waitForPrintReady()
+                              .then(() => electronPrint({ chartIds, mode: 'single' }))
+                              .catch((err) => {
                                 message.error(
                                   err instanceof Error ? err.message : '打开打印预览失败'
                                 );
                               });
-                            } else {
-                              window.print();
-                            }
-                          }, 50);
+                          } else {
+                            chartIds.forEach((id) => {
+                              void recordChartAuditEvent(id, 'print').catch(() => undefined);
+                            });
+                            void waitForPrintReady().then(() => window.print());
+                          }
                         }}
                       />
                     </Tooltip>
