@@ -32,6 +32,11 @@ pnpm --filter @kqstone/perio-chart-website run typecheck
 
 - 截图与教程视频素材在 `public/`，示例病例须为虚拟病例；
   换图时保持等比完整、不裁切关键信息。
+- 宣传片 `public/videos/promo.mp4` 由 `scripts/make-promo.py`
+  生成：时长随分镜内容自然决定、不硬凑固定秒数；背景音乐为
+  脚本程序合成（无第三方音频素材）；输出 H.264 yuv420p +
+  AAC + faststart，保证手机浏览器可播。换截图后重跑脚本即可
+  同步更新视频与 poster。
 - 下载按钮依赖部署侧 `/api/downloads` 返回的安装包清单，
   本地纯前端开发时下载区可能为空，属正常。
 - 改功能文案前先对根 README 与实际行为核对，不把小修包装
