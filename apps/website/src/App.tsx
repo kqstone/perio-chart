@@ -14,7 +14,7 @@ const FEATURES: Array<[string, string, string]> = [
   ['⎙', 'A4 打印', '检查表、统计与 PRA 一页打完，患者信息齐全，空字段显示「未知」。'],
   ['▦', '二维码交换', '检查表生成二维码，手机扫码带入、桌面扫码枪直接读入。'],
   ['⚿', '多用户与数据隔离', '网页版账号注册登录，各医生数据互不可见；管理员可控注册审批。'],
-  ['☑', '录入项目可勾选', '每张检查表可勾选要录的项目（PD/GM/BOP/PI/MOB/FURC），取消的录入行、牙位图标记与打印同步隐藏，数据保留。'],
+  ['☑', '录入项目可勾选', '每张检查表可勾选要录的项目（PD/GM/BOP/PI/MOB/FURC/KTW/SUP 八项，默认录入指标可在设置中预设），取消的录入行、牙位图标记与打印同步隐藏，数据保留。'],
   ['◐', '显示偏好可调', '舌侧牙位图与录入可倒置、录入页可隐藏牙位图，按个人习惯在设置中切换，打印效果不受隐藏影响。'],
   ['●', 'PD 四档颜色', '探诊深度按程度分色：≤4 且 BOP 阴性绿色、4 且 BOP 阳性黄色、5 浅红、≥6 深红，格子与牙位图一致。'],
   ['⇅', '客户端登录同步', 'Windows 客户端可绑定服务器账号，本地录入自动双向增量同步；断网先存本地，联网后自动补推。'],
@@ -77,16 +77,16 @@ function VideoCard({
   );
 }
 
-// Chapter starts verified from tutorial production segments (work/build.py seg durations, cumulative)
+// Chapter starts match tutorial-full.mp4 segments: 4s intro + 8 chapters x (2.5s title + 2x6s scenes) = 120s
 const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
-  { title: '注册与新建患者', start: 15.5 },
-  { title: '键盘快速录入', start: 48.4 },
-  { title: '触摸键盘录入', start: 68.8 },
-  { title: '自动保存、撤销与同步', start: 87.8 },
-  { title: '指标统计与 PRA', start: 110.2 },
-  { title: '打印检查表', start: 128.1 },
-  { title: '二维码导入', start: 143.6 },
-  { title: '批量导出与导入', start: 159.0 },
+  { title: '注册与新建患者', start: 4 },
+  { title: '键盘快速录入', start: 18.5 },
+  { title: '触摸键盘录入', start: 33 },
+  { title: '自动保存、撤销与同步', start: 47.5 },
+  { title: '指标统计与 PRA', start: 62 },
+  { title: '打印检查表', start: 76.5 },
+  { title: '二维码导入', start: 91 },
+  { title: '批量导出与导入', start: 105.5 },
 ];
 
 function formatTime(seconds: number): string {
@@ -238,7 +238,7 @@ export function App() {
               录得快、<em>看得清</em>
             </h1>
             <p className="sub">
-              全口六位点 PD、GM、BOP、PI、MOB 与 FURC，一张表录完，打印时附 CAL；当次统计、PRA 参考分层与历次趋势自动生成，A4 一页打印。
+              全口六位点 PD、GM、BOP、PI、MOB、FURC 与可选 KTW、SUP，一张表录完，打印时附 CAL；当次统计、PRA 参考分层与历次趋势自动生成，A4 一页打印。
             </p>
             <div className="cta">
               <a className="primary" href={APP_URL}>
@@ -378,7 +378,7 @@ export function App() {
             <ul>
               <li>PD 四色分布与均值、≥4/≥5/≥6 位点数</li>
               <li>BOP / PCR 环形图，松动与根分叉分级</li>
-              <li>示例病例：PD 均值 3.1mm，BOP 19%</li>
+              <li>示例病例：PD 均值 2.9mm，BOP 18%，SUP 2.4%</li>
             </ul>
           </div>
           <div className="frame">
@@ -394,12 +394,12 @@ export function App() {
             <h3>指标变化</h3>
             <p>
               BOP、菌斑、PD 均值与深袋位点、GM、缺失牙、松动/根分叉、PRA
-              分层八项历次趋势，变化多少一眼看清。
+              分层历次趋势（含 KTW / SUP），变化多少一眼看清。
             </p>
             <ul>
-              <li>八张趋势卡 + 历次检查表</li>
+              <li>趋势卡 + 历次检查表</li>
               <li>较上次变化自动标注</li>
-              <li>示例病例：BOP 降至 19%，深袋位点持续减少</li>
+              <li>示例病例：BOP 降至 18%，深袋位点持续减少</li>
             </ul>
           </div>
         </div>

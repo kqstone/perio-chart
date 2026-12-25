@@ -4,6 +4,10 @@
 院内其他电脑用浏览器访问 `http://<服务器IP>:8080` 即可注册、登录、
 录入牙周检查表。不需要 Docker、不需要单独装数据库。
 
+项目总览见仓库根 [README.md](../../README.md)；后端说明见
+[apps/api/README.md](../api/README.md)，桌面客户端见
+[apps/desktop/README.md](../desktop/README.md)。
+
 - 官网 `/`、工作台 `/app/`、管理界面 `/admin/`、API `/api` 同源同端口（FastAPI 托管）
 - 数据库 SQLite（WAL），数据目录 `C:\ProgramData\PerioChart`
 - Windows 服务 `PerioChartService`（WinSW），开机自启、崩溃自动重启
@@ -97,6 +101,30 @@ CI（`.github/workflows/windows-server.yml`）在 windows-latest 上
 ```bash
 cd apps/api && python -m app.standalone --data-dir /tmp/perio-data --port 8080
 ```
+
+## 1.0 变化
+
+服务端随统一 bundle 正式版发布（`bundle-*`，GitHub Latest、非
+预发布；未改动的包复制上一版），安装包仍为
+`PerioChart-Server-Setup-*.exe`，覆盖安装升级方式不变。本版
+工作台与数据行为：
+
+- 可选指标 KTW（角化组织宽度，种植体称 KMW，颊侧每牙一值
+  0–15mm，未录≠0）与 SUP（溢脓，六位点，未检查≠已查阴性）；
+  默认录入指标仍原六项，设置页八项勾选建表套用、单表右上角
+  「录入指标」逐表改，有 KTW/SUP 数据的表自动显现。
+- 新建检查表选「新建」仅带入最近一次牙齿类型、指标空白；
+  「复制」整表不变。合并检查落库（冲突默认最严重可改），
+  打印与趋势只算合并项。
+- 二维码编码一律 v3、解码兼容 v1/v2；患者导出一律 v3、导入
+  兼容 v1/v2，支持多文件与 `periochart.flat.v3`，同患者多次
+  检查聚类、PD=0 按未录入、撞病历号弹窗覆盖或改号。
+- 打印布局 v4：A4 一页纯白，检查表等比放大填满，PRA 蛛网
+  左、六指标右居中，缺失牙与 PSR（3×2）右侧上下。PRA 为
+  参考分层，不是诊断。
+- 桌面客户端登录本机账号双向同步（随包 `example.env` 默认
+  `SYNC_ENABLED=true`）；管理员只能进 `/admin/`、不能登录
+  工作台，备份恢复在管理界面（见上文）。
 
 ## 已知边界
 
