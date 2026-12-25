@@ -77,16 +77,16 @@ function VideoCard({
   );
 }
 
-// Chapter starts match tutorial-full.mp4 segments: 4s intro + 8 chapters x (2.5s title + 2x6s scenes) = 120s
+// Chapter starts match tutorial-full.mp4 (make-tutorial.py narration segments, 232.9s)
 const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
-  { title: '注册与新建患者', start: 4 },
-  { title: '键盘快速录入', start: 18.5 },
-  { title: '触摸键盘录入', start: 33 },
-  { title: '自动保存、撤销与同步', start: 47.5 },
-  { title: '指标统计与 PRA', start: 62 },
-  { title: '打印检查表', start: 76.5 },
-  { title: '二维码导入', start: 91 },
-  { title: '批量导出与导入', start: 105.5 },
+  { title: '注册与新建患者', start: 14.34 },
+  { title: '键盘快速录入', start: 43.44 },
+  { title: '触摸键盘录入', start: 69.66 },
+  { title: '自动保存、撤销与同步', start: 97.54 },
+  { title: '指标统计与 PRA', start: 123.32 },
+  { title: '打印检查表', start: 149.18 },
+  { title: '二维码导入', start: 172.38 },
+  { title: '批量导出与导入', start: 197.45 },
 ];
 
 function formatTime(seconds: number): string {
@@ -148,7 +148,7 @@ function TutorialVideo() {
       </div>
       <div className="vmeta">
         <b>使用指导（完整版）</b>
-        <span>3 分 13 秒 · 带旁白字幕</span>
+        <span>3 分 53 秒 · 中文旁白 + 字幕</span>
       </div>
       <div className="chapters" role="tablist" aria-label="使用指导视频章节">
         {TUTORIAL_CHAPTERS.map((ch, i) => (
