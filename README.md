@@ -14,14 +14,16 @@
   <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-记录全口牙周检查的工具：每颗牙六个位点的探诊深度（PD）、龈缘位置（GM）、探诊出血（BOP）、菌斑（PI）、松动度（MOB）和根分叉（FURC），录完自动算当次统计和 PRA 参考分层，历次检查可以看趋势，A4 一页打印。
+记录全口牙周检查的工具：每颗牙六个位点的探诊深度（PD）、龈缘位置（GM）、探诊出血（BOP）、菌斑（PI）、松动度（MOB）和根分叉（FURC），另有可选的角化组织宽度（KTW，种植体称 KMW）与溢脓（SUP）。录完自动算当次统计和 PRA 参考分层，历次检查可以看趋势，A4 一页打印。npm 组件包已发布 1.0.0。
 
 同一个仓库里有几种用法，按需要选：
 
 - **网页版（Docker 自部署）**：多用户，注册登录，各看各的患者数据。适合科室或几个人共用一台服务器。
-- **桌面版（Windows）**：单机使用，数据存在本机 SQLite，不用注册。
-- **安卓版**：手机上录入，支持离线语音口述填表（语音转文字在本机，口述内容转成表格需要自己配置一个 LLM API，见下文）。
-- **npm 组件包 `@kqstone/perio-chart`**：把检查表组件嵌进自己的病例系统，数据存哪、账号怎么做由宿主决定，组件本身不联网、没有账号体系。
+- **Windows 一体服务端**：一台 Windows 电脑装上作服务器，前后端一体、SQLite 数据库，院内其他电脑用浏览器访问注册登录，不用 Docker。见 [apps/windows-server/README.md](apps/windows-server/README.md)。
+- **桌面版（Windows 客户端）**：单机使用，数据存在本机 SQLite，不用注册；也可以登录自部署服务器，与服务器双向同步。见 [apps/desktop/README.md](apps/desktop/README.md)。
+- **安卓版**：手机上录入，支持离线语音口述填表（语音转文字在本机，口述内容转成表格需要自己配置一个 LLM API，见下文）。见 [apps/mobile/README.md](apps/mobile/README.md)。
+- **npm 组件包 `@kqstone/perio-chart`**：把检查表组件嵌进自己的病例系统，数据存哪、账号怎么做由宿主决定，组件本身不联网、没有账号体系。见 [packages/perio-chart/README.md](packages/perio-chart/README.md)。
+- **浏览器插件**：在受控内网页面里一键唤起本机桌面版并带入患者信息。公开说明见官网插件页，内部说明见 [apps/browser-extension/README.md](apps/browser-extension/README.md)。
 
 ![牙周检查表：全口六位点 PD、GM、BOP 等记录](apps/website/public/chart.png)
 
@@ -30,14 +32,21 @@
 ## 功能
 
 - 全口 32 颗牙、每牙六位点录入：PD、GM、BOP、PI、MOB、FURC、牙型（缺失、种植等），行标签悬停显示英文全称。未记录的 MOB/FURC 保持空白，和明确录的 0 区分。界面缩写与数据字段的对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。
-- 当次统计：BOP%、PD≥4mm 位点数、PD≥6mm 位点数、菌斑检出率（PCR）。
+- 可选指标 KTW 与 SUP：KTW（角化组织宽度，种植体称 KMW）为颊侧每牙一个值，0–15mm，未录（`null`）与录得 0 严格区分；≥2mm 正常色、1mm 琥珀色、0 加粗红色。牙位图上以粉色虚线画出膜龈联合位置（每牙近中至远中的水平段，牙间相连，未录/缺牙处断开），不显示数字。SUP（溢脓）为六位点布尔：缺省是未检查，全为阴性是已查阴性，两者不混；阳性为黄色菱形，与菌斑的橙色圆点区分，同一位点 BOP 与 SUP 双阳时红圆叠黄标。
+- 默认录入指标：新建检查表默认仍是原六项（PD、GM、BOP、PI、MOB、FURC），KTW/SUP 不默认出现；已有 KTW/SUP 数据的表会自动显现对应行。设置页可勾选八项默认录入指标，建表时套用；每张表也可在右上角「录入指标」里单独改，只影响该表。
+- 新建检查表：选「新建」只带入最近一次的牙齿类型（缺失、种植等），各项指标空白；选「复制」整表复制，行为不变。
+- 当次统计：BOP%、PD≥4mm / ≥5mm / ≥6mm 位点数、菌斑检出率（PCR）、缺失牙数、简化 PSR 六分区（只报六分区 0–4 与最高分区，不做总分或风险等级）；有 KTW/SUP 数据时另出 KTW 均值、<2mm 与 =0 牙数、覆盖率和 SUP 阳性率等。
 - PRA 参考分层（Lang & Tonetti 2003）：六个参数按文献阈值分低/中/高，给出风险因素参考分层和文献建议的复查间隔参考。骨吸收百分比、吸烟、全身因素按每次检查单独记录，历史结果不随后来修改而变化；这三项没填时只能算出一部分。
 - 本工具是牙周检查数据的记录与统计工具，不是医疗器械，不提供诊断或治疗服务。统计与 PRA 参考分层不构成诊断或治疗建议，临床决策由医生结合检查判断。网页版用户协议与隐私政策见官网 `/terms`、`/privacy`。
-- 历次检查趋势：同一患者多次检查的四项指标变化。
-- A4 纵向一页打印：检查表、统计和 PRA 在同一页，患者信息空字段打印为「未知」。打印时另显示推导行 CAL（= PD + GM，任一为空则留空），录入界面不显示 CAL。
-- 二维码交换：检查表生成二维码，手机扫码带入；桌面端支持 USB 扫码枪（键盘模式）直接读入。
+- 历次检查趋势：同一患者多次检查的指标变化（含 BOP/SUP 阳性率、PCR、PD 均值与深袋位点数、KTW 均值等），可做单牙历次对比。
+- 合并检查：同一患者的多次检查可多选合并成一张合并视图（落库保存定义，读时派生），位点冲突默认取最严重值、可逐项改；打印与趋势只计算合并项，不重复计入被合并的源检查。合并视图可导出二维码快照，不支持扫码导入。
+- A4 纵向一页打印（打印布局 v4）：检查表等比放大填满 A4，统计与 PRA 在同一页——PRA 蛛网图在左、六项指标在右居中，缺失牙与 PSR 统计在右侧上下排布（PSR 为 3×2），纯白底一页。患者信息空字段打印为「未知」。打印时另显示推导行 CAL（= PD + GM，任一为空则留空），录入界面不显示 CAL。桌面版打印走 pdfjs 自绘预览的单弹窗，打印机、份数、页码范围、彩色/黑白、双面、纸张都在同一弹窗里控制，PDF 不落盘，打印审计回调按实际打印精准记录。
+- 二维码交换：检查表生成二维码，手机扫码带入；桌面端支持 USB 扫码枪（键盘模式）直接读入。二维码编码一律输出 v3，解码兼容 v1 / v2 / v3（旧版码解出时 KTW 为未录、SUP 为未检查）。
+- 导入导出：患者导出一律 v3，导入兼容 v1 / v2 / v3；导入支持多文件与 `periochart.flat.v3` 格式，同一患者的多次检查自动聚类，导入数据里 PD=0 按未录入处理；撞病历号时弹窗选择覆盖或改号，不静默覆盖。
 - 自动填：口述或只录了部分位点时，未提及的位点可按规则补默认值，两个开关分别控制「未提及的牙」和「提及的牙未提及的位点」，只填空位、不覆盖已录数据。
-- 安卓语音录入：离线中文识别（模型需在应用内下载，流式预览约 199MB、高精度整句约 240MB），识别文字再由 LLM 转成填表指令。LLM 要自己在设置里填 OpenAI 兼容接口的地址和 API Key，不配就只能用手录和文字输入。
+- 安卓语音录入：离线中文识别（SenseVoice，模型在应用内下载），松手后一次转写、无实时预览，再由 LLM 转成填表指令（DSL 含 KTW/SUP 与相对增减）。LLM 要自己在设置里填 OpenAI 兼容接口的地址和 API Key，不配就只能用手录和文字输入。
+- 桌面登录同步：桌面版可登录自部署服务器（Docker 版或 Windows 一体服务端），患者与检查表双向增量同步；不登录时纯本地使用。服务器侧需开启同步开关（见下文）。
+- 管理员与备份：管理员账号只能进独立管理界面 `/admin/`、不能登录工作台（角色互斥，服务端强制）。管理界面可管用户、改注册与同步设置，并做数据备份与恢复（自动备份、选备份文件夹、上传/下载、校验后恢复，恢复前自动备份）。
 
 ![PRA 参考分层雷达图（虚拟病例）](apps/website/public/pra-radar.png)
 
@@ -60,18 +69,18 @@ docker compose up -d
 
 几个要注意的点：
 
-- **首个管理员**：`.env` 里的 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 只在尚无管理员时用来创建管理员，创建后可以删掉这三行。`JWT_SECRET` / `SECRET_KEY` 必填，改成随机长串。
+- **首个管理员**：`.env` 里的 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` 只在尚无管理员时用来创建管理员，创建后可以删掉这三行。`JWT_SECRET` / `SECRET_KEY` 必填，改成随机长串。管理员只能进 `/admin/` 管理界面、不能登录工作台，要录数据另注册普通账号。
 - **注册验证码**：默认开启（`PERIO_REQUIRE_EMAIL_CODE=true`），需在 `.env` 里配置 `SMTP_*` 发送验证码。内网自部署若无外网发信，在 `.env` 里设 `PERIO_REQUIRE_EMAIL_CODE=false` 关闭：注册不再需要验证码、无需配置 SMTP，邮箱仍必填、只是不验证；忘记密码无法邮箱重置，由管理员在后台重置密码。
-- **注册审批**：默认新注册不需审批、注册即用。管理员可在独立管理界面 `/admin/` 里改成需审批或关闭开放注册，改完即时生效（管理员账号只能进管理界面、不能登录工作台）；`PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` 只是首次启动的默认值。
+- **注册审批**：默认新注册不需审批、注册即用。管理员可在独立管理界面 `/admin/` 里改成需审批或关闭开放注册，改完即时生效；`PERIO_REQUIRE_APPROVAL` / `PERIO_ALLOW_REGISTER` 只是首次启动的默认值。
+- **桌面同步**：根目录 `example.env` 里 `SYNC_ENABLED` 默认关闭；要让桌面版登录同步，在 `.env` 里设 `SYNC_ENABLED=true` 后重启 api。Windows 一体服务端随包 `example.env` 默认开启。
 - **数据库变量**：`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` 只在数据卷首次初始化时生效，之后改 `.env` 不会改库里的账号。
-- **数据与备份**：数据在 `perio-db` 卷里，升级镜像保留该卷即可；api 启动时自动跑数据库迁移（account-kit 与业务表两条 Alembic 链）。手动备份：`docker exec perio-chart-db pg_dump -U perio perio > backup.sql`。PostgreSQL 只在 compose 内网，不对外。
+- **数据与备份**：数据在 `perio-db` 卷里，升级镜像保留该卷即可；api 启动时自动跑数据库迁移（account-kit 与业务表两条 Alembic 链）。管理员可在 `/admin/` 里做备份与恢复（Docker 版备份目录为 compose 挂载的 `./backups`，见 `docker-compose.yml` 注释，首次启动前先建好该目录）；也可手动备份：`docker exec perio-chart-db pg_dump -U perio perio > backup.sql`。PostgreSQL 只在 compose 内网，不对外。
 - **HTTPS**：容器本身只提供 HTTP。局域网或 Tailscale 内可以直接用；要挂公网域名，在前面加一层反向代理做 TLS，例如 Caddy：`perio.example.com { reverse_proxy 127.0.0.1:8080 }`。
-- **镜像标签**：两个镜像 `ghcr.io/kqstone/perio-chart-api` 与 `ghcr.io/kqstone/perio-chart-web`。`main` 分支推送发布 `latest` 和 `sha-<short>`，打 `v*` tag 时发布语义版本和 `latest`（amd64 + arm64）。`docker-compose.yml` 默认用 `latest`，与发布侧一致；需要固定版本时改用语义版本或 `sha-<short>`。
-
+- **镜像标签**：两个镜像 `ghcr.io/kqstone/perio-chart-api` 与 `ghcr.io/kqstone/perio-chart-web`。`main` 分支推送发布 `latest` 和 `sha-<short>`（amd64 + arm64）；打 `v*` tag 只发布 npm 包、不产出 Docker 镜像，也没有语义版本镜像标签。`docker-compose.yml` 默认用 `latest`；需要固定版本时改用 `sha-<short>`。
 
 ### 桌面版 / 安卓版下载
 
-每次 `main` 更新都会自动打一个统一预发布（`bundle-*`）到 [Releases](https://github.com/kqstone/perio-chart/releases)，取最新一个，里面齐全：
+每次 `main` 更新都会自动打一个统一 bundle 正式版（`bundle-*`，标为 GitHub Latest、非预发布）到 [Releases](https://github.com/kqstone/perio-chart/releases)，取最新一个，里面齐全：
 
 - `docker-compose.yml` + `example.env`：Docker 部署文件。
 - Windows 服务端：`PerioChart-Server-Setup-*.exe`，前后端一体，装完 IP 访问注册登录。
@@ -113,11 +122,12 @@ export function App() {
 }
 ```
 
-主要导出（完整清单以 `packages/perio-chart/src/index.ts` 为准）：
+主要导出（完整清单以 [packages/perio-chart/README.md](packages/perio-chart/README.md) 与 `packages/perio-chart/src/index.ts` 为准）：
 
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（32 颗牙检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
 - 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `BuildChartDataOptions` / `ChartData` / `ToothData` 类型。`buildChartData(data, { legacyZeroBlank })` 支持显式指定 PD/GM 中 `0` 的含义：`true` 强制旧格式迁移（`0` → `null`），`false` 强制新格式保留 `0`（`null` 仍为未录入），不传则保持自动判别。
-- 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
+- KTW/SUP 与录入指标（1.0.0 新增）：`DEFAULT_PERIO_ITEMS`（默认六项）、`normalizeVisibleItems`、`autoRevealDataItems`、`computeKtwStats`、`computeSupStats` 等；`PerioItem` 已扩展为八项，TypeScript 消费方的详尽 `switch` / `Record<PerioItem, T>` 须补齐 `ktw` / `sup`，详见包 README 的「1.0.0 变更」。
+- 二维码编解码：`encodeChartQrPayload`（一律输出 v3）、`decodeChartQrPayload`（兼容 v1 / v2 / v3）、`summarizeChart`。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
 注意 PRA、统计趋势、患者管理这些在 `apps/web` 里，不在 npm 包内。包里只有检查表本身和相关工具。
@@ -140,17 +150,19 @@ pnpm build           # 构建 npm 包到 packages/perio-chart/dist/
 
 仓库结构（monorepo）：
 
-- `packages/perio-chart`：npm 包本体
-- `apps/web`：患者工作台前端（桌面版和 Docker 版共用）
-- `apps/api`：FastAPI 后端（account-kit 账号 + 业务 API + Alembic 迁移）
-- `apps/website`：官网（Docker 部署时 `/` 是官网、`/app/` 是工作台）
-- `apps/desktop`：Electron 桌面端，复用 web 构建产物，独立 npm 安装、不在 pnpm workspace 里
-- `apps/mobile`：Capacitor 安卓版
-- `apps/playground`：组件调试页
+- [`packages/perio-chart`](packages/perio-chart/README.md)：npm 包本体
+- [`apps/web`](apps/web/README.md)：患者工作台前端（桌面版和 Docker 版共用）
+- [`apps/api`](apps/api/README.md)：FastAPI 后端（account-kit 账号 + 业务 API + Alembic 迁移）
+- [`apps/website`](apps/website/README.md)：官网（Docker 部署时 `/` 是官网、`/app/` 是工作台）
+- [`apps/desktop`](apps/desktop/README.md)：Electron 桌面端，复用 web 构建产物，独立 npm 安装、不在 pnpm workspace 里
+- [`apps/mobile`](apps/mobile/README.md)：Capacitor 安卓版
+- [`apps/windows-server`](apps/windows-server/README.md)：Windows 前后端一体服务端（SQLite + WinSW 服务）
+- [`apps/browser-extension`](apps/browser-extension/README.md)：浏览器插件（内部说明）
+- [`apps/playground`](apps/playground/README.md)：组件调试页
 
 ## 数据与隐私
 
-桌面版数据在本机 SQLite 文件里；Docker 版在你自己服务器的数据卷里；安卓版存在手机本地。npm 组件不发任何网络请求。唯一会把内容发出去的是安卓语音录入里你自己配置的 LLM 接口——口述文字会发到那个接口，配之前想清楚。离线语音识别本身在本机完成。
+桌面版数据在本机 SQLite 文件里；Docker 版在你自己服务器的数据卷里；Windows 一体服务端在服务器本机数据目录里；安卓版存在手机本地。npm 组件不发任何网络请求。桌面版登录同步时，数据只在桌面版与你自己部署的服务器之间传输；插件只经本机协议把患者信息传给桌面版，不上传服务器。唯一会把内容发到第三方的是安卓语音录入里你自己配置的 LLM 接口——口述文字会发到那个接口，配之前想清楚。离线语音识别本身在本机完成。
 
 ## License
 

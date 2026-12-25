@@ -2,7 +2,7 @@
 
 牙周检查表 React 组件：全口 32 颗牙、每牙六个位点的 PD、GM、BOP、PI、MOB、FURC，以及可选的角化组织宽度 KTW（种植体对应 KMW）与溢脓 SUP 录入，行标签悬停显示英文全称。组件是纯前端的，不联网、没有账号体系，数据存到哪里由宿主应用决定。
 
-完整项目（Docker 网页版、Windows 桌面版、安卓版）见仓库：https://github.com/kqstone/perio-chart
+完整项目（Docker 网页版、Windows 一体服务端与桌面版、安卓版）见仓库根 [README.md](../../README.md)（[English](../../README.en.md)）：https://github.com/kqstone/perio-chart
 
 本包是检查数据的记录组件，不是医疗器械，不提供诊断或治疗功能；宿主应用中的统计与参考分层不构成诊断或治疗建议。
 
@@ -105,7 +105,7 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 ### 范围与注意
 
 - 覆盖范围：检查表录入标签与牙位图行标签、指标悬停全称、牙齿类型选择面板、触摸键盘、工作台的保存/图片识别文案、识别对照。纸质表模板管理（`PerioTemplatesPage` / `PerioTemplateEditor`）暂未接入，仍为中文。
-- 指标标签与 hover 全称已纳入 `PerioMessages`（共 14 个键）：`pdLabel` / `pdTitle`、`gmLabel` / `gmTitle`、`bopLabel` / `bopTitle`、`piLabel` / `piTitle`、`mobLabel` / `mobTitle`、`furcLabel` / `furcTitle`、`calLabel` / `calTitle`。缩写默认中英一致（`PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL`），可通过 `messages` 覆盖（如 `{ gmLabel: 'REC' }`）。中文 hover 默认显示「中文全称（英文全称）」，英文 hover 显示英文全称：
+- 指标标签与 hover 全称已纳入 `PerioMessages`（共 19 个键）：`pdLabel` / `pdTitle`、`gmLabel` / `gmTitle`、`bopLabel` / `bopTitle`、`piLabel` / `piTitle`、`mobLabel` / `mobTitle`、`furcLabel` / `furcTitle`、`calLabel` / `calTitle`、`ktwLabel` / `ktwTitle` / `kmwTitle`、`supLabel` / `supTitle`。缩写默认中英一致（`PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` / `KTW` / `SUP`；种植体 KTW 录入标签固定显示 `KMW`），可通过 `messages` 覆盖（如 `{ gmLabel: 'REC' }`）。中文 hover 默认显示「中文全称（英文全称）」，英文 hover 显示英文全称：
   - `pdTitle`：探诊深度（Probing Depth） / Probing Depth
   - `gmTitle`：龈缘位置（Gingival Margin） / Gingival Margin
   - `bopTitle`：探诊出血（Bleeding on Probing） / Bleeding on Probing
@@ -113,6 +113,8 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
   - `mobTitle`：松动度（Mobility） / Mobility
   - `furcTitle`：根分叉病变（Furcation Involvement） / Furcation Involvement
   - `calTitle`：临床附着水平（Clinical Attachment Level） / Clinical Attachment Level
+  - `ktwTitle`：角化组织宽度（Keratinized Tissue Width） / Keratinized Tissue Width；`kmwTitle`（种植体）：角化黏膜宽度（Keratinized Mucosa Width, KMW） / Keratinized Mucosa Width (KMW)
+  - `supTitle`：溢脓（Suppuration） / Suppuration
 - 牙位图行标签按侧别走字典：颊侧（`buccal`）→ 颊侧 / Buccal，上颌内侧（`palatal`）→ 腭侧 / Palatal，下颌内侧（`lingual`）→ 舌侧 / Lingual。
 - 触摸键盘位点标签在英文下以空格分隔侧别与位点（如 `16 Buccal Mesial PD`），中文保持无空格（如 `16 颊侧近中 PD`）。
 - 检查表上方的 `Right` / `Left` 表头整行已删除（整表、单牙、仅牙位图均不再显示）；字典中的 `right` / `left` 键保留以维持兼容。
@@ -151,7 +153,7 @@ MIT
 
 React components for periodontal charting: probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB), furcation involvement (FURC), plus optional keratinized tissue width KTW (KMW for implants) and suppuration (SUP) at six sites per tooth; hovering a row label shows its English full name, full mouth. The components are front-end only — no network calls, no accounts. Where the data goes is up to the host app.
 
-The full project (Docker web app, Windows desktop, Android) lives in the repo: https://github.com/kqstone/perio-chart
+The full project (Docker web app, Windows all-in-one server and desktop client, Android) lives in the repo root [README.en.md](../../README.en.md) ([中文](../../README.md)): https://github.com/kqstone/perio-chart
 
 This package is a data-recording component. It is not a medical device and provides no diagnosis or treatment functionality; statistics and reference stratification in a host app are not diagnostic or treatment advice.
 
@@ -250,7 +252,7 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 ### Scope and notes
 
 - Covered: chart entry and tooth-chart row labels, index hover tooltips, the tooth-type picker, the touch keypad, workspace save/image-recognition copy, and recognition comparison. Paper-chart template management (`PerioTemplatesPage` / `PerioTemplateEditor`) is not localized yet and stays Chinese.
-- Index labels and hover titles are configurable via 14 keys in `PerioMessages`: `pdLabel` / `pdTitle`, `gmLabel` / `gmTitle`, `bopLabel` / `bopTitle`, `piLabel` / `piTitle`, `mobLabel` / `mobTitle`, `furcLabel` / `furcTitle`, and `calLabel` / `calTitle`. Abbreviations default to `PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` in both locales and can be overridden via `messages` (e.g. `{ gmLabel: 'REC' }`). Chinese hover titles default to `中文全称（English Full Name）`, and English hover titles show the English full name:
+- Index labels and hover titles are configurable via 19 keys in `PerioMessages`: `pdLabel` / `pdTitle`, `gmLabel` / `gmTitle`, `bopLabel` / `bopTitle`, `piLabel` / `piTitle`, `mobLabel` / `mobTitle`, `furcLabel` / `furcTitle`, `calLabel` / `calTitle`, `ktwLabel` / `ktwTitle` / `kmwTitle`, and `supLabel` / `supTitle`. Abbreviations default to `PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` / `KTW` / `SUP` in both locales (the KTW entry label for implants is fixed as `KMW`) and can be overridden via `messages` (e.g. `{ gmLabel: 'REC' }`). Chinese hover titles default to `中文全称（English Full Name）`, and English hover titles show the English full name:
   - `pdTitle`: 探诊深度（Probing Depth） / Probing Depth
   - `gmTitle`: 龈缘位置（Gingival Margin） / Gingival Margin
   - `bopTitle`: 探诊出血（Bleeding on Probing） / Bleeding on Probing
@@ -258,6 +260,8 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
   - `mobTitle`: 松动度（Mobility） / Mobility
   - `furcTitle`: 根分叉病变（Furcation Involvement） / Furcation Involvement
   - `calTitle`: 临床附着水平（Clinical Attachment Level） / Clinical Attachment Level
+  - `ktwTitle`: 角化组织宽度（Keratinized Tissue Width） / Keratinized Tissue Width; `kmwTitle` (implants): 角化黏膜宽度（Keratinized Mucosa Width, KMW） / Keratinized Mucosa Width (KMW)
+  - `supTitle`: 溢脓（Suppuration） / Suppuration
 - Tooth-chart row labels follow the dictionary by side: buccal → 颊侧 / Buccal, upper inner → 腭侧 / Palatal, lower inner → 舌侧 / Lingual.
 - Touch keypad site labels use a space between side and site in English (e.g. `16 Buccal Mesial PD`) and no space in Chinese (e.g. `16 颊侧近中 PD`).
 - The `Right` / `Left` header row above the chart board has been removed (for full board, single-tooth, and `chartOnly` views). The `right` / `left` message keys remain for compatibility.
