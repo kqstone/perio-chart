@@ -281,10 +281,10 @@ export function App() {
         <div className="promo-row">
           <div>
             <div className="kicker promo-kicker">PROMO</div>
-            <h2 className="promo-title">20 秒看懂 PerioChart</h2>
+            <h2 className="promo-title">快速看懂 PerioChart</h2>
             <p className="promo-lead">
-              键盘极速录入、录入项目勾选、显示偏好可调、统计与 PRA
-              分层、一键打印——牙周检查，快人一步。
+              八项指标一张表录完、默认录入指标自由勾选、统计与 PRA
+              分层、A4 一页打印——牙周检查，快人一步。
             </p>
             <a className="promo-link" href="#videos">
               查看使用指导与特性视频 →
@@ -294,7 +294,7 @@ export function App() {
             src="/videos/promo.mp4"
             poster="/videos/promo-poster.jpg"
             title="PerioChart 宣传片"
-            meta="20 秒"
+            meta="37 秒"
             large
           />
         </div>
