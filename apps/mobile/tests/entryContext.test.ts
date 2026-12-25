@@ -191,7 +191,7 @@ describe('buildChartStructureSummary', () => {
       if (idx % 2 === 0) {
         const tooth = chart[String(fdi)];
         tooth.tooth_type = types[idx % types.length];
-        if (tooth.tooth_type === 'natural' || tooth.tooth_type === 'implant' || tooth.tooth_type === 'crown') {
+        if (tooth.tooth_type === 'implant' || tooth.tooth_type === 'crown') {
           tooth.probing_depth_buccal = [7, 6, 8];
           tooth.recession_buccal = [1, 0, 2];
           tooth.bleeding_buccal = [true, false, true];
