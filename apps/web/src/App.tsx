@@ -2381,7 +2381,11 @@ export default function App({
     if (ok) message.success('已覆盖保存');
   };
 
-  const handleCreateChart = async (values: { chart_date: string; copy_from_chart_id?: string }) => {
+  const handleCreateChart = async (values: {
+    chart_date: string;
+    copy_from_chart_id?: string;
+    inherit_tooth_types?: boolean;
+  }) => {
     if (!activePatient) return;
     setSubmittingChart(true);
     try {
@@ -2389,6 +2393,7 @@ export default function App({
         chart_date: values.chart_date,
         data: values.copy_from_chart_id ? undefined : createDefaultChartData(),
         copy_from_chart_id: values.copy_from_chart_id,
+        inherit_tooth_types: values.inherit_tooth_types,
         visible_items: defaultEntryItemsForNewChart(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });

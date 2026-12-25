@@ -25,7 +25,53 @@ import { createSyncStore } from '../sync/store.mjs';
 const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
 const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc', 'ktw', 'sup'];
+const TOOTH_TYPES = new Set(['natural', 'implant', 'crown', 'bridge', 'removable', 'missing']);
+const VALID_FDI_TEETH = [
+  '18', '17', '16', '15', '14', '13', '12', '11',
+  '21', '22', '23', '24', '25', '26', '27', '28',
+  '48', '47', '46', '45', '44', '43', '42', '41',
+  '31', '32', '33', '34', '35', '36', '37', '38',
+];
 export const MERGE_STRATEGIES = Object.freeze(['worst', 'latest', 'earliest']);
+
+function defaultBlankTooth(toothType = 'natural') {
+  return {
+    tooth_type: toothType,
+    mobility: null,
+    probing_depth_buccal: [null, null, null],
+    bleeding_buccal: [false, false, false],
+    recession_buccal: [null, null, null],
+    probing_depth_lingual: [null, null, null],
+    bleeding_lingual: [false, false, false],
+    recession_lingual: [null, null, null],
+    furcation_buccal: null,
+    furcation_lingual: null,
+    plaque: [false, false, false, false],
+    keratinized_tissue_width: null,
+  };
+}
+
+function applyInheritedToothTypes(baseData, sourceData) {
+  const result = baseData && typeof baseData === 'object' && !Array.isArray(baseData)
+    ? structuredClone(baseData)
+    : {};
+  const src = sourceData && typeof sourceData === 'object' && !Array.isArray(sourceData)
+    ? sourceData
+    : {};
+  for (const fdi of VALID_FDI_TEETH) {
+    const srcTooth = src[fdi];
+    const rawType = srcTooth && typeof srcTooth === 'object' && !Array.isArray(srcTooth)
+      ? srcTooth.tooth_type
+      : undefined;
+    const isValid = typeof rawType === 'string' && TOOTH_TYPES.has(rawType);
+    if (result[fdi] && typeof result[fdi] === 'object' && !Array.isArray(result[fdi])) {
+      result[fdi].tooth_type = isValid ? rawType : 'natural';
+    } else if (isValid) {
+      result[fdi] = defaultBlankTooth(rawType);
+    }
+  }
+  return result;
+}
 
 function makeStoreError(code, message, extra = {}) {
   const err = new Error(message);
@@ -1246,6 +1292,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
            ORDER BY chart_date DESC, created_at DESC LIMIT 1`
         )
         .get(patientId);
+      if (!payload.copy_from_chart_id && payload.inherit_tooth_types === true && latest) {
+        data = applyInheritedToothTypes(data, parseJsonObject(latest.data_json));
+      }
       const pra = normalizePra(payload, latest ?? {});
       const id = randomUUID();
       const ts = nowIso();

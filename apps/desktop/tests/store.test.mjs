@@ -324,3 +324,143 @@ test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelis
     defaultEntryItems: ['pd', 'ktw', 'sup'],
   });
 });
+
+test('chartsCreate inherit_tooth_types overlays only valid tooth_type from latest chart', (t) => {
+  const store = openStore({ dataDir: tempDir(t) });
+  const allFdi = [
+    '18', '17', '16', '15', '14', '13', '12', '11',
+    '21', '22', '23', '24', '25', '26', '27', '28',
+    '48', '47', '46', '45', '44', '43', '42', '41',
+    '31', '32', '33', '34', '35', '36', '37', '38',
+  ];
+  const makeBlankTooth = () => ({
+    tooth_type: 'natural',
+    mobility: null,
+    probing_depth_buccal: [null, null, null],
+    bleeding_buccal: [false, false, false],
+    recession_buccal: [null, null, null],
+    probing_depth_lingual: [null, null, null],
+    bleeding_lingual: [false, false, false],
+    recession_lingual: [null, null, null],
+    furcation_buccal: null,
+    furcation_lingual: null,
+    plaque: [false, false, false, false],
+    keratinized_tissue_width: null,
+  });
+  const makeBlankChart = () => Object.fromEntries(allFdi.map((fdi) => [fdi, makeBlankTooth()]));
+
+  const patient = store.patientsCreate({ name: '牙型继承测试', record_no: 'TT-001' });
+
+  // No previous chart: inherit_tooth_types has no effect.
+  const blankFirst = makeBlankChart();
+  const firstOnly = store.chartsCreate(patient.id, {
+    chart_date: '2026-01-01',
+    data: blankFirst,
+    inherit_tooth_types: true,
+  });
+  assert.ok(allFdi.every((fdi) => firstOnly.data[fdi].tooth_type === 'natural'));
+  store.chartsDelete(firstOnly.id);
+
+  // Older chart with different tooth type for 16 (should not override newer chart).
+  const olderData = makeBlankChart();
+  olderData['16'].tooth_type = 'bridge';
+  store.chartsCreate(patient.id, {
+    chart_date: '2026-02-01',
+    data: olderData,
+  });
+
+  // Latest chart with missing, implant, crown + full clinical metrics + invalid tooth_type/FDI key.
+  const sourceData = makeBlankChart();
+  sourceData['18'] = {
+    ...makeBlankTooth(),
+    tooth_type: 'missing',
+    probing_depth_buccal: [5, 5, 5],
+  };
+  sourceData['16'] = {
+    ...makeBlankTooth(),
+    tooth_type: 'implant',
+    mobility: 2,
+    probing_depth_buccal: [6, 5, 4],
+    bleeding_buccal: [true, false, true],
+    recession_buccal: [1, 2, 1],
+    probing_depth_lingual: [4, 3, 4],
+    bleeding_lingual: [false, true, false],
+    recession_lingual: [0, 1, 0],
+    furcation_buccal: [2],
+    furcation_lingual: [1, 0],
+    plaque: [true, true, false, true],
+    keratinized_tissue_width: 3,
+    suppuration_buccal: [true, false, false],
+    suppuration_lingual: [false, true, false],
+  };
+  sourceData['26'] = {
+    ...makeBlankTooth(),
+    tooth_type: 'crown',
+    probing_depth_buccal: [4, 3, 4],
+    keratinized_tissue_width: 4,
+  };
+  sourceData['17'].tooth_type = 'invalid_type';
+  sourceData['99'] = { ...makeBlankTooth(), tooth_type: 'missing' };
+
+  const sourceChart = store.chartsCreate(patient.id, {
+    chart_date: '2026-03-01',
+    data: sourceData,
+  });
+
+  // Inherit tooth types only.
+  const blankInput = makeBlankChart();
+  const inherited = store.chartsCreate(patient.id, {
+    chart_date: '2026-04-01',
+    data: blankInput,
+    inherit_tooth_types: true,
+  });
+  // Caller's blank input object must not be mutated in place.
+  assert.equal(blankInput['18'].tooth_type, 'natural');
+  assert.equal(blankInput['16'].tooth_type, 'natural');
+  assert.equal(blankInput['26'].tooth_type, 'natural');
+
+  assert.equal(inherited.data['18'].tooth_type, 'missing');
+  assert.equal(inherited.data['16'].tooth_type, 'implant');
+  assert.equal(inherited.data['26'].tooth_type, 'crown');
+  assert.equal(inherited.data['17'].tooth_type, 'natural');
+  assert.equal(inherited.data['11'].tooth_type, 'natural');
+  assert.equal('99' in inherited.data, false);
+
+  // All clinical metrics remain blank defaults.
+  for (const fdi of ['18', '16', '26']) {
+    const tData = inherited.data[fdi];
+    assert.deepEqual(tData.probing_depth_buccal, [null, null, null]);
+    assert.deepEqual(tData.probing_depth_lingual, [null, null, null]);
+    assert.deepEqual(tData.bleeding_buccal, [false, false, false]);
+    assert.deepEqual(tData.bleeding_lingual, [false, false, false]);
+    assert.deepEqual(tData.recession_buccal, [null, null, null]);
+    assert.deepEqual(tData.recession_lingual, [null, null, null]);
+    assert.deepEqual(tData.plaque, [false, false, false, false]);
+    assert.equal(tData.mobility, null);
+    assert.equal(tData.furcation_buccal, null);
+    assert.equal(tData.furcation_lingual, null);
+    assert.equal(tData.keratinized_tissue_width, null);
+    assert.equal('suppuration_buccal' in tData, false);
+    assert.equal('suppuration_lingual' in tData, false);
+  }
+
+  // Without inherit_tooth_types: all teeth remain natural.
+  const plainBlank = store.chartsCreate(patient.id, {
+    chart_date: '2026-04-02',
+    data: makeBlankChart(),
+  });
+  assert.ok(allFdi.every((fdi) => plainBlank.data[fdi].tooth_type === 'natural'));
+
+  // Copy mode still copies full chart data even when inherit_tooth_types is true.
+  const copied = store.chartsCreate(patient.id, {
+    chart_date: '2026-04-03',
+    copy_from_chart_id: sourceChart.id,
+    inherit_tooth_types: true,
+  });
+  assert.equal(copied.data['18'].tooth_type, 'missing');
+  assert.equal(copied.data['16'].tooth_type, 'implant');
+  assert.deepEqual(copied.data['16'].probing_depth_buccal, [6, 5, 4]);
+  assert.equal(copied.data['16'].keratinized_tissue_width, 3);
+  assert.deepEqual(copied.data['16'].suppuration_buccal, [true, false, false]);
+  assert.deepEqual(copied.data['26'].probing_depth_buccal, [4, 3, 4]);
+});
