@@ -37,6 +37,12 @@ pnpm --filter @kqstone/perio-chart-website run typecheck
   脚本程序合成（无第三方音频素材）；输出 H.264 yuv420p +
   AAC + faststart，保证手机浏览器可播。换截图后重跑脚本即可
   同步更新视频与 poster。
+- 指导视频 `public/videos/tutorial-full.mp4` 由
+  `scripts/make-tutorial.py` 生成：8 章结构，中文旁白为
+  edge-tts 神经语音（zh-CN-XiaoxiaoNeural）合成、无背景音乐
+  （2026-12-26 用户定：只留旁白）；时长随旁白自然决定。
+  脚本带音轨时长校验，旁白混音失败会直接报错不产出。
+  重跑后须把脚本输出的章节起始时间同步到 `src/App.tsx`。
 - 下载按钮依赖部署侧 `/api/downloads` 返回的安装包清单，
   本地纯前端开发时下载区可能为空，属正常。
 - 改功能文案前先对根 README 与实际行为核对，不把小修包装
