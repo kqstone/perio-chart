@@ -198,12 +198,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <Alert
             type="info"
             showIcon
-            title="当前运行在浏览器调试环境。安装 Android APK 后可在端内按需下载离线语音模型（流式预览约 199MB + 高精度整句识别约 240MB），或直接使用系统输入法语音输入。"
+            title="当前运行在浏览器调试环境。安装 Android APK 后可在端内按需下载离线语音模型（SenseVoice 约 240MB），或直接使用系统输入法语音输入。"
           />
         ) : (
           <Flex vertical gap={8}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              本地双模型（均支持 SHA-256 校验）：Zipformer 流式模型（约 199MB）实时预览，SenseVoice 高精度模型（约 240MB）松手后整句重识别。无需 Google 服务或云端语音接口。
+              单模型离线识别（支持 SHA-256 校验）：SenseVoice 中文高精度模型（约 240MB），松手后整句识别并自动纠错。无需 Google 服务或云端语音接口。
             </Text>
             {downloadProgress ? (
               <Flex vertical gap={4}>
@@ -225,11 +225,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 loading={downloading || asrStatus.downloading}
                 onClick={() => void handleDownloadAsr()}
               >
-                {asrStatus.modelReady && asrStatus.offlineModelReady
+                {asrStatus.modelReady
                   ? '校验 / 重新下载模型'
-                  : asrStatus.modelReady
-                    ? '下载高精度识别模型 (~240MB)'
-                    : '下载离线语音模型 (~438MB)'}
+                  : '下载离线语音模型 (~240MB)'}
               </Button>
               {asrStatus.modelReady ? (
                 <Button danger icon={<DeleteOutlined />} onClick={() => void handleDeleteAsr()}>

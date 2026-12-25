@@ -24,6 +24,12 @@ import {
 } from '../llm/perioRuleDsl';
 import { convertTextToPerioDsl } from '../llm/llmClient';
 import { guardPdDefault, resolveEntryMode } from '../llm/applyVoiceEntry';
+import {
+  buildChartStructureSummary,
+  getPreviousRound,
+  hasContinuationCue,
+  setPreviousRound,
+} from '../llm/entryContext';
 import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
 
@@ -146,15 +152,22 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
     try {
+      const previousRound = getPreviousRound();
+      const carriedOver = Boolean(previousRound) && hasContinuationCue(speechText);
       const output = await convertTextToPerioDsl({
         inputText: speechText,
         config,
         uiScopeTeeth: resolvedUiScopeTeeth,
         uiScopeFields: resolvedUiScopeFields,
+        currentChart,
+        incremental: entryMode.incremental,
+        previousRound: carriedOver && previousRound ? previousRound : undefined,
+        chartStructureSummary: buildChartStructureSummary(currentChart),
       });
       const guarded = guardPdDefault(output, speechText, entryMode.incremental);
       setDslText(guarded.dslText);
       setSeed((s) => s + 1);
+      setPreviousRound({ inputText: speechText, dslText: guarded.dslText });
       if (guarded.stripped) {
         message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
       } else {
@@ -169,6 +182,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
   const handleApply = () => {
     if (!previewResult) return;
+    if (speechText.trim() && dslText.trim()) {
+      setPreviousRound({ inputText: speechText, dslText });
+    }
     onApplyChart(
       previewResult.chartData,
       previewResult.summaryLines.join('；') || `已更新 ${previewResult.affectedTeeth.length} 颗牙`,
@@ -187,7 +203,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
     >
       <Flex vertical gap={12}>
         {entryMode.incremental ? (
-          <Alert type="info" showIcon title="增量录入：仅修改提及的牙位及指数，未提及保持原样" />
+          <Alert type="info" showIcon title="增量录入：默认 @KEEP 仅填空位点，明确改/重测时使用 @OVR 覆盖" />
         ) : null}
 
         <TextArea
@@ -299,9 +315,30 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
         {previewResult ? (
           <Flex vertical gap={6}>
-            {previewResult.warnings.length > 0 ? (
-              <Alert type="warning" showIcon title={previewResult.warnings.join('；')} />
+            {previewResult.diagnostics?.some((d) => d.severity === 'error') ? (
+              <Alert
+                type="error"
+                showIcon
+                title={previewResult.diagnostics
+                  .filter((d) => d.severity === 'error')
+                  .map((d) => `第${d.line}行：${d.message}`)
+                  .join('；')}
+              />
             ) : null}
+            {previewResult.diagnostics
+              ? previewResult.diagnostics.some((d) => d.severity === 'warning') && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={previewResult.diagnostics
+                      .filter((d) => d.severity === 'warning')
+                      .map((d) => d.message)
+                      .join('；')}
+                  />
+                )
+              : previewResult.warnings.length > 0 && (
+                  <Alert type="warning" showIcon title={previewResult.warnings.join('；')} />
+                )}
             <Space wrap size={[6, 6]}>
               <Tag color="blue">影响牙位: {previewResult.affectedTeeth.length} 颗</Tag>
               {previewResult.summaryLines.map((line) => (
