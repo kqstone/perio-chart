@@ -91,7 +91,7 @@ jobs:
           listing=$(npx asar list "$asar_file" | tr '\\' '/')
           echo "$listing"
           missing=0
-          for f in *.mjs preload.cjs package.json db/*.mjs; do
+          for f in *.mjs preload.cjs print-preview-preload.cjs print-preview.html print-preview.css print-preview.js vendor/pdfjs/pdf.min.mjs vendor/pdfjs/pdf.worker.min.mjs package.json db/*.mjs; do
             if ! echo "$listing" | grep -qx "/$f"; then
               echo "::error::Missing from app.asar: $f"
               missing=1

@@ -1,7 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  printPreview: () => ipcRenderer.invoke('print-preview'),
+  printPreview: (meta) => ipcRenderer.invoke('print-preview', meta),
+  onPrintCompleted: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('perio:print-completed', listener);
+    return () => ipcRenderer.removeListener('perio:print-completed', listener);
+  },
 });
 
 // Business API over IPC to the main-process SQLite store. Only named

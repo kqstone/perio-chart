@@ -86,6 +86,19 @@
     margin-bottom: 0;
   }
 
+  /* Chromium print/PDF drops sticky row labels and the absolutely
+     positioned PD/GM depth overlay when the board sits inside the
+     screen overflow-x:auto scroller (labels/overlay clipped off-page).
+     Print has no scrolling: unstick labels and let the board overflow
+     visibly so PD/GM lines, BOP/PI dots and row labels all paint. */
+  .print-sheet-board .perio-section > div {
+    overflow: visible !important;
+  }
+
+  .print-sheet-board .perio-arch-row-label {
+    position: static;
+  }
+
   .print-sheet-board .perio-section > div {
     padding-bottom: 0 !important;
   }
