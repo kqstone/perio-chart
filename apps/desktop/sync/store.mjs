@@ -443,6 +443,21 @@ export function createSyncStore(db) {
       'SELECT COUNT(*) AS c FROM charts WHERE owner_id IS ? AND dirty = 1',
       owner
     );
+    // Conflict copies are non-active: not counted, never pushed.
+    const mergedViews = tableExists(db, 'merged_views')
+      ? count(
+          `SELECT COUNT(*) AS c FROM merged_views
+           WHERE owner_id IS ? AND deleted_at IS NULL AND conflict_of_id IS NULL`,
+          owner
+        )
+      : 0;
+    const dirtyMergedViews = tableExists(db, 'merged_views')
+      ? count(
+          `SELECT COUNT(*) AS c FROM merged_views
+           WHERE owner_id IS ? AND dirty = 1 AND conflict_of_id IS NULL`,
+          owner
+        )
+      : 0;
 
     let settings = 0;
     let dirtySettings = 0;
@@ -473,11 +488,13 @@ export function createSyncStore(db) {
     return {
       patients,
       charts,
+      mergedViews,
       settings,
       dirtyPatients,
       dirtyCharts,
+      dirtyMergedViews,
       dirtySettings,
-      dirtyTotal: dirtyPatients + dirtyCharts + dirtySettings,
+      dirtyTotal: dirtyPatients + dirtyCharts + dirtyMergedViews + dirtySettings,
       pendingOutbox,
       unreadConflicts,
     };

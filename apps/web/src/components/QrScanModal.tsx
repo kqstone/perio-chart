@@ -32,6 +32,9 @@ interface QrScanModalProps {
   open: boolean;
   onClose: () => void;
   hasActiveChart: boolean;
+  /** A merged view is active: apply-to-current is forbidden (read-only
+   * derivation); importing as a new independent chart stays allowed. */
+  mergedViewActive?: boolean;
   onImportAsNew: (decoded: DecodedChartQrResult) => Promise<void>;
   onApplyToCurrent: (decoded: DecodedChartQrResult) => void;
 }
@@ -73,6 +76,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   open,
   onClose,
   hasActiveChart,
+  mergedViewActive = false,
   onImportAsNew,
   onApplyToCurrent,
 }) => {
@@ -351,7 +355,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   };
 
   const handleApplyCurrent = () => {
-    if (!decoded) return;
+    if (!decoded || mergedViewActive) return;
     onApplyToCurrent(decoded);
     handleClose();
   };
@@ -369,7 +373,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
             <Button icon={<ReloadOutlined />} onClick={handleReset} disabled={submitting}>
               重新扫描
             </Button>
-            {hasActiveChart && (
+            {hasActiveChart && !mergedViewActive && (
               <Button onClick={handleApplyCurrent} disabled={submitting}>
                 覆盖当前检查表
               </Button>
@@ -389,6 +393,13 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
       }
     >
       <Flex vertical gap={12}>
+        {mergedViewActive ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="合并视图只读，不支持扫码导入到合并视图；可新建为独立普通检查记录。"
+          />
+        ) : null}
         {error && <Alert type="error" title={error} showIcon />}
 
         {decoded ? (

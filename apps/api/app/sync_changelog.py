@@ -16,12 +16,20 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db_compat import insert_on_conflict_do_nothing
-from app.models import Chart, Patient, SyncChangelog, SyncOwnerCounter
+from app.models import Chart, MergedView, Patient, SyncChangelog, SyncOwnerCounter
 
-EntityType = Literal["patient", "chart", "app_setting"]
+EntityType = Literal["patient", "chart", "merged_view", "app_setting"]
 SyncOp = Literal["upsert", "delete"]
 
 PATIENT_SYNC_FIELDS = ("record_no", "name", "gender", "birth_date", "phone", "id_card")
+MERGED_VIEW_SYNC_FIELDS = (
+    "patient_id",
+    "source_ids",
+    "display_date",
+    "strategy",
+    "resolutions",
+    "conflict_of_id",
+)
 CHART_SYNC_FIELDS = (
     "patient_id",
     "chart_date",
@@ -73,6 +81,22 @@ def chart_fields(
     return result
 
 
+def merged_view_fields(
+    view: MergedView, *, include_updated_at: bool = False
+) -> dict[str, Any]:
+    """Snapshot syncable columns of a MergedView (JSON-safe, deep-copied)."""
+    result: dict[str, Any] = {}
+    for field in MERGED_VIEW_SYNC_FIELDS:
+        val = getattr(view, field)
+        if field in ("source_ids", "resolutions"):
+            result[field] = copy.deepcopy(val if val is not None else ([] if field == "source_ids" else {}))
+        else:
+            result[field] = serialize_value(val)
+    if include_updated_at and view.updated_at is not None:
+        result["updated_at"] = serialize_value(view.updated_at)
+    return result
+
+
 def diff_fields(
     before: dict[str, Any],
     after: dict[str, Any],
@@ -92,6 +116,15 @@ def diff_fields(
 
 
 def diff_patient_fields(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    updated_at: Optional[datetime] = None,
+) -> dict[str, Any]:
+    return diff_fields(before, after, updated_at=updated_at)
+
+
+def diff_merged_view_fields(
     before: dict[str, Any],
     after: dict[str, Any],
     *,

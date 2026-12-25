@@ -61,15 +61,18 @@ import {
   acquirePatientLock,
   consumePendingHospitalOpen,
   onHospitalOpenPatient,
+  createMergedView,
   createPatient,
   createPatientChart,
   deleteChart,
+  deleteMergedView,
   deletePatient,
   deletePatientsBatch,
   exportPatients,
   importPatients,
   fetchChart,
   fetchChartAudit,
+  fetchMergedViews,
   fetchPatient,
   fetchPatientAudit,
   fetchPatientsPage,
@@ -81,6 +84,7 @@ import {
   recordChartAuditEvent,
   releasePatientLockBeacon,
   updateChart,
+  updateMergedView,
   updatePatient,
   type AuditEventItem,
   type ChartDetail,
@@ -111,11 +115,18 @@ import {
   createMergedViewId,
   deriveMerge,
   getMergedSourceIdSet,
-  pruneMergedViews,
   type MergeSourceChart,
   type MergeStrategy,
   type MergedView,
 } from './mergeCharts';
+import {
+  MERGED_SCAN_BLOCKED_MESSAGE,
+  canApplyScanToCurrent,
+  clearMergedCollapsed,
+  mergedViewFromRecord,
+  saveMergedCollapsed,
+  validatePatientExportPackage,
+} from './mergedViewPersistence';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
 import {
   SMOKING_LABELS,
@@ -284,6 +295,7 @@ export default function App({
   const [newChartModalOpen, setNewChartModalOpen] = useState(false);
   const [submittingChart, setSubmittingChart] = useState(false);
   const [exportQrOpen, setExportQrOpen] = useState(false);
+  const [exportQrMerged, setExportQrMerged] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
   const [printData, setPrintData] = useState<ChartData | null>(null);
   const [printSheets, setPrintSheets] = useState<Array<{
@@ -294,8 +306,13 @@ export default function App({
     mergedSources?: string[];
   }> | null>(null);
   const [printMergedSources, setPrintMergedSources] = useState<string[] | undefined>(undefined);
-  // Session-only UI-derived merged chart views, isolated per patient.
+  // Persisted merged-view rules, cached per patient and loaded from the
+  // backend/desktop store on entering a patient. Only `collapsed` is
+  // local (localStorage); the merged chart itself is always derived.
   const [mergedViewsByPatient, setMergedViewsByPatient] = useState<Record<string, MergedView[]>>({});
+  const mergedViewsByPatientRef = useRef<Record<string, MergedView[]>>({});
+  const mergedLoadSeqRef = useRef<Record<string, number>>({});
+  const mergedMutationQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const [chartSelectMode, setChartSelectMode] = useState(false);
   const [selectedChartIds, setSelectedChartIds] = useState<string[]>([]);
   const [activeMergedViewId, setActiveMergedViewId] = useState<string | null>(null);
@@ -370,6 +387,13 @@ export default function App({
   useEffect(() => {
     searchQueryRef.current = searchQuery;
   }, [searchQuery]);
+  const activeMergedViewIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeMergedViewIdRef.current = activeMergedViewId;
+  }, [activeMergedViewId]);
+  useEffect(() => {
+    mergedViewsByPatientRef.current = mergedViewsByPatient;
+  }, [mergedViewsByPatient]);
 
   const readOnly = lockMode === 'readonly';
 
@@ -415,27 +439,72 @@ export default function App({
     [activeMergedViews],
   );
 
-  const prunePatientMergedViews = useCallback(
-    (patientId: string, existingIds: ReadonlySet<string>) => {
-      let dissolved = 0;
-      let removedActiveId = false;
-      setMergedViewsByPatient((prev) => {
-        const list = prev[patientId];
-        if (!list || list.length === 0) return prev;
-        const { nextViews, dissolvedCount } = pruneMergedViews(list, existingIds);
-        dissolved = dissolvedCount;
-        if (dissolvedCount === 0 && nextViews.every((v, i) => v === list[i])) return prev;
-        if (activeMergedViewId && !nextViews.some((v) => v.id === activeMergedViewId)) {
-          removedActiveId = true;
+  /**
+   * Load persisted merged views for a patient into the cache. Failure is
+   * surfaced but never blocks opening the patient; the cache keeps its
+   * previous value (empty on first entry) and creating a merge will
+   * still be checked server-side. Returns the loaded views, or null on
+   * failure / when a newer load superseded this one.
+   */
+  const loadMergedViewsForPatient = useCallback(
+    async (patientId: string): Promise<MergedView[] | null> => {
+      const seq = (mergedLoadSeqRef.current[patientId] ?? 0) + 1;
+      mergedLoadSeqRef.current[patientId] = seq;
+      try {
+        const records = await fetchMergedViews(patientId);
+        if (mergedLoadSeqRef.current[patientId] !== seq) return null;
+        const views = records.map((r) => mergedViewFromRecord(r));
+        setMergedViewsByPatient((prev) => ({ ...prev, [patientId]: views }));
+        if (
+          activePatientRef.current?.id === patientId &&
+          activeMergedViewIdRef.current &&
+          !views.some((v) => v.id === activeMergedViewIdRef.current)
+        ) {
+          setActiveMergedViewId(null);
         }
-        return { ...prev, [patientId]: nextViews };
-      });
-      if (removedActiveId) setActiveMergedViewId(null);
-      if (dissolved > 0) {
-        message.info('源检查少于 2 次，合并视图已自动解散');
+        return views;
+      } catch (err) {
+        if (mergedLoadSeqRef.current[patientId] === seq) {
+          message.error(
+            err instanceof Error ? `加载合并视图失败：${err.message}` : '加载合并视图失败',
+          );
+        }
+        return null;
       }
     },
-    [activeMergedViewId, message],
+    [message],
+  );
+
+  /** Serialize mutations per merged view so expectedVersion stays fresh. */
+  const enqueueMergedMutation = useCallback(
+    (key: string, task: () => Promise<void>): Promise<void> => {
+      const prev = mergedMutationQueueRef.current.get(key) ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(task);
+      mergedMutationQueueRef.current.set(key, next);
+      void next.finally(() => {
+        if (mergedMutationQueueRef.current.get(key) === next) {
+          mergedMutationQueueRef.current.delete(key);
+        }
+      });
+      return next;
+    },
+    [],
+  );
+
+  const mergedLockHolderId = useCallback(
+    () => (isDesktopApp ? undefined : lockHolderId()),
+    [],
+  );
+
+  /** Replace one cached view (matched by id) for a patient. */
+  const replaceCachedMergedView = useCallback(
+    (patientId: string, viewId: string, next: MergedView) => {
+      setMergedViewsByPatient((prev) => ({
+        ...prev,
+        [patientId]: (prev[patientId] ?? []).map((v) => (v.id === viewId ? next : v)),
+      }));
+    },
+    [],
   );
 
   const loadMergeSourceDetails = useCallback(
@@ -826,8 +895,10 @@ export default function App({
           setActiveMergedViewId(null);
           setMergeModalState(null);
         }
+        // Load persisted merged views before showing the patient so the
+        // date list never flashes source charts as unmerged.
+        await loadMergedViewsForPatient(patientId);
         setActivePatient(detail);
-        prunePatientMergedViews(patientId, new Set(detail.charts.map((c) => c.id)));
         await acquireLock(patientId);
         setDraft({
           name: detail.name,
@@ -861,7 +932,7 @@ export default function App({
         message.error(err instanceof Error ? err.message : '加载患者信息失败');
       }
     },
-    [acquireLock, loadChartDetail, message, prunePatientMergedViews, releaseCurrentLock, setMergeModalState]
+    [acquireLock, loadChartDetail, loadMergedViewsForPatient, message, releaseCurrentLock, setMergeModalState]
   );
 
   /** Flush pending auto-save before leaving; block on failure. */
@@ -900,6 +971,9 @@ export default function App({
         setActiveChart(null);
         setLatestChart(null);
         setChartDate('');
+        setMergedViewsByPatient({});
+        setActiveMergedViewId(null);
+        setMergeModalState(null);
         setRemoteUpdateNotice(null);
         setView('home');
         return;
@@ -925,7 +999,25 @@ export default function App({
             .map((c) => `${c.id}:${c.version}:${c.updated_at}`)
             .join('|');
           const chartsChanged = prevChartSig !== nextChartSig;
-          if (!patientChanged && !chartsChanged) return;
+          // Merged views can change on another device without touching
+          // the patient row or any chart; always refresh them too.
+          const prevMergedSig = (mergedViewsByPatientRef.current[currentPatient.id] ?? [])
+            .map((v) => `${v.id}:${v.version ?? ''}:${v.displayDate}:${v.strategy}:${v.sourceIds.join(',')}`)
+            .join('|');
+          const freshMerged = await loadMergedViewsForPatient(currentPatient.id);
+          if (activePatientRef.current?.id !== currentPatient.id) return;
+          const mergedChanged =
+            freshMerged !== null &&
+            freshMerged
+              .map((v) => `${v.id}:${v.version ?? ''}:${v.displayDate}:${v.strategy}:${v.sourceIds.join(',')}`)
+              .join('|') !== prevMergedSig;
+          if (!patientChanged && !chartsChanged) {
+            if (mergedChanged) {
+              statsKeyRef.current = '';
+              message.info('合并视图有更新，已刷新');
+            }
+            return;
+          }
 
           if (autoSaveRef.current.hasUnsavedChanges()) {
             // Keep active draft & chart untouched while editing; update sidebar list
@@ -940,7 +1032,6 @@ export default function App({
           }
 
           setActivePatient(fresh);
-          prunePatientMergedViews(fresh.id, new Set(fresh.charts.map((c) => c.id)));
           if (patientChanged) {
             setDraft({
               name: fresh.name,
@@ -1039,7 +1130,11 @@ export default function App({
         message.warning('未找到所属患者（可能已被删除）');
         return;
       }
-      await guardLeave(() => openPatient(patientId, targetChartId, 'chart'));
+      await guardLeave(async () => {
+        await openPatient(patientId, targetChartId, 'chart');
+        // Land on the conflict chart itself, not a merged overlay.
+        setActiveMergedViewId(null);
+      });
     };
 
     onRegisterSyncCallbacks({
@@ -1049,7 +1144,7 @@ export default function App({
     return () => {
       onRegisterSyncCallbacks(null);
     };
-  }, [guardLeave, loadChartDetail, loadFirstPage, message, onRegisterSyncCallbacks, openPatient, prunePatientMergedViews]);
+  }, [guardLeave, loadChartDetail, loadFirstPage, loadMergedViewsForPatient, message, onRegisterSyncCallbacks, openPatient]);
 
   // Hospital-queue deep link (desktop only): look the card number up as
   // record_no; open the patient on an exact match, otherwise pop the
@@ -1245,7 +1340,15 @@ export default function App({
       a.download = `perio-patients-${stamp}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      message.success(`已导出 ${pkg.patients.length} 位患者`);
+      const mergedCount = pkg.patients.reduce(
+        (sum, p) => sum + (p.merged_views?.length ?? 0),
+        0,
+      );
+      message.success(
+        mergedCount > 0
+          ? `已导出 ${pkg.patients.length} 位患者（含 ${mergedCount} 个合并视图）`
+          : `已导出 ${pkg.patients.length} 位患者`,
+      );
     } catch (err) {
       message.error(err instanceof Error ? err.message : '批量导出失败');
     } finally {
@@ -1256,14 +1359,11 @@ export default function App({
   const handleImportFile = async (file: File) => {
     try {
       const pkg = JSON.parse(await file.text()) as PatientExportPackage;
-      if (
-        pkg.format !== 'perio-chart-patient-export' ||
-        pkg.schema_version !== 1 ||
-        !Array.isArray(pkg.patients) ||
-        pkg.patients.length === 0
-      ) {
-        throw new Error('不是有效的 perio-chart 患者导出文件');
-      }
+      // v1 (charts only) and v2 (with merged_views) both import; broken
+      // merged-view references block the whole package (see
+      // validatePatientExportPackage).
+      const invalid = validatePatientExportPackage(pkg);
+      if (invalid) throw new Error(invalid);
       setImportState({ pkg, fileName: file.name, strategy: 'skip' });
     } catch (err) {
       message.error(err instanceof Error ? err.message : '读取导入文件失败');
@@ -1452,16 +1552,131 @@ export default function App({
     [loadMergeSourceDetails, message],
   );
 
+  // ---- merged-view persistence (optimistic + rollback on failure) -------
+  // Optimistic temp views carry a `merged-temp-` id until the server
+  // record replaces them; adjust/date/unmerge wait for that swap.
+  const isTempMergedView = (view: MergedView) => view.id.startsWith('merged-temp-');
+  const makeTempMergedViewId = () => `merged-temp-${createMergedViewId()}`;
+
+  const getCachedMergedView = (patientId: string, viewId: string) =>
+    (mergedViewsByPatientRef.current[patientId] ?? []).find((v) => v.id === viewId);
+
+  const persistCreatedMergedView = (
+    patientId: string,
+    tempView: MergedView,
+    onFailure?: () => void,
+  ) => {
+    void enqueueMergedMutation(tempView.id, async () => {
+      try {
+        const record = await createMergedView(patientId, {
+          sourceIds: tempView.sourceIds,
+          displayDate: tempView.displayDate,
+          strategy: tempView.strategy,
+          resolutions: tempView.resolutions,
+          lockHolderId: mergedLockHolderId(),
+        });
+        const current = getCachedMergedView(patientId, tempView.id);
+        const collapsed = current?.collapsed ?? tempView.collapsed;
+        if (collapsed) saveMergedCollapsed(record.id, true);
+        clearMergedCollapsed(tempView.id);
+        replaceCachedMergedView(patientId, tempView.id, {
+          ...mergedViewFromRecord(record),
+          collapsed,
+        });
+        if (activeMergedViewIdRef.current === tempView.id) {
+          setActiveMergedViewId(record.id);
+        }
+        statsKeyRef.current = '';
+      } catch (err) {
+        // Roll back the optimistic view; sources become selectable again.
+        setMergedViewsByPatient((prev) => ({
+          ...prev,
+          [patientId]: (prev[patientId] ?? []).filter((v) => v.id !== tempView.id),
+        }));
+        clearMergedCollapsed(tempView.id);
+        if (activeMergedViewIdRef.current === tempView.id) {
+          setActiveMergedViewId(null);
+        }
+        statsKeyRef.current = '';
+        message.error(
+          err instanceof Error
+            ? `合并保存失败，已回滚：${err.message}`
+            : '合并保存失败，已回滚',
+        );
+        onFailure?.();
+      }
+    });
+  };
+
+  const persistMergedViewUpdate = (
+    patientId: string,
+    viewId: string,
+    patch: { displayDate?: string; strategy?: MergeStrategy; resolutions?: Record<string, string> },
+    rollback: () => void,
+    failureLabel: string,
+    onFailure?: () => void,
+  ) => {
+    void enqueueMergedMutation(viewId, async () => {
+      try {
+        const current = getCachedMergedView(patientId, viewId);
+        const record = await updateMergedView(viewId, {
+          ...patch,
+          expectedVersion: current?.version,
+          lockHolderId: mergedLockHolderId(),
+          patientId,
+        });
+        const latest = getCachedMergedView(patientId, viewId);
+        if (latest) {
+          // Take id/version/sourceIds from the server, keep any newer
+          // optimistic UI fields (a queued follow-up PATCH persists them).
+          replaceCachedMergedView(patientId, viewId, {
+            ...mergedViewFromRecord(record),
+            collapsed: latest.collapsed,
+            displayDate: latest.displayDate,
+            strategy: latest.strategy,
+            resolutions: latest.resolutions,
+          });
+        }
+        statsKeyRef.current = '';
+      } catch (err) {
+        rollback();
+        statsKeyRef.current = '';
+        message.error(
+          err instanceof Error
+            ? `${failureLabel}，已回滚：${err.message}`
+            : `${failureLabel}，已回滚`,
+        );
+        onFailure?.();
+      }
+    });
+  };
+
+  const guardMergedMutation = (view?: MergedView): boolean => {
+    if (readOnly) {
+      message.warning('该患者正在被其他设备编辑，当前为只读，不能修改合并视图');
+      return false;
+    }
+    if (view && isTempMergedView(view)) {
+      message.info('合并正在保存，请稍候');
+      return false;
+    }
+    return true;
+  };
+
   const handleStartMergeSelected = async () => {
     if (!activePatient || selectedChartIds.length < 2) return;
+    if (!guardMergedMutation()) return;
+    const patientId = activePatient.id;
+    const selectedIds = [...selectedChartIds];
     await guardLeave(async () => {
       setLoadingMerge(true);
       try {
-        const sources = await loadMergeSourceDetails(selectedChartIds);
+        const sources = await loadMergeSourceDetails(selectedIds);
         const derived = deriveMerge(sources, 'worst', {});
         if (derived.conflicts.length === 0) {
           const newView: MergedView = {
-            id: createMergedViewId(),
+            id: makeTempMergedViewId(),
+            patientId,
             sourceIds: derived.orderedSources.map((s) => s.id),
             displayDate: derived.defaultDisplayDate,
             collapsed: false,
@@ -1470,13 +1685,19 @@ export default function App({
           };
           setMergedViewsByPatient((prev) => ({
             ...prev,
-            [activePatient.id]: [...(prev[activePatient.id] ?? []), newView],
+            [patientId]: [...(prev[patientId] ?? []), newView],
           }));
           exitChartSelectMode();
           setActiveMergedViewId(newView.id);
           setFloatPanel(null);
           statsKeyRef.current = '';
           message.success(`无冲突，已直接合并 ${sources.length} 次检查`);
+          persistCreatedMergedView(patientId, newView, () => {
+            if (activePatientRef.current?.id === patientId) {
+              setChartSelectMode(true);
+              setSelectedChartIds(newView.sourceIds);
+            }
+          });
           return;
         }
         setMergeModalState({
@@ -1495,6 +1716,7 @@ export default function App({
   };
 
   const handleEditMergedView = async (view: MergedView) => {
+    if (!guardMergedMutation(view)) return;
     setLoadingMerge(true);
     try {
       const sources = await loadMergeSourceDetails(view.sourceIds);
@@ -1519,11 +1741,16 @@ export default function App({
     resolutions: Record<string, string>;
   }) => {
     if (!activePatient || !mergeModalState) return;
-    if (mergeModalState.editingViewId) {
-      const editId = mergeModalState.editingViewId;
+    if (!guardMergedMutation()) return;
+    const patientId = activePatient.id;
+    const modalSnapshot = mergeModalState;
+    if (modalSnapshot.editingViewId) {
+      const editId = modalSnapshot.editingViewId;
+      const previous = getCachedMergedView(patientId, editId);
+      if (!previous || !guardMergedMutation(previous)) return;
       setMergedViewsByPatient((prev) => ({
         ...prev,
-        [activePatient.id]: (prev[activePatient.id] ?? []).map((v) =>
+        [patientId]: (prev[patientId] ?? []).map((v) =>
           v.id === editId
             ? {
                 ...v,
@@ -1536,10 +1763,42 @@ export default function App({
       }));
       setActiveMergedViewId(editId);
       message.success('已更新合并设置');
+      persistMergedViewUpdate(
+        patientId,
+        editId,
+        {
+          displayDate: result.displayDate,
+          strategy: result.strategy,
+          resolutions: result.resolutions,
+        },
+        () => {
+          // Roll back only if nothing newer replaced the optimistic edit.
+          const current = getCachedMergedView(patientId, editId);
+          if (
+            current &&
+            current.displayDate === result.displayDate &&
+            current.strategy === result.strategy &&
+            JSON.stringify(current.resolutions) === JSON.stringify(result.resolutions)
+          ) {
+            replaceCachedMergedView(patientId, editId, {
+              ...previous,
+              collapsed: current.collapsed,
+            });
+          }
+        },
+        '合并设置保存失败',
+        () => {
+          // Reopen with the user's choices intact so they can retry.
+          if (activePatientRef.current?.id === patientId) {
+            setMergeModalState(modalSnapshot);
+          }
+        },
+      );
     } else {
       const newView: MergedView = {
-        id: createMergedViewId(),
-        sourceIds: mergeModalState.sources.map((s) => s.id),
+        id: makeTempMergedViewId(),
+        patientId,
+        sourceIds: modalSnapshot.sources.map((s) => s.id),
         displayDate: result.displayDate,
         collapsed: false,
         strategy: result.strategy,
@@ -1547,12 +1806,19 @@ export default function App({
       };
       setMergedViewsByPatient((prev) => ({
         ...prev,
-        [activePatient.id]: [...(prev[activePatient.id] ?? []), newView],
+        [patientId]: [...(prev[patientId] ?? []), newView],
       }));
       exitChartSelectMode();
       setActiveMergedViewId(newView.id);
       setFloatPanel(null);
       message.success(`已合并 ${newView.sourceIds.length} 次检查`);
+      persistCreatedMergedView(patientId, newView, () => {
+        if (activePatientRef.current?.id === patientId) {
+          setChartSelectMode(true);
+          setSelectedChartIds(newView.sourceIds);
+          setMergeModalState(modalSnapshot);
+        }
+      });
     }
     statsKeyRef.current = '';
     setMergeModalState(null);
@@ -1560,32 +1826,62 @@ export default function App({
 
   const handleToggleMergeCollapsed = (viewId: string) => {
     if (!activePatient) return;
+    const current = getCachedMergedView(activePatient.id, viewId);
+    if (!current) return;
+    const nextCollapsed = !current.collapsed;
+    // Fold state is local-only: localStorage by view id, never the API.
+    saveMergedCollapsed(viewId, nextCollapsed);
     setMergedViewsByPatient((prev) => ({
       ...prev,
       [activePatient.id]: (prev[activePatient.id] ?? []).map((v) =>
-        v.id === viewId ? { ...v, collapsed: !v.collapsed } : v,
+        v.id === viewId ? { ...v, collapsed: nextCollapsed } : v,
       ),
     }));
   };
 
-  const handleMergedDisplayDateChange = (viewId: string, nextDisplayDate: string) => {
+  const handleMergedDisplayDateChange = (view: MergedView, nextDisplayDate: string) => {
     if (!activePatient) return;
+    const patientId = activePatient.id;
+    const viewId = view.id;
+    const previous = view;
+    if (previous.displayDate === nextDisplayDate) return;
+    if (!guardMergedMutation(previous)) return;
     setMergedViewsByPatient((prev) => ({
       ...prev,
-      [activePatient.id]: (prev[activePatient.id] ?? []).map((v) =>
+      [patientId]: (prev[patientId] ?? []).map((v) =>
         v.id === viewId ? { ...v, displayDate: nextDisplayDate } : v,
       ),
     }));
+    persistMergedViewUpdate(
+      patientId,
+      viewId,
+      { displayDate: nextDisplayDate },
+      () => {
+        const current = getCachedMergedView(patientId, viewId);
+        if (current && current.displayDate === nextDisplayDate) {
+          replaceCachedMergedView(patientId, viewId, {
+            ...current,
+            displayDate: previous.displayDate,
+          });
+        }
+      },
+      '合并日期保存失败',
+    );
   };
 
   const handleUnmergeView = (view: MergedView) => {
     if (!activePatient) return;
+    if (!guardMergedMutation(view)) return;
+    const patientId = activePatient.id;
+    const list = mergedViewsByPatientRef.current[patientId] ?? [];
+    const index = list.findIndex((v) => v.id === view.id);
+    const wasActive = activeMergedViewId === view.id;
     setMergedViewsByPatient((prev) => ({
       ...prev,
-      [activePatient.id]: (prev[activePatient.id] ?? []).filter((v) => v.id !== view.id),
+      [patientId]: (prev[patientId] ?? []).filter((v) => v.id !== view.id),
     }));
     statsKeyRef.current = '';
-    if (activeMergedViewId === view.id) {
+    if (wasActive) {
       setActiveMergedViewId(null);
       const fallbackId = view.sourceIds.find((id) =>
         activePatient.charts.some((c) => c.id === id),
@@ -1593,6 +1889,39 @@ export default function App({
       if (fallbackId) void loadChartDetail(fallbackId);
     }
     message.success('已取消合并，源检查已恢复');
+    void enqueueMergedMutation(view.id, async () => {
+      try {
+        await deleteMergedView(view.id, {
+          expectedVersion: view.version,
+          lockHolderId: mergedLockHolderId(),
+          patientId,
+        });
+        clearMergedCollapsed(view.id);
+      } catch (err) {
+        // Roll back: restore the view at its old position (and as the
+        // active view, unless the user has moved on meanwhile).
+        setMergedViewsByPatient((prev) => {
+          const current = prev[patientId] ?? [];
+          if (current.some((v) => v.id === view.id)) return prev;
+          const next = [...current];
+          next.splice(Math.min(Math.max(index, 0), next.length), 0, view);
+          return { ...prev, [patientId]: next };
+        });
+        if (
+          wasActive &&
+          activePatientRef.current?.id === patientId &&
+          !activeMergedViewIdRef.current
+        ) {
+          setActiveMergedViewId(view.id);
+        }
+        statsKeyRef.current = '';
+        message.error(
+          err instanceof Error
+            ? `取消合并失败，已恢复合并视图：${err.message}`
+            : '取消合并失败，已恢复合并视图',
+        );
+      }
+    });
   };
 
   const handlePrintAll = async () => {
@@ -1697,6 +2026,12 @@ export default function App({
       lockRef.current = null;
       setLockMode(null);
       message.success('已删除患者档案');
+      setMergedViewsByPatient((prev) => {
+        const next = { ...prev };
+        delete next[activePatient.id];
+        return next;
+      });
+      setActiveMergedViewId(null);
       setActivePatient(null);
       setActiveChart(null);
       setView('home');
@@ -1874,6 +2209,9 @@ export default function App({
       setNewChartModalOpen(false);
       void loadFirstPage(searchQuery);
       await openPatient(activePatient.id, created.id, 'chart');
+      // Same-patient reopen keeps the merged overlay; the new chart is
+      // the focus now.
+      setActiveMergedViewId(null);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '新建检查表失败');
     } finally {
@@ -1883,13 +2221,15 @@ export default function App({
 
   const handleDeleteChart = async (chartId: string) => {
     if (!activePatient) return;
+    // Source charts of a merged view cannot be deleted (the backend
+    // also enforces this with 409); unmerge first.
+    if (mergedSourceIdSet.has(chartId)) {
+      message.warning('该检查已合并，请先取消合并再删除');
+      return;
+    }
     try {
       await deleteChart(chartId, isDesktopApp ? undefined : lockHolderId());
       setSelectedChartIds((prev) => prev.filter((id) => id !== chartId));
-      const remainingIds = new Set(
-        activePatient.charts.filter((c) => c.id !== chartId).map((c) => c.id),
-      );
-      prunePatientMergedViews(activePatient.id, remainingIds);
       message.success('已删除该次检查记录');
       void loadFirstPage(searchQuery);
       await openPatient(activePatient.id, undefined, 'chart');
@@ -1928,6 +2268,9 @@ export default function App({
         });
         void loadFirstPage(searchQuery);
         await openPatient(targetPatientId, createdChart.id, 'chart');
+        // Scan import always lands on a new independent chart, never
+        // inside a merged view (even if one was active when scanning).
+        setActiveMergedViewId(null);
         message.success('已从二维码新建牙周检查记录');
       } catch (err) {
         message.error(err instanceof Error ? err.message : '二维码导入新建记录失败');
@@ -1939,6 +2282,13 @@ export default function App({
 
   const handleApplyQrToCurrent = useCallback(
     (decoded: DecodedChartQrResult) => {
+      // Hard guard at the write entry, whatever opened the scanner and
+      // whatever the user switched to while it was open: a merged view
+      // is read-only and never receives scan imports.
+      if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
+        message.error(MERGED_SCAN_BLOCKED_MESSAGE);
+        return;
+      }
       if (!activeChart) return;
       const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
       if (decoded.hasMeta && decoded.meta?.chart_date) {
@@ -2663,7 +3013,7 @@ export default function App({
                                 <button
                                   type="button"
                                   className="date-icon-btn is-unmerge"
-                                  disabled={chartSelectMode}
+                                  disabled={chartSelectMode || readOnly || isTempMergedView(view)}
                                   aria-label="取消合并"
                                   title="取消合并（恢复源检查）"
                                   onClick={(e) => {
@@ -2690,7 +3040,7 @@ export default function App({
                       type="primary"
                       icon={<MergeCellsOutlined />}
                       loading={loadingMerge}
-                      disabled={selectedChartIds.length < 2}
+                      disabled={selectedChartIds.length < 2 || readOnly}
                       onClick={() => void handleStartMergeSelected()}
                     >
                       合并所选（{selectedChartIds.length}）
@@ -2736,11 +3086,13 @@ export default function App({
                             <Select
                               value={activeMergedView.displayDate}
                               style={{ width: 150 }}
+                              disabled={readOnly || isTempMergedView(activeMergedView)}
                               aria-label="合并日期"
                               options={mergedDateOptions.map((d) => ({ value: d, label: d }))}
-                              onChange={(nextDate) =>
-                                handleMergedDisplayDateChange(activeMergedView.id, nextDate)
-                              }
+                              // Event handler only; ref reads inside are
+                              // not render-time (react-hooks/refs false positive).
+                              // eslint-disable-next-line react-hooks/refs
+                              onChange={(nextDate) => handleMergedDisplayDateChange(activeMergedView, nextDate)}
                             />
                             {totalConflicts > 0 ? (
                               <Badge count={pendingConflicts} size="small">
@@ -2753,6 +3105,7 @@ export default function App({
                                 >
                                   <Button
                                     icon={<DiffOutlined />}
+                                    disabled={readOnly || isTempMergedView(activeMergedView)}
                                     aria-label="调整合并"
                                     onClick={() => void handleEditMergedView(activeMergedView)}
                                   />
@@ -2762,6 +3115,7 @@ export default function App({
                             <Tooltip title="取消合并">
                               <Button
                                 icon={<SplitCellsOutlined />}
+                                disabled={readOnly || isTempMergedView(activeMergedView)}
                                 aria-label="取消合并"
                                 onClick={() => handleUnmergeView(activeMergedView)}
                               />
@@ -2790,12 +3144,18 @@ export default function App({
                             ) : null}
                           </>
                         ) : null}
-                        <Tooltip title="扫码导入">
+                        <Tooltip title={activeMergedViewId ? MERGED_SCAN_BLOCKED_MESSAGE : '扫码导入'}>
                           <Button
                             icon={<ScanOutlined />}
                             aria-label="扫码导入"
-                            disabled={effectiveReadOnly}
-                            onClick={() => setScanQrOpen(true)}
+                            disabled={effectiveReadOnly || Boolean(activeMergedViewId)}
+                            onClick={() => {
+                              if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
+                                message.error(MERGED_SCAN_BLOCKED_MESSAGE);
+                                return;
+                              }
+                              setScanQrOpen(true);
+                            }}
                           />
                         </Tooltip>
                         <Tooltip title="撤销">
@@ -2851,7 +3211,13 @@ export default function App({
                       disabled={!activeChart && !isMergedViewActive}
                       menu={{
                         items: [
-                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
+                          {
+                            key: 'qr',
+                            icon: <QrcodeOutlined />,
+                            label: isMergedViewActive
+                              ? '导出合并结果二维码（单向快照，不含源记录）'
+                              : '导出二维码',
+                          },
                         ],
                         onClick: ({ key }) => {
                           if (key === 'qr') {
@@ -2860,6 +3226,7 @@ export default function App({
                                 ? activeMergedDerived.data
                                 : latestChartDataRef.current,
                             );
+                            setExportQrMerged(isMergedViewActive);
                             setExportQrOpen(true);
                             if (!isMergedViewActive && activeChart) {
                               void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
@@ -3173,7 +3540,15 @@ export default function App({
             <p>
               文件 {importState.fileName}：共 {importState.pkg.patients.length} 位患者、
               {importState.pkg.patients.reduce((sum, item) => sum + item.charts.length, 0)}{' '}
-              张检查表。
+              张检查表
+              {(() => {
+                const mergedCount = importState.pkg.patients.reduce(
+                  (sum, item) => sum + (item.merged_views?.length ?? 0),
+                  0,
+                );
+                return mergedCount > 0 ? `、${mergedCount} 个合并视图` : '';
+              })()}
+              。
             </p>
             <p>病历号已存在时：</p>
             <Radio.Group
@@ -3252,11 +3627,13 @@ export default function App({
         chartDate={effectiveChartDate}
         notes=""
         chartData={exportQrData}
+        mergedSnapshot={exportQrMerged}
       />
       <QrScanModal
         open={scanQrOpen}
         onClose={() => setScanQrOpen(false)}
-        hasActiveChart={activeChart != null}
+        hasActiveChart={activeChart != null && !activeMergedViewId}
+        mergedViewActive={Boolean(activeMergedViewId)}
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />

@@ -38,13 +38,62 @@ export interface MergeSourceChart {
 
 export interface MergedView {
   id: string;
+  /** Owning patient once persisted; absent only for optimistic temp views. */
+  patientId?: string;
   sourceIds: string[];
   /** Display-only merged date (YYYY-MM-DD), defaults to earliest source date. */
   displayDate: string;
+  /** Pure UI fold state: localStorage only, never sent to the server. */
   collapsed: boolean;
   strategy: MergeStrategy;
   /** User-explicitly resolved conflicts: conflictKey -> chosen sourceId. */
   resolutions: Record<string, string>;
+  /** Optimistic-lock version from the persisted record, when known. */
+  version?: number;
+}
+
+/**
+ * Persisted merged-view record as exchanged with the backend / desktop
+ * store. Field names are camelCase by contract:
+ * GET/POST /patients/{patientId}/merged-views,
+ * PATCH/DELETE /merged-views/{id}. No measurement data and no `collapsed`
+ * ever cross this boundary; the merged chart is always derived locally
+ * from the source charts.
+ */
+export interface MergedViewRecord {
+  id: string;
+  patientId: string;
+  sourceIds: string[];
+  displayDate: string;
+  strategy: MergeStrategy;
+  resolutions: Record<string, string>;
+  version?: number;
+}
+
+export interface MergedViewCreatePayload {
+  sourceIds: string[];
+  displayDate: string;
+  strategy: MergeStrategy;
+  resolutions: Record<string, string>;
+  /** Patient edit-lock holder (web); omitted on desktop. */
+  lockHolderId?: string;
+}
+
+export interface MergedViewUpdatePayload {
+  sourceIds?: string[];
+  displayDate?: string;
+  strategy?: MergeStrategy;
+  resolutions?: Record<string, string>;
+  expectedVersion?: number;
+  lockHolderId?: string;
+  /** Owning patient, when known (nested-route fallback in http.ts). */
+  patientId?: string;
+}
+
+export interface MergedViewDeletePayload {
+  expectedVersion?: number;
+  lockHolderId?: string;
+  patientId?: string;
 }
 
 export type ConflictKind = 'site' | 'mob' | 'furc' | 'tooth_type' | 'pra';

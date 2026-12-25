@@ -81,7 +81,10 @@ export type PatientImportConflictStrategy = 'skip' | 'overwrite' | 'rename';
 
 export interface PatientExportPackage {
   format: 'perio-chart-patient-export';
-  schema_version: 1;
+  /** v1: charts only. v2: charts carry `export_id`, patients may carry
+   * `merged_views` referencing those package-local ids. Export always
+   * produces v2 (backend/desktop); import accepts both. */
+  schema_version: 1 | 2;
   exported_at?: string;
   patients: Array<{
     record_no: string;
@@ -91,12 +94,21 @@ export interface PatientExportPackage {
     phone?: string;
   id_card?: string;
     charts: Array<{
+      /** Package-local reference (v2), only valid inside this patient. */
+      export_id?: string;
       chart_date: string;
       data: ChartData;
       bone_loss_percent: number | null;
       smoking: SmokingStatus;
       systemic: SystemicFactor;
       visible_items?: PerioItem[] | null;
+    }>;
+    /** Merged-view rules (v2); no collapsed, no derived snapshot. */
+    merged_views?: Array<{
+      source_refs: string[];
+      display_date: string;
+      strategy: 'worst' | 'latest' | 'earliest';
+      resolutions: Record<string, string>;
     }>;
   }>;
 }
@@ -314,6 +326,19 @@ export const createPatientChart = impl.createPatientChart;
 export const fetchChart = impl.fetchChart;
 export const updateChart = impl.updateChart;
 export const deleteChart = impl.deleteChart;
+// Merged views (persisted derivation rules; see mergeCharts.ts for the
+// record/payload contract). HTTP: GET/POST /patients/{id}/merged-views,
+// PATCH/DELETE /merged-views/{id}; desktop: window.perioApi same names.
+export type {
+  MergedViewCreatePayload,
+  MergedViewDeletePayload,
+  MergedViewRecord,
+  MergedViewUpdatePayload,
+} from '../mergeCharts';
+export const fetchMergedViews = impl.fetchMergedViews;
+export const createMergedView = impl.createMergedView;
+export const updateMergedView = impl.updateMergedView;
+export const deleteMergedView = impl.deleteMergedView;
 export const acquirePatientLock = impl.acquirePatientLock;
 export const heartbeatPatientLock = impl.heartbeatPatientLock;
 export const releasePatientLock = impl.releasePatientLock;

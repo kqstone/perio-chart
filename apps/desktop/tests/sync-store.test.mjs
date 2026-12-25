@@ -53,7 +53,7 @@ function makeFakeCipher({ available = true, failDecrypt = false } = {}) {
   };
 }
 
-test('v7 database migrates to v8 with backup, data intact, and idempotent reopen', (t) => {
+test('v7 database migrates to v9 with backup, data intact, and idempotent reopen', (t) => {
   const dir = tempDir(t);
   const dbPath = join(dir, 'perio-v2.sqlite');
   const legacy = new DatabaseSync(dbPath);
@@ -86,7 +86,7 @@ test('v7 database migrates to v8 with backup, data intact, and idempotent reopen
 
   const store = open(dir);
   assert.equal(currentVersion(store.db), LATEST_VERSION);
-  assert.equal(LATEST_VERSION, 8);
+  assert.equal(LATEST_VERSION, 9);
   assert.ok(existsSync(join(dir, 'perio-v2.v7.bak')));
 
   const tableNames = new Set(
@@ -101,6 +101,7 @@ test('v7 database migrates to v8 with backup, data intact, and idempotent reopen
     'sync_outbox',
     'sync_conflicts',
     'local_user_settings',
+    'merged_views',
   ]) {
     assert.ok(tableNames.has(name), `missing table ${name}`);
   }
@@ -174,7 +175,7 @@ test('v7 database migrates to v8 with backup, data intact, and idempotent reopen
 
   store.db.close();
   const reopened = open(dir);
-  assert.equal(currentVersion(reopened.db), 8);
+  assert.equal(currentVersion(reopened.db), 9);
   assert.equal(reopened.db.prepare("SELECT name FROM patients WHERE id = 'p-v7'").get().name, '老患者');
 });
 
@@ -671,9 +672,11 @@ test('local_user_settings CRUD/dirty and countsForOwner', (t) => {
   assert.deepEqual(counts, {
     patients: 1,
     charts: 1,
+    mergedViews: 0,
     settings: 1,
     dirtyPatients: 1,
     dirtyCharts: 1,
+    dirtyMergedViews: 0,
     dirtySettings: 1,
     dirtyTotal: 3,
     pendingOutbox: 2,

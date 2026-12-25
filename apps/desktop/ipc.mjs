@@ -130,6 +130,17 @@ export function createIpcHandlers(
       notifyWrite(store.chartsUpdate(id, payload))
     ),
     'perio:chartsDelete': guarded((_e, id) => notifyWrite(store.chartsDelete(id))),
+    'perio:mergedViewsList': guarded((_e, patientId) => store.mergedViewsList(patientId)),
+    'perio:mergedViewsGet': guarded((_e, id) => store.mergedViewsGet(id)),
+    'perio:mergedViewsCreate': guarded((_e, patientId, payload) =>
+      notifyWrite(store.mergedViewsCreate(patientId, payload))
+    ),
+    'perio:mergedViewsUpdate': guarded((_e, id, payload) =>
+      notifyWrite(store.mergedViewsUpdate(id, payload))
+    ),
+    'perio:mergedViewsDelete': guarded((_e, id, payload) =>
+      notifyWrite(store.mergedViewsDelete(id, payload))
+    ),
     'perio:auditPatient': guarded((_e, id, limit) => store.auditPatient(id, limit)),
     'perio:auditChart': guarded((_e, id, limit) => store.auditChart(id, limit)),
     'perio:auditRecord': guarded((_e, id, action) => store.auditRecord(id, action)),

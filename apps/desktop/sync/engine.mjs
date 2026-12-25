@@ -4,9 +4,11 @@ import { createHash, randomUUID as nodeRandomUUID } from 'node:crypto';
 
 import {
   ALL_CHART_DIRTY_FIELDS_JSON,
+  ALL_MERGED_VIEW_DIRTY_FIELDS_JSON,
   ALL_PATIENT_DIRTY_FIELDS_JSON,
   ALL_SETTING_DIRTY_FIELDS_JSON,
   CHART_SYNC_FIELDS,
+  MERGED_VIEW_SYNC_FIELDS,
   PATIENT_SYNC_FIELDS,
   SETTING_SYNC_FIELDS,
   parseDirtyFields,
@@ -141,6 +143,23 @@ function normalizeVisibleItemsValue(value) {
   return null;
 }
 
+const KNOWN_ENTITY_TYPES = new Set(['patient', 'chart', 'app_setting', 'merged_view']);
+const MERGE_STRATEGIES = new Set(['worst', 'latest', 'earliest']);
+
+function parseSourceIdsValue(value) {
+  const raw = Array.isArray(value) ? value : safeJsonParse(value, []);
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((v) => String(v)))];
+}
+
+function parseResolutionsValue(value) {
+  const raw = normalizeJsonValue(value, {});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) out[String(k)] = String(v);
+  return out;
+}
+
 function extractErrorDetail(payload, status) {
   if (payload && typeof payload === 'object') {
     const detail = payload.detail;
@@ -195,6 +214,16 @@ function formatConflictMessage(res) {
 
   if (type === 'app_setting') {
     return '偏好设置冲突：已保留最新值';
+  }
+
+  if (type === 'merged_view') {
+    if (resolution === 'source_deleted') {
+      return '合并视图冲突：来源检查已删除，该合并视图已转为冲突备份（不计入列表）';
+    }
+    if (resolution === 'source_conflict' || winner === 'delete') {
+      return '合并视图冲突：来源检查已被其他合并视图占用，落败视图已转为冲突备份（不计入列表）';
+    }
+    return '合并视图冲突：已保留最新版本，旧版转为冲突备份（不计入列表）';
   }
 
   return '同步冲突已处理';
@@ -538,6 +567,27 @@ export function createSyncEngine({
       return patch;
     }
 
+    if (entityType === 'merged_view') {
+      const full = {
+        patient_id: row.patient_id,
+        source_ids: parseSourceIdsValue(row.source_ids_json),
+        display_date: row.display_date ?? '',
+        strategy: row.strategy ?? 'worst',
+        resolutions: parseResolutionsValue(row.resolutions_json),
+      };
+      if (useAll) return full;
+      const fields = new Set(parsedDirty.filter((f) => MERGED_VIEW_SYNC_FIELDS.includes(f)));
+      if (isCreate) {
+        fields.add('patient_id');
+        fields.add('source_ids');
+        fields.add('display_date');
+        fields.add('strategy');
+      }
+      const patch = {};
+      for (const f of fields) patch[f] = full[f];
+      return patch;
+    }
+
     // app_setting
     const full = {
       key: row.key,
@@ -565,6 +615,10 @@ export function createSyncEngine({
         row.id,
         ownerId
       );
+    } else if (entityType === 'merged_view') {
+      db.prepare(
+        'UPDATE merged_views SET dirty = 0, dirty_fields = NULL WHERE id = ? AND owner_id = ?'
+      ).run(row.id, ownerId);
     } else {
       db.prepare(
         'UPDATE local_user_settings SET dirty = 0, dirty_fields = NULL WHERE owner_id = ? AND key = ?'
@@ -686,7 +740,7 @@ export function createSyncEngine({
     const ownerId = ctx.localUserId;
     let scanned = 0;
     runInTx(db, () => {
-      // Dependency order: patients -> charts -> app_settings.
+      // Freeze order only; push order is enforced in selectDueOutbox.
       const patients = db
         .prepare('SELECT * FROM patients WHERE owner_id = ? AND dirty = 1')
         .all(ownerId);
@@ -700,6 +754,19 @@ export function createSyncEngine({
         .all(ownerId);
       for (const row of charts) {
         freezeEntityRow(ctx, 'chart', row);
+        scanned += 1;
+      }
+
+      // Conflict copies (conflict_of_id NOT NULL) are non-active
+      // backups and are never pushed.
+      const mergedViews = db
+        .prepare(
+          `SELECT * FROM merged_views
+           WHERE owner_id = ? AND dirty = 1 AND conflict_of_id IS NULL`
+        )
+        .all(ownerId);
+      for (const row of mergedViews) {
+        freezeEntityRow(ctx, 'merged_view', row);
         scanned += 1;
       }
 
@@ -723,7 +790,15 @@ export function createSyncEngine({
            AND status IN (${DUE_STATUS_SQL})
            AND (next_retry_at IS NULL OR next_retry_at <= ?)
          ORDER BY
-           CASE entity_type WHEN 'patient' THEN 0 WHEN 'chart' THEN 1 ELSE 2 END ASC,
+           CASE
+             WHEN entity_type = 'patient' AND op = 'upsert' THEN 0
+             WHEN entity_type = 'chart' AND op = 'upsert' THEN 1
+             WHEN entity_type = 'merged_view' AND op = 'delete' THEN 2
+             WHEN entity_type = 'merged_view' AND op = 'upsert' THEN 3
+             WHEN entity_type = 'chart' AND op = 'delete' THEN 4
+             WHEN entity_type = 'patient' AND op = 'delete' THEN 5
+             ELSE 6
+           END ASC,
            created_at ASC, rowid ASC`
       )
       .all(ctx.localUserId, ctx.bindingEpoch, ...DUE_OUTBOX_STATUSES, ts);
@@ -805,6 +880,13 @@ export function createSyncEngine({
           .get(outboxRow.entity_id, ownerId) || null
       );
     }
+    if (outboxRow.entity_type === 'merged_view') {
+      return (
+        db
+          .prepare('SELECT * FROM merged_views WHERE id = ? AND owner_id = ?')
+          .get(outboxRow.entity_id, ownerId) || null
+      );
+    }
     const key =
       outboxRow.entity_key || safeJsonParse(outboxRow.patch_json, {})?.key || null;
     if (!key) return null;
@@ -833,6 +915,14 @@ export function createSyncEngine({
     } else if (outboxRow.entity_type === 'chart') {
       db.prepare(
         `UPDATE charts SET
+           base_version = ?, server_seq = ?,
+           dirty = CASE WHEN ? THEN 0 ELSE dirty END,
+           dirty_fields = CASE WHEN ? THEN NULL ELSE dirty_fields END
+         WHERE id = ? AND owner_id = ?`
+      ).run(nextBase, nextSeq, clearDirty ? 1 : 0, clearDirty ? 1 : 0, localRow.id, ownerId);
+    } else if (outboxRow.entity_type === 'merged_view') {
+      db.prepare(
+        `UPDATE merged_views SET
            base_version = ?, server_seq = ?,
            dirty = CASE WHEN ? THEN 0 ELSE dirty END,
            dirty_fields = CASE WHEN ? THEN NULL ELSE dirty_fields END
@@ -1118,6 +1208,238 @@ export function createSyncEngine({
     );
   }
 
+  // --- merged_view sync helpers -------------------------------------
+  // Active merged views: deleted_at IS NULL AND conflict_of_id IS NULL.
+  // Losers of any offline collision become conflict copies
+  // (conflict_of_id set): non-active, excluded from lists, never occupy
+  // sources, never pushed, and their queued outbox rows are cancelled
+  // so a collision can never wedge the sync queue.
+  function cancelOutboxForEntity(ownerId, entityType, entityId) {
+    db.prepare(
+      'DELETE FROM sync_outbox WHERE owner_id = ? AND entity_type = ? AND entity_id = ?'
+    ).run(ownerId, entityType, entityId);
+  }
+
+  function convertMergedViewToConflict(ownerId, row, { winnerId = null, resolution, message } = {}) {
+    if (!row) return false;
+    const current =
+      db.prepare('SELECT * FROM merged_views WHERE id = ? AND owner_id = ?').get(row.id, ownerId) ||
+      null;
+    if (!current || current.deleted_at != null || current.conflict_of_id != null) return false;
+    const conflictOfId = winnerId || current.id;
+    db.prepare(
+      `UPDATE merged_views SET conflict_of_id = ?, dirty = 0, dirty_fields = NULL,
+         local_rev = local_rev + 1
+       WHERE id = ? AND owner_id = ?`
+    ).run(conflictOfId, current.id, ownerId);
+    cancelOutboxForEntity(ownerId, 'merged_view', current.id);
+    insertConflictRecord({
+      ownerId,
+      entityType: 'merged_view',
+      entityId: conflictOfId,
+      copyEntityId: current.id,
+      patientId: current.patient_id,
+      winner: resolution === 'source_deleted' ? 'delete' : null,
+      resolution: resolution || 'copy_saved',
+      message:
+        message ||
+        formatConflictMessage({ entity_type: 'merged_view', resolution }),
+    });
+    return true;
+  }
+
+  function mergedViewSourcesValid(ownerId, patientId, sourceIds) {
+    if (!Array.isArray(sourceIds) || sourceIds.length < 2) return false;
+    const patient = db
+      .prepare('SELECT id, deleted_at FROM patients WHERE id = ? AND owner_id = ?')
+      .get(patientId, ownerId);
+    if (!patient || patient.deleted_at != null) return false;
+    for (const chartId of sourceIds) {
+      const chart = db
+        .prepare(
+          'SELECT id FROM charts WHERE id = ? AND owner_id = ? AND patient_id = ? AND deleted_at IS NULL'
+        )
+        .get(chartId, ownerId, patientId);
+      if (!chart) return false;
+    }
+    return true;
+  }
+
+  // Deterministic convergence for cross-id same-source collisions:
+  // newer updated_at wins, ties break by larger id. Losers become
+  // conflict copies. No DB constraint is involved, so nothing throws.
+  function normalizeMergedViewCollisions(ownerId, patientId) {
+    const rows = db
+      .prepare(
+        `SELECT * FROM merged_views
+         WHERE owner_id = ? AND patient_id = ? AND deleted_at IS NULL
+           AND conflict_of_id IS NULL`
+      )
+      .all(ownerId, patientId)
+      .sort((a, b) => {
+        const byUpdated = String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
+        return byUpdated !== 0 ? byUpdated : String(b.id).localeCompare(String(a.id));
+      });
+    const kept = [];
+    let changed = false;
+    for (const row of rows) {
+      const sources = parseSourceIdsValue(row.source_ids_json);
+      const winner = kept.find((k) => k.sources.some((id) => sources.includes(id)));
+      if (winner) {
+        changed =
+          convertMergedViewToConflict(ownerId, row, {
+            winnerId: winner.row.id,
+            resolution: 'source_conflict',
+          }) || changed;
+      } else {
+        kept.push({ row, sources });
+      }
+    }
+    return changed;
+  }
+
+  // After chart/patient deletions or a snapshot: active views whose
+  // sources are gone become conflict copies (source deletion wins, no
+  // zombie views), then same-source collisions converge.
+  function sweepMergedViews(ownerId, patientId = null) {
+    const rows = patientId
+      ? db
+          .prepare(
+            `SELECT * FROM merged_views
+             WHERE owner_id = ? AND patient_id = ? AND deleted_at IS NULL
+               AND conflict_of_id IS NULL`
+          )
+          .all(ownerId, patientId)
+      : db
+          .prepare(
+            `SELECT * FROM merged_views
+             WHERE owner_id = ? AND deleted_at IS NULL AND conflict_of_id IS NULL`
+          )
+          .all(ownerId);
+    let changed = false;
+    const patientIds = new Set();
+    for (const row of rows) {
+      patientIds.add(row.patient_id);
+      const sources = parseSourceIdsValue(row.source_ids_json);
+      if (!mergedViewSourcesValid(ownerId, row.patient_id, sources)) {
+        changed =
+          convertMergedViewToConflict(ownerId, row, { resolution: 'source_deleted' }) ||
+          changed;
+      }
+    }
+    for (const pid of patientIds) {
+      changed = normalizeMergedViewCollisions(ownerId, pid) || changed;
+    }
+    return changed;
+  }
+
+  function upsertMergedViewFromServer(
+    ownerId,
+    row,
+    { version, serverSeq, partial = false, existing = null, conflictOfId, isConflictCopy = false } = {}
+  ) {
+    const id = row.id || existing?.id;
+    if (!id) return { ok: false, reason: 'missing_id' };
+    const ts = nowIso();
+    const ver = version != null ? Number(version) : Number(row.version ?? existing?.version ?? 1);
+    const seq = serverSeq != null ? Number(serverSeq) : row.server_seq != null ? Number(row.server_seq) : existing?.server_seq ?? null;
+    const updatedAt = row.updated_at || existing?.updated_at || ts;
+    const createdAt = row.created_at || existing?.created_at || updatedAt;
+    const deletedAt = 'deleted_at' in row ? row.deleted_at : existing?.deleted_at ?? null;
+    let resolvedConflictOf =
+      conflictOfId !== undefined
+        ? conflictOfId
+        : 'conflict_of_id' in row
+          ? row.conflict_of_id ?? null
+          : existing?.conflict_of_id ?? null;
+    if (isConflictCopy && resolvedConflictOf == null) resolvedConflictOf = id;
+
+    const patientId = row.patient_id ?? existing?.patient_id ?? null;
+    if (!patientId) return { ok: false, reason: 'missing_patient_id' };
+    const sourceIds =
+      'source_ids' in row && row.source_ids !== undefined
+        ? parseSourceIdsValue(row.source_ids)
+        : existing
+          ? parseSourceIdsValue(existing.source_ids_json)
+          : [];
+    const displayDate =
+      'display_date' in row && row.display_date !== undefined
+        ? String(row.display_date ?? '')
+        : existing?.display_date ?? '';
+    const rawStrategy =
+      'strategy' in row && row.strategy !== undefined ? String(row.strategy) : existing?.strategy;
+    const strategy = MERGE_STRATEGIES.has(rawStrategy) ? rawStrategy : 'worst';
+    const rawResolutions =
+      'resolutions' in row && row.resolutions !== undefined
+        ? parseResolutionsValue(row.resolutions)
+        : existing
+          ? parseResolutionsValue(existing.resolutions_json)
+          : {};
+    const resolutions = {};
+    for (const [key, value] of Object.entries(rawResolutions)) {
+      if (sourceIds.includes(value)) resolutions[key] = value;
+    }
+    void partial;
+
+    if (existing) {
+      db.prepare(
+        `UPDATE merged_views SET
+           patient_id = ?, source_ids_json = ?, display_date = ?, strategy = ?,
+           resolutions_json = ?, conflict_of_id = ?,
+           version = ?, base_version = ?, server_seq = ?, dirty = 0, dirty_fields = NULL,
+           updated_at = ?, deleted_at = ?
+         WHERE id = ? AND owner_id = ?`
+      ).run(
+        patientId,
+        JSON.stringify(sourceIds),
+        displayDate,
+        strategy,
+        JSON.stringify(resolutions),
+        resolvedConflictOf,
+        ver,
+        ver,
+        seq,
+        updatedAt,
+        deletedAt,
+        id,
+        ownerId
+      );
+    } else {
+      const parentExists = db
+        .prepare('SELECT 1 FROM patients WHERE id = ? AND owner_id = ?')
+        .get(patientId, ownerId);
+      if (!parentExists) return { ok: false, reason: 'parent_patient_missing' };
+      db.prepare(
+        `INSERT INTO merged_views (
+           id, owner_id, patient_id, source_ids_json, display_date, strategy,
+           resolutions_json, conflict_of_id,
+           version, base_version, server_seq, dirty, dirty_fields, local_rev,
+           created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?, ?)`
+      ).run(
+        id,
+        ownerId,
+        patientId,
+        JSON.stringify(sourceIds),
+        displayDate,
+        strategy,
+        JSON.stringify(resolutions),
+        resolvedConflictOf,
+        ver,
+        ver,
+        seq,
+        createdAt,
+        updatedAt,
+        deletedAt
+      );
+    }
+
+    if (deletedAt == null && resolvedConflictOf == null) {
+      sweepMergedViews(ownerId, patientId);
+    }
+    return { ok: true };
+  }
+
   function applyConflictResolved(ownerId, outboxRow, rawResult) {
     const res = rawResult || {};
     const winner = res.winner ?? null;
@@ -1152,6 +1474,37 @@ export function createSyncEngine({
             partial: false,
             existing: localRow,
           });
+        } else if (outboxRow.entity_type === 'merged_view') {
+          if (serverRow.id && serverRow.id !== outboxRow.entity_id) {
+            // Cross-id collision: server_row is the winning view, the
+            // local row is the loser and becomes a conflict copy.
+            const winnerExisting =
+              db
+                .prepare('SELECT * FROM merged_views WHERE id = ? AND owner_id = ?')
+                .get(serverRow.id, ownerId) || null;
+            upsertMergedViewFromServer(ownerId, serverRow, {
+              version: newVersion,
+              serverSeq: assignedSeq,
+              partial: false,
+              existing: winnerExisting,
+            });
+            convertMergedViewToConflict(ownerId, localRow, {
+              winnerId: serverRow.id,
+              resolution: resolution || 'source_conflict',
+            });
+          } else {
+            upsertMergedViewFromServer(ownerId, serverRow, {
+              version: newVersion,
+              serverSeq: assignedSeq,
+              partial: false,
+              existing: localRow,
+              conflictOfId:
+                res.copy_entity_id && res.copy_entity_id !== outboxRow.entity_id
+                  ? undefined
+                  : serverRow.conflict_of_id,
+              isConflictCopy: Boolean(res.is_conflict_copy),
+            });
+          }
         } else {
           upsertSettingFromServer(ownerId, serverRow, {
             version: newVersion,
@@ -1160,6 +1513,15 @@ export function createSyncEngine({
             existing: localRow,
           });
         }
+      } else if (
+        revMatches &&
+        outboxRow.entity_type === 'merged_view' &&
+        (resolution === 'source_conflict' || resolution === 'source_deleted' || winner === 'delete')
+      ) {
+        convertMergedViewToConflict(ownerId, localRow, {
+          winnerId: res.winner_entity_id || res.copy_entity_id || null,
+          resolution: resolution || 'source_conflict',
+        });
       } else {
         // Newer local edit happened while uploading (or no server_row returned):
         // advance base_version/server_seq only, keeping dirty edits intact.
@@ -1170,7 +1532,7 @@ export function createSyncEngine({
     const patientId =
       outboxRow.entity_type === 'patient'
         ? outboxRow.entity_id
-        : outboxRow.entity_type === 'chart'
+        : outboxRow.entity_type === 'chart' || outboxRow.entity_type === 'merged_view'
           ? serverRow?.patient_id ?? localRow?.patient_id ?? null
           : null;
 
@@ -1405,18 +1767,84 @@ export function createSyncEngine({
             succeeded += 1;
             anyDataChanged = true;
           } else if (effective.status === 'rejected') {
-            db.prepare(
-              `UPDATE sync_outbox SET
-                 status = 'failed_permanent', next_retry_at = NULL,
-                 last_error_code = ?, last_error_msg = ?, updated_at = ?
-               WHERE id = ?`
-            ).run(
-              effective.error_code || 'REJECTED',
-              effective.message || '服务端拒绝该变更',
-              nowIso(),
-              outboxRow.id
-            );
-            failed += 1;
+            // Offline merged-view collisions must not wedge the queue:
+            // a rejected merged_view upsert whose sources are gone or
+            // already occupied (or that the server rejected for a
+            // merged/source reason) becomes a local conflict copy and
+            // its outbox row is dropped. Likewise a chart delete that
+            // the server blocked because the chart is a merged-view
+            // source loses: the chart is restored locally.
+            const errorCode = String(effective.error_code || '');
+            let handledAsConflict = false;
+            if (outboxRow.entity_type === 'merged_view' && outboxRow.op === 'upsert') {
+              const localRow = locateLocalRow(ctx.localUserId, outboxRow);
+              if (localRow && localRow.conflict_of_id == null && localRow.deleted_at == null) {
+                const sources = parseSourceIdsValue(localRow.source_ids_json);
+                const sourcesGone = !mergedViewSourcesValid(
+                  ctx.localUserId,
+                  localRow.patient_id,
+                  sources
+                );
+                const occupied = db
+                  .prepare(
+                    `SELECT * FROM merged_views
+                     WHERE owner_id = ? AND patient_id = ? AND id != ?
+                       AND deleted_at IS NULL AND conflict_of_id IS NULL`
+                  )
+                  .all(ctx.localUserId, localRow.patient_id, localRow.id)
+                  .some((other) =>
+                    parseSourceIdsValue(other.source_ids_json).some((id) => sources.includes(id))
+                  );
+                if (sourcesGone || occupied || /MERGED|SOURCE/.test(errorCode)) {
+                  convertMergedViewToConflict(ctx.localUserId, localRow, {
+                    resolution: sourcesGone ? 'source_deleted' : 'source_conflict',
+                  });
+                  handledAsConflict = true;
+                }
+              }
+            } else if (
+              outboxRow.entity_type === 'chart' &&
+              outboxRow.op === 'delete' &&
+              /MERGED/.test(errorCode)
+            ) {
+              const localRow = locateLocalRow(ctx.localUserId, outboxRow);
+              if (localRow && localRow.deleted_at != null) {
+                db.prepare(
+                  `UPDATE charts SET deleted_at = NULL, dirty = 0, dirty_fields = NULL,
+                     local_rev = local_rev + 1
+                   WHERE id = ? AND owner_id = ?`
+                ).run(localRow.id, ctx.localUserId);
+                insertConflictRecord({
+                  ownerId: ctx.localUserId,
+                  entityType: 'chart',
+                  entityId: localRow.id,
+                  copyEntityId: null,
+                  patientId: localRow.patient_id,
+                  winner: 'edit',
+                  resolution: 'chart_in_merged_view',
+                  message: '检查表删除冲突：该检查表是合并视图的来源，已恢复保留',
+                });
+                handledAsConflict = true;
+              }
+            }
+            if (handledAsConflict) {
+              db.prepare('DELETE FROM sync_outbox WHERE id = ?').run(outboxRow.id);
+              succeeded += 1;
+              anyDataChanged = true;
+            } else {
+              db.prepare(
+                `UPDATE sync_outbox SET
+                   status = 'failed_permanent', next_retry_at = NULL,
+                   last_error_code = ?, last_error_msg = ?, updated_at = ?
+                 WHERE id = ?`
+              ).run(
+                effective.error_code || 'REJECTED',
+                effective.message || '服务端拒绝该变更',
+                nowIso(),
+                outboxRow.id
+              );
+              failed += 1;
+            }
           } else {
             // retryable_error or unknown status -> backoff retry.
             const delay = computeBackoffMs(outboxRow.attempt_count, { random });
@@ -1489,6 +1917,9 @@ export function createSyncEngine({
     const type = ev?.entity_type;
     const entityId = ev?.entity_id;
     if (!type || !entityId) return { changed: false, skippedError: null };
+    // Unknown (future) entity types are ignored, never an error: the
+    // pull cursor still advances past them.
+    if (!KNOWN_ENTITY_TYPES.has(type)) return { changed: false, skippedError: null };
 
     const seq = Number(ev.seq ?? 0);
     const ver = ev.entity_version != null ? Number(ev.entity_version) : null;
@@ -1522,6 +1953,15 @@ export function createSyncEngine({
             ownerId
           );
         }
+      } else if (type === 'merged_view') {
+        const row = db
+          .prepare('SELECT id, dirty FROM merged_views WHERE id = ? AND owner_id = ?')
+          .get(entityId, ownerId);
+        if (row && Number(row.dirty ?? 0) === 0 && ver != null) {
+          db.prepare(
+            'UPDATE merged_views SET base_version = ?, server_seq = ? WHERE id = ? AND owner_id = ?'
+          ).run(ver, seq, entityId, ownerId);
+        }
       } else if (type === 'app_setting') {
         const row = findLocalSettingByEntityId(ownerId, ctx.serverUserId, entityId, fields.key);
         if (row && Number(row.dirty ?? 0) === 0 && ver != null) {
@@ -1538,7 +1978,9 @@ export function createSyncEngine({
         ? db.prepare('SELECT * FROM patients WHERE id = ? AND owner_id = ?').get(entityId, ownerId) || null
         : type === 'chart'
           ? db.prepare('SELECT * FROM charts WHERE id = ? AND owner_id = ?').get(entityId, ownerId) || null
-          : findLocalSettingByEntityId(ownerId, ctx.serverUserId, entityId, fields.key);
+          : type === 'merged_view'
+            ? db.prepare('SELECT * FROM merged_views WHERE id = ? AND owner_id = ?').get(entityId, ownerId) || null
+            : findLocalSettingByEntityId(ownerId, ctx.serverUserId, entityId, fields.key);
 
     // Do not overwrite dirty local rows or entities with queued outbox mutations,
     // except conflict copies (new UUIDs that must be persisted).
@@ -1559,9 +2001,22 @@ export function createSyncEngine({
              server_seq = ?, dirty = 0, dirty_fields = NULL
            WHERE id = ? AND owner_id = ?`
         ).run(delAt, delAt, ver, ver, seq, entityId, ownerId);
+        // Any still-active merged view of this patient (e.g. created
+        // offline) becomes a conflict copy; its outbox is cancelled.
+        sweepMergedViews(ownerId, entityId);
       } else if (type === 'chart') {
         db.prepare(
           `UPDATE charts SET
+             deleted_at = ?, updated_at = ?,
+             version = COALESCE(?, version), base_version = COALESCE(?, base_version),
+             server_seq = ?, dirty = 0, dirty_fields = NULL
+           WHERE id = ? AND owner_id = ?`
+        ).run(delAt, delAt, ver, ver, seq, entityId, ownerId);
+        // Source deletion wins over a merged view built on it.
+        sweepMergedViews(ownerId, existing.patient_id);
+      } else if (type === 'merged_view') {
+        db.prepare(
+          `UPDATE merged_views SET
              deleted_at = ?, updated_at = ?,
              version = COALESCE(?, version), base_version = COALESCE(?, base_version),
              server_seq = ?, dirty = 0, dirty_fields = NULL
@@ -1631,6 +2086,37 @@ export function createSyncEngine({
           winner: null,
           resolution: 'copy_saved',
           message: '检查表冲突：已保留最新版本，旧版另存为冲突副本',
+        });
+      }
+      return { changed: true, skippedError: null };
+    }
+
+    if (type === 'merged_view') {
+      const res = upsertMergedViewFromServer(ownerId, rowPayload, {
+        version: ver,
+        serverSeq: seq,
+        partial: Boolean(existing),
+        existing,
+        conflictOfId: conflictOfId ?? undefined,
+        isConflictCopy,
+      });
+      if (!res.ok) {
+        const msg =
+          res.reason === 'parent_patient_missing'
+            ? `拉取合并视图 ${entityId} 缺少本地患者档案，待快照修复`
+            : `拉取合并视图 ${entityId} 缺少 patient_id，待快照修复`;
+        return { changed: false, skippedError: msg };
+      }
+      if (isConflictCopy) {
+        insertConflictRecord({
+          ownerId,
+          entityType: 'merged_view',
+          entityId: conflictOfId || entityId,
+          copyEntityId: entityId,
+          patientId: rowPayload.patient_id ?? existing?.patient_id ?? null,
+          winner: null,
+          resolution: 'copy_saved',
+          message: '合并视图冲突：已保留最新版本，旧版转为冲突备份（不计入列表）',
         });
       }
       return { changed: true, skippedError: null };
@@ -1714,10 +2200,13 @@ export function createSyncEngine({
     const ownerId = ctx.localUserId;
     const patients = allItems.filter((it) => it?.entity_type === 'patient');
     const charts = allItems.filter((it) => it?.entity_type === 'chart');
+    const mergedViews = allItems.filter((it) => it?.entity_type === 'merged_view');
     const settings = allItems.filter((it) => it?.entity_type === 'app_setting');
+    // Unknown entity types in a snapshot are ignored.
 
     const seenPatients = new Set();
     const seenCharts = new Set();
+    const seenMergedViews = new Set();
     const seenSettingKeys = new Set();
     let changed = false;
     let skippedError = null;
@@ -1727,6 +2216,7 @@ export function createSyncEngine({
       // server-only rows dirty after merge).
       const preExistingPatientIds = new Set();
       const preExistingChartIds = new Set();
+      const preExistingMergedViewIds = new Set();
       const preExistingSettingKeys = new Set();
 
       if (mode === 'merge') {
@@ -1735,6 +2225,14 @@ export function createSyncEngine({
         }
         for (const r of db.prepare('SELECT id FROM charts WHERE owner_id = ? AND deleted_at IS NULL').all(ownerId)) {
           preExistingChartIds.add(r.id);
+        }
+        for (const r of db
+          .prepare(
+            `SELECT id FROM merged_views
+             WHERE owner_id = ? AND deleted_at IS NULL AND conflict_of_id IS NULL`
+          )
+          .all(ownerId)) {
+          preExistingMergedViewIds.add(r.id);
         }
         for (const r of db.prepare('SELECT key FROM local_user_settings WHERE owner_id = ? AND deleted_at IS NULL').all(ownerId)) {
           preExistingSettingKeys.add(r.key);
@@ -1789,7 +2287,50 @@ export function createSyncEngine({
         }
       }
 
-      // 3. Settings
+      // 3. Merged views (after charts so sources resolve; conflict
+      // copies are stored non-active and never occupy sources)
+      for (const item of mergedViews) {
+        const row = item.row || {};
+        const id = row.id || item.entity_id;
+        if (!id) continue;
+        seenMergedViews.add(id);
+        const existing =
+          db.prepare('SELECT * FROM merged_views WHERE id = ? AND owner_id = ?').get(id, ownerId) || null;
+        if (existing) {
+          if (mode === 'merge') continue;
+          if (Number(existing.dirty ?? 0) === 1 || hasPendingOutbox(ownerId, 'merged_view', id)) continue;
+        }
+        const res = upsertMergedViewFromServer(
+          ownerId,
+          { ...row, id, updated_at: row.updated_at || item.updated_at },
+          {
+            version: item.version,
+            serverSeq: item.server_seq,
+            existing,
+            conflictOfId: item.conflict_of_id ?? row.conflict_of_id ?? undefined,
+            isConflictCopy: Boolean(item.is_conflict_copy),
+          }
+        );
+        if (res.ok) {
+          changed = true;
+          if (item.is_conflict_copy) {
+            insertConflictRecord({
+              ownerId,
+              entityType: 'merged_view',
+              entityId: item.conflict_of_id || row.conflict_of_id || id,
+              copyEntityId: id,
+              patientId: row.patient_id ?? existing?.patient_id ?? null,
+              winner: null,
+              resolution: 'copy_saved',
+              message: '合并视图冲突：已保留最新版本，旧版转为冲突备份（不计入列表）',
+            });
+          }
+        } else if (!skippedError && res.reason === 'parent_patient_missing') {
+          skippedError = `快照合并视图 ${id} 缺少本地患者档案，已跳过`;
+        }
+      }
+
+      // 4. Settings
       for (const item of settings) {
         const row = item.row || {};
         const key = row.key;
@@ -1838,6 +2379,18 @@ export function createSyncEngine({
           changed = true;
         }
 
+        const localMergedViews = db
+          .prepare('SELECT id, dirty FROM merged_views WHERE owner_id = ? AND base_version IS NOT NULL AND deleted_at IS NULL')
+          .all(ownerId);
+        for (const mv of localMergedViews) {
+          if (seenMergedViews.has(mv.id)) continue;
+          if (Number(mv.dirty ?? 0) === 1 || hasPendingOutbox(ownerId, 'merged_view', mv.id)) continue;
+          db.prepare(
+            'UPDATE merged_views SET deleted_at = ?, updated_at = ?, dirty = 0, dirty_fields = NULL WHERE id = ? AND owner_id = ?'
+          ).run(ts, ts, mv.id, ownerId);
+          changed = true;
+        }
+
         const localSettings = db
           .prepare('SELECT key, dirty FROM local_user_settings WHERE owner_id = ? AND base_version IS NOT NULL AND deleted_at IS NULL')
           .all(ownerId);
@@ -1862,12 +2415,22 @@ export function createSyncEngine({
             'UPDATE charts SET dirty = 1, dirty_fields = ?, local_rev = local_rev + 1 WHERE id = ? AND owner_id = ?'
           ).run(ALL_CHART_DIRTY_FIELDS_JSON, id, ownerId);
         }
+        for (const id of preExistingMergedViewIds) {
+          db.prepare(
+            'UPDATE merged_views SET dirty = 1, dirty_fields = ?, local_rev = local_rev + 1 WHERE id = ? AND owner_id = ?'
+          ).run(ALL_MERGED_VIEW_DIRTY_FIELDS_JSON, id, ownerId);
+        }
         for (const key of preExistingSettingKeys) {
           db.prepare(
             'UPDATE local_user_settings SET dirty = 1, dirty_fields = ?, local_rev = local_rev + 1 WHERE owner_id = ? AND key = ?'
           ).run(ALL_SETTING_DIRTY_FIELDS_JSON, ownerId, key);
         }
       }
+
+      // Converge collisions / source deletions across the whole
+      // snapshot (e.g. a chart missing from the snapshot that a local
+      // merged view still references).
+      if (sweepMergedViews(ownerId)) changed = true;
 
       syncStore.upsertBinding(ownerId, {
         last_seq: finalSeq,
@@ -1960,8 +2523,26 @@ export function createSyncEngine({
       const events = Array.isArray(payload?.events) ? payload.events : [];
       const nextSeq = Number(payload?.next_seq ?? afterSeq);
 
+      // Single-batch apply order (plan v3): patient -> chart upsert ->
+      // merged_view delete (frees sources) -> merged_view upsert ->
+      // chart delete -> patient delete. Stable within each rank, so
+      // server seq order is preserved inside a rank.
+      const pullRank = (ev) => {
+        if (ev?.entity_type === 'patient' && ev?.op !== 'delete') return 0;
+        if (ev?.entity_type === 'chart' && ev?.op !== 'delete') return 1;
+        if (ev?.entity_type === 'merged_view' && ev?.op === 'delete') return 2;
+        if (ev?.entity_type === 'merged_view') return 3;
+        if (ev?.entity_type === 'chart' && ev?.op === 'delete') return 4;
+        if (ev?.entity_type === 'patient' && ev?.op === 'delete') return 5;
+        return 6;
+      };
+      const orderedEvents = events
+        .map((ev, index) => ({ ev, index }))
+        .sort((a, b) => pullRank(a.ev) - pullRank(b.ev) || a.index - b.index)
+        .map(({ ev }) => ev);
+
       runInTx(db, () => {
-        for (const ev of events) {
+        for (const ev of orderedEvents) {
           const r = applyPullEvent(ctx, ev);
           if (r.changed) anyChanged = true;
           if (r.skippedError) lastSkippedError = r.skippedError;
@@ -2012,7 +2593,7 @@ export function createSyncEngine({
 
   async function fetchPreflightData(ctx) {
     const items = [];
-    let counts = { patients: 0, charts: 0, app_settings: 0 };
+    let counts = { patients: 0, charts: 0, merged_views: 0, app_settings: 0 };
     let currentSeq = 0;
     let cursor = null;
 
@@ -2047,6 +2628,7 @@ export function createSyncEngine({
         counts = {
           patients: Number(data.counts.patients ?? 0),
           charts: Number(data.counts.charts ?? 0),
+          merged_views: Number(data.counts.merged_views ?? 0),
           app_settings: Number(data.counts.app_settings ?? 0),
         };
       }
@@ -2066,6 +2648,15 @@ export function createSyncEngine({
     const localCharts = db
       .prepare('SELECT id FROM charts WHERE owner_id = ? AND deleted_at IS NULL')
       .all(ownerId);
+    // Preflight inventory mirrors the server definition, which counts
+    // conflict copies too (same as charts); active-only filtering is
+    // for merged-view lists, not sync inventory diffing.
+    const localMergedViews = db
+      .prepare(
+        `SELECT id FROM merged_views
+         WHERE owner_id = ? AND deleted_at IS NULL`
+      )
+      .all(ownerId);
     const localSettings = db
       .prepare('SELECT key FROM local_user_settings WHERE owner_id = ? AND deleted_at IS NULL')
       .all(ownerId);
@@ -2073,6 +2664,7 @@ export function createSyncEngine({
     const serverPatientIds = new Set();
     const serverPatientRecordNos = new Map(); // record_no -> Set<entity_id>
     const serverChartIds = new Set();
+    const serverMergedViewIds = new Set();
     const serverSettingIds = new Set();
 
     for (const item of serverData.items) {
@@ -2086,6 +2678,8 @@ export function createSyncEngine({
         }
       } else if (item.entity_type === 'chart') {
         serverChartIds.add(item.entity_id);
+      } else if (item.entity_type === 'merged_view') {
+        serverMergedViewIds.add(item.entity_id);
       } else if (item.entity_type === 'app_setting') {
         serverSettingIds.add(item.entity_id);
       }
@@ -2107,6 +2701,10 @@ export function createSyncEngine({
       serverPatientIds
     );
     const chartDiff = diffCounts(new Set(localCharts.map((c) => c.id)), serverChartIds);
+    const mergedViewDiff = diffCounts(
+      new Set(localMergedViews.map((mv) => mv.id)),
+      serverMergedViewIds
+    );
     const settingDiff = diffCounts(
       new Set(localSettings.map((s) => userSettingEntityId(ctx.serverUserId, s.key))),
       serverSettingIds
@@ -2128,11 +2726,13 @@ export function createSyncEngine({
     const localCounts = {
       patients: localPatients.length,
       charts: localCharts.length,
+      merged_views: localMergedViews.length,
       app_settings: localSettings.length,
     };
     const serverCounts = {
       patients: serverData.counts.patients,
       charts: serverData.counts.charts,
+      merged_views: serverData.counts.merged_views ?? serverMergedViewIds.size,
       app_settings: serverData.counts.app_settings,
     };
 
@@ -2143,16 +2743,19 @@ export function createSyncEngine({
       localOnly: {
         patients: patientDiff.localOnly,
         charts: chartDiff.localOnly,
+        merged_views: mergedViewDiff.localOnly,
         app_settings: settingDiff.localOnly,
       },
       serverOnly: {
         patients: patientDiff.serverOnly,
         charts: chartDiff.serverOnly,
+        merged_views: mergedViewDiff.serverOnly,
         app_settings: settingDiff.serverOnly,
       },
       bothSameId: {
         patients: patientDiff.bothSameId,
         charts: chartDiff.bothSameId,
+        merged_views: mergedViewDiff.bothSameId,
         app_settings: settingDiff.bothSameId,
       },
       suspectedDuplicatePatients: {
@@ -2171,6 +2774,10 @@ export function createSyncEngine({
         'UPDATE charts SET dirty = 1, dirty_fields = ?, local_rev = local_rev + 1 WHERE owner_id = ? AND deleted_at IS NULL'
       ).run(ALL_CHART_DIRTY_FIELDS_JSON, ownerId);
       db.prepare(
+        `UPDATE merged_views SET dirty = 1, dirty_fields = ?, local_rev = local_rev + 1
+         WHERE owner_id = ? AND deleted_at IS NULL AND conflict_of_id IS NULL`
+      ).run(ALL_MERGED_VIEW_DIRTY_FIELDS_JSON, ownerId);
+      db.prepare(
         'UPDATE local_user_settings SET dirty = 1, dirty_fields = ?, local_rev = local_rev + 1 WHERE owner_id = ? AND deleted_at IS NULL'
       ).run(ALL_SETTING_DIRTY_FIELDS_JSON, ownerId);
     });
@@ -2186,10 +2793,14 @@ export function createSyncEngine({
 
       const summary = buildPreflightSummary(ctx, serverData);
       const localTotal =
-        summary.localCounts.patients + summary.localCounts.charts + summary.localCounts.app_settings;
+        summary.localCounts.patients +
+        summary.localCounts.charts +
+        (summary.localCounts.merged_views ?? 0) +
+        summary.localCounts.app_settings;
       const serverTotal =
         summary.serverCounts.patients +
         summary.serverCounts.charts +
+        (summary.serverCounts.merged_views ?? 0) +
         summary.serverCounts.app_settings;
 
       const currentBinding = syncStore.getBinding(ctx.localUserId);
@@ -2257,6 +2868,7 @@ export function createSyncEngine({
 
   function wipeOwnerBusinessAndSyncTables(ownerId) {
     // Delete children before parents to respect SQLite FK constraints.
+    db.prepare('DELETE FROM merged_views WHERE owner_id = ?').run(ownerId);
     db.prepare('DELETE FROM charts WHERE owner_id = ?').run(ownerId);
     db.prepare('DELETE FROM patients WHERE owner_id = ?').run(ownerId);
     db.prepare('DELETE FROM local_user_settings WHERE owner_id = ?').run(ownerId);

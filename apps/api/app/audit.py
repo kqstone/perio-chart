@@ -267,6 +267,12 @@ def summarize(action: str, changes: list[dict], record_no: str = "") -> str:
         return f"{prefix}删除牙周检查表"
     if action == "chart.force_overwrite":
         return f"冲突强制覆盖检查表（{len(changes)} 处变化）"
+    if action == "merged_view.create":
+        return f"{prefix}新建合并检查视图"
+    if action == "merged_view.update":
+        return f"编辑合并检查视图（{len(changes)} 项）" if changes else "编辑合并检查视图"
+    if action == "merged_view.delete":
+        return f"{prefix}删除合并检查视图"
     if action == "lock.takeover":
         return "接管患者编辑"
     if action == "export.qr":

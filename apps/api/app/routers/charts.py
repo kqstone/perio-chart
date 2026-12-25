@@ -18,6 +18,7 @@ from app.audit import (
 )
 from app.db import get_db
 from app.edit_lock import assert_lock_holder
+from app.merged_views import lock_patient_row, views_using_chart
 from app.models import Chart
 from app.role_guard import require_workbench_user
 from app.routers.common import get_owned_chart, get_owned_patient, latest_chart, touch
@@ -209,6 +210,21 @@ async def delete_chart(
     await assert_lock_holder(
         db, chart.patient_id, payload.lock_holder_id if payload else None
     )
+    # A source chart of an active merged view cannot be deleted online;
+    # release/delete the merged view first. (Offline sync deletes win
+    # instead and demote the view to a conflict copy.) Lock the patient
+    # row so a concurrent merged-view create cannot slip in between.
+    await lock_patient_row(db, user.id, chart.patient_id)
+    blocking = await views_using_chart(db, user.id, chart.patient_id, chart_id)
+    if blocking:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "CHART_IN_MERGED_VIEW",
+                "message": "该检查表是合并视图的源检查表，请先解除或删除合并视图",
+                "merged_view_ids": [str(v.id) for v in blocking],
+            },
+        )
     snap = None
     async with safe_audit(db):
         await flush_chart_buffers(db, chart_id, user=user, request=request)
