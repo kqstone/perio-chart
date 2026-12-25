@@ -77,11 +77,23 @@ function Donut({
   );
 }
 
-function Ring({ percent, color, label, detail }: { percent: number; color: string; label: string; detail: string }) {
+function Ring({
+  percent,
+  color,
+  label,
+  detail,
+  size = 104,
+}: {
+  percent: number;
+  color: string;
+  label: string;
+  detail: string;
+  size?: number;
+}) {
   return (
     <div className="stats-ring">
       <Donut
-        size={104}
+        size={size}
         center={`${percent}%`}
         sub={label}
         segments={[
@@ -99,52 +111,68 @@ const psrColor = (score: number | null) =>
 
 const PSR_SEXTANT_LABELS = ['17–14', '13–23', '24–27', '47–44', '43–33', '34–37'];
 
-/** 当次统计浮卡内容：环形图 + 缺失牙 + 简化 PSR 六分区。 */
+/** 当次统计浮卡内容：环形图 + 缺失牙 + 简化 PSR 六分区。compact 用于 A4 打印紧凑模式。 */
 export const CurrentStatsPanel: React.FC<{
   stats: ExamStats;
   visibleItems?: readonly PerioItem[] | null;
-}> = ({ stats, visibleItems }) => {
+  compact?: boolean;
+}> = ({ stats, visibleItems, compact = false }) => {
   const visible = new Set(normalizeVisibleItems(visibleItems));
   const dist = stats.pdDistribution;
   const pctOf = (n: number) => (stats.pdSites > 0 ? Math.round((n / stats.pdSites) * 100) : 0);
   const bar = (n: number) =>
     stats.probableTeeth > 0 ? Math.min(100, Math.round((n / stats.probableTeeth) * 100)) : 0;
   return (
-    <div className="current-stats">
-      {visible.has('pd') ? (
-        <div className="current-stats-pd">
-          <Donut
-            center={`${stats.pdMean}mm`}
-            sub="PD 均值"
-            segments={dist.map((value, i) => ({ value, color: PD_COLORS[i] }))}
-          />
-          <div className="stats-legend">
-            <b>PD 分布</b>
-            <span><i style={{ background: PD_COLORS[0] }} />≤4 BOP− {pctOf(dist[0])}%</span>
-            <span><i style={{ background: PD_COLORS[1] }} />4 BOP+ {pctOf(dist[1])}%</span>
-            <span><i style={{ background: PD_COLORS[2] }} />5mm {pctOf(dist[2])}% · ≥5 共 {stats.pd5Plus} 位点</span>
-            <span><i style={{ background: PD_COLORS[3] }} />≥6mm {pctOf(dist[3])}% · {stats.pd6Plus} 位点</span>
-            <span className="stats-muted">≥4 共 {stats.pd4Plus} 位点</span>
+    <div className={`current-stats${compact ? ' is-compact' : ''}`}>
+      <div className="current-stats-top">
+        {visible.has('pd') ? (
+          <div className="current-stats-pd">
+            <Donut
+              size={compact ? 68 : 132}
+              center={`${stats.pdMean}mm`}
+              sub="PD 均值"
+              segments={dist.map((value, i) => ({ value, color: PD_COLORS[i] }))}
+            />
+            <div className="stats-legend">
+              <b>PD 分布</b>
+              <span><i style={{ background: PD_COLORS[0] }} />≤4 BOP− {pctOf(dist[0])}%</span>
+              <span><i style={{ background: PD_COLORS[1] }} />4 BOP+ {pctOf(dist[1])}%</span>
+              <span><i style={{ background: PD_COLORS[2] }} />5mm {pctOf(dist[2])}% · ≥5 {stats.pd5Plus}</span>
+              <span><i style={{ background: PD_COLORS[3] }} />≥6mm {pctOf(dist[3])}% · {stats.pd6Plus}</span>
+              <span className="stats-muted">≥4 共 {stats.pd4Plus} 位点</span>
+            </div>
           </div>
-        </div>
-      ) : null}
-      <div className="current-stats-rings">
-        {visible.has('bop') ? (
-          <Ring percent={stats.bopPercent} color="#dc2626" label="BOP" detail={`出血 ${stats.bopSites}/${stats.bopTotalSites} 位点`} />
         ) : null}
-        {visible.has('pi') ? (
-          <Ring percent={stats.plaquePercent} color="#d97706" label="PCR" detail={`菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites} 面`} />
-        ) : null}
-        <div className="stats-kpi">
-          <span>缺失牙</span>
-          <b>{stats.missingTeeth} <small>颗 / 32</small></b>
-          <div className="stats-bar"><i style={{ width: `${Math.round((stats.missingTeeth / 32) * 100)}%`, background: '#94a3b8' }} /></div>
-          {visible.has('gm') ? (
-            <>
-              <span style={{ marginTop: 10 }}>GM 最大</span>
-              <b>{stats.recMax}mm {stats.recMaxLabel ? <small>{stats.recMaxLabel}</small> : null}</b>
-            </>
+        <div className="current-stats-rings">
+          {visible.has('bop') ? (
+            <Ring
+              size={compact ? 54 : 104}
+              percent={stats.bopPercent}
+              color="#dc2626"
+              label="BOP"
+              detail={`出血 ${stats.bopSites}/${stats.bopTotalSites}`}
+            />
           ) : null}
+          {visible.has('pi') ? (
+            <Ring
+              size={compact ? 54 : 104}
+              percent={stats.plaquePercent}
+              color="#d97706"
+              label="PCR"
+              detail={`菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}`}
+            />
+          ) : null}
+          <div className="stats-kpi">
+            <span>缺失牙</span>
+            <b>{stats.missingTeeth} <small>颗 / 32</small></b>
+            <div className="stats-bar"><i style={{ width: `${Math.round((stats.missingTeeth / 32) * 100)}%`, background: '#94a3b8' }} /></div>
+            {visible.has('gm') ? (
+              <>
+                <span style={{ marginTop: compact ? 4 : 10 }}>GM 最大</span>
+                <b>{stats.recMax}mm {stats.recMaxLabel ? <small>{stats.recMaxLabel}</small> : null}</b>
+              </>
+            ) : null}
+          </div>
         </div>
       </div>
       <div className="current-stats-foot">

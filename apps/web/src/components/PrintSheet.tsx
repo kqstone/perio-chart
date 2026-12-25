@@ -1,15 +1,16 @@
 import React from 'react';
-import { PerioChartBoard, normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
+import { PerioChartBoard, type ChartData, type PerioItem } from '@kqstone/perio-chart';
 import { genderLabel } from '../api';
 import { RISK_LABELS, type ExamStats, type PraResult } from '../pra';
 import { PraRadar } from './PraPanel';
+import { CurrentStatsPanel } from './StatsTrends';
 
 /**
  * Print-only A4 portrait sheet. Hidden on screen; @media print in
  * workbench.css shows only this sheet and hides the app shell, so the
  * browser/Electron system print preview is the preview.
- * Empty patient fields print as 未知. Below the chart: this exam's
- * statistics and PRA, scaled to stay on the single A4 page.
+ * Empty patient fields print as 未知. Below the chart: compact
+ * CurrentStatsPanel and narrowed PRA, scaled to stay on a single A4 page.
  */
 export const PrintSheet: React.FC<{
   patientName: string;
@@ -28,22 +29,7 @@ export const PrintSheet: React.FC<{
   visibleItems?: readonly PerioItem[] | null;
   /** Source exam dates when printing a derived merged chart. */
   mergedSources?: readonly string[];
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => {
-  const visible = new Set(normalizeVisibleItems(visibleItems));
-  const allStatItems: Array<{ label: string; value: string; item?: PerioItem }> = [
-    { label: '缺失牙', value: `${stats.missingTeeth}` },
-    { label: 'BOP', value: `${stats.bopPercent}%`, item: 'bop' },
-    { label: 'PD 均值', value: `${stats.pdMean}mm`, item: 'pd' },
-    { label: '菌斑 PCR', value: `${stats.plaquePercent}%`, item: 'pi' },
-    { label: 'PD≥4', value: `${stats.pd4Plus} 位点`, item: 'pd' },
-    { label: 'PD≥5', value: `${stats.pd5Plus} 位点`, item: 'pd' },
-    { label: 'PD≥6', value: `${stats.pd6Plus} 位点`, item: 'pd' },
-    { label: 'GM 最大', value: `${stats.recMax}mm`, item: 'gm' },
-    { label: '松动≥I', value: `${stats.mobilityTeeth} 颗`, item: 'mob' },
-    { label: '根分叉≥I', value: `${stats.furcationTeeth} 颗`, item: 'furc' },
-  ];
-  const statItems = allStatItems.filter((entry) => !entry.item || visible.has(entry.item));
-  return (
+}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => (
   <div className="print-sheet" aria-hidden="true">
     <div className="print-sheet-title">牙周检查表</div>
     <div className="print-sheet-patient">
@@ -65,24 +51,16 @@ export const PrintSheet: React.FC<{
     <div className="print-sheet-summary">
       <div className="print-sheet-stats">
         <div className="print-sheet-stats-title">当次统计</div>
-        <div className="print-sheet-stats-grid">
-          {statItems.map((entry) => (
-            <div key={entry.label} className="print-sheet-stat-item">
-              <span>{entry.label}</span>
-              <strong>{entry.value}</strong>
-            </div>
-          ))}
-        </div>
+        <CurrentStatsPanel stats={stats} visibleItems={visibleItems} compact />
       </div>
       <div className="print-sheet-pra">
+        <div className="print-sheet-pra-title">
+          PRA 风险分层：{pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '待补充'}
+        </div>
         <div className="print-sheet-pra-radar">
-          <PraRadar pra={pra} size={170} />
+          <PraRadar pra={pra} size={64} />
         </div>
         <div className="print-sheet-pra-detail">
-          <div className="print-sheet-pra-title">
-            PRA 风险因素参考分层：
-            {pra.overall ? `${RISK_LABELS[pra.overall]}风险` : '参数待补充'}
-          </div>
           <table className="pra-table">
             <tbody>
               {pra.parameters.map((p) => (
@@ -108,5 +86,4 @@ export const PrintSheet: React.FC<{
       </div>
     ) : null}
   </div>
-  );
-};
+);

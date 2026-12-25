@@ -116,4 +116,53 @@ describe('AutoSaveController', () => {
     expect(save).not.toHaveBeenCalled();
     expect(c.hasUnsavedChanges()).toBe(false);
   });
+
+  it('undo during debounce cancels pending QR overwrite without saving stale data', async () => {
+    const save = vi.fn(async () => ({}));
+    const c = new AutoSaveController<Snap, Partial<Snap>>({ buildDiff, save });
+    c.resetBaseline({ data: 'orig', smoking: '' });
+    c.update({ data: 'qr', smoking: '' });
+    await vi.advanceTimersByTimeAsync(300);
+    c.update({ data: 'orig', smoking: '' });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(save).not.toHaveBeenCalled();
+    expect(c.state.status).toBe('idle');
+    expect(c.hasUnsavedChanges()).toBe(false);
+  });
+
+  it('undo while save is in flight immediately follows up to persist reverted state', async () => {
+    const resolvers: Array<() => void> = [];
+    const save = vi.fn(
+      () =>
+        new Promise<Partial<Snap>>((resolve) => {
+          resolvers.push(() => resolve({}));
+        })
+    );
+    const c = new AutoSaveController<Snap, Partial<Snap>>({ buildDiff, save });
+    c.resetBaseline({ data: 'orig', smoking: '' });
+    c.update({ data: 'qr', smoking: '' });
+    const flushing = c.flush();
+    // User undoes back to 'orig' while 'qr' is in flight.
+    c.update({ data: 'orig', smoking: '' });
+    resolvers[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenNthCalledWith(1, { data: 'qr' });
+    expect(save).toHaveBeenNthCalledWith(2, { data: 'orig' });
+    resolvers[1]();
+    await expect(flushing).resolves.toBe(true);
+    expect(c.hasUnsavedChanges()).toBe(false);
+  });
+
+  it('clear discards timers and resets status to idle', async () => {
+    const save = vi.fn(async () => ({}));
+    const c = new AutoSaveController<Snap, Partial<Snap>>({ buildDiff, save });
+    c.resetBaseline({ data: 'a', smoking: '' });
+    c.update({ data: 'b', smoking: '' });
+    c.clear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(save).not.toHaveBeenCalled();
+    expect(c.state.status).toBe('idle');
+    expect(c.hasUnsavedChanges()).toBe(false);
+  });
 });

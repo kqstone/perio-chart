@@ -129,6 +129,12 @@ import {
 } from './mergedViewPersistence';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
 import {
+  getLocalTodayDate,
+  resolveOpenChartTarget,
+  resolveQrNewChartDate,
+  type OpenPatientMode,
+} from './chartGuards';
+import {
   SMOKING_LABELS,
   SYSTEMIC_LABELS,
   computeExamStats,
@@ -153,9 +159,10 @@ interface ChartSnapshot {
   visibleItems: PerioItem[];
 }
 
-/** Undo snapshot: chart data + PRA inputs (chart date is not undoable). */
+/** Undo snapshot: chart data + chartDate + PRA inputs + visibleItems (atomic). */
 interface HistorySnapshot {
   data: ChartData;
+  chartDate: string;
   pra: PraInputs;
   visibleItems: PerioItem[];
 }
@@ -287,6 +294,10 @@ export default function App({
 
   const [activeChart, setActiveChart] = useState<ChartDetail | null>(null);
   const [chartDate, setChartDate] = useState('');
+  const chartDateRef = useRef('');
+  useEffect(() => {
+    chartDateRef.current = chartDate;
+  }, [chartDate]);
   const [loadingChart, setLoadingChart] = useState(false);
   const [savedToken, setSavedToken] = useState(0);
   const [workspaceToken, setWorkspaceToken] = useState(0);
@@ -348,9 +359,11 @@ export default function App({
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
   const history = useChartHistory<HistorySnapshot>({
     data: createDefaultChartData(),
+    chartDate: '',
     pra: { boneLossPercent: null, smoking: '', systemic: '' },
     visibleItems: [...ALL_PERIO_ITEMS],
   });
+  const [qrUndoMeta, setQrUndoMeta] = useState<{ depth: number; time: string } | null>(null);
   const [syncData, setSyncData] = useState<{ data: ChartData; token: number } | undefined>(
     undefined
   );
@@ -668,7 +681,17 @@ export default function App({
         };
         versionRef.current = detail.version ?? 1;
         latestChartDataRef.current = normalized;
-        historyClear({ data: normalized, pra: inputs, visibleItems: items });
+        chartDateRef.current = detail.chart_date;
+        praInputsRef.current = inputs;
+        visibleItemsRef.current = items;
+        pendingSyncDataRef.current = null;
+        setQrUndoMeta(null);
+        historyClear({
+          data: normalized,
+          chartDate: detail.chart_date,
+          pra: inputs,
+          visibleItems: items,
+        });
         setCurrentChartData(normalized);
         setVisibleItems(items);
         setItemsPanelOpen(false);
@@ -881,8 +904,40 @@ export default function App({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const clearActiveChartState = useCallback(() => {
+    const blankData = createDefaultChartData();
+    const blankPra: PraInputs = { boneLossPercent: null, smoking: '', systemic: '' };
+    const blankItems: PerioItem[] = [...ALL_PERIO_ITEMS];
+    snapshotRef.current = null;
+    latestChartDataRef.current = blankData;
+    chartDateRef.current = '';
+    praInputsRef.current = blankPra;
+    visibleItemsRef.current = blankItems;
+    pendingSyncDataRef.current = null;
+    setActiveChart(null);
+    setChartDate('');
+    setCurrentChartData(blankData);
+    setPraInputs(blankPra);
+    setVisibleItems(blankItems);
+    setSyncData(undefined);
+    setFloatPanel(null);
+    setItemsPanelOpen(false);
+    setQrUndoMeta(null);
+    historyClear({
+      data: blankData,
+      chartDate: '',
+      pra: blankPra,
+      visibleItems: blankItems,
+    });
+  }, [historyClear]);
+
   const openPatient = useCallback(
-    async (patientId: string, preferredChartId?: string, targetTab: PatientTab = 'chart') => {
+    async (
+      patientId: string,
+      preferredChartId?: string,
+      targetTab: PatientTab = 'chart',
+      entryMode?: OpenPatientMode,
+    ) => {
       try {
         if (lockRef.current && lockRef.current.patientId !== patientId) {
           await releaseCurrentLock();
@@ -894,6 +949,7 @@ export default function App({
           setSelectedChartIds([]);
           setActiveMergedViewId(null);
           setMergeModalState(null);
+          clearActiveChartState();
         }
         // Load persisted merged views before showing the patient so the
         // date list never flashes source charts as unmerged.
@@ -911,11 +967,13 @@ export default function App({
         setView('patient');
         setTab(targetTab);
         statsKeyRef.current = '';
-        if (detail.charts.length > 0) {
-          const targetId =
-            preferredChartId && detail.charts.some((c) => c.id === preferredChartId)
-              ? preferredChartId
-              : detail.charts[0].id;
+        const mode: OpenPatientMode = entryMode ?? (preferredChartId ? 'explicit' : 'enter');
+        const currentChartId = !switchingPatient ? activeChartRef.current?.id ?? null : null;
+        const targetId = resolveOpenChartTarget(mode, detail.charts, {
+          preferredChartId,
+          currentChartId: preferredChartId ?? currentChartId,
+        });
+        if (targetId) {
           const loaded = await loadChartDetail(targetId);
           if (detail.charts[0].id === targetId) {
             setLatestChart(loaded);
@@ -924,15 +982,27 @@ export default function App({
             setLatestChart({ ...latest, data: buildChartData(latest.data) });
           }
         } else {
-          setActiveChart(null);
-          setLatestChart(null);
-          setChartDate('');
+          clearActiveChartState();
+          if (detail.charts.length > 0) {
+            const latest = await fetchChart(detail.charts[0].id);
+            setLatestChart({ ...latest, data: buildChartData(latest.data) });
+          } else {
+            setLatestChart(null);
+          }
         }
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载患者信息失败');
       }
     },
-    [acquireLock, loadChartDetail, loadMergedViewsForPatient, message, releaseCurrentLock, setMergeModalState]
+    [
+      acquireLock,
+      clearActiveChartState,
+      loadChartDetail,
+      loadMergedViewsForPatient,
+      message,
+      releaseCurrentLock,
+      setMergeModalState,
+    ]
   );
 
   /** Flush pending auto-save before leaving; block on failure. */
@@ -1054,8 +1124,7 @@ export default function App({
           ) {
             await loadChartDetail(currentChart.id);
           } else if (currentChart && !freshCurrentChart) {
-            setActiveChart(null);
-            setChartDate('');
+            clearActiveChartState();
           }
           if (fresh.charts.length > 0) {
             const latestSummary = fresh.charts[0];
@@ -1104,7 +1173,7 @@ export default function App({
           message.warning('未找到对应患者记录（可能已被删除）');
           return;
         }
-        await guardLeave(() => openPatient(patientId, undefined, 'basic'));
+        await guardLeave(() => openPatient(patientId, undefined, 'basic', 'enter'));
         return;
       }
 
@@ -1131,7 +1200,7 @@ export default function App({
         return;
       }
       await guardLeave(async () => {
-        await openPatient(patientId, targetChartId, 'chart');
+        await openPatient(patientId, targetChartId, 'chart', 'explicit');
         // Land on the conflict chart itself, not a merged overlay.
         setActiveMergedViewId(null);
       });
@@ -1144,7 +1213,7 @@ export default function App({
     return () => {
       onRegisterSyncCallbacks(null);
     };
-  }, [guardLeave, loadChartDetail, loadFirstPage, loadMergedViewsForPatient, message, onRegisterSyncCallbacks, openPatient]);
+  }, [clearActiveChartState, guardLeave, loadChartDetail, loadFirstPage, loadMergedViewsForPatient, message, onRegisterSyncCallbacks, openPatient]);
 
   // Hospital-queue deep link (desktop only): look the card number up as
   // record_no; open the patient on an exact match, otherwise pop the
@@ -1159,7 +1228,7 @@ export default function App({
             const page = await fetchPatientsPage(request.card, 20, 0);
             const hit = page.items.find((item) => item.record_no === request.card);
             if (hit) {
-              await openPatient(hit.id);
+              await openPatient(hit.id, undefined, 'chart', 'enter');
               return;
             }
           } catch (err) {
@@ -1211,14 +1280,14 @@ export default function App({
     if (patientModal.mode === 'create') {
       const created = await createPatient(values);
       const chart = await createPatientChart(created.id, {
-        chart_date: new Date().toISOString().slice(0, 10),
+        chart_date: getLocalTodayDate(),
         data: createDefaultChartData(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       setPatientModal({ open: false, mode: 'create' });
       message.success(`患者已保存，病历号 ${created.record_no}`);
       void loadFirstPage(searchQuery);
-      await openPatient(created.id, chart.id, 'chart');
+      await openPatient(created.id, chart.id, 'chart', 'explicit');
     } else if (activePatient) {
       let updated;
       try {
@@ -1316,7 +1385,7 @@ export default function App({
       return;
     }
     if (selectionMode) togglePatientSelected(id);
-    else void guardLeave(() => openPatient(id));
+    else void guardLeave(() => openPatient(id, undefined, 'chart', 'enter'));
   };
 
   const handleRowContextMenu = (id: string, e: React.MouseEvent) => {
@@ -2060,14 +2129,16 @@ export default function App({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleManualSave, readOnly]);
 
-  // Undo/redo: apply the snapshot through the normal edit channel so the
-  // auto-saver persists it like any other change.
+  // Undo/redo: apply the snapshot atomically through the normal edit channel
+  // so workspace, chartDate, PRA, visibleItems, stats and auto-save stay aligned.
   const applyHistorySnapshot = useCallback((snap: HistorySnapshot) => {
     pendingSyncDataRef.current = JSON.stringify(snap.data);
     latestChartDataRef.current = snap.data;
+    chartDateRef.current = snap.chartDate;
     praInputsRef.current = snap.pra;
     visibleItemsRef.current = snap.visibleItems;
     setCurrentChartData(snap.data);
+    setChartDate(snap.chartDate);
     setPraInputs(snap.pra);
     setVisibleItems(snap.visibleItems);
     setSyncData((prev) => ({ data: snap.data, token: (prev?.token ?? 0) + 1 }));
@@ -2086,7 +2157,12 @@ export default function App({
       setCurrentChartData(data);
       if (!readOnly) {
         historyPush(
-          { data, pra: praInputsRef.current, visibleItems: visibleItemsRef.current },
+          {
+            data,
+            chartDate: chartDateRef.current,
+            pra: praInputsRef.current,
+            visibleItems: visibleItemsRef.current,
+          },
           { coalesceKey: chartDiffKey(history.controller.presentSnapshot.data, data) }
         );
       }
@@ -2100,7 +2176,12 @@ export default function App({
       praInputsRef.current = next;
       setPraInputs(next);
       historyPush(
-        { data: latestChartDataRef.current, pra: next, visibleItems: visibleItemsRef.current },
+        {
+          data: latestChartDataRef.current,
+          chartDate: chartDateRef.current,
+          pra: next,
+          visibleItems: visibleItemsRef.current,
+        },
         { coalesceKey }
       );
     },
@@ -2118,7 +2199,12 @@ export default function App({
       visibleItemsRef.current = next;
       setVisibleItems(next);
       historyPush(
-        { data: latestChartDataRef.current, pra: praInputsRef.current, visibleItems: next },
+        {
+          data: latestChartDataRef.current,
+          chartDate: chartDateRef.current,
+          pra: praInputsRef.current,
+          visibleItems: next,
+        },
         { coalesceKey: 'visibleItems' }
       );
     },
@@ -2170,7 +2256,7 @@ export default function App({
       await acquirePatientLock(activePatient.id, lockHolderId());
       lockRef.current = { patientId: activePatient.id, mode: 'editor' };
       setLockMode('editor');
-      await openPatient(activePatient.id, activeChart?.id, tab);
+      await openPatient(activePatient.id, activeChart?.id, tab, 'refresh');
       message.success('已接管编辑');
     } catch (err) {
       message.warning(
@@ -2208,7 +2294,7 @@ export default function App({
       message.success('已新建牙周检查表');
       setNewChartModalOpen(false);
       void loadFirstPage(searchQuery);
-      await openPatient(activePatient.id, created.id, 'chart');
+      await openPatient(activePatient.id, created.id, 'chart', 'explicit');
       // Same-patient reopen keeps the merged overlay; the new chart is
       // the focus now.
       setActiveMergedViewId(null);
@@ -2232,19 +2318,30 @@ export default function App({
       setSelectedChartIds((prev) => prev.filter((id) => id !== chartId));
       message.success('已删除该次检查记录');
       void loadFirstPage(searchQuery);
-      await openPatient(activePatient.id, undefined, 'chart');
+      await openPatient(activePatient.id, undefined, 'chart', 'delete');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '删除检查表失败');
     }
   };
 
   const handleDateChange = (nextDate: string) => {
-    if (nextDate) setChartDate(nextDate);
+    if (!nextDate || readOnly) return;
+    chartDateRef.current = nextDate;
+    setChartDate(nextDate);
+    historyPush(
+      {
+        data: latestChartDataRef.current,
+        chartDate: nextDate,
+        pra: praInputsRef.current,
+        visibleItems: visibleItemsRef.current,
+      },
+      { coalesceKey: 'chartDate' }
+    );
   };
 
   const handleImportQrAsNew = useCallback(
     async (decoded: DecodedChartQrResult) => {
-      const importedDate = decoded.meta?.chart_date?.trim() || new Date().toISOString().slice(0, 10);
+      const importedDate = resolveQrNewChartDate(decoded.meta?.chart_date, getLocalTodayDate());
       const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
       try {
         let targetPatientId = activePatient?.id;
@@ -2267,11 +2364,11 @@ export default function App({
           lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
         });
         void loadFirstPage(searchQuery);
-        await openPatient(targetPatientId, createdChart.id, 'chart');
+        await openPatient(targetPatientId, createdChart.id, 'chart', 'explicit');
         // Scan import always lands on a new independent chart, never
         // inside a merged view (even if one was active when scanning).
         setActiveMergedViewId(null);
-        message.success('已从二维码新建牙周检查记录');
+        message.success(`已新建检查记录（${importedDate}）并导入二维码数据`);
       } catch (err) {
         message.error(err instanceof Error ? err.message : '二维码导入新建记录失败');
         throw err;
@@ -2289,25 +2386,83 @@ export default function App({
         message.error(MERGED_SCAN_BLOCKED_MESSAGE);
         return;
       }
-      if (!activeChart) return;
+      if (!activeChart || readOnly) return;
       const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
-      if (decoded.hasMeta && decoded.meta?.chart_date) {
-        setChartDate(decoded.meta.chart_date);
-      }
+      // Overwrite preserves the target chart's own chartDate; chartDate is still
+      // recorded in the atomic undo snapshot to prevent date/data tearing.
+      const preservedDate = chartDateRef.current;
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
-      // Batch import is a single undo step.
-      historyPush(
-        { data: normalizedData, pra: praInputsRef.current, visibleItems: visibleItemsRef.current },
+      // Batch import is a single atomic undo step.
+      const pushed = historyPush(
+        {
+          data: normalizedData,
+          chartDate: preservedDate,
+          pra: praInputsRef.current,
+          visibleItems: visibleItemsRef.current,
+        },
         { transaction: true }
       );
+      const timeText = new Date().toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      if (pushed) {
+        setQrUndoMeta({ depth: history.controller.getState().undoDepth, time: timeText });
+      }
       auditSourceRef.current = 'qr_scan';
       pendingSyncDataRef.current = JSON.stringify(normalizedData);
       latestChartDataRef.current = normalizedData;
       setCurrentChartData(normalizedData);
       setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
-      message.success('已将二维码数据填入当前检查表，将自动保存');
+      const toastKey = `qr-apply-${Date.now()}`;
+      message.open({
+        key: toastKey,
+        type: 'success',
+        duration: 5,
+        content: (
+          <Space size={8}>
+            <span>
+              已导入 {decoded.summary.recordedTeeth} 颗牙位数据（保留目标日期 {preservedDate}）
+            </span>
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto' }}
+              onClick={() => {
+                message.destroy(toastKey);
+                handleUndo();
+                const redoKey = `qr-redo-${Date.now()}`;
+                message.open({
+                  key: redoKey,
+                  type: 'info',
+                  duration: 5,
+                  content: (
+                    <Space size={8}>
+                      <span>已撤销本次扫码录入，已恢复导入前状态</span>
+                      <Button
+                        type="link"
+                        size="small"
+                        style={{ padding: 0, height: 'auto' }}
+                        onClick={() => {
+                          message.destroy(redoKey);
+                          handleRedo();
+                        }}
+                      >
+                        重做
+                      </Button>
+                    </Space>
+                  ),
+                });
+              }}
+            >
+              撤销
+            </Button>
+          </Space>
+        ),
+      });
     },
-    [activeChart, historyPush, message]
+    [activeChart, handleRedo, handleUndo, history.controller, historyPush, message, readOnly]
   );
 
   // Patient audit timeline (basic tab).
@@ -2723,7 +2878,7 @@ export default function App({
                         size="small"
                         onClick={() => {
                           setRemoteUpdateNotice(null);
-                          void openPatient(activePatient.id, activeChart?.id, tab);
+                          void openPatient(activePatient.id, activeChart?.id, tab, 'refresh');
                         }}
                       >
                         重新加载
@@ -3144,7 +3299,15 @@ export default function App({
                             ) : null}
                           </>
                         ) : null}
-                        <Tooltip title={activeMergedViewId ? MERGED_SCAN_BLOCKED_MESSAGE : '扫码导入'}>
+                        <Tooltip
+                          title={
+                            activeMergedViewId
+                              ? MERGED_SCAN_BLOCKED_MESSAGE
+                              : !activeChart
+                                ? '扫码新建检查记录'
+                                : '扫码导入'
+                          }
+                        >
                           <Button
                             icon={<ScanOutlined />}
                             aria-label="扫码导入"
@@ -3158,7 +3321,15 @@ export default function App({
                             }}
                           />
                         </Tooltip>
-                        <Tooltip title="撤销">
+                        <Tooltip
+                          title={
+                            !activeChart
+                              ? '请先选择或新建检查表'
+                              : qrUndoMeta && history.undoDepth === qrUndoMeta.depth
+                                ? `撤销：扫码录入（${qrUndoMeta.time}）`
+                                : '撤销'
+                          }
+                        >
                           <Button
                             icon={<UndoOutlined />}
                             disabled={!activeChart || effectiveReadOnly || !history.canUndo}
@@ -3166,7 +3337,7 @@ export default function App({
                             aria-label="撤销"
                           />
                         </Tooltip>
-                        <Tooltip title="重做">
+                        <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
                           <Button
                             icon={<RedoOutlined />}
                             disabled={!activeChart || effectiveReadOnly || !history.canRedo}
@@ -3174,13 +3345,15 @@ export default function App({
                             aria-label="重做"
                           />
                         </Tooltip>
-                        <Button
-                          icon={<HistoryOutlined />}
-                          disabled={!activeChart || isMergedViewActive}
-                          onClick={() => void openChartAudit()}
-                        >
-                          历史
-                        </Button>
+                        <Tooltip title={!activeChart ? '请先选择或新建检查表' : undefined}>
+                          <Button
+                            icon={<HistoryOutlined />}
+                            disabled={!activeChart || isMergedViewActive}
+                            onClick={() => void openChartAudit()}
+                          >
+                            历史
+                          </Button>
+                        </Tooltip>
                       </>
                     )}
                     <span className="toolbar-spacer" />
@@ -3207,41 +3380,43 @@ export default function App({
                         自动保存
                       </span>
                     ) : null}
-                    <Dropdown
-                      disabled={!activeChart && !isMergedViewActive}
-                      menu={{
-                        items: [
-                          {
-                            key: 'qr',
-                            icon: <QrcodeOutlined />,
-                            label: isMergedViewActive
-                              ? '导出合并结果二维码（单向快照，不含源记录）'
-                              : '导出二维码',
-                          },
-                        ],
-                        onClick: ({ key }) => {
-                          if (key === 'qr') {
-                            setExportQrData(
-                              isMergedViewActive && activeMergedDerived
-                                ? activeMergedDerived.data
-                                : latestChartDataRef.current,
-                            );
-                            setExportQrMerged(isMergedViewActive);
-                            setExportQrOpen(true);
-                            if (!isMergedViewActive && activeChart) {
-                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
-                                () => undefined
+                    <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
+                      <Dropdown
+                        disabled={!activeChart && !isMergedViewActive}
+                        menu={{
+                          items: [
+                            {
+                              key: 'qr',
+                              icon: <QrcodeOutlined />,
+                              label: isMergedViewActive
+                                ? '导出合并结果二维码（单向快照，不含源记录）'
+                                : '导出二维码',
+                            },
+                          ],
+                          onClick: ({ key }) => {
+                            if (key === 'qr') {
+                              setExportQrData(
+                                isMergedViewActive && activeMergedDerived
+                                  ? activeMergedDerived.data
+                                  : latestChartDataRef.current,
                               );
+                              setExportQrMerged(isMergedViewActive);
+                              setExportQrOpen(true);
+                              if (!isMergedViewActive && activeChart) {
+                                void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
+                                  () => undefined
+                                );
+                              }
                             }
-                          }
-                        },
-                      }}
-                    >
-                      <Button>
-                        导出 <DownOutlined />
-                      </Button>
-                    </Dropdown>
-                    <Tooltip title="打印">
+                          },
+                        }}
+                      >
+                        <Button>
+                          导出 <DownOutlined />
+                        </Button>
+                      </Dropdown>
+                    </Tooltip>
+                    <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : '打印'}>
                       <Button
                         icon={<PrinterOutlined />}
                         aria-label="打印"
@@ -3281,7 +3456,7 @@ export default function App({
                         }}
                       />
                     </Tooltip>
-                    <Tooltip title="保存">
+                    <Tooltip title={!activeChart ? '请先选择或新建检查表' : '保存'}>
                       <Button
                         type="primary"
                         icon={<SaveOutlined />}
@@ -3316,16 +3491,47 @@ export default function App({
                     />
                   ) : null}
                   {!activeChart && !isMergedViewActive ? (
-                    <Card>
-                      <Empty description="该患者暂无牙周检查表">
-                        <Button
-                          type="primary"
-                          icon={<PlusOutlined />}
-                          disabled={readOnly}
-                          onClick={() => setNewChartModalOpen(true)}
-                        >
-                          立即新建检查表
-                        </Button>
+                    <Card className="chart-empty-card">
+                      <Empty
+                        description={
+                          <div className="chart-empty-copy">
+                            <strong>
+                              {activePatient.charts.length === 0
+                                ? '暂无检查表'
+                                : '请选择或新建牙周检查表'}
+                            </strong>
+                            <p>
+                              {activePatient.charts.length === 0
+                                ? `「${activePatient.name}」还没有牙周检查记录，可新建空白检查表或通过扫码直接新建。`
+                                : `已进入「${activePatient.name}」档案；为避免误改历史记录，未自动打开最近一次检查。`}
+                            </p>
+                          </div>
+                        }
+                      >
+                        <Space wrap style={{ justifyContent: 'center' }}>
+                          <Button
+                            type="primary"
+                            icon={<PlusOutlined />}
+                            disabled={readOnly}
+                            onClick={() => setNewChartModalOpen(true)}
+                          >
+                            新建今日检查
+                          </Button>
+                          {activePatient.charts.length > 0 ? (
+                            <Button
+                              onClick={() => void loadChartDetail(activePatient.charts[0].id)}
+                            >
+                              打开最近记录（{activePatient.charts[0].chart_date}）
+                            </Button>
+                          ) : null}
+                          <Button
+                            icon={<ScanOutlined />}
+                            disabled={readOnly}
+                            onClick={() => setScanQrOpen(true)}
+                          >
+                            扫码新建
+                          </Button>
+                        </Space>
                       </Empty>
                     </Card>
                   ) : isMergedViewActive && activeMergedView && activeMergedDerived ? (
@@ -3634,6 +3840,10 @@ export default function App({
         onClose={() => setScanQrOpen(false)}
         hasActiveChart={activeChart != null && !activeMergedViewId}
         mergedViewActive={Boolean(activeMergedViewId)}
+        readOnly={readOnly}
+        targetChartDate={activeChart && !activeMergedViewId ? chartDate : null}
+        targetChartData={activeChart && !activeMergedViewId ? currentChartData : null}
+        targetPra={activeChart && !activeMergedViewId ? praInputs : null}
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />
