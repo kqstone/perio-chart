@@ -91,7 +91,6 @@ import {
   type ChartUpdatePayload,
   type PatientDetail,
   type PatientPayload,
-  type PatientExportPackage,
   type PatientImportConflictStrategy,
   type PatientSummary,
   type HospitalOpenRequest,
@@ -125,8 +124,13 @@ import {
   clearMergedCollapsed,
   mergedViewFromRecord,
   saveMergedCollapsed,
-  validatePatientExportPackage,
 } from './mergedViewPersistence';
+import {
+  planImportBatch,
+  type DetectedImportFormat,
+  type ImportBatchPlan,
+  type ImportSourceFile,
+} from './importCompat';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
 import {
   getLocalTodayDate,
@@ -253,10 +257,10 @@ export default function App({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedPatientIds, setSelectedPatientIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
-  const [importState, setImportState] = useState<{
-    pkg: PatientExportPackage;
-    fileName: string;
-    strategy: PatientImportConflictStrategy;
+  const [importState, setImportState] = useState<{ plan: ImportBatchPlan } | null>(null);
+  const [importConflict, setImportConflict] = useState<{
+    conflicts: Array<{ record_no: string; name: string }>;
+    strategy: 'overwrite' | 'rename';
   } | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const listSeqRef = useRef(0);
@@ -1425,25 +1429,37 @@ export default function App({
     }
   };
 
-  const handleImportFile = async (file: File) => {
-    try {
-      const pkg = JSON.parse(await file.text()) as PatientExportPackage;
-      // v1 (charts only) and v2 (with merged_views) both import; broken
-      // merged-view references block the whole package (see
-      // validatePatientExportPackage).
-      const invalid = validatePatientExportPackage(pkg);
-      if (invalid) throw new Error(invalid);
-      setImportState({ pkg, fileName: file.name, strategy: 'skip' });
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '读取导入文件失败');
-    }
+  const handleImportFiles = async (fileList: FileList | File[]) => {
+    const selected = Array.from(fileList);
+    if (selected.length === 0) return;
+    const sources: ImportSourceFile[] = await Promise.all(
+      selected.map(async (file) => {
+        try {
+          return { name: file.name, text: await file.text() };
+        } catch (err) {
+          return {
+            name: file.name,
+            text: '',
+            readError: err instanceof Error ? err.message : '读取失败',
+          };
+        }
+      }),
+    );
+    const plan = planImportBatch(sources);
+    setImportState({ plan });
   };
 
-  const handleBatchImport = async () => {
-    if (!importState) return;
+  const executeImport = async (strategy: PatientImportConflictStrategy) => {
+    if (!importState?.plan.package) return;
+    const skippedFilesCount = importState.plan.failedFiles.length;
     setBatchBusy(true);
     try {
-      const result = await importPatients(importState.pkg, importState.strategy, isDesktopApp ? undefined : lockHolderId());
+      const result = await importPatients(
+        importState.plan.package,
+        strategy,
+        isDesktopApp ? undefined : lockHolderId(),
+      );
+      setImportConflict(null);
       setImportState(null);
       void loadFirstPage(searchQuery);
       modal.info({
@@ -1454,6 +1470,11 @@ export default function App({
               新导入 {result.imported} 位，覆盖 {result.overwritten} 位，改号导入{' '}
               {result.renamed} 位，跳过 {result.skipped} 位，共 {result.charts} 张检查表。
             </p>
+            {skippedFilesCount > 0 ? (
+              <p style={{ color: '#cf1322', marginBottom: 8 }}>
+                另有 {skippedFilesCount} 个文件解析失败，未纳入本次导入。
+              </p>
+            ) : null}
             {result.details.filter((d) => d.status !== 'imported').length ? (
               <ul style={{ paddingLeft: 18, marginBottom: 0 }}>
                 {result.details
@@ -1474,6 +1495,31 @@ export default function App({
     } finally {
       setBatchBusy(false);
     }
+  };
+
+  const handleBatchImport = async () => {
+    if (!importState?.plan.package) return;
+    setBatchBusy(true);
+    try {
+      const conflicts: Array<{ record_no: string; name: string }> = [];
+      for (const patient of importState.plan.package.patients) {
+        if (!patient.record_no) continue;
+        const page = await fetchPatientsPage(patient.record_no, 20, 0);
+        if (page.items.some((item) => item.record_no === patient.record_no)) {
+          conflicts.push({ record_no: patient.record_no, name: patient.name });
+        }
+      }
+      if (conflicts.length > 0) {
+        setImportConflict({ conflicts, strategy: 'rename' });
+        return;
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '检查病历号失败');
+      return;
+    } finally {
+      setBatchBusy(false);
+    }
+    await executeImport('skip');
   };
 
   const handleBatchDelete = () => {
@@ -2694,12 +2740,13 @@ export default function App({
                 <input
                   ref={importFileRef}
                   type="file"
-                  accept=".json,application/json"
+                  accept=".json,.txt,application/json,text/plain"
+                  multiple
                   hidden
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
+                    const files = e.target.files ? Array.from(e.target.files) : [];
                     e.target.value = '';
-                    if (file) void handleImportFile(file);
+                    if (files.length > 0) void handleImportFiles(files);
                   }}
                 />
               </div>
@@ -3735,40 +3782,183 @@ export default function App({
       <Modal
         open={importState !== null}
         title="批量导入患者"
+        width={680}
         okText="开始导入"
         cancelText="取消"
         confirmLoading={batchBusy}
+        okButtonProps={{ disabled: !importState?.plan.package }}
         onCancel={() => setImportState(null)}
         onOk={() => void handleBatchImport()}
       >
-        {importState ? (
+        {importState ? (() => {
+          const { plan } = importState;
+          const { summary } = plan;
+          const formatLabel = (fmt: DetectedImportFormat) => {
+            if (fmt === 'perio-chart-v1') return { text: '自有 v1', color: 'blue' };
+            if (fmt === 'perio-chart-v2') return { text: '自有 v2', color: 'geekblue' };
+            if (fmt === 'periochart.flat.v3') return { text: 'flat.v3', color: 'purple' };
+            return { text: '未识别', color: 'red' };
+          };
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 13 }}>
+                共选择 <strong>{summary.totalFiles}</strong> 个文件（成功 {summary.succeededFiles} 个
+                {summary.failedFiles > 0 ? (
+                  <>
+                    ，<span style={{ color: '#cf1322' }}>失败 {summary.failedFiles} 个</span>
+                  </>
+                ) : null}
+                ）；聚类后 <strong>{summary.patientCount}</strong> 位患者、
+                <strong>{summary.chartCount}</strong> 张检查表
+                {summary.mergedViewCount > 0 ? `、${summary.mergedViewCount} 个合并视图` : ''}
+                {summary.deduplicatedChartCount > 0
+                  ? `（同日重复去重 ${summary.deduplicatedChartCount} 张）`
+                  : ''}
+                {summary.sameDayCoexistCount > 0
+                  ? `（同日并存 ${summary.sameDayCoexistCount} 张）`
+                  : ''}
+                。
+              </div>
+
+              {plan.failedFiles.length > 0 ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={`${plan.failedFiles.length} 个文件解析失败（不影响其余文件导入）`}
+                  description={
+                    <ul style={{ paddingLeft: 18, margin: '4px 0 0', maxHeight: 110, overflowY: 'auto' }}>
+                      {plan.failedFiles.map((f, idx) => (
+                        <li key={`${f.fileName}-${idx}`}>
+                          <strong>{f.fileName}</strong>：{f.error || '未知错误'}
+                        </li>
+                      ))}
+                    </ul>
+                  }
+                />
+              ) : null}
+
+              <div>
+                <div style={{ fontWeight: 500, marginBottom: 6 }}>
+                  文件解析清单（{plan.files.length}）
+                </div>
+                <div
+                  style={{
+                    maxHeight: 160,
+                    overflowY: 'auto',
+                    border: '1px solid #f0f0f0',
+                    borderRadius: 6,
+                    padding: '6px 10px',
+                    background: '#fafafa',
+                  }}
+                >
+                  {plan.files.map((f, idx) => {
+                    const tag = formatLabel(f.format);
+                    return (
+                      <div
+                        key={`${f.fileName}-${idx}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '4px 0',
+                          borderBottom: idx === plan.files.length - 1 ? 'none' : '1px solid #f0f0f0',
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <Tag color={tag.color} style={{ marginRight: 6 }}>
+                            {tag.text}
+                          </Tag>
+                          <span title={f.fileName}>{f.fileName}</span>
+                        </div>
+                        <div style={{ flexShrink: 0, color: f.status === 'error' ? '#cf1322' : '#595959' }}>
+                          {f.status === 'error'
+                            ? '失败'
+                            : `${f.patientCount} 患者 / ${f.chartCount} 检查${
+                                f.mergedViewCount > 0 ? ` / ${f.mergedViewCount} 合并视图` : ''
+                              }`}
+                          {f.warnings.length > 0 ? (
+                            <Tag color="gold" style={{ marginLeft: 6, marginRight: 0 }}>
+                              {f.warnings.length} 告警
+                            </Tag>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {plan.warnings.length > 0 ? (
+                <div>
+                  <div style={{ fontWeight: 500, marginBottom: 6 }}>
+                    导入告警与提示（{plan.warnings.length}）
+                  </div>
+                  <div
+                    style={{
+                      maxHeight: 200,
+                      overflowY: 'auto',
+                      border: '1px solid #ffe58f',
+                      borderRadius: 6,
+                      padding: '6px 10px',
+                      background: '#fffbe6',
+                      fontSize: 12,
+                    }}
+                  >
+                    <ul style={{ paddingLeft: 18, margin: 0 }}>
+                      {plan.warnings.map((w, idx) => (
+                        <li key={`${w.fileName}-${w.code}-${idx}`} style={{ marginBottom: 4 }}>
+                          <Tag
+                            color={w.severity === 'warn' ? 'orange' : 'default'}
+                            style={{ marginRight: 6 }}
+                          >
+                            {w.severity === 'warn' ? '告警' : '提示'}
+                          </Tag>
+                          <span style={{ color: '#8c8c8c', marginRight: 6 }}>[{w.fileName}]</span>
+                          <span>{w.message}</span>
+                          {w.detail ? (
+                            <span style={{ color: '#8c8c8c', marginLeft: 6 }}>（{w.detail}）</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : null}
+
+            </div>
+          );
+        })() : null}
+      </Modal>
+      <Modal
+        open={importConflict !== null}
+        title="病历号已存在"
+        okText="确认导入"
+        cancelText="取消"
+        confirmLoading={batchBusy}
+        onCancel={() => setImportConflict(null)}
+        onOk={() => importConflict && void executeImport(importConflict.strategy)}
+      >
+        {importConflict ? (
           <div>
-            <p>
-              文件 {importState.fileName}：共 {importState.pkg.patients.length} 位患者、
-              {importState.pkg.patients.reduce((sum, item) => sum + item.charts.length, 0)}{' '}
-              张检查表
-              {(() => {
-                const mergedCount = importState.pkg.patients.reduce(
-                  (sum, item) => sum + (item.merged_views?.length ?? 0),
-                  0,
-                );
-                return mergedCount > 0 ? `、${mergedCount} 个合并视图` : '';
-              })()}
-              。
-            </p>
-            <p>病历号已存在时：</p>
+            <p>以下 {importConflict.conflicts.length} 位患者的病历号已存在，请选择处理方式：</p>
+            <ul style={{ paddingLeft: 18, maxHeight: 140, overflowY: 'auto' }}>
+              {importConflict.conflicts.map((c) => (
+                <li key={c.record_no}>{c.record_no}（{c.name}）</li>
+              ))}
+            </ul>
             <Radio.Group
-              value={importState.strategy}
+              value={importConflict.strategy}
               onChange={(e) =>
-                setImportState((prev) =>
-                  prev ? { ...prev, strategy: e.target.value as PatientImportConflictStrategy } : prev
+                setImportConflict((prev) =>
+                  prev ? { ...prev, strategy: e.target.value as 'overwrite' | 'rename' } : prev,
                 )
               }
             >
               <Space direction="vertical">
-                <Radio value="skip">跳过该患者（默认）</Radio>
-                <Radio value="overwrite">覆盖现有患者及其全部检查表</Radio>
                 <Radio value="rename">改病历号后导入（加“-导入”后缀）</Radio>
+                <Radio value="overwrite">覆盖现有患者及其全部检查表</Radio>
               </Space>
             </Radio.Group>
           </div>
