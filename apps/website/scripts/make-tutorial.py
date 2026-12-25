@@ -9,9 +9,8 @@ total length follows the spoken script.
 
 Narration: Microsoft Edge neural TTS via the open-source edge-tts
 client (voice zh-CN-XiaoxiaoNeural), synthesized at build time; no
-recorded human voice. Background music is a slow chord pad synthesized
-procedurally below -- no third-party audio, no licensing question.
-Music is ducked under the voice with sidechain compression.
+recorded human voice. Narration only, no background music (user
+decision 2026-12-26: music buried the voice in the previous cut).
 
 Usage:
   pip install edge-tts   # plus ffmpeg on PATH
@@ -24,12 +23,9 @@ Output: H.264 High yuv420p + AAC stereo, faststart.
 import argparse
 import asyncio
 import json
-import math
 import os
-import struct
 import subprocess
 import tempfile
-import wave
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -133,31 +129,6 @@ def outro_card(path):
     im.save(path)
 
 
-def synth_pad(path, total):
-    """Slow A-F-C-G chord pad; original to this project, kept quiet."""
-    sr = 44100
-    chords = [[110.0, 164.81, 220.0, 261.63],
-              [87.31, 130.81, 174.61, 220.0],
-              [130.81, 196.0, 261.63, 329.63],
-              [98.0, 146.83, 196.0, 246.94]]
-    chord_len = 8.0
-    with wave.open(path, "w") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        frames = bytearray()
-        for n in range(int(sr * total)):
-            t = n / sr
-            idx = int(t / chord_len) % 4
-            ph = (t % chord_len) / chord_len
-            env = min(1.0, ph / 0.18, (1 - ph) / 0.18 + 0.25)
-            v = sum(math.sin(2 * math.pi * f * t) for f in chords[idx]) / 4
-            v += 0.35 * math.sin(2 * math.pi * chords[idx][0] / 2 * t)
-            fade = min(1.0, t / 1.5, max(0.0, (total - t) / 2.5))
-            frames += struct.pack(
-                "<h", int(max(-1, min(1, v * env * fade)) * 5200))
-        w.writeframes(bytes(frames))
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -182,16 +153,12 @@ def main():
     durations.append(outro_dur)
     acc += outro_dur
 
-    music = os.path.join(tmp, "pad.wav")
-    synth_pad(music, acc)
-
     # Single encode pass: trim+stretch each source segment, concat,
-    # narration per segment, music ducked under voice.
+    # narration per segment. No background music.
     inputs = ["-i", args.source, "-loop", "1", "-framerate", "30",
               "-t", f"{outro_dur:.3f}", "-i", outro]
     for v in voices:
         inputs += ["-i", v]
-    inputs += ["-i", music]
     n = len(SEGMENTS)
     filt = [f"[0:v]split={n}" + "".join(f"[s{i}]" for i in range(n))]
     for i, (start, dur, _t) in enumerate(SEGMENTS):
@@ -209,14 +176,10 @@ def main():
     for i in range(n + 1):
         filt.append(
             f"[{2 + i}:a]aresample=44100,adelay=400|400,apad,"
-            f"atrim=0:{durations[i]:.3f}[a{i}]")
+            f"atrim=0:{durations[i]:.3f},asetpts=PTS-STARTPTS[a{i}]")
     filt.append("".join(f"[a{i}]" for i in range(n + 1))
                 + f"concat=n={n + 1}:v=0:a=1[voice]")
-    filt.append(f"[{2 + n + 1}:a]aresample=44100,volume=0.55[mus]")
-    filt.append("[mus][voice]sidechaincompress=threshold=0.03:ratio=8"
-                ":attack=80:release=600[ducked]")
-    filt.append("[voice][ducked]amix=inputs=2:duration=first"
-                ":dropout_transition=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]")
+    filt.append("[voice]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]")
 
     out_mp4 = os.path.join(PUB, "videos", "tutorial-full.mp4")
     run(["ffmpeg", "-y", "-v", "error", *inputs,
@@ -226,6 +189,16 @@ def main():
          "-level", "4.0", "-pix_fmt", "yuv420p", "-crf", "23",
          "-preset", "veryfast", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
          "-movflags", "+faststart", out_mp4])
+    # Guard against the 2026-12-26 bug where the final mux silently
+    # carried only the music pad (120s) instead of the narration:
+    # the audio stream must span the whole video.
+    audio_dur = float(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=duration", "-of", "csv=p=0", out_mp4]))
+    if abs(audio_dur - acc) > 1.5:
+        raise SystemExit(
+            f"audio stream {audio_dur:.1f}s != video {acc:.1f}s; "
+            "narration mux failed, do not ship")
     run(["ffmpeg", "-y", "-v", "error", "-ss", f"{starts[1] + 4:.2f}",
          "-i", out_mp4, "-frames:v", "1", "-vf", "format=yuvj420p",
          os.path.join(PUB, "videos", "tutorial-full-poster.jpg")])
