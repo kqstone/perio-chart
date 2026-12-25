@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Modal, Radio, Select } from 'antd';
 import type { ChartSummary } from './api';
+import { getLocalTodayDate } from './chartGuards';
 
 interface NewChartModalProps {
   open: boolean;
@@ -19,13 +20,13 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
   onCancel,
   onSubmit,
 }) => {
-  const [chartDate, setChartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [chartDate, setChartDate] = useState(() => getLocalTodayDate());
   const [mode, setMode] = useState<'blank' | 'copy'>('blank');
   const [sourceChartId, setSourceChartId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) return;
-    setChartDate(new Date().toISOString().slice(0, 10));
+    setChartDate(getLocalTodayDate());
     if (existingCharts.length > 0) {
       setMode('copy');
       setSourceChartId(existingCharts[0].id);
