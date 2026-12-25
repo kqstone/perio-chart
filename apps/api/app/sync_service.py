@@ -26,8 +26,21 @@ from app.audit import (
     summarize,
 )
 from app.config import settings
+from app.merged_views import (
+    MergedViewError,
+    cascade_delete_patient_merged_views,
+    check_source_charts,
+    conflicting_active_views,
+    diff_merged_view_states,
+    merged_view_state,
+    normalize_source_ids,
+    validate_strategy,
+    view_source_ids,
+    views_using_chart,
+)
 from app.models import (
     Chart,
+    MergedView,
     Patient,
     PatientEditLock,
     SyncChangelog,
@@ -40,7 +53,9 @@ from app.sync_changelog import (
     append_changelog,
     chart_fields,
     diff_chart_fields,
+    diff_merged_view_fields,
     diff_patient_fields,
+    merged_view_fields,
     patient_fields,
     serialize_value,
 )
@@ -51,7 +66,7 @@ logger = logging.getLogger(__name__)
 SYNC_CONFLICT_NAMESPACE = uuid.UUID("a3b5c7d9-1e2f-4a6b-8c9d-0e1f2a3b4c5d")
 USER_SETTING_NS = uuid.UUID("b4c6d8e0-2f3a-4b5c-9d0e-1f2a3b4c5d6e")
 
-ENTITY_ORDER: tuple[str, ...] = ("patient", "chart", "app_setting")
+ENTITY_ORDER: tuple[str, ...] = ("patient", "chart", "merged_view", "app_setting")
 
 VALID_GENDERS = frozenset({"male", "female", ""})
 VALID_SMOKING = frozenset({"", "none", "light", "heavy"})
@@ -72,11 +87,15 @@ CHART_WHITELIST = frozenset(
         "visible_items",
     }
 )
+MERGED_VIEW_WHITELIST = frozenset(
+    {"patient_id", "source_ids", "display_date", "strategy", "resolutions"}
+)
 SETTING_WHITELIST = frozenset({"key", "value"})
 
 ENTITY_WHITELISTS = {
     "patient": PATIENT_WHITELIST,
     "chart": CHART_WHITELIST,
+    "merged_view": MERGED_VIEW_WHITELIST,
     "app_setting": SETTING_WHITELIST,
 }
 
@@ -186,6 +205,8 @@ def _model_for_type(entity_type: str):
         return Patient
     if entity_type == "chart":
         return Chart
+    if entity_type == "merged_view":
+        return MergedView
     return UserSetting
 
 
@@ -230,6 +251,24 @@ def _serialize_chart_row(c: Chart) -> dict[str, Any]:
     return row
 
 
+def _serialize_merged_view_row(v: MergedView) -> dict[str, Any]:
+    row = {
+        "id": str(v.id),
+        "patient_id": str(v.patient_id),
+        "source_ids": view_source_ids(v),
+        "display_date": v.display_date.isoformat() if v.display_date else None,
+        "strategy": v.strategy,
+        "resolutions": copy.deepcopy(v.resolutions or {}),
+        "conflict_of_id": str(v.conflict_of_id) if v.conflict_of_id else None,
+        "version": int(v.version or 1),
+        "created_at": v.created_at.isoformat() if v.created_at else None,
+        "updated_at": v.updated_at.isoformat() if v.updated_at else None,
+    }
+    if v.deleted_at is not None:
+        row["deleted_at"] = v.deleted_at.isoformat()
+    return row
+
+
 def _serialize_setting_row(s: UserSetting) -> dict[str, Any]:
     row = {
         "id": str(s.id),
@@ -270,10 +309,24 @@ def _compute_client_wins(
     server_updated_at: datetime,
 ) -> bool:
     """Apply contract 6.6(1) clock-skew compensation with 1s server-wins tie-break."""
-    skew = server_now - client_sent_at
-    effective_client_ts = min(client_updated_at + skew, server_now)
+    effective_client_ts = _effective_client_ts(
+        server_now=server_now,
+        client_sent_at=client_sent_at,
+        client_updated_at=client_updated_at,
+    )
     diff_seconds = (effective_client_ts - _as_utc(server_updated_at)).total_seconds()
     return diff_seconds > 1.0
+
+
+def _effective_client_ts(
+    *,
+    server_now: datetime,
+    client_sent_at: datetime,
+    client_updated_at: datetime,
+) -> datetime:
+    """Client timestamp translated onto the server clock (contract 6.6)."""
+    skew = server_now - client_sent_at
+    return min(client_updated_at + skew, server_now)
 
 
 def _is_retryable_db_error(exc: BaseException) -> bool:
@@ -432,6 +485,74 @@ def _validate_chart_patch(patch: dict[str, Any], *, is_create: bool) -> dict[str
     return out
 
 
+def _validate_merged_view_patch(patch: dict[str, Any], *, is_create: bool) -> dict[str, Any]:
+    _check_patch_keys("merged_view", patch)
+    out: dict[str, Any] = {}
+
+    if "patient_id" in patch:
+        try:
+            out["patient_id"] = _parse_uuid(patch["patient_id"])
+        except Exception:
+            raise _RejectMutation("VALIDATION_ERROR", "patient_id 必须为有效 UUID")
+    elif is_create:
+        raise _RejectMutation("VALIDATION_ERROR", "新建合并视图缺少必填字段: patient_id")
+
+    if "source_ids" in patch:
+        try:
+            out["source_ids"] = normalize_source_ids(patch["source_ids"])
+        except MergedViewError as exc:
+            raise _RejectMutation(exc.code, exc.message)
+    elif is_create:
+        raise _RejectMutation("VALIDATION_ERROR", "新建合并视图缺少必填字段: source_ids")
+
+    if "display_date" in patch:
+        v = patch["display_date"]
+        if not isinstance(v, str) or len(v.strip()) != 10:
+            raise _RejectMutation("VALIDATION_ERROR", "display_date 必须为 YYYY-MM-DD 格式")
+        try:
+            out["display_date"] = date.fromisoformat(v.strip())
+        except ValueError:
+            raise _RejectMutation("VALIDATION_ERROR", "display_date 无法解析为日期")
+
+    if "strategy" in patch:
+        try:
+            out["strategy"] = validate_strategy(patch["strategy"])
+        except MergedViewError as exc:
+            raise _RejectMutation(exc.code, exc.message)
+
+    if "resolutions" in patch:
+        v = patch["resolutions"]
+        if not isinstance(v, dict) or len(v) > 5000:
+            raise _RejectMutation("VALIDATION_ERROR", "resolutions 必须为对象")
+        resolutions: dict[str, str] = {}
+        for key, value in v.items():
+            if not isinstance(key, str) or not key or len(key) > 128:
+                raise _RejectMutation("VALIDATION_ERROR", "resolutions 键非法")
+            try:
+                resolutions[key] = str(_parse_uuid(value))
+            except Exception:
+                raise _RejectMutation(
+                    "VALIDATION_ERROR", "resolutions 的值必须为源检查表 UUID"
+                )
+        out["resolutions"] = resolutions
+
+    return out
+
+
+def _merged_view_state_of(view: MergedView) -> dict[str, Any]:
+    return {
+        "patient_id": view.patient_id,
+        "source_ids": view_source_ids(view),
+        "display_date": view.display_date,
+        "strategy": view.strategy,
+        "resolutions": copy.deepcopy(view.resolutions or {}),
+    }
+
+
+def _merged_patch_matches_row(view: MergedView, state: dict[str, Any]) -> bool:
+    return _merged_view_state_of(view) == state
+
+
 def _validate_setting_key(raw_key: Any) -> str:
     if not isinstance(raw_key, str):
         raise _RejectMutation("VALIDATION_ERROR", "key 必须为字符串")
@@ -528,6 +649,18 @@ async def get_preflight(
             )
         ).scalar_one()
     )
+    merged_views_count = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(MergedView)
+                .where(
+                    MergedView.owner_id == ctx.owner_id,
+                    MergedView.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
     settings_count = int(
         (
             await db.execute(
@@ -620,6 +753,36 @@ async def get_preflight(
                         "conflict_of_id": str(cof) if cof else None,
                     }
                 )
+        elif t == "merged_view":
+            stmt = (
+                select(
+                    MergedView.id,
+                    MergedView.patient_id,
+                    MergedView.display_date,
+                    MergedView.version,
+                    MergedView.updated_at,
+                    MergedView.conflict_of_id,
+                )
+                .where(
+                    MergedView.owner_id == ctx.owner_id,
+                    MergedView.deleted_at.is_(None),
+                )
+            )
+            if cur_after is not None:
+                stmt = stmt.where(MergedView.id > cur_after)
+            stmt = stmt.order_by(MergedView.id.asc()).limit(remaining)
+            for vid, pid, ddate, ver, upd, cof in (await db.execute(stmt)).all():
+                items.append(
+                    {
+                        "entity_type": "merged_view",
+                        "entity_id": str(vid),
+                        "patient_id": str(pid),
+                        "display_date": ddate.isoformat() if ddate else None,
+                        "version": int(ver or 1),
+                        "updated_at": upd.isoformat() if upd else None,
+                        "conflict_of_id": str(cof) if cof else None,
+                    }
+                )
         else:
             stmt = (
                 select(
@@ -659,6 +822,7 @@ async def get_preflight(
         "counts": {
             "patients": patients_count,
             "charts": charts_count,
+            "merged_views": merged_views_count,
             "app_settings": settings_count,
         },
         "items": items,
@@ -693,6 +857,8 @@ async def _fetch_snapshot_batch(
             serialized = _serialize_patient_row(r)
         elif entity_type == "chart":
             serialized = _serialize_chart_row(r)
+        elif entity_type == "merged_view":
+            serialized = _serialize_merged_view_row(r)
         else:
             serialized = _serialize_setting_row(r)
         items.append(
@@ -878,7 +1044,7 @@ async def pull_changes(
         has_conflict_copy = any(r.is_conflict_copy for r in group)
         if latest.op == "delete":
             conflict_of_id = None
-            if etype == "chart" and has_conflict_copy:
+            if etype in ("chart", "merged_view") and has_conflict_copy:
                 for r in reversed(group):
                     if r.changed_fields and "conflict_of_id" in r.changed_fields:
                         conflict_of_id = r.changed_fields["conflict_of_id"]
@@ -906,9 +1072,17 @@ async def pull_changes(
                     merged = {}
                 elif r.changed_fields:
                     merged.update(copy.deepcopy(r.changed_fields))
-            conflict_of_id = merged.get("conflict_of_id") if etype == "chart" else None
-            if etype == "chart" and has_conflict_copy and conflict_of_id is None:
-                c_row = await db.get(Chart, eid)
+            conflict_of_id = (
+                merged.get("conflict_of_id")
+                if etype in ("chart", "merged_view")
+                else None
+            )
+            if (
+                etype in ("chart", "merged_view")
+                and has_conflict_copy
+                and conflict_of_id is None
+            ):
+                c_row = await db.get(_model_for_type(etype), eid)
                 if c_row is not None and c_row.owner_id == ctx.owner_id:
                     conflict_of_id = (
                         str(c_row.conflict_of_id) if c_row.conflict_of_id else None
@@ -1150,6 +1324,27 @@ async def _cascade_delete_patient(
     )
     patient.server_seq = p_seq
 
+    deleted_views = await cascade_delete_patient_merged_views(
+        db,
+        owner_id=ctx.owner_id,
+        user=ctx.user,
+        patient_id=patient.id,
+        now=server_now,
+        actor_user_id=ctx.user.id,
+        source_device_id=ctx.device_id,
+        client_mutation_id=mutation_id,
+        audit_metadata={
+            **_audit_metadata(
+                ctx=ctx,
+                mutation_id=mutation_id,
+                client_updated_at=client_updated_at,
+                conflict=conflict,
+            ),
+            "cascaded_from_patient": str(patient.id),
+        },
+        request=request,
+    )
+
     active_charts = list(
         (
             await db.scalars(
@@ -1205,6 +1400,7 @@ async def _cascade_delete_patient(
                     conflict=conflict,
                 ),
                 "chart_count": len(active_charts),
+                "merged_view_count": len(deleted_views),
             },
             new_version=patient.version,
             request=request,
@@ -1742,6 +1938,11 @@ async def _apply_chart_mutation(
             }
         # Normal delete (base_version == version)
         if base_version is not None and base_version == int(existing.version or 1):
+            demoted_ids = await _demote_views_using_chart(
+                db, ctx=ctx, chart=existing, mutation_id=mutation_id,
+                server_now=server_now, client_updated_at=client_updated_at,
+                request=request,
+            )
             base_ver = int(existing.version or 1)
             existing.deleted_at = server_now
             existing.version = base_ver + 1
@@ -1781,7 +1982,7 @@ async def _apply_chart_mutation(
                     new_version=existing.version,
                     request=request,
                 )
-            return {
+            result = {
                 "mutation_id": mutation_id,
                 "status": "applied",
                 "entity_type": "chart",
@@ -1789,6 +1990,9 @@ async def _apply_chart_mutation(
                 "new_version": existing.version,
                 "assigned_seq": seq,
             }
+            if demoted_ids:
+                result["demoted_merged_view_ids"] = demoted_ids
+            return result
 
         # Delete conflict vs active server chart
         client_wins = _compute_client_wins(
@@ -1821,6 +2025,11 @@ async def _apply_chart_mutation(
             client_updated_at=client_updated_at,
             winner="delete",
             resolution="copy_saved",
+            request=request,
+        )
+        demoted_ids = await _demote_views_using_chart(
+            db, ctx=ctx, chart=existing, mutation_id=mutation_id,
+            server_now=server_now, client_updated_at=client_updated_at,
             request=request,
         )
         base_ver = int(existing.version or 1)
@@ -1877,6 +2086,7 @@ async def _apply_chart_mutation(
             "assigned_seq": del_seq,
             "copy_entity_id": str(copy_chart.id),
             "copy_assigned_seq": copy_seq,
+            "demoted_merged_view_ids": demoted_ids,
             "server_row": _serialize_chart_row(existing),
         }
 
@@ -2253,6 +2463,901 @@ async def _apply_chart_mutation(
         "copy_entity_id": str(copy_chart.id),
         "copy_assigned_seq": copy_seq,
         "server_row": _serialize_chart_row(existing),
+    }
+
+
+# ---- Merged-view sync ----------------------------------------------------
+# Offline collisions never reject (a rejected mutation is permanent and
+# would strand the client's queue): the losing proposal is stored as a
+# non-active conflict copy (conflict_of_id set) and reported as
+# conflict_resolved/copy_saved, mirroring chart conflict copies.
+
+
+async def _save_merged_view_conflict_copy(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    state: dict[str, Any],
+    conflict_of_id: uuid.UUID,
+    mutation_id: str,
+    server_now: datetime,
+    client_updated_at: datetime,
+    winner: str,
+    resolution: str,
+    request: Optional[Request],
+    copy_id: Optional[uuid.UUID] = None,
+) -> tuple[MergedView, int]:
+    copy_id = copy_id or _conflict_copy_id(ctx.owner_id, ctx.device_id, mutation_id)
+    existing_copy = await db.get(MergedView, copy_id)
+    if existing_copy is not None and existing_copy.owner_id == ctx.owner_id:
+        return existing_copy, int(existing_copy.server_seq or 0)
+    copy_view = MergedView(
+        id=copy_id,
+        owner_id=ctx.owner_id,
+        patient_id=state["patient_id"],
+        source_ids=list(state["source_ids"]),
+        display_date=state["display_date"],
+        strategy=state["strategy"],
+        resolutions=copy.deepcopy(state["resolutions"]),
+        conflict_of_id=conflict_of_id,
+        version=1,
+        server_seq=0,
+        created_at=server_now,
+        updated_at=server_now,
+        deleted_at=None,
+    )
+    db.add(copy_view)
+    await db.flush()
+    copy_seq = await append_changelog(
+        db,
+        owner_id=ctx.owner_id,
+        entity_type="merged_view",
+        entity_id=copy_view.id,
+        op="upsert",
+        entity_version=1,
+        changed_fields=merged_view_fields(copy_view, include_updated_at=True),
+        actor_user_id=ctx.user.id,
+        source_device_id=ctx.device_id,
+        client_mutation_id=mutation_id,
+        is_conflict_copy=True,
+    )
+    copy_view.server_seq = copy_seq
+    await db.flush()
+    async with safe_audit(db):
+        await record_event(
+            db,
+            owner_id=ctx.owner_id,
+            user=ctx.user,
+            entity_type="merged_view",
+            entity_id=copy_view.id,
+            action="merged_view.create",
+            patient_id=copy_view.patient_id,
+            summary="桌面同步保存合并视图冲突副本",
+            metadata=_audit_metadata(
+                ctx=ctx,
+                mutation_id=mutation_id,
+                client_updated_at=client_updated_at,
+                conflict={
+                    "winner": winner,
+                    "resolution": resolution,
+                    "conflict_of_id": str(conflict_of_id),
+                },
+            ),
+            new_version=1,
+            request=request,
+        )
+    return copy_view, copy_seq
+
+
+async def _demote_merged_view(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    view: MergedView,
+    conflict_of_id: uuid.UUID,
+    mutation_id: str,
+    server_now: datetime,
+    client_updated_at: datetime,
+    winner: str,
+    resolution: str,
+    request: Optional[Request],
+) -> int:
+    """Turn an active view into a non-active conflict copy in place."""
+    before = merged_view_state(view)
+    base_ver = int(view.version or 1)
+    view.conflict_of_id = conflict_of_id
+    view.version = base_ver + 1
+    view.updated_at = server_now
+    await db.flush()
+    seq = await append_changelog(
+        db,
+        owner_id=ctx.owner_id,
+        entity_type="merged_view",
+        entity_id=view.id,
+        op="upsert",
+        entity_version=view.version,
+        changed_fields=merged_view_fields(view, include_updated_at=True),
+        actor_user_id=ctx.user.id,
+        source_device_id=ctx.device_id,
+        client_mutation_id=mutation_id,
+        is_conflict_copy=True,
+    )
+    view.server_seq = seq
+    await db.flush()
+    async with safe_audit(db):
+        await record_event(
+            db,
+            owner_id=ctx.owner_id,
+            user=ctx.user,
+            entity_type="merged_view",
+            entity_id=view.id,
+            action="merged_view.update",
+            patient_id=view.patient_id,
+            summary="桌面同步将合并视图转为冲突副本",
+            changes=diff_merged_view_states(before, merged_view_state(view)),
+            metadata=_audit_metadata(
+                ctx=ctx,
+                mutation_id=mutation_id,
+                client_updated_at=client_updated_at,
+                conflict={
+                    "winner": winner,
+                    "resolution": resolution,
+                    "conflict_of_id": str(conflict_of_id),
+                },
+            ),
+            base_version=base_ver,
+            new_version=view.version,
+            request=request,
+        )
+    return seq
+
+
+async def _demote_views_using_chart(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    chart: Chart,
+    mutation_id: str,
+    server_now: datetime,
+    client_updated_at: datetime,
+    request: Optional[Request],
+) -> list[str]:
+    """Offline source-chart delete wins over active merged views: the
+    views become non-active conflict copies instead of zombies.
+    (Online REST chart delete is refused with 409 instead.)"""
+    demoted: list[str] = []
+    for view in await views_using_chart(
+        db, ctx.owner_id, chart.patient_id, chart.id
+    ):
+        await _demote_merged_view(
+            db,
+            ctx=ctx,
+            view=view,
+            conflict_of_id=view.id,
+            mutation_id=mutation_id,
+            server_now=server_now,
+            client_updated_at=client_updated_at,
+            winner="delete",
+            resolution="source_deleted",
+            request=request,
+        )
+        demoted.append(str(view.id))
+    return demoted
+
+
+async def _merged_domain_problem(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    patient: Patient,
+    state: dict[str, Any],
+    exclude_id: Optional[uuid.UUID],
+) -> tuple[Optional[str], list[MergedView]]:
+    """None when the proposal can be active; else ('source'|'collision',
+    conflicting active views)."""
+    if patient.deleted_at is not None:
+        return "source", []
+    try:
+        await check_source_charts(
+            db, ctx.owner_id, patient.id, list(state["source_ids"])
+        )
+    except MergedViewError:
+        return "source", []
+    conflicts = await conflicting_active_views(
+        db,
+        ctx.owner_id,
+        patient.id,
+        list(state["source_ids"]),
+        exclude_id=exclude_id,
+    )
+    if conflicts:
+        return "collision", conflicts
+    return None, []
+
+
+def _incoming_wins_over(
+    *,
+    effective_ts: datetime,
+    entity_id: uuid.UUID,
+    conflicts: list[MergedView],
+) -> bool:
+    """Deterministic same-source arbitration: newer updated_at wins,
+    ties break on the larger entity id (lexicographic)."""
+    for view in conflicts:
+        server_ts = _as_utc(view.updated_at)
+        if effective_ts > server_ts:
+            continue
+        if effective_ts == server_ts and str(entity_id) > str(view.id):
+            continue
+        return False
+    return True
+
+
+async def _apply_merged_state(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    view: MergedView,
+    state: dict[str, Any],
+    mutation_id: str,
+    server_now: datetime,
+    client_updated_at: datetime,
+    conflict: Optional[dict[str, Any]],
+    request: Optional[Request],
+    full_fields: bool = False,
+) -> int:
+    before_sync = merged_view_fields(view)
+    before_audit = merged_view_state(view)
+    base_ver = int(view.version or 1)
+    view.source_ids = list(state["source_ids"])
+    view.display_date = state["display_date"]
+    view.strategy = state["strategy"]
+    view.resolutions = copy.deepcopy(state["resolutions"])
+    view.deleted_at = None
+    view.version = base_ver + 1
+    view.updated_at = server_now
+    await db.flush()
+    changed = (
+        merged_view_fields(view, include_updated_at=True)
+        if full_fields
+        else diff_merged_view_fields(
+            before_sync, merged_view_fields(view), updated_at=server_now
+        )
+    )
+    seq = await append_changelog(
+        db,
+        owner_id=ctx.owner_id,
+        entity_type="merged_view",
+        entity_id=view.id,
+        op="upsert",
+        entity_version=view.version,
+        changed_fields=changed,
+        actor_user_id=ctx.user.id,
+        source_device_id=ctx.device_id,
+        client_mutation_id=mutation_id,
+        is_conflict_copy=view.conflict_of_id is not None,
+    )
+    view.server_seq = seq
+    await db.flush()
+    changes = diff_merged_view_states(before_audit, merged_view_state(view))
+    async with safe_audit(db):
+        await record_event(
+            db,
+            owner_id=ctx.owner_id,
+            user=ctx.user,
+            entity_type="merged_view",
+            entity_id=view.id,
+            action="merged_view.update",
+            patient_id=view.patient_id,
+            summary=summarize("merged_view.update", changes),
+            changes=changes,
+            metadata=_audit_metadata(
+                ctx=ctx,
+                mutation_id=mutation_id,
+                client_updated_at=client_updated_at,
+                conflict=conflict,
+            ),
+            base_version=base_ver,
+            new_version=view.version,
+            request=request,
+        )
+    return seq
+
+
+async def _delete_merged_view_row(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    view: MergedView,
+    mutation_id: str,
+    server_now: datetime,
+    client_updated_at: datetime,
+    conflict: Optional[dict[str, Any]],
+    request: Optional[Request],
+) -> int:
+    base_ver = int(view.version or 1)
+    view.deleted_at = server_now
+    view.version = base_ver + 1
+    view.updated_at = server_now
+    seq = await append_changelog(
+        db,
+        owner_id=ctx.owner_id,
+        entity_type="merged_view",
+        entity_id=view.id,
+        op="delete",
+        entity_version=view.version,
+        changed_fields=None,
+        actor_user_id=ctx.user.id,
+        source_device_id=ctx.device_id,
+        client_mutation_id=mutation_id,
+    )
+    view.server_seq = seq
+    await db.flush()
+    async with safe_audit(db):
+        await record_event(
+            db,
+            owner_id=ctx.owner_id,
+            user=ctx.user,
+            entity_type="merged_view",
+            entity_id=view.id,
+            action="merged_view.delete",
+            patient_id=view.patient_id,
+            summary=summarize("merged_view.delete", []),
+            metadata=_audit_metadata(
+                ctx=ctx,
+                mutation_id=mutation_id,
+                client_updated_at=client_updated_at,
+                conflict=conflict,
+            ),
+            base_version=base_ver,
+            new_version=view.version,
+            request=request,
+        )
+    return seq
+
+
+async def _apply_merged_view_mutation(
+    db: AsyncSession,
+    *,
+    ctx: SyncContext,
+    entity_id: uuid.UUID,
+    op: str,
+    base_version: Optional[int],
+    patch: dict[str, Any],
+    mutation_id: str,
+    client_updated_at: datetime,
+    client_sent_at: datetime,
+    server_now: datetime,
+    request: Optional[Request],
+) -> dict[str, Any]:
+    existing = await db.scalar(
+        select(MergedView).where(MergedView.id == entity_id).with_for_update()
+    )
+
+    if op == "delete":
+        if existing is None or existing.owner_id != ctx.owner_id:
+            return {
+                "mutation_id": mutation_id,
+                "status": "applied",
+                "entity_type": "merged_view",
+                "entity_id": str(entity_id),
+                "new_version": None,
+                "assigned_seq": None,
+            }
+        if base_version is not None and base_version > int(existing.version or 1):
+            raise _RejectMutation("VALIDATION_ERROR", "base_version 不能大于服务端当前版本")
+        if existing.deleted_at is not None:
+            return {
+                "mutation_id": mutation_id,
+                "status": "applied",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "new_version": int(existing.version or 1),
+                "assigned_seq": int(existing.server_seq or 0),
+            }
+        if base_version is not None and base_version == int(existing.version or 1):
+            seq = await _delete_merged_view_row(
+                db, ctx=ctx, view=existing, mutation_id=mutation_id,
+                server_now=server_now, client_updated_at=client_updated_at,
+                conflict=None, request=request,
+            )
+            return {
+                "mutation_id": mutation_id,
+                "status": "applied",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "new_version": int(existing.version or 1),
+                "assigned_seq": seq,
+            }
+        # Delete vs newer server edit.
+        client_wins = _compute_client_wins(
+            server_now=server_now,
+            client_sent_at=client_sent_at,
+            client_updated_at=client_updated_at,
+            server_updated_at=existing.updated_at,
+        )
+        if not client_wins:
+            return {
+                "mutation_id": mutation_id,
+                "status": "conflict_resolved",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "winner": "edit",
+                "resolution": "kept_edit",
+                "new_version": int(existing.version or 1),
+                "assigned_seq": int(existing.server_seq or 0),
+                "server_row": _serialize_merged_view_row(existing),
+            }
+        copy_view, copy_seq = await _save_merged_view_conflict_copy(
+            db, ctx=ctx, state=_merged_view_state_of(existing),
+            conflict_of_id=existing.id, mutation_id=mutation_id,
+            server_now=server_now, client_updated_at=client_updated_at,
+            winner="delete", resolution="copy_saved", request=request,
+        )
+        seq = await _delete_merged_view_row(
+            db, ctx=ctx, view=existing, mutation_id=mutation_id,
+            server_now=server_now, client_updated_at=client_updated_at,
+            conflict={
+                "winner": "delete",
+                "resolution": "copy_saved",
+                "copy_entity_id": str(copy_view.id),
+            },
+            request=request,
+        )
+        return {
+            "mutation_id": mutation_id,
+            "status": "conflict_resolved",
+            "entity_type": "merged_view",
+            "entity_id": str(existing.id),
+            "winner": "delete",
+            "resolution": "copy_saved",
+            "new_version": int(existing.version or 1),
+            "assigned_seq": seq,
+            "copy_entity_id": str(copy_view.id),
+            "copy_assigned_seq": copy_seq,
+            "server_row": _serialize_merged_view_row(existing),
+        }
+
+    # op == "upsert"
+    if existing is not None and existing.owner_id != ctx.owner_id:
+        raise _RejectMutation("OWNER_MISMATCH", "实体标识不可用")
+
+    effective_ts = _effective_client_ts(
+        server_now=server_now,
+        client_sent_at=client_sent_at,
+        client_updated_at=client_updated_at,
+    )
+
+    if existing is None:
+        validated = _validate_merged_view_patch(patch, is_create=True)
+        # Lock the patient row (even soft-deleted) to serialise against
+        # concurrent merged-view writes and patient cascade deletes.
+        patient = await db.scalar(
+            select(Patient)
+            .where(Patient.id == validated["patient_id"])
+            .with_for_update()
+        )
+        if patient is None or patient.owner_id != ctx.owner_id:
+            raise _RejectMutation("PARENT_PATIENT_MISSING", "关联患者不存在或已删除")
+        state: dict[str, Any] = {
+            "patient_id": patient.id,
+            "source_ids": validated["source_ids"],
+            "display_date": validated.get("display_date"),
+            "strategy": validated.get("strategy", "worst"),
+            "resolutions": {
+                k: v
+                for k, v in validated.get("resolutions", {}).items()
+                if v in set(validated["source_ids"])
+            },
+        }
+        if state["display_date"] is None:
+            # Default to the earliest live source date; when sources are
+            # already gone the copy still needs a date, so fall back to
+            # the server date.
+            try:
+                charts = await check_source_charts(
+                    db, ctx.owner_id, patient.id, list(state["source_ids"])
+                )
+                state["display_date"] = min(c.chart_date for c in charts)
+            except MergedViewError:
+                state["display_date"] = server_now.date()
+        problem, conflicts = await _merged_domain_problem(
+            db, ctx=ctx, patient=patient, state=state, exclude_id=None
+        )
+        if problem == "source":
+            # Source deleted / patient deleted while offline: source
+            # deletion wins, the proposal is kept as an inactive copy.
+            copy_view, copy_seq = await _save_merged_view_conflict_copy(
+                db, ctx=ctx, state=state, conflict_of_id=entity_id,
+                mutation_id=mutation_id, server_now=server_now,
+                client_updated_at=client_updated_at, winner="delete",
+                resolution="copy_saved", request=request, copy_id=entity_id,
+            )
+            return {
+                "mutation_id": mutation_id,
+                "status": "conflict_resolved",
+                "entity_type": "merged_view",
+                "entity_id": str(entity_id),
+                "winner": "delete",
+                "resolution": "copy_saved",
+                "new_version": int(copy_view.version or 1),
+                "assigned_seq": copy_seq,
+                "copy_entity_id": str(copy_view.id),
+                "copy_assigned_seq": copy_seq,
+                "is_conflict_copy": True,
+                "server_row": _serialize_merged_view_row(copy_view),
+            }
+        demoted_ids: list[str] = []
+        if problem == "collision":
+            if not _incoming_wins_over(
+                effective_ts=effective_ts, entity_id=entity_id, conflicts=conflicts
+            ):
+                winner_view = max(
+                    conflicts, key=lambda v: (_as_utc(v.updated_at), str(v.id))
+                )
+                copy_view, copy_seq = await _save_merged_view_conflict_copy(
+                    db, ctx=ctx, state=state, conflict_of_id=winner_view.id,
+                    mutation_id=mutation_id, server_now=server_now,
+                    client_updated_at=client_updated_at, winner="server",
+                    resolution="copy_saved", request=request, copy_id=entity_id,
+                )
+                return {
+                    "mutation_id": mutation_id,
+                    "status": "conflict_resolved",
+                    "entity_type": "merged_view",
+                    "entity_id": str(entity_id),
+                    "winner": "server",
+                    "resolution": "copy_saved",
+                    "new_version": int(copy_view.version or 1),
+                    "assigned_seq": copy_seq,
+                    "copy_entity_id": str(copy_view.id),
+                    "copy_assigned_seq": copy_seq,
+                    "is_conflict_copy": True,
+                    "winner_entity_id": str(winner_view.id),
+                    "winner_version": int(winner_view.version or 1),
+                    "winner_assigned_seq": int(winner_view.server_seq or 0),
+                    "server_row": _serialize_merged_view_row(winner_view),
+                }
+            for loser in conflicts:
+                await _demote_merged_view(
+                    db, ctx=ctx, view=loser, conflict_of_id=entity_id,
+                    mutation_id=mutation_id, server_now=server_now,
+                    client_updated_at=client_updated_at, winner="client",
+                    resolution="copy_saved", request=request,
+                )
+                demoted_ids.append(str(loser.id))
+        view = MergedView(
+            id=entity_id,
+            owner_id=ctx.owner_id,
+            patient_id=patient.id,
+            source_ids=list(state["source_ids"]),
+            display_date=state["display_date"],
+            strategy=state["strategy"],
+            resolutions=copy.deepcopy(state["resolutions"]),
+            conflict_of_id=None,
+            version=1,
+            server_seq=0,
+            created_at=server_now,
+            updated_at=server_now,
+            deleted_at=None,
+        )
+        db.add(view)
+        await db.flush()
+        seq = await append_changelog(
+            db,
+            owner_id=ctx.owner_id,
+            entity_type="merged_view",
+            entity_id=view.id,
+            op="upsert",
+            entity_version=1,
+            changed_fields=merged_view_fields(view, include_updated_at=True),
+            actor_user_id=ctx.user.id,
+            source_device_id=ctx.device_id,
+            client_mutation_id=mutation_id,
+        )
+        view.server_seq = seq
+        patient.updated_at = server_now
+        await db.flush()
+        async with safe_audit(db):
+            await record_event(
+                db,
+                owner_id=ctx.owner_id,
+                user=ctx.user,
+                entity_type="merged_view",
+                entity_id=view.id,
+                action="merged_view.create",
+                patient_id=patient.id,
+                summary=summarize(
+                    "merged_view.create", [], patient.record_no
+                ),
+                metadata=_audit_metadata(
+                    ctx=ctx,
+                    mutation_id=mutation_id,
+                    client_updated_at=client_updated_at,
+                    conflict=(
+                        {
+                            "winner": "client",
+                            "resolution": "copy_saved",
+                            "copy_entity_ids": demoted_ids,
+                        }
+                        if demoted_ids
+                        else None
+                    ),
+                ),
+                new_version=1,
+                request=request,
+            )
+        if demoted_ids:
+            return {
+                "mutation_id": mutation_id,
+                "status": "conflict_resolved",
+                "entity_type": "merged_view",
+                "entity_id": str(view.id),
+                "winner": "client",
+                "resolution": "copy_saved",
+                "new_version": 1,
+                "assigned_seq": seq,
+                "copy_entity_id": demoted_ids[0],
+                "copy_entity_ids": demoted_ids,
+                "server_row": _serialize_merged_view_row(view),
+            }
+        return {
+            "mutation_id": mutation_id,
+            "status": "applied",
+            "entity_type": "merged_view",
+            "entity_id": str(view.id),
+            "new_version": 1,
+            "assigned_seq": seq,
+        }
+
+    # Existing view owned by ctx.owner_id.
+    if base_version is not None and base_version > int(existing.version or 1):
+        raise _RejectMutation("VALIDATION_ERROR", "base_version 不能大于服务端当前版本")
+    validated = _validate_merged_view_patch(patch, is_create=False)
+    if "patient_id" in validated:
+        if validated["patient_id"] != existing.patient_id:
+            raise _RejectMutation("IMMUTABLE_FIELD", "不允许修改合并视图所属 patient_id")
+        validated.pop("patient_id")
+    patient = await db.scalar(
+        select(Patient).where(Patient.id == existing.patient_id).with_for_update()
+    )
+    if patient is None:
+        raise _RejectMutation("PARENT_PATIENT_MISSING", "关联患者不存在或已删除")
+
+    state = _merged_view_state_of(existing)
+    for key in ("source_ids", "display_date", "strategy", "resolutions"):
+        if key in validated:
+            state[key] = copy.deepcopy(validated[key])
+    # Prune resolutions pointing outside the (possibly new) sources
+    # instead of rejecting: they fall back to the strategy.
+    state["resolutions"] = {
+        k: v
+        for k, v in state["resolutions"].items()
+        if v in set(state["source_ids"])
+    }
+
+    if existing.deleted_at is None and _merged_patch_matches_row(existing, state):
+        return {
+            "mutation_id": mutation_id,
+            "status": "applied",
+            "entity_type": "merged_view",
+            "entity_id": str(existing.id),
+            "new_version": int(existing.version or 1),
+            "assigned_seq": int(existing.server_seq or 0),
+        }
+
+    # Inactive conflict copies stay inactive; edits only update the
+    # backup itself (manual restore creates a fresh active view).
+    if existing.conflict_of_id is not None:
+        if base_version is not None and base_version == int(existing.version or 1) \
+                and existing.deleted_at is None:
+            seq = await _apply_merged_state(
+                db, ctx=ctx, view=existing, state=state,
+                mutation_id=mutation_id, server_now=server_now,
+                client_updated_at=client_updated_at, conflict=None,
+                request=request,
+            )
+            return {
+                "mutation_id": mutation_id,
+                "status": "applied",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "new_version": int(existing.version or 1),
+                "assigned_seq": seq,
+            }
+        client_wins = _compute_client_wins(
+            server_now=server_now,
+            client_sent_at=client_sent_at,
+            client_updated_at=client_updated_at,
+            server_updated_at=existing.updated_at,
+        )
+        if not client_wins:
+            return {
+                "mutation_id": mutation_id,
+                "status": "conflict_resolved",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "winner": "delete" if existing.deleted_at is not None else "server",
+                "resolution": (
+                    "kept_delete" if existing.deleted_at is not None else "kept_server"
+                ),
+                "new_version": int(existing.version or 1),
+                "assigned_seq": int(existing.server_seq or 0),
+                "server_row": _serialize_merged_view_row(existing),
+            }
+        was_deleted = existing.deleted_at is not None
+        seq = await _apply_merged_state(
+            db, ctx=ctx, view=existing, state=state,
+            mutation_id=mutation_id, server_now=server_now,
+            client_updated_at=client_updated_at,
+            conflict={
+                "winner": "edit" if was_deleted else "client",
+                "resolution": "restored_from_delete" if was_deleted else "lww_overwrite",
+            },
+            request=request,
+            full_fields=was_deleted,
+        )
+        return {
+            "mutation_id": mutation_id,
+            "status": "conflict_resolved",
+            "entity_type": "merged_view",
+            "entity_id": str(existing.id),
+            "winner": "edit" if was_deleted else "client",
+            "resolution": "restored_from_delete" if was_deleted else "lww_overwrite",
+            "new_version": int(existing.version or 1),
+            "assigned_seq": seq,
+            "server_row": _serialize_merged_view_row(existing),
+        }
+
+    problem, conflicts = await _merged_domain_problem(
+        db, ctx=ctx, patient=patient, state=state, exclude_id=existing.id
+    )
+
+    async def _proposal_copy(winner: str) -> dict[str, Any]:
+        copy_view, copy_seq = await _save_merged_view_conflict_copy(
+            db, ctx=ctx, state=state, conflict_of_id=existing.id,
+            mutation_id=mutation_id, server_now=server_now,
+            client_updated_at=client_updated_at, winner=winner,
+            resolution="copy_saved", request=request,
+        )
+        return {
+            "mutation_id": mutation_id,
+            "status": "conflict_resolved",
+            "entity_type": "merged_view",
+            "entity_id": str(existing.id),
+            "winner": winner,
+            "resolution": "copy_saved",
+            "new_version": int(existing.version or 1),
+            "assigned_seq": int(existing.server_seq or 0),
+            "copy_entity_id": str(copy_view.id),
+            "copy_assigned_seq": copy_seq,
+            "server_row": _serialize_merged_view_row(existing),
+        }
+
+    # Edit vs delete (server view soft-deleted).
+    if existing.deleted_at is not None:
+        client_wins = _compute_client_wins(
+            server_now=server_now,
+            client_sent_at=client_sent_at,
+            client_updated_at=client_updated_at,
+            server_updated_at=existing.updated_at,
+        )
+        if not client_wins or problem is not None:
+            return await _proposal_copy("delete")
+        seq = await _apply_merged_state(
+            db, ctx=ctx, view=existing, state=state,
+            mutation_id=mutation_id, server_now=server_now,
+            client_updated_at=client_updated_at,
+            conflict={"winner": "edit", "resolution": "restored_from_delete"},
+            request=request, full_fields=True,
+        )
+        return {
+            "mutation_id": mutation_id,
+            "status": "conflict_resolved",
+            "entity_type": "merged_view",
+            "entity_id": str(existing.id),
+            "winner": "edit",
+            "resolution": "restored_from_delete",
+            "new_version": int(existing.version or 1),
+            "assigned_seq": seq,
+            "server_row": _serialize_merged_view_row(existing),
+        }
+
+    # Normal update.
+    if base_version is not None and base_version == int(existing.version or 1):
+        if problem is None:
+            seq = await _apply_merged_state(
+                db, ctx=ctx, view=existing, state=state,
+                mutation_id=mutation_id, server_now=server_now,
+                client_updated_at=client_updated_at, conflict=None,
+                request=request,
+            )
+            return {
+                "mutation_id": mutation_id,
+                "status": "applied",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "new_version": int(existing.version or 1),
+                "assigned_seq": seq,
+            }
+        if problem == "collision" and _incoming_wins_over(
+            effective_ts=effective_ts, entity_id=entity_id, conflicts=conflicts
+        ):
+            demoted_ids = []
+            for loser in conflicts:
+                await _demote_merged_view(
+                    db, ctx=ctx, view=loser, conflict_of_id=existing.id,
+                    mutation_id=mutation_id, server_now=server_now,
+                    client_updated_at=client_updated_at, winner="client",
+                    resolution="copy_saved", request=request,
+                )
+                demoted_ids.append(str(loser.id))
+            seq = await _apply_merged_state(
+                db, ctx=ctx, view=existing, state=state,
+                mutation_id=mutation_id, server_now=server_now,
+                client_updated_at=client_updated_at,
+                conflict={
+                    "winner": "client",
+                    "resolution": "copy_saved",
+                    "copy_entity_ids": demoted_ids,
+                },
+                request=request,
+            )
+            return {
+                "mutation_id": mutation_id,
+                "status": "conflict_resolved",
+                "entity_type": "merged_view",
+                "entity_id": str(existing.id),
+                "winner": "client",
+                "resolution": "copy_saved",
+                "new_version": int(existing.version or 1),
+                "assigned_seq": seq,
+                "copy_entity_id": demoted_ids[0],
+                "copy_entity_ids": demoted_ids,
+                "server_row": _serialize_merged_view_row(existing),
+            }
+        return await _proposal_copy("delete" if problem == "source" else "server")
+
+    # Update vs update conflict.
+    client_wins = _compute_client_wins(
+        server_now=server_now,
+        client_sent_at=client_sent_at,
+        client_updated_at=client_updated_at,
+        server_updated_at=existing.updated_at,
+    )
+    if not client_wins:
+        return await _proposal_copy("server")
+    if problem is not None:
+        return await _proposal_copy("delete" if problem == "source" else "server")
+    copy_view, copy_seq = await _save_merged_view_conflict_copy(
+        db, ctx=ctx, state=_merged_view_state_of(existing),
+        conflict_of_id=existing.id, mutation_id=mutation_id,
+        server_now=server_now, client_updated_at=client_updated_at,
+        winner="client", resolution="copy_saved", request=request,
+    )
+    seq = await _apply_merged_state(
+        db, ctx=ctx, view=existing, state=state,
+        mutation_id=mutation_id, server_now=server_now,
+        client_updated_at=client_updated_at,
+        conflict={
+            "winner": "client",
+            "resolution": "copy_saved",
+            "copy_entity_id": str(copy_view.id),
+        },
+        request=request,
+    )
+    return {
+        "mutation_id": mutation_id,
+        "status": "conflict_resolved",
+        "entity_type": "merged_view",
+        "entity_id": str(existing.id),
+        "winner": "client",
+        "resolution": "copy_saved",
+        "new_version": int(existing.version or 1),
+        "assigned_seq": seq,
+        "copy_entity_id": str(copy_view.id),
+        "copy_assigned_seq": copy_seq,
+        "server_row": _serialize_merged_view_row(existing),
     }
 
 
@@ -2753,6 +3858,20 @@ async def _process_one_mutation(
                     server_now=server_now,
                     request=request,
                 )
+            elif entity_type == "merged_view":
+                result = await _apply_merged_view_mutation(
+                    db,
+                    ctx=ctx,
+                    entity_id=entity_id,
+                    op=op,
+                    base_version=base_version,
+                    patch=patch,
+                    mutation_id=mutation_id,
+                    client_updated_at=client_updated_at,
+                    client_sent_at=client_sent_at,
+                    server_now=server_now,
+                    request=request,
+                )
             else:
                 result = await _apply_setting_mutation(
                     db,
@@ -2851,6 +3970,39 @@ async def push_mutations(
                 "message": f"单批 mutations 数量不能超过 {max_mutations}",
             },
         )
+
+    # Single-batch apply order (only when merged views are involved, so
+    # existing batches keep their exact order): patient upsert -> chart
+    # upsert -> merged_view delete -> merged_view upsert -> chart
+    # delete -> patient delete -> app_setting. This lets one offline
+    # batch create sources + view, or release a view + delete its
+    # sources, without spurious collisions. Stable within each class;
+    # results are matched by mutation_id on the client.
+    if any(
+        isinstance(m, dict) and m.get("entity_type") == "merged_view"
+        for m in mutations
+    ):
+        def _apply_priority(raw: Any) -> int:
+            if not isinstance(raw, dict):
+                return 99
+            etype, op = raw.get("entity_type"), raw.get("op")
+            if etype == "patient" and op == "upsert":
+                return 0
+            if etype == "chart" and op == "upsert":
+                return 1
+            if etype == "merged_view" and op == "delete":
+                return 2
+            if etype == "merged_view" and op == "upsert":
+                return 3
+            if etype == "chart" and op == "delete":
+                return 4
+            if etype == "patient" and op == "delete":
+                return 5
+            if etype == "app_setting":
+                return 6
+            return 99
+
+        mutations = sorted(mutations, key=_apply_priority)
 
     results: list[dict[str, Any]] = []
     for raw in mutations:

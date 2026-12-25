@@ -115,6 +115,59 @@ class Chart(SyncColumns, Base):
     conflict_of_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType, nullable=True)
 
 
+class MergedView(SyncColumns, Base):
+    """Persisted merged-chart view rule (no derived measurements).
+
+    source_ids is the ordered, de-duplicated list of source chart UUIDs
+    (stored as strings); array order is the source order. resolutions
+    maps conflict keys to the chosen source chart UUID string.
+    conflict_of_id marks a non-active conflict copy: such rows never
+    take part in same-source mutual exclusion, patient export or the
+    active merged-view list. It references the active/original view
+    the copy backs up, or the row itself when the view was demoted
+    in place (offline same-source loser / source chart deleted).
+    """
+
+    __tablename__ = "merged_views"
+    __table_args__ = (
+        CheckConstraint(
+            "strategy IN ('worst', 'latest', 'earliest')", name="strategy"
+        ),
+        Index(
+            "ix_merged_views_owner_patient", "owner_id", "patient_id"
+        ),
+        Index(
+            "ix_merged_views_owner_deleted_updated",
+            "owner_id",
+            "deleted_at",
+            "updated_at",
+        ),
+        Index("ix_merged_views_owner_server_seq", "owner_id", "server_seq"),
+        Index(
+            "ix_merged_views_conflict_of_id",
+            "conflict_of_id",
+            postgresql_where=text("conflict_of_id IS NOT NULL"),
+            sqlite_where=text("conflict_of_id IS NOT NULL"),
+        ),
+    )
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False, index=True)
+    patient_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType, ForeignKey("patients.id"), nullable=False
+    )
+    source_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    display_date: Mapped[date] = mapped_column(Date, nullable=False)
+    strategy: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="worst", server_default="worst"
+    )
+    resolutions: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    conflict_of_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUIDType, nullable=True
+    )
+
+
 class PatientEditLock(Base):
     """Web edit lease for one patient (basic info + all charts): opening
     the patient acquires it, the holder may edit, other sessions of the
@@ -403,7 +456,7 @@ class SyncChangelog(Base):
     __tablename__ = "sync_changelog"
     __table_args__ = (
         CheckConstraint(
-            "entity_type IN ('patient', 'chart', 'app_setting')", name="entity_type"
+            "entity_type IN ('patient', 'chart', 'merged_view', 'app_setting')", name="entity_type"
         ),
         CheckConstraint("op IN ('upsert', 'delete')", name="op"),
         Index(

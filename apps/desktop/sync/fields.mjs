@@ -28,9 +28,21 @@ export const SETTING_SYNC_FIELDS = Object.freeze([
   'value',
 ]);
 
+// Merged-view sync fields (entity_type 'merged_view'). SQLite columns
+// `source_ids_json` / `resolutions_json` map to sync fields `source_ids`
+// / `resolutions`. `collapsed` is local UI state and never syncs.
+export const MERGED_VIEW_SYNC_FIELDS = Object.freeze([
+  'patient_id',
+  'source_ids',
+  'display_date',
+  'strategy',
+  'resolutions',
+]);
+
 export const ALL_PATIENT_DIRTY_FIELDS_JSON = JSON.stringify(PATIENT_SYNC_FIELDS);
 export const ALL_CHART_DIRTY_FIELDS_JSON = JSON.stringify(CHART_SYNC_FIELDS);
 export const ALL_SETTING_DIRTY_FIELDS_JSON = JSON.stringify(SETTING_SYNC_FIELDS);
+export const ALL_MERGED_VIEW_DIRTY_FIELDS_JSON = JSON.stringify(MERGED_VIEW_SYNC_FIELDS);
 
 function uniqueFields(items) {
   const seen = new Set();

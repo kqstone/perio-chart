@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.models import Chart, Patient
+from app.models import Chart, MergedView, Patient
 
 
 def patient_summary(patient: Patient, chart_count: int, last_chart_date) -> dict:
@@ -57,4 +57,20 @@ def chart_detail(chart: Chart, patient: Patient) -> dict:
         "patient_name": patient.name,
         "patient_record_no": patient.record_no,
         "data": chart.data or {},
+    }
+
+
+def merged_view_summary(view: MergedView) -> dict:
+    return {
+        "id": str(view.id),
+        "patient_id": str(view.patient_id),
+        "source_ids": [str(s) for s in (view.source_ids or [])],
+        "display_date": view.display_date.isoformat() if view.display_date else None,
+        "strategy": view.strategy,
+        "resolutions": dict(view.resolutions or {}),
+        "conflict_of_id": str(view.conflict_of_id) if view.conflict_of_id else None,
+        "is_conflict_copy": view.conflict_of_id is not None,
+        "version": int(view.version or 1),
+        "created_at": view.created_at.isoformat(),
+        "updated_at": view.updated_at.isoformat(),
     }

@@ -30,7 +30,7 @@ from app.db_compat import patch_sqlite_partial_indexes, sqlite_audit_trigger_ddl
 
 logger = logging.getLogger(__name__)
 
-SQLITE_SCHEMA_VERSION = 2
+SQLITE_SCHEMA_VERSION = 3
 
 # version -> list of SQL statements, applied in order on upgrade.
 # Version 1 is the initial create_all schema; no statements needed.
@@ -66,6 +66,55 @@ SQLITE_MIGRATIONS: dict[int, list[str]] = {
         "CREATE INDEX IF NOT EXISTS ix_charts_conflict_of_id "
         "ON charts (conflict_of_id) WHERE conflict_of_id IS NOT NULL",
         "DROP TABLE IF EXISTS sync_seq_state",
+    ],
+    # Version 3 is merged views (alembic 0010 on PostgreSQL): the new
+    # merged_views table arrives via create_all(checkfirst); what
+    # remains is widening sync_changelog's entity_type CHECK, which
+    # SQLite can only do by rebuilding the table. Fresh databases are
+    # stamped v3 directly and never run this; the rebuild preserves
+    # every changelog row and recreates its indexes.
+    3: [
+        """
+        CREATE TABLE IF NOT EXISTS sync_changelog_v3 (
+            owner_id VARCHAR(32) NOT NULL,
+            seq BIGINT NOT NULL,
+            entity_type VARCHAR(32) NOT NULL,
+            entity_id VARCHAR(32) NOT NULL,
+            op VARCHAR(16) NOT NULL,
+            entity_version INTEGER NOT NULL,
+            changed_fields JSONB,
+            source_device_id VARCHAR(32),
+            actor_user_id VARCHAR(32),
+            client_mutation_id VARCHAR(64),
+            is_conflict_copy BOOLEAN DEFAULT false NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            CONSTRAINT pk_sync_changelog PRIMARY KEY (owner_id, seq),
+            CONSTRAINT entity_type CHECK (
+                entity_type IN ('patient', 'chart', 'merged_view', 'app_setting')
+            ),
+            CONSTRAINT op CHECK (op IN ('upsert', 'delete'))
+        )
+        """,
+        """
+        INSERT INTO sync_changelog_v3 (
+            owner_id, seq, entity_type, entity_id, op, entity_version,
+            changed_fields, source_device_id, actor_user_id,
+            client_mutation_id, is_conflict_copy, created_at
+        )
+        SELECT
+            owner_id, seq, entity_type, entity_id, op, entity_version,
+            changed_fields, source_device_id, actor_user_id,
+            client_mutation_id, is_conflict_copy, created_at
+        FROM sync_changelog
+        """,
+        "DROP TABLE sync_changelog",
+        "ALTER TABLE sync_changelog_v3 RENAME TO sync_changelog",
+        "CREATE INDEX IF NOT EXISTS ix_sync_changelog_owner_entity_seq "
+        "ON sync_changelog (owner_id, entity_type, entity_id, seq DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_sync_changelog_owner_created_at "
+        "ON sync_changelog (owner_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_sync_changelog_created_at "
+        "ON sync_changelog (created_at)",
     ],
 }
 

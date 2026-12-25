@@ -17,6 +17,7 @@ from app.routers import (
     charts,
     config,
     downloads,
+    merged_views,
     oauth,
     patients,
     sso,
@@ -77,4 +78,5 @@ app.include_router(config.router)
 app.include_router(downloads.router)
 app.include_router(patients.router)
 app.include_router(charts.router)
+app.include_router(merged_views.router)
 app.include_router(audit.router)
