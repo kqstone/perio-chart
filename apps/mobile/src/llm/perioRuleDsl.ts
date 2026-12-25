@@ -17,7 +17,7 @@ import { normalizeVoiceText } from './voiceNormalize';
 // 1. Single-source constants, types, and REC/GM sign contract
 // ============================================================================
 
-export type PerioDslField = 'PD' | 'REC' | 'BOP' | 'PLQ' | 'TM' | 'FI' | 'TYPE';
+export type PerioDslField = 'PD' | 'REC' | 'BOP' | 'PLQ' | 'TM' | 'FI' | 'KTW' | 'SUP' | 'TYPE';
 export type DslWriteMode = 'keep' | 'ovr';
 export type DslRandomMode = 's' | 't' | 'adj';
 
@@ -28,6 +28,8 @@ export const ALL_PERIO_DSL_FIELDS: readonly PerioDslField[] = [
   'PLQ',
   'TM',
   'FI',
+  'KTW',
+  'SUP',
   'TYPE',
 ];
 
@@ -39,6 +41,8 @@ export const FIELD_DISPLAY_NAME: Readonly<Record<PerioDslField, string>> = {
   PLQ: 'PI',
   TM: 'MOB',
   FI: 'FURC',
+  KTW: 'KTW',
+  SUP: 'SUP',
   TYPE: 'TYPE',
 };
 
@@ -296,6 +300,22 @@ export interface ParsedDslProgram {
     mode?: DslWriteMode;
     line?: number;
   }>;
+  ktwRules: Array<{
+    teeth: number[];
+    value: number | null;
+    isClear?: boolean;
+    mode?: DslWriteMode;
+    line?: number;
+  }>;
+  supRules: Array<{
+    teeth: number[];
+    sites: SiteCoord[];
+    ops?: FlagOp[];
+    isAllNegative?: boolean;
+    isClear?: boolean;
+    mode?: DslWriteMode;
+    line?: number;
+  }>;
   warnings: string[];
   diagnostics?: DslDiagnostic[];
 }
@@ -504,6 +524,11 @@ const FIELD_ALIAS: Record<string, PerioDslField> = {
   FI: 'FI',
   FURC: 'FI',
   FURCATION: 'FI',
+  KTW: 'KTW',
+  KMW: 'KTW',
+  KERATINIZED: 'KTW',
+  SUP: 'SUP',
+  SUPPURATION: 'SUP',
   TYPE: 'TYPE',
   MISSING: 'TYPE',
 };
@@ -534,6 +559,10 @@ const TOP_LEVEL_COMMANDS = new Set<string>([
   'MOB',
   'FI',
   'FURC',
+  'KTW',
+  'KMW',
+  'SUP',
+  'SUPPURATION',
   'SKIP',
 ]);
 
@@ -1565,7 +1594,7 @@ function isCompoundLineCandidate(text: string): { toothPrefix: string; tail: str
   // Compound form: `<toothSpec> [@OVR|@KEEP] <clause1>[; <clause2>...]`
   // Note: clause1 starts with a known field keyword followed by `:` / `=`, or `SKIP`.
   const match = rest.match(
-    /^([^\s:;]+(?:\s+[^\s:;]+)*?)\s+((?:@(?:OVR|KEEP)\s+)?(?:(?:PD|REC|GM|BOP|PLQ|PI|PLAQUE|TM|MOB|FI|FURC|TYPE)\s*[:=]|SKIP(?:\s*:|\s*;|\s*$)).*)$/i,
+    /^([^\s:;]+(?:\s+[^\s:;]+)*?)\s+((?:@(?:OVR|KEEP)\s+)?(?:(?:PD|REC|GM|BOP|PLQ|PI|PLAQUE|TM|MOB|FI|FURC|KTW|KMW|SUP|SUPPURATION|TYPE)\s*[:=]|SKIP(?:\s*:|\s*;|\s*$)).*)$/i,
   );
   if (!match) return null;
 
@@ -1631,6 +1660,8 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
     plqRules: [],
     tmRules: [],
     fiRules: [],
+    ktwRules: [],
+    supRules: [],
     warnings,
     diagnostics,
   };
@@ -1786,6 +1817,72 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
               program.bopRules.push({ teeth, sites, ops, mode, line });
             } else {
               program.plqRules.push({ teeth, plaqueIndices: plaque, ops, mode, line });
+            }
+          }
+          break;
+        }
+        case 'KTW':
+        case 'KMW': {
+          const valRaw = rhsRaw.trim();
+          const valUpper = valRaw.toUpperCase();
+          if (valRaw === '-' || isClearToken(valUpper)) {
+            program.ktwRules.push({ teeth, value: null, isClear: true, mode, line });
+          } else if (/^\d+$/.test(valRaw)) {
+            const num = Number(valRaw);
+            if (num < 0 || num > 15) {
+              pushDiagnostic(diagnostics, warnings, {
+                code: 'VALUE_OUT_OF_RANGE',
+                severity: 'error',
+                line,
+                tooth: singleTooth,
+                message: `KTW 值超出 0–15 mm 范围: ${valRaw}`,
+              });
+            } else {
+              program.ktwRules.push({ teeth, value: num, mode, line });
+            }
+          } else {
+            pushDiagnostic(diagnostics, warnings, {
+              code: 'INVALID_VALUE',
+              severity: 'error',
+              line,
+              tooth: singleTooth,
+              message: `KTW 须为 0–15 的整数或清空符(-/_): ${valRaw}`,
+            });
+          }
+          break;
+        }
+        case 'SUP':
+        case 'SUPPURATION': {
+          const eqIdx = rhsRaw.indexOf('=');
+          const vPart = (sep === ':' && eqIdx !== -1 ? rhsRaw.slice(eqIdx + 1) : rhsRaw).trim();
+          const vUpper = vPart.toUpperCase();
+          if (isClearToken(vUpper)) {
+            program.supRules.push({ teeth, sites: SITE_MAP.ALL.sites, isClear: true, mode, line });
+          } else if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '0') {
+            program.supRules.push({
+              teeth,
+              sites: SITE_MAP.ALL.sites,
+              isAllNegative: true,
+              ops: [{ sites: SITE_MAP.ALL.sites, plaque: [], value: false }],
+              mode,
+              line,
+            });
+          } else {
+            let ops: FlagOp[] | null = null;
+            let sites: SiteCoord[] = SITE_MAP.ALL.sites;
+            const signed = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, false);
+            if (signed) {
+              ops = signed;
+              sites = signed.flatMap((o) => o.sites);
+            } else if (vPart) {
+              const p = parseSiteSpecInternal(vPart, diagnostics, warnings, line, singleTooth);
+              if (p.validCount > 0) {
+                sites = p.sites;
+                ops = [{ sites: p.sites, plaque: [], value: true }];
+              }
+            }
+            if (ops) {
+              program.supRules.push({ teeth, sites, ops, mode, line });
             }
           }
           break;
@@ -2032,6 +2129,97 @@ export function parsePerioRuleDsl(rawText: string): ParsedDslProgram {
         }
         break;
       }
+      case 'KTW':
+      case 'KMW': {
+        const eqIdx = body.indexOf('=');
+        if (eqIdx === -1) {
+          pushDiagnostic(diagnostics, warnings, {
+            code: 'MISSING_EQUALS',
+            severity: 'error',
+            line,
+            message: `${cmd} 指令缺少 "=": ${stmt}`,
+            hint: `示例: ${cmd}: 16 = 3`,
+          });
+          break;
+        }
+        const teeth = parseToothSpecInternal(body.slice(0, eqIdx), diagnostics, warnings, line);
+        const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
+        const valRaw = body.slice(eqIdx + 1).trim();
+        const valUpper = valRaw.toUpperCase();
+        if (teeth.length > 0) {
+          if (valRaw === '-' || isClearToken(valUpper)) {
+            program.ktwRules.push({ teeth, value: null, isClear: true, mode, line });
+          } else if (/^\d+$/.test(valRaw)) {
+            const num = Number(valRaw);
+            if (num < 0 || num > 15) {
+              pushDiagnostic(diagnostics, warnings, {
+                code: 'VALUE_OUT_OF_RANGE',
+                severity: 'error',
+                line,
+                tooth: singleTooth,
+                message: `KTW 值超出 0–15 mm 范围: ${valRaw}`,
+              });
+            } else {
+              program.ktwRules.push({ teeth, value: num, mode, line });
+            }
+          } else {
+            pushDiagnostic(diagnostics, warnings, {
+              code: 'INVALID_VALUE',
+              severity: 'error',
+              line,
+              tooth: singleTooth,
+              message: `KTW 须为 0–15 的整数或清空符(-/_): ${valRaw}`,
+            });
+          }
+        }
+        break;
+      }
+      case 'SUP':
+      case 'SUPPURATION': {
+        const eqIdx = body.indexOf('=');
+        const teethPart = eqIdx !== -1 ? body.slice(0, eqIdx).trim() : body.trim().split(/\s+/)[0] ?? '';
+        const valPart = eqIdx !== -1 ? body.slice(eqIdx + 1).trim() : body.trim().slice(teethPart.length).trim();
+        const valUpper = valPart.toUpperCase();
+        const teeth = parseToothSpecInternal(teethPart, diagnostics, warnings, line);
+        const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
+        if (teeth.length > 0) {
+          if (isClearToken(valUpper)) {
+            program.supRules.push({ teeth, sites: SITE_MAP.ALL.sites, isClear: true, mode, line });
+          } else if (valUpper === 'NONE' || valUpper === 'NEG' || valUpper === '0') {
+            program.supRules.push({
+              teeth,
+              sites: SITE_MAP.ALL.sites,
+              isAllNegative: true,
+              ops: [{ sites: SITE_MAP.ALL.sites, plaque: [], value: false }],
+              mode,
+              line,
+            });
+          } else {
+            const signed = parseSignedFlagTokens(valPart, diagnostics, warnings, line, singleTooth, false);
+            if (signed) {
+              program.supRules.push({
+                teeth,
+                sites: signed.flatMap((o) => o.sites),
+                ops: signed,
+                mode,
+                line,
+              });
+            } else if (valPart) {
+              const p = parseSiteSpecInternal(valPart, diagnostics, warnings, line, singleTooth);
+              if (p.validCount > 0) {
+                program.supRules.push({
+                  teeth,
+                  sites: p.sites,
+                  ops: [{ sites: p.sites, plaque: [], value: true }],
+                  mode,
+                  line,
+                });
+              }
+            }
+          }
+        }
+        break;
+      }
       case 'TM':
       case 'MOB': {
         const eqIdx = body.indexOf('=');
@@ -2169,6 +2357,13 @@ function resetToothField(tooth: ToothData, field: PerioDslField): void {
       tooth.furcation_buccal = null;
       tooth.furcation_lingual = null;
       break;
+    case 'KTW':
+      tooth.keratinized_tissue_width = null;
+      break;
+    case 'SUP':
+      delete tooth.suppuration_buccal;
+      delete tooth.suppuration_lingual;
+      break;
     case 'TYPE':
       tooth.tooth_type = 'natural';
       break;
@@ -2188,7 +2383,10 @@ export function isToothEmpty(tooth: ToothData): boolean {
     tooth.bleeding_lingual.every((v) => !v) &&
     plaque.every((v) => !v) &&
     (tooth.furcation_buccal ?? []).every((v) => v == null) &&
-    (tooth.furcation_lingual ?? []).every((v) => v == null)
+    (tooth.furcation_lingual ?? []).every((v) => v == null) &&
+    tooth.keratinized_tissue_width == null &&
+    !Array.isArray(tooth.suppuration_buccal) &&
+    !Array.isArray(tooth.suppuration_lingual)
   );
 }
 
@@ -2895,6 +3093,114 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     });
   }
 
+  // 7b. KTW (buccal single integer 0..15, null != 0; preserved on implants, ignored on missing/non-probable)
+  if (scopeFieldsSet.has('KTW')) {
+    for (const rule of program.ktwRules) {
+      const mode = resolveMode(rule.mode);
+      const line = rule.line ?? 1;
+      for (const fdi of rule.teeth) {
+        if (!scopeTeethSet.has(fdi) || isSkipped(fdi, 'KTW')) continue;
+        const tooth = chartData[String(fdi)];
+        if (!tooth) continue;
+        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+          pushDiagnostic(diagnostics, warnings, {
+            code: 'NON_PROBABLE_IGNORED',
+            severity: 'warning',
+            line,
+            tooth: fdi,
+            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 KTW 指令`,
+          });
+          continue;
+        }
+        if (rule.isClear) {
+          tooth.keratinized_tissue_width = null;
+          affectedTeethSet.add(fdi);
+        } else if (mode === 'keep' && tooth.keratinized_tissue_width != null) {
+          noteKeepSkipped(line, fdi, 'KTW');
+        } else {
+          tooth.keratinized_tissue_width = rule.value;
+          affectedTeethSet.add(fdi);
+        }
+      }
+    }
+  } else if (program.ktwRules.length > 0) {
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'OUT_OF_SCOPE',
+      severity: 'warning',
+      line: 1,
+      message: '本次作用域未包含 KTW，角化组织宽度指令已忽略',
+    });
+  }
+
+  // 7c. SUP (6-site boolean; NONE/NEG/0 sets examined all-false, CLEAR removes to undefined unexamined)
+  if (scopeFieldsSet.has('SUP')) {
+    for (const rule of program.supRules) {
+      const mode = resolveMode(rule.mode);
+      const line = rule.line ?? 1;
+      for (const fdi of rule.teeth) {
+        if (!scopeTeethSet.has(fdi) || isSkipped(fdi, 'SUP')) continue;
+        const tooth = chartData[String(fdi)];
+        if (!tooth) continue;
+        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+          pushDiagnostic(diagnostics, warnings, {
+            code: 'NON_PROBABLE_IGNORED',
+            severity: 'warning',
+            line,
+            tooth: fdi,
+            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 SUP 指令`,
+          });
+          continue;
+        }
+        if (rule.isClear) {
+          delete tooth.suppuration_buccal;
+          delete tooth.suppuration_lingual;
+          affectedTeethSet.add(fdi);
+          continue;
+        }
+        if (rule.isAllNegative) {
+          if (
+            mode === 'keep'
+            && (Array.isArray(tooth.suppuration_buccal) || Array.isArray(tooth.suppuration_lingual))
+          ) {
+            noteKeepSkipped(line, fdi, 'SUP');
+            continue;
+          }
+          tooth.suppuration_buccal = [false, false, false];
+          tooth.suppuration_lingual = [false, false, false];
+          affectedTeethSet.add(fdi);
+          continue;
+        }
+        const ops: FlagOp[] = rule.ops ?? [{ sites: rule.sites, plaque: [], value: true }];
+        if (!Array.isArray(tooth.suppuration_buccal)) {
+          tooth.suppuration_buccal = [false, false, false];
+        }
+        if (!Array.isArray(tooth.suppuration_lingual)) {
+          tooth.suppuration_lingual = [false, false, false];
+        }
+        let changed = false;
+        for (const op of ops) {
+          for (const site of op.sites) {
+            const arr = site.side === 'buccal' ? tooth.suppuration_buccal : tooth.suppuration_lingual;
+            if (!op.value && mode === 'keep' && arr[site.index]) {
+              noteKeepSkipped(line, fdi, 'SUP');
+            } else {
+              arr[site.index] = op.value;
+              changed = true;
+            }
+          }
+        }
+        if (changed) affectedTeethSet.add(fdi);
+      }
+    }
+  } else if (program.supRules.length > 0) {
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'OUT_OF_SCOPE',
+      severity: 'warning',
+      line: 1,
+      message: '本次作用域未包含 SUP，溢脓指令已忽略',
+    });
+  }
+
   // 8. Default fills: explicit rules > PD_DEFAULT > B (mentioned teeth) > A (unmentioned empty teeth).
   // Fills never touch SKIPped fields, explicitly cleared sites, or existing non-null values (incl. 0).
   const healthyPdRange = options.defaultPdRange ?? { min: 1, max: 3 };
@@ -2952,6 +3258,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   for (const rule of program.plqRules) noteMentioned(rule.teeth, 'PLQ');
   for (const rule of program.tmRules) noteMentioned(rule.teeth, 'TM');
   for (const rule of program.fiRules) noteMentioned(rule.teeth, 'FI');
+  for (const rule of program.ktwRules) noteMentioned(rule.teeth, 'KTW');
+  for (const rule of program.supRules) noteMentioned(rule.teeth, 'SUP');
 
   const involvedFields = new Set<PerioDslField>();
   for (const fields of mentionedFieldsByTooth.values()) {
@@ -3204,4 +3512,49 @@ export function buildPerioLlmSystemPrompt(options?: {
     '@OVR PD: 11 ALL -= 1-4~s',
     '@OVR PD: 46 B += 2',
   ].join('\n');
+}
+
+const SUP_BUCCAL_CODES = ['MB', 'B_MID', 'DB'] as const;
+const SUP_LINGUAL_CODES = ['ML', 'L_MID', 'DL'] as const;
+
+/**
+ * Serialize KTW/SUP (plus tooth_type when non-natural) into lossless DSL lines.
+ * - KTW `null` is omitted; `0` emits `KTW: <fdi> = 0` (strictly distinct).
+ * - SUP `undefined` (unexamined) is omitted; all-`false` emits `SUP: <fdi> = NONE`
+ *   (strictly distinct from unexamined); positive sites emit `SUP: <fdi> = MB,L_MID,...`.
+ */
+export function serializeKtwSupToDsl(chartData: ChartData): string {
+  const lines: string[] = [];
+  for (const fdi of ALL_FDI_TEETH) {
+    const tooth = chartData[String(fdi)];
+    if (!tooth) continue;
+    if (tooth.tooth_type !== 'natural') {
+      lines.push(`TYPE:${tooth.tooth_type.toUpperCase()}: ${fdi}`);
+    }
+    if (tooth.tooth_type === 'missing') continue;
+    if (tooth.keratinized_tissue_width != null && Number.isInteger(tooth.keratinized_tissue_width)) {
+      lines.push(`KTW: ${fdi} = ${tooth.keratinized_tissue_width}`);
+    }
+    const hasB = Array.isArray(tooth.suppuration_buccal);
+    const hasL = Array.isArray(tooth.suppuration_lingual);
+    if (hasB || hasL) {
+      const pos: string[] = [];
+      if (hasB && tooth.suppuration_buccal) {
+        for (let i = 0; i < 3; i += 1) {
+          if (tooth.suppuration_buccal[i]) pos.push(SUP_BUCCAL_CODES[i]);
+        }
+      }
+      if (hasL && tooth.suppuration_lingual) {
+        for (let i = 0; i < 3; i += 1) {
+          if (tooth.suppuration_lingual[i]) pos.push(SUP_LINGUAL_CODES[i]);
+        }
+      }
+      if (pos.length === 0) {
+        lines.push(`SUP: ${fdi} = NONE`);
+      } else {
+        lines.push(`SUP: ${fdi} = ${pos.join(',')}`);
+      }
+    }
+  }
+  return lines.join('\n');
 }

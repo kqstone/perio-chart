@@ -180,12 +180,15 @@ export const PerioChartWorkspace: React.FC<{
       if (!prev) {
         return prev;
       }
+      const nextTooth = { ...prev[String(fdi)] };
+      if (value === undefined) {
+        delete nextTooth[field];
+      } else {
+        (nextTooth as Record<string, unknown>)[field] = value;
+      }
       return {
         ...prev,
-        [String(fdi)]: {
-          ...prev[String(fdi)],
-          [field]: value,
-        },
+        [String(fdi)]: nextTooth,
       };
     });
     setPreviewConfidence((prev) => {
@@ -207,12 +210,15 @@ export const PerioChartWorkspace: React.FC<{
     const prefix = `${fdi}.${field}`;
     setChartData((prev) => {
       const toothKey = String(fdi);
+      const nextTooth = { ...prev[toothKey] };
+      if (value === undefined) {
+        delete nextTooth[field];
+      } else {
+        (nextTooth as Record<string, unknown>)[field] = value;
+      }
       return {
         ...prev,
-        [toothKey]: {
-          ...prev[toothKey],
-          [field]: value,
-        },
+        [toothKey]: nextTooth,
       };
     });
     setCellConfidence((prev) => {

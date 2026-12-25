@@ -30,6 +30,7 @@ import {
 export type DetectedImportFormat =
   | 'perio-chart-v1'
   | 'perio-chart-v2'
+  | 'perio-chart-v3'
   | 'periochart.flat.v3'
   | 'unknown';
 
@@ -201,6 +202,7 @@ function detectFormat(parsed: unknown): DetectedImportFormat {
   if (parsed.format === 'perio-chart-patient-export') {
     if (parsed.schema_version === 1) return 'perio-chart-v1';
     if (parsed.schema_version === 2) return 'perio-chart-v2';
+    if (parsed.schema_version === 3) return 'perio-chart-v3';
     return 'unknown';
   }
   if (parsed.schema === 'periochart.flat.v3') {
@@ -283,7 +285,7 @@ function allocateExportId(
 function parseOwnPackage(
   fileName: string,
   parsed: Record<string, unknown>,
-  format: 'perio-chart-v1' | 'perio-chart-v2',
+  format: 'perio-chart-v1' | 'perio-chart-v2' | 'perio-chart-v3',
 ): ParsedFileResult {
   const warnings: ImportWarning[] = [];
   const invalid = validatePatientExportPackage(parsed);
@@ -349,7 +351,7 @@ function parseOwnPackage(
     }
 
     const mergedViews: PatientExportMergedView[] =
-      format === 'perio-chart-v2' && Array.isArray(rawPatient.merged_views)
+      (format === 'perio-chart-v2' || format === 'perio-chart-v3') && Array.isArray(rawPatient.merged_views)
         ? rawPatient.merged_views.map((view) => ({
             source_refs: [...view.source_refs],
             display_date: normalizeDateString(asTrimmedString(view.display_date)) ?? view.display_date,
@@ -1370,7 +1372,7 @@ export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
   if (patients.length > 0) {
     const assembled: PatientExportPackage = {
       format: 'perio-chart-patient-export',
-      schema_version: 2,
+      schema_version: 3,
       exported_at: new Date().toISOString(),
       patients,
     };

@@ -76,6 +76,20 @@ export interface PerioMessages {
   furcTitle: string;
   calLabel: string;
   calTitle: string;
+  ktwLabel: string;
+  ktwTitle: string;
+  kmwTitle: string;
+  supLabel: string;
+  supTitle: string;
+  ktwUnrecorded: string;
+  ktwZeroWarning: string;
+  ktwHighHint: string;
+  hintKtw: string;
+  hintSup: string;
+  supUnrecorded: string;
+  supNoAndNext: string;
+  markBopSup: string;
+  upgradeQrHint: string;
 }
 
 const ZH: PerioMessages = {
@@ -109,6 +123,16 @@ const ZH: PerioMessages = {
   mobLabel: 'MOB', mobTitle: '松动度（Mobility）',
   furcLabel: 'FURC', furcTitle: '根分叉病变（Furcation Involvement）',
   calLabel: 'CAL', calTitle: '临床附着水平（Clinical Attachment Level）',
+  ktwLabel: 'KTW', ktwTitle: '角化组织宽度（Keratinized Tissue Width）',
+  kmwTitle: '角化黏膜宽度（Keratinized Mucosa Width, KMW）',
+  supLabel: 'SUP', supTitle: '溢脓（Suppuration）',
+  ktwUnrecorded: '未记录', ktwZeroWarning: '0 mm（无角化组织）',
+  ktwHighHint: 'KTW > 10 mm，请核对',
+  hintKtw: '点数字 0–15 录入并自动跳下一格；0 mm 与清空分开',
+  hintSup: '点阳性 / 阴性录入并自动跳下一格；未记录与全阴性区分',
+  supUnrecorded: '未查', supNoAndNext: '无溢脓并下一牙',
+  markBopSup: '同时标 BOP+SUP',
+  upgradeQrHint: '请升级客户端以解码新指标',
 };
 
 const EN: PerioMessages = {
@@ -142,6 +166,16 @@ const EN: PerioMessages = {
   mobLabel: 'MOB', mobTitle: 'Mobility',
   furcLabel: 'FURC', furcTitle: 'Furcation Involvement',
   calLabel: 'CAL', calTitle: 'Clinical Attachment Level',
+  ktwLabel: 'KTW', ktwTitle: 'Keratinized Tissue Width',
+  kmwTitle: 'Keratinized Mucosa Width (KMW)',
+  supLabel: 'SUP', supTitle: 'Suppuration',
+  ktwUnrecorded: 'Not recorded', ktwZeroWarning: '0 mm (No KT)',
+  ktwHighHint: 'KTW > 10 mm, please verify',
+  hintKtw: 'Tap 0–15 mm to enter and advance; 0 mm and Clear are separate',
+  hintSup: 'Tap Positive / Negative to enter and advance; unrecorded differs from negative',
+  supUnrecorded: 'N/R', supNoAndNext: 'No SUP & next',
+  markBopSup: 'Mark BOP+SUP',
+  upgradeQrHint: 'Please upgrade client to decode new metrics',
 };
 
 export const PERIO_MESSAGES: Record<PerioLocale, PerioMessages> = { zh: ZH, en: EN };

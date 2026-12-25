@@ -94,6 +94,31 @@
   fill: #ef4444;
 }
 
+.tooth-dot-sup {
+  /* Bright-yellow diamond with a dark-yellow outline: distinct from the
+     orange plaque dot, red BOP circle, and visible on a white chart. */
+  fill: #fde047;
+  stroke: #854d0e;
+  stroke-width: 0.9px;
+  stroke-linejoin: round;
+}
+
+/* Co-positive BOP+SUP: yellow diamond overlaid in the middle of the red
+   BOP circle; thinner outline so the red ring stays clearly visible. */
+.tooth-dot-sup.on-bop {
+  stroke-width: 0.6px;
+}
+
+/* KTW mucogingival-junction line: pink dashed, no numeric label on chart. */
+.depth-line-ktw {
+  fill: none;
+  stroke: #ec4899;
+  stroke-width: 1.8px;
+  stroke-dasharray: 5 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
 .tooth-dot-plaque {
   /* Match the positive PI cell (.plaque-dot.active). */
   fill: #f59e0b;
@@ -433,6 +458,104 @@
   box-shadow: 0 0 0 2px #fadb14;
 }
 
+/* Suppuration (SUP) dots: diamond shape distinct from circular BOP dots */
+.suppuration-row {
+  display: flex;
+  gap: 3px;
+  margin: 2px 0;
+  justify-content: center;
+  align-items: center;
+  min-height: 14px;
+}
+
+.sup-dot {
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  border: 1px solid #cbd5e1;
+  border-radius: 1px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  background: #fff;
+  margin: 0 1px;
+}
+
+.sup-dot.unexamined {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.sup-dot.examined {
+  border-style: solid;
+  border-color: #94a3b8;
+  background: #fff;
+}
+
+.sup-dot:hover {
+  border-color: #eab308;
+}
+
+.sup-dot.active {
+  background: #fde047;
+  border-color: #854d0e;
+  border-style: solid;
+  box-shadow: 0 1px 3px rgba(234, 179, 8, 0.45);
+}
+
+.sup-dot.uncertain {
+  box-shadow: 0 0 0 2px #fadb14;
+}
+
+/* KTW / KMW single buccal cell */
+.ktw-cell-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 1px 0;
+}
+
+.ktw-input {
+  width: 24px;
+  height: 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 2px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  padding: 0;
+  background: #fff;
+  color: #0f172a;
+  outline: none;
+  caret-color: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ktw-input.two-digit {
+  font-size: 9.5px;
+}
+
+.ktw-input.ktw-low {
+  background: #fffbeb;
+  border-color: #d97706;
+  color: #b45309;
+  font-weight: 600;
+}
+
+.ktw-input.ktw-zero {
+  background: #fef2f2;
+  border: 1.5px solid #dc2626;
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+.ktw-input:focus {
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 1px #4f46e5;
+}
+
 /* Plaque dots */
 .plaque-row {
   display: flex;
@@ -473,14 +596,15 @@
 /* Focus ring must come after .active/.uncertain: same specificity, so the
    positive fill's drop shadow would otherwise override the ring and a
    focused positive BOP/PI dot showed no focus frame (unlike PD cells). */
-.bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
+.bleed-dot:focus, .sup-dot:focus, .plaque-dot:focus, .furcation-btn:focus {
   outline: none;
   box-shadow: 0 0 0 2px #4f46e5;
 }
 
 @media print {
   .three-cell-row input:focus,
-  .bleed-dot:focus, .plaque-dot:focus, .furcation-btn:focus,
+  .ktw-input:focus,
+  .bleed-dot:focus, .sup-dot:focus, .plaque-dot:focus, .furcation-btn:focus,
   .mobility-input:focus {
     box-shadow: none;
   }
@@ -889,6 +1013,45 @@
   grid-template-columns: repeat(6, 1fr);
   gap: 8px;
   margin-bottom: 8px;
+}
+.perio-keypad-ktw-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.perio-keypad-ktw-grid .perio-keypad-key {
+  min-height: 44px;
+  font-size: 16px;
+  padding: 4px 2px;
+}
+.perio-keypad-ktw-zero {
+  background: #fef2f2;
+  border: 1.5px solid #dc2626;
+  color: #b91c1c;
+  font-weight: 800;
+}
+.perio-keypad-ktw-low {
+  background: #fffbeb;
+  border-color: #d97706;
+  color: #b45309;
+  font-weight: 700;
+}
+.perio-keypad-sup-positive {
+  background: #fef9c3;
+  border-color: #eab308;
+  color: #854d0e;
+}
+.perio-keypad-sup-positive.is-on {
+  background: #fde047;
+  border-color: #854d0e;
+  color: #422006;
+}
+.perio-keypad-bop-sup {
+  background: #fef2f2;
+  border-color: #eab308;
+  color: #9a3412;
+  font-size: 16px;
 }
 @media (min-width: 900px) {
   .perio-keypad-digits {

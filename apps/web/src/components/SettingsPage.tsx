@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import { Button, Switch } from 'antd';
+import { Button, Checkbox, Switch } from 'antd';
+import {
+  ALL_PERIO_ITEMS,
+  PERIO_ITEM_LABELS,
+  type PerioItem,
+} from '@kqstone/perio-chart';
 import {
   ArrowLeftOutlined,
   CloudServerOutlined,
@@ -11,6 +16,17 @@ import {
 import type { DisplayPreferences } from '../preferences';
 
 type SettingsTab = 'account' | 'preferences' | 'developer' | 'about';
+
+const PERIO_ITEM_NAMES: Record<PerioItem, string> = {
+  pd: '探诊深度',
+  gm: '龈缘位置',
+  bop: '探诊出血',
+  pi: '菌斑',
+  mob: '松动度',
+  furc: '根分叉',
+  ktw: '角化组织宽度',
+  sup: '溢脓',
+};
 
 interface SettingsTabItem {
   key: SettingsTab;
@@ -170,9 +186,48 @@ export default function SettingsPage({
                 checked={preferences.hideToothChart}
                 onChange={(v) => onPreferencesChange({ ...preferences, hideToothChart: v })}
               />
+              <div className="settings-pref-row settings-default-items-row">
+                <div className="settings-pref-text">
+                  <div className="settings-pref-title">默认录入指标</div>
+                  <div className="settings-pref-desc">
+                    每次新建检查表时默认可录入以下指标；建表后仍可在检查表右上角「录入指标」中单独修改，不影响已有检查表。至少保留一项。
+                  </div>
+                  <div className="settings-default-items">
+                    {ALL_PERIO_ITEMS.map((item) => {
+                      const checked = preferences.defaultEntryItems.includes(item);
+                      return (
+                        <Checkbox
+                          key={item}
+                          checked={checked}
+                          disabled={checked && preferences.defaultEntryItems.length === 1}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? ALL_PERIO_ITEMS.filter(
+                                  (candidate) =>
+                                    candidate === item ||
+                                    preferences.defaultEntryItems.includes(candidate)
+                                )
+                              : preferences.defaultEntryItems.filter(
+                                  (candidate) => candidate !== item
+                                );
+                            if (next.length > 0) {
+                              onPreferencesChange({
+                                ...preferences,
+                                defaultEntryItems: [...next],
+                              });
+                            }
+                          }}
+                        >
+                          {PERIO_ITEM_LABELS[item]} {PERIO_ITEM_NAMES[item]}
+                        </Checkbox>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
               <PreferenceRow
-                title="隐藏选择录入项目浮窗"
-                desc="开启后检查表右上角不再显示「录入项目」浮窗入口；已为检查表设置的录入项目显示范围仍然生效。"
+                title="隐藏选择录入指标浮窗"
+                desc="开启后检查表右上角不再显示「录入指标」浮窗入口；已为检查表设置的录入指标显示范围仍然生效。"
                 checked={preferences.hideEntryItemsPanel}
                 onChange={(v) =>
                   onPreferencesChange({ ...preferences, hideEntryItemsPanel: v })

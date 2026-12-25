@@ -186,7 +186,8 @@ describe('validatePatientExportPackage', () => {
 
   it('rejects non-packages and unknown schema versions', () => {
     expect(validatePatientExportPackage(null)).not.toBeNull();
-    expect(validatePatientExportPackage(pkg(3, [{ charts: [] }]))).not.toBeNull();
+    expect(validatePatientExportPackage(pkg(3, [{ charts: [] }]))).toBeNull();
+    expect(validatePatientExportPackage(pkg(4, [{ charts: [] }]))).not.toBeNull();
     expect(validatePatientExportPackage(pkg(2, []))).not.toBeNull();
     expect(
       validatePatientExportPackage({ format: 'other', schema_version: 2, patients: [{}] }),

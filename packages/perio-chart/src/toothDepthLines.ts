@@ -5,7 +5,7 @@ export { getPdSeverity, getPdSeverityLevel, getPdSeverityStop, pdSeverityCellSty
 export type { PdSeverity, PdSeverityLevel } from './pdSeverity';
 import type { ChartData, ToothData } from './types';
 import { normalizeVisibleItems, type PerioItem } from './visibleItems';
-import { createDefaultToothData, isMolar, isRightSideTooth, isUpperMolar, normalizePlaque, siteDisplayOrder } from './types';
+import { createDefaultToothData, isMolar, isRightSideTooth, isUpperMolar, normalizeKtw, normalizePlaque, siteDisplayOrder } from './types';
 
 export const TOOTH_COL_WIDTH = 50;
 export const TOOTH_SVG_HEIGHT = 112;
@@ -20,6 +20,12 @@ export const DEPTH_PX_PER_MM = 4.2;
 export interface DepthPoint {
   x: number;
   y: number;
+}
+
+export interface SupDot extends DepthPoint {
+  /** True when the same site is also BOP-positive: the yellow diamond is
+   * drawn smaller, centered on top of the red BOP circle. */
+  coPositiveWithBop: boolean;
 }
 
 export interface FurcationMarker {
@@ -48,10 +54,23 @@ export interface QuadrantDepthLines {
   depthFills: DepthFillSegment[];
   /** Positive BOP site dot coordinates (slightly coronal to CEJ). */
   bopDots: DepthPoint[];
+  /** Positive SUP site diamonds; co-positive with BOP shares the BOP dot center. */
+  supDots: SupDot[];
   /** Positive plaque site dot coordinates (vertical center of crown). */
   plaqueDots: DepthPoint[];
-  /** Furcation involvement markers with grade 1-3 at root furcation positions. */
+  /** Furcation involvement markers with grade 1-4 at root furcation positions. */
   furcationMarkers: FurcationMarker[];
+  /**
+   * Buccal KTW (mucogingival junction) polyline segments. KTW is a single
+   * recorded value per tooth, so each recorded tooth draws a horizontal
+   * mesial-to-distal segment (between its mesial/distal site x positions,
+   * same endpoints as the PD/GM lines) at KTW mm apical to the central
+   * buccal gingival margin (blank GM sits on the CEJ, same as the REC
+   * line); adjacent recorded teeth then connect segment-end to
+   * segment-start. Unrecorded/missing teeth break the line. Never drawn
+   * on lingual/palatal. No numeric labels on the chart.
+   */
+  ktwSegments: DepthPoint[][];
 }
 
 /** Returns true if the given tooth side has recorded PD or REC values and is not missing/pontic. */
@@ -127,8 +146,11 @@ export function buildQuadrantDepthLines(
   const pdSegments: DepthPoint[][] = [];
   const depthFills: DepthFillSegment[] = [];
   const bopDots: DepthPoint[] = [];
+  const supDots: SupDot[] = [];
   const plaqueDots: DepthPoint[] = [];
   const furcationMarkers: FurcationMarker[] = [];
+  const ktwSegments: DepthPoint[][] = [];
+  let currentKtw: DepthPoint[] = [];
   let currentRec: DepthPoint[] = [];
   let currentPd: DepthPoint[] = [];
   let currentPdVals: number[] = [];
@@ -147,6 +169,15 @@ export function buildQuadrantDepthLines(
       currentPdVals = [];
       currentBopVals = [];
     }
+  };
+
+  const flushKtwSegment = () => {
+    // Each recorded tooth contributes its own mesial-to-distal pair, so a
+    // lone tooth is already a horizontal segment; no tick special case.
+    if (currentKtw.length > 1) {
+      ktwSegments.push(currentKtw);
+    }
+    currentKtw = [];
   };
 
   teeth.forEach((fdi, colIdx) => {
@@ -174,12 +205,42 @@ export function buildQuadrantDepthLines(
 
       const bopY = Number((cejPxY + coronalDir * 7).toFixed(2));
       const bopVals = side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual;
+      const supVals = side === 'buccal' ? data.suppuration_buccal : data.suppuration_lingual;
       // xs are screen positions; right quadrants map distal->mesial.
       siteDisplayOrder(fdi).forEach((i, pos) => {
-        if (visible.has('bop') && bopVals[i]) {
+        const showBop = visible.has('bop') && Boolean(bopVals[i]);
+        const showSup = visible.has('sup') && Boolean(supVals?.[i]);
+        if (showBop) {
           bopDots.push({ x: Number(xs[pos].toFixed(2)), y: bopY });
         }
+        if (showSup) {
+          // Co-positive: same center as the red BOP circle; the renderer
+          // draws a smaller yellow diamond overlaid in its middle.
+          supDots.push({ x: Number(xs[pos].toFixed(2)), y: bopY, coPositiveWithBop: showBop });
+        }
       });
+
+      const ktw = visible.has('ktw') && side === 'buccal'
+        ? normalizeKtw(data.keratinized_tissue_width)
+        : null;
+      if (ktw != null) {
+        const apicalDir = spec.cejY > 55 ? -1 : 1;
+        // KTW is measured from the gingival margin to the mucogingival
+        // junction: point sits KTW mm apical to the central buccal GM
+        // (blank GM = CEJ), on the same px/mm scale as PD/GM lines.
+        const gmCenter = data.recession_buccal[1] ?? 0;
+        const ktwY = Number((cejPxY + apicalDir * (gmCenter + ktw) * DEPTH_PX_PER_MM).toFixed(2));
+        // One value per tooth => horizontal mesial-to-distal segment at
+        // that level (screen left-to-right; mesial/distal swap on right
+        // quadrants but the segment is the same). The polyline then
+        // connects this segment's end to the next tooth's start.
+        currentKtw.push(
+          { x: Number(xs[0].toFixed(2)), y: ktwY },
+          { x: Number(xs[2].toFixed(2)), y: ktwY },
+        );
+      } else {
+        flushKtwSegment();
+      }
 
       const plaqueY = Number((cejPxY + coronalDir * 16).toFixed(2));
       const plaque = normalizePlaque(data.plaque);
@@ -231,6 +292,8 @@ export function buildQuadrantDepthLines(
       }
     }
 
+    if (isExcluded) flushKtwSegment();
+
     const showPdLine = visible.has('pd');
     const showGmLine = visible.has('gm');
     if (!spec || (!showPdLine && !showGmLine) || !isToothSideRecorded(data, side)) {
@@ -268,6 +331,7 @@ export function buildQuadrantDepthLines(
   });
 
   flushSegment();
+  flushKtwSegment();
 
-  return { recSegments, pdSegments, depthFills, bopDots, plaqueDots, furcationMarkers };
+  return { recSegments, pdSegments, depthFills, bopDots, supDots, plaqueDots, furcationMarkers, ktwSegments };
 }

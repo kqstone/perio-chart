@@ -82,9 +82,9 @@ export type PatientImportConflictStrategy = 'skip' | 'overwrite' | 'rename';
 export interface PatientExportPackage {
   format: 'perio-chart-patient-export';
   /** v1: charts only. v2: charts carry `export_id`, patients may carry
-   * `merged_views` referencing those package-local ids. Export always
-   * produces v2 (backend/desktop); import accepts both. */
-  schema_version: 1 | 2;
+   * `merged_views` referencing those package-local ids. v3: adds optional
+   * KTW/SUP fields on ToothData. Export always produces v3; import accepts v1/v2/v3. */
+  schema_version: 1 | 2 | 3;
   exported_at?: string;
   patients: Array<{
     record_no: string;

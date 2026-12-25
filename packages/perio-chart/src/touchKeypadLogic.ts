@@ -14,9 +14,9 @@ import { createContext, useContext } from 'react';
  * the cell being entered. Physical-keyboard entry is unchanged.
  */
 
-export type EntryKind = 'pd' | 'gm' | 'bop' | 'pi' | 'mob' | 'furc';
+export type EntryKind = 'pd' | 'gm' | 'bop' | 'sup' | 'pi' | 'mob' | 'furc' | 'ktw';
 
-export type EntryValue = number | boolean | null;
+export type EntryValue = number | boolean | null | undefined;
 
 export interface EntryTarget {
   kind: EntryKind;
@@ -25,6 +25,10 @@ export interface EntryTarget {
   value: EntryValue;
   tabIndex?: number;
   commit: (value: EntryValue) => void;
+  /** Optional quick action for SUP cells to mark both BOP+SUP positive. */
+  onMarkBopAndSup?: () => void;
+  /** Optional quick action for SUP cells to mark whole tooth negative and jump next tooth. */
+  onNoSupAndNext?: () => void;
 }
 
 export interface TouchKeypadContextValue {

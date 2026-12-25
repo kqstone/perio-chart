@@ -1,5 +1,5 @@
 import React from 'react';
-import { PerioChartBoard, type ChartData, type PerioItem } from '@kqstone/perio-chart';
+import { PerioChartBoard, normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
 import { genderLabel } from '../api';
 import { RISK_LABELS, type ExamStats, type PraResult } from '../pra';
 import { PraRadar } from './PraPanel';
@@ -29,8 +29,11 @@ export const PrintSheet: React.FC<{
   visibleItems?: readonly PerioItem[] | null;
   /** Source exam dates when printing a derived merged chart. */
   mergedSources?: readonly string[];
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => (
-  <div className="print-sheet" aria-hidden="true">
+}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => {
+  const effective = normalizeVisibleItems(visibleItems);
+  const hasExtraItems = effective.includes('ktw') || effective.includes('sup');
+  return (
+  <div className={`print-sheet${hasExtraItems ? ' has-extra-items' : ''}`} aria-hidden="true">
     <div className="print-sheet-title">牙周检查表</div>
     <div className="print-sheet-patient">
       <span>姓名：{patientName.trim() || '未知'}</span>
@@ -88,4 +91,5 @@ export const PrintSheet: React.FC<{
       </div>
     ) : null}
   </div>
-);
+  );
+};

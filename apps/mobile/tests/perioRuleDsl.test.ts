@@ -359,7 +359,7 @@ describe('perioRuleDsl', () => {
     expect(legacy.chartData['46'].furcation_buccal).toEqual([2]);
 
     const prompt = buildPerioLlmSystemPrompt({ uiScopeFields: ['REC', 'PLQ', 'TM', 'FI'] });
-    expect(prompt).toContain('SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,TYPE>');
+    expect(prompt).toContain('SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,KTW,SUP,TYPE>');
     expect(prompt).toContain('GM,PI,MOB,FURC');
     expect(prompt).toContain('MOB: 46 = 1');
     expect(prompt).not.toContain('REC: <');

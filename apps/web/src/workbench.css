@@ -82,6 +82,42 @@
     pointer-events: none;
   }
 
+  /* 8-item mode (KTW / SUP visible): slightly tighter zoom keeps full-mouth
+     32-tooth print strictly on A4 page 1 without altering the 6-item baseline. */
+  .print-sheet.has-extra-items .print-sheet-board {
+    zoom: 0.71;
+  }
+  .print-sheet.has-extra-items .print-sheet-board .perio-arch-row-teeth > div > .perio-tooth-cell .ktw-input {
+    height: 14px;
+    line-height: 12px;
+    font-size: 9.5px;
+  }
+  .print-sheet.has-extra-items .print-sheet-board .suppuration-row {
+    min-height: 11px;
+    margin: 1px 0;
+  }
+  .print-sheet.has-extra-items .print-sheet-board .sup-dot {
+    width: 8px;
+    height: 8px;
+  }
+  .print-sheet.has-extra-items .print-sheet-summary {
+    padding-top: 4px;
+    margin-top: 2px;
+  }
+  .print-sheet.has-extra-items .current-stats.is-compact .current-stats-foot {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .print-sheet.has-extra-items .current-stats.is-compact .stats-mini {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 7.5px;
+    line-height: 1.2;
+  }
+  .print-sheet.has-extra-items .print-sheet-board .ktw-input.ktw-zero {
+    border-width: 1.6px;
+  }
+
   .print-sheet-board .perio-section {
     margin-bottom: 0;
   }
@@ -892,6 +928,15 @@ body { background: #f8fafc; }
 }
 .settings-pref-title { font-size: 14px; font-weight: 500; }
 .settings-pref-desc { font-size: 13px; color: #64748b; line-height: 1.6; margin-top: 2px; }
+.settings-default-items-row { align-items: flex-start; }
+.settings-default-items {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px; margin-top: 12px;
+}
+.settings-default-items .ant-checkbox-wrapper { margin-inline-start: 0; }
+@media (max-width: 520px) {
+  .settings-default-items { grid-template-columns: 1fr; }
+}
 .settings-about-text { font-size: 13px; color: #475569; line-height: 1.8; margin: 6px 0 0; }
 @media (max-width: 720px) {
   .settings-head { padding: 18px 16px 0; }
@@ -1810,6 +1855,14 @@ body { background: #f8fafc; }
   display: inline-block;
 }
 .mc-dot-bop { background: #dc2626; }
+.mc-dot-sup {
+  background: #d97706;
+  border: 1px solid #78350f;
+  border-radius: 1px;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+}
 .mc-dot-pi { background: #f59e0b; }
 
 .mc-furc-row {
