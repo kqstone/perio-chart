@@ -9,7 +9,11 @@ interface NewChartModalProps {
   existingCharts: ChartSummary[];
   submitting: boolean;
   onCancel: () => void;
-  onSubmit: (values: { chart_date: string; copy_from_chart_id?: string }) => void;
+  onSubmit: (values: {
+    chart_date: string;
+    copy_from_chart_id?: string;
+    inherit_tooth_types: boolean;
+  }) => void;
 }
 
 export const NewChartModal: React.FC<NewChartModalProps> = ({
@@ -38,9 +42,11 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
 
   const handleOk = () => {
     if (!chartDate) return;
+    const hasExisting = existingCharts.length > 0;
     onSubmit({
       chart_date: chartDate,
       copy_from_chart_id: mode === 'copy' ? sourceChartId : undefined,
+      inherit_tooth_types: mode === 'blank' && hasExisting,
     });
   };
 
@@ -71,7 +77,11 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
             onChange={(e) => setMode(e.target.value)}
             style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
           >
-            <Radio value="blank">新建空白检查表</Radio>
+            <Radio value="blank">
+              {existingCharts.length > 0
+                ? '新建检查表（仅带入最近一次牙齿类型）'
+                : '新建空白检查表'}
+            </Radio>
             <Radio value="copy" disabled={existingCharts.length === 0}>
               基于历史检查复制（保留缺失牙/种植体/基线数据）
             </Radio>

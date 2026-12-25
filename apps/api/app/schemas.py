@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import uuid
 from datetime import date
 from typing import Any, Literal, Optional
@@ -11,6 +12,52 @@ Smoking = Literal["", "none", "light", "heavy"]
 Systemic = Literal["", "none", "present"]
 PerioItem = Literal["pd", "gm", "bop", "pi", "mob", "furc", "ktw", "sup"]
 MergeStrategy = Literal["worst", "latest", "earliest"]
+
+TOOTH_TYPES = frozenset({"natural", "implant", "crown", "bridge", "removable", "missing"})
+VALID_FDI_TEETH = tuple(
+    str(fdi)
+    for fdi in (
+        18, 17, 16, 15, 14, 13, 12, 11,
+        21, 22, 23, 24, 25, 26, 27, 28,
+        48, 47, 46, 45, 44, 43, 42, 41,
+        31, 32, 33, 34, 35, 36, 37, 38,
+    )
+)
+
+
+def _default_blank_tooth(tooth_type: str = "natural") -> dict[str, Any]:
+    return {
+        "tooth_type": tooth_type,
+        "mobility": None,
+        "probing_depth_buccal": [None, None, None],
+        "bleeding_buccal": [False, False, False],
+        "recession_buccal": [None, None, None],
+        "probing_depth_lingual": [None, None, None],
+        "bleeding_lingual": [False, False, False],
+        "recession_lingual": [None, None, None],
+        "furcation_buccal": None,
+        "furcation_lingual": None,
+        "plaque": [False, False, False, False],
+        "keratinized_tissue_width": None,
+    }
+
+
+def apply_inherited_tooth_types(
+    base_data: Optional[dict[str, Any]],
+    source_data: Optional[dict[str, Any]],
+) -> dict[str, Any]:
+    """Deep-copy base_data and overlay only valid tooth_type values for valid FDI teeth."""
+    result: dict[str, Any] = copy.deepcopy(base_data) if isinstance(base_data, dict) else {}
+    src = source_data if isinstance(source_data, dict) else {}
+    for fdi in VALID_FDI_TEETH:
+        src_tooth = src.get(fdi)
+        raw_type = src_tooth.get("tooth_type") if isinstance(src_tooth, dict) else None
+        is_valid = isinstance(raw_type, str) and raw_type in TOOTH_TYPES
+        if fdi in result and isinstance(result[fdi], dict):
+            result[fdi]["tooth_type"] = raw_type if is_valid else "natural"
+        elif is_valid:
+            result[fdi] = _default_blank_tooth(raw_type)
+    return result
 
 
 def validate_chart_data_metrics(data: dict[str, Any]) -> dict[str, Any]:
@@ -102,6 +149,7 @@ class ChartCreatePayload(BaseModel):
     chart_date: Optional[date] = None
     data: dict[str, Any] = Field(default_factory=dict)
     copy_from_chart_id: Optional[uuid.UUID] = None
+    inherit_tooth_types: bool = False
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
     systemic: Optional[Systemic] = None

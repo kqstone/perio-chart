@@ -26,6 +26,7 @@ from app.schemas import (
     ChartCreatePayload,
     ChartUpdatePayload,
     DeletePayload,
+    apply_inherited_tooth_types,
     preserve_optional_metric_fields,
 )
 from app.serializers import chart_detail
@@ -55,6 +56,8 @@ async def create_chart(
         if source.patient_id == patient_id:
             data = source.data or {}
     latest = await latest_chart(db, user.id, patient_id)
+    if payload.copy_from_chart_id is None and payload.inherit_tooth_types and latest is not None:
+        data = apply_inherited_tooth_types(data, latest.data)
     fields = payload.model_fields_set
     chart = Chart(
         owner_id=user.id,

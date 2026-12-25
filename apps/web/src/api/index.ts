@@ -132,6 +132,7 @@ export interface ChartPayload {
   chart_date: string;
   data?: ChartData;
   copy_from_chart_id?: string;
+  inherit_tooth_types?: boolean;
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
