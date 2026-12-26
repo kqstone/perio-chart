@@ -3,11 +3,9 @@ import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
 import {
   isMolar, isRightSideTooth, isUpperMolar, siteDisplayOrder,
-  LOWER_TEETH_LEFT_TO_RIGHT,
   normalizeBoolTriple,
   normalizePlaque,
   TOOTH_TYPE_CONFIG,
-  UPPER_TEETH_LEFT_TO_RIGHT,
 } from './types';
 import type { BoolSiteValue, BoolTriple, PlaqueQuad, SiteTriple, ToothData, ToothFieldValue, ToothType, ToothUncertain } from './types';
 import { KTW_MAX, KTW_MIN, normalizeKtw } from './types';
@@ -17,6 +15,16 @@ import { gmShortcutValue } from './gmEntry';
 import { TouchKeypadProvider } from './TouchKeypad';
 import { isTouchPointer, useTouchKeypad, type EntryTarget } from './touchKeypadLogic';
 import { normalizeVisibleItems, type PerioItem } from './visibleItems';
+import {
+  buildEntryRankMap,
+  entryCellKey,
+  entryScopeFromEl,
+  findNextToothEntry,
+  focusAdjacentEntry,
+  normalizeEntryOrder,
+  type EntryOrderConfig,
+} from './entrySequence';
+import { OptionalEntryOrderProvider, serializeEntryOrderKey, useEntryOrder } from './EntryOrderContext';
 import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 
 interface ToothColumnProps {
@@ -29,6 +37,8 @@ interface ToothColumnProps {
   hideToothChart?: boolean;
   /** Entry items to show; hidden items render no rows. Defaults to all. */
   visibleItems?: readonly PerioItem[] | null;
+  /** Optional entry progression override for standalone ToothColumn. */
+  entryOrder?: Partial<EntryOrderConfig> | null;
   uncertain?: ToothUncertain;
   locale?: PerioLocale;
   messages?: Partial<PerioMessages>;
@@ -78,51 +88,32 @@ function siteEntryLabels(
   ) as [string, string, string];
 }
 
-function getSiteTabIndex(
-  base: number,
-  fdi: number,
-  isUpper: boolean,
-  side: 'buccal' | 'lingual',
-  siteIdx: number,
-  siteCount = 3,
-): number {
-  const teeth = isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT;
-  const toothPos = teeth.indexOf(fdi);
-  const archOffset = isUpper ? 0 : 96;
-  // Screen position of this site inside its tooth (right quadrants render
-  // distal-first). Buccal entry walks left->right across the screen;
-  // lingual walks right->left, so its within-tooth order is mirrored.
-  const displayPos = isRightSideTooth(fdi) ? siteCount - 1 - siteIdx : siteIdx;
-  if (side === 'buccal') {
-    return base + archOffset + toothPos * 3 + displayPos;
+/**
+ * Shared non-mutating keyboard navigation for entry cells:
+ * - ArrowLeft / ArrowRight walk previous / next cell without skipping filled cells.
+ * - Shift+Enter jumps to the next tooth in the active progression order.
+ */
+function handleEntryNavKeyDown(
+  e: React.KeyboardEvent<HTMLElement>,
+  currentTabIndex?: number,
+): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    focusAdjacentEntry(currentTabIndex, 1, entryScopeFromEl(e.currentTarget));
+    return true;
   }
-  return base + archOffset + 48 + (15 - toothPos) * 3 + (siteCount - 1 - displayPos);
-}
-
-function isEntryDisabled(el: HTMLElement): boolean {
-  return (el as HTMLInputElement).disabled || el.getAttribute('aria-disabled') === 'true';
-}
-
-function focusNextTabIndex(currentTabIndex?: number, scope?: ParentNode | null) {
-  if (currentTabIndex == null || currentTabIndex < 1) return;
-  const root = scope ?? document;
-  const nodes = root.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
-  let next: HTMLElement | null = null;
-  let bestTab = Infinity;
-  for (let i = 0; i < nodes.length; i += 1) {
-    const el = nodes[i];
-    if (isEntryDisabled(el)) continue;
-    const tab = el.tabIndex;
-    if (tab > currentTabIndex && tab < bestTab) {
-      next = el;
-      bestTab = tab;
-    }
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    focusAdjacentEntry(currentTabIndex, -1, entryScopeFromEl(e.currentTarget));
+    return true;
   }
-  if (next) next.focus();
-}
-
-function entryScopeFromEl(el: HTMLElement | null | undefined): ParentNode {
-  return el?.closest('.perio-section') ?? document;
+  if (e.key === 'Enter' && e.shiftKey) {
+    e.preventDefault();
+    findNextToothEntry(e.currentTarget, entryScopeFromEl(e.currentTarget))?.focus();
+    return true;
+  }
+  return false;
 }
 
 // ─── Memoized sub-components ─────────────────────────────────────────────────
@@ -132,7 +123,7 @@ function entryScopeFromEl(el: HTMLElement | null | undefined): ParentNode {
 // Tapping Ctrl toggles, but Ctrl as part of a chord (Ctrl+Z undo, Ctrl+digit) must not:
 // toggle only on Ctrl keyup when no other key was pressed while Ctrl was held.
 // Space/Enter also toggle; Backspace/Delete clears (whole side for BOP/SUP, single site for PI).
-const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabIndex, dataSide, onToggle, onClear, onMarkBoth, entry }: {
+const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabIndex, dataSide, dataMetric, onToggle, onClear, onMarkBoth, entry }: {
   className: string;
   active: boolean;
   examined: boolean;
@@ -140,6 +131,7 @@ const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabI
   disabled?: boolean;
   tabIndex?: number;
   dataSide?: 'buccal' | 'lingual';
+  dataMetric?: PerioItem;
   onToggle: (scope: ParentNode) => void;
   onClear?: () => void;
   onMarkBoth?: (scope: ParentNode) => void;
@@ -153,6 +145,8 @@ const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabI
       tabIndex={disabled ? -1 : (tabIndex ?? 0)}
       data-perio-entry="true"
       data-side={dataSide}
+      data-metric={dataMetric}
+      data-filled={examined ? 'true' : undefined}
       aria-label={entry?.label}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onClick={(e) => {
@@ -164,6 +158,7 @@ const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabI
         if (disabled) return;
         if (e.key === 'Control') { chordRef.current = false; return; }
         if (e.ctrlKey || e.metaKey || e.altKey) { chordRef.current = true; return; }
+        if (handleEntryNavKeyDown(e, tabIndex)) return;
         if ((e.key === 'Backspace' || e.key === 'Delete') && onClear) {
           e.preventDefault();
           if (!e.repeat) onClear();
@@ -201,6 +196,7 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
   entryLabels?: [string, string, string];
 }) => {
   const keypad = useTouchKeypad();
+  const { skipFilled } = useEntryOrder();
   const entryFor = (i: number): EntryTarget | undefined => (entryLabels ? {
     kind: 'pd',
     label: entryLabels[i],
@@ -214,6 +210,8 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
       <div
         key={i}
         data-perio-entry="true"
+        data-metric="pd"
+        data-filled={v != null ? 'true' : undefined}
         data-value={v == null ? '' : v}
         tabIndex={disabled ? -1 : tabIndices?.[i]}
         aria-disabled={disabled || undefined}
@@ -224,6 +222,7 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
         onClick={(e) => { const entry = entryFor(i); if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
         onKeyDown={e => {
           if (disabled || e.altKey || e.metaKey) return;
+          if (handleEntryNavKeyDown(e, tabIndices?.[i])) return;
           if (e.key === 'Backspace' || e.key === 'Delete') {
             e.preventDefault();
             onChange(i, null);
@@ -233,7 +232,7 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
           e.preventDefault();
           const val = (e.ctrlKey ? 10 : 0) + Number(e.key);
           onChange(i, val);
-          focusNextTabIndex(tabIndices?.[i], entryScopeFromEl(e.currentTarget));
+          focusAdjacentEntry(tabIndices?.[i], 1, entryScopeFromEl(e.currentTarget), { skipFilled });
         }}
       >
         {v == null ? '' : v}
@@ -254,6 +253,7 @@ const BleedingRow = memo(({ values, side, onChange, onClearSide, disabled, uncer
   tabIndices?: [number, number, number];
   entryLabels?: [string, string, string];
 }) => {
+  const { skipFilled } = useEntryOrder();
   const examined = Array.isArray(values);
   return (
     <div className="bleeding-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
@@ -269,6 +269,7 @@ const BleedingRow = memo(({ values, side, onChange, onClearSide, disabled, uncer
             disabled={disabled}
             tabIndex={tabIndices?.[i]}
             dataSide={side}
+            dataMetric="bop"
             entry={entryLabels ? {
               kind: 'bop',
               label: entryLabels[i],
@@ -277,7 +278,7 @@ const BleedingRow = memo(({ values, side, onChange, onClearSide, disabled, uncer
               commit: (val) => onChange(i, val === true),
               onClearSide,
             } : undefined}
-            onToggle={(scope) => { onChange(i, !siteVal); focusNextTabIndex(tabIndices?.[i], scope); }}
+            onToggle={(scope) => { onChange(i, !siteVal); focusAdjacentEntry(tabIndices?.[i], 1, scope, { skipFilled }); }}
             onClear={onClearSide}
           />
         );
@@ -302,6 +303,7 @@ const SuppurationRow = memo(({ values, side, onChange, onMarkBoth, onNoSupAndNex
   tabIndices?: [number, number, number];
   entryLabels?: [string, string, string];
 }) => {
+  const { skipFilled } = useEntryOrder();
   const examined = Array.isArray(values);
   return (
     <div className="suppuration-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
@@ -317,6 +319,7 @@ const SuppurationRow = memo(({ values, side, onChange, onMarkBoth, onNoSupAndNex
             disabled={disabled}
             tabIndex={tabIndices?.[i]}
             dataSide={side}
+            dataMetric="sup"
             entry={entryLabels ? {
               kind: 'sup',
               label: entryLabels[i],
@@ -327,9 +330,9 @@ const SuppurationRow = memo(({ values, side, onChange, onMarkBoth, onNoSupAndNex
               onNoSupAndNext,
               onClearSide,
             } : undefined}
-            onToggle={(scope) => { onChange(i, !siteVal); focusNextTabIndex(tabIndices?.[i], scope); }}
+            onToggle={(scope) => { onChange(i, !siteVal); focusAdjacentEntry(tabIndices?.[i], 1, scope, { skipFilled }); }}
             onClear={onClearSide}
-            onMarkBoth={(scope) => { onMarkBoth(i); focusNextTabIndex(tabIndices?.[i], scope); }}
+            onMarkBoth={(scope) => { onMarkBoth(i); focusAdjacentEntry(tabIndices?.[i], 1, scope, { skipFilled }); }}
           />
         );
       })}
@@ -349,6 +352,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
   entryLabel?: string;
 }) => {
   const { messages: m } = usePerioI18n();
+  const { skipFilled } = useEntryOrder();
   const [draftOne, setDraftOne] = useState(false);
   const timerRef = useRef<number | null>(null);
   const cellRef = useRef<HTMLDivElement | null>(null);
@@ -370,7 +374,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
     } else if (next >= KTW_MIN && next <= KTW_MAX) {
       onChange(next);
     }
-    if (advance) focusNextTabIndex(tabIndex, scope ?? entryScopeFromEl(cellRef.current));
+    if (advance) focusAdjacentEntry(tabIndex, 1, scope ?? entryScopeFromEl(cellRef.current), { skipFilled });
   };
 
   const entry: EntryTarget | undefined = entryLabel ? {
@@ -398,6 +402,8 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
       <div
         ref={cellRef}
         data-perio-entry="true"
+        data-metric="ktw"
+        data-filled={normVal != null ? 'true' : undefined}
         data-value={draftOne ? '1' : normVal == null ? '' : normVal}
         tabIndex={disabled ? -1 : tabIndex}
         aria-disabled={disabled || undefined}
@@ -416,6 +422,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
         }}
         onKeyDown={(e) => {
           if (disabled || e.altKey || e.metaKey) return;
+          if (handleEntryNavKeyDown(e, tabIndex)) return;
           if (e.key === 'Backspace' || e.key === 'Delete') {
             e.preventDefault();
             commit(null, false);
@@ -473,33 +480,38 @@ const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndice
   uncertain?: [boolean, boolean, boolean];
   tabIndices?: [number, number, number];
   entryLabels?: [string, string, string];
-}) => (
-  <div className="plaque-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
-    {siteOrder.map((i) => {
-      const siteVal = values[i];
-      return (
-        <StatusDot
-          key={i}
-          className="plaque-dot"
-          active={siteVal === true}
-          examined={siteVal !== null}
-          uncertain={uncertain?.[i]}
-          disabled={disabled}
-          tabIndex={tabIndices?.[i]}
-          entry={entryLabels ? {
-            kind: 'pi',
-            label: entryLabels[i],
-            value: siteVal,
-            tabIndex: tabIndices?.[i],
-            commit: (val) => onChange(i, val === true ? true : val === false ? false : null),
-          } : undefined}
-          onToggle={(scope) => { onChange(i, nextPlaqueState(siteVal)); focusNextTabIndex(tabIndices?.[i], scope); }}
-          onClear={() => onChange(i, null)}
-        />
-      );
-    })}
-  </div>
-));
+}) => {
+  const { skipFilled } = useEntryOrder();
+  return (
+    <div className="plaque-row" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
+      {siteOrder.map((i) => {
+        const siteVal = values[i];
+        return (
+          <StatusDot
+            key={i}
+            className="plaque-dot"
+            active={siteVal === true}
+            examined={siteVal !== null}
+            uncertain={uncertain?.[i]}
+            disabled={disabled}
+            tabIndex={tabIndices?.[i]}
+            dataSide="buccal"
+            dataMetric="pi"
+            entry={entryLabels ? {
+              kind: 'pi',
+              label: entryLabels[i],
+              value: siteVal,
+              tabIndex: tabIndices?.[i],
+              commit: (val) => onChange(i, val === true ? true : val === false ? false : null),
+            } : undefined}
+            onToggle={(scope) => { onChange(i, nextPlaqueState(siteVal)); focusAdjacentEntry(tabIndices?.[i], 1, scope, { skipFilled }); }}
+            onClear={() => onChange(i, null)}
+          />
+        );
+      })}
+    </div>
+  );
+});
 
 const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabel }: {
   value: BoolSiteValue;
@@ -508,27 +520,32 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex,
   uncertain?: boolean;
   tabIndex?: number;
   entryLabel?: string;
-}) => (
-  <div className="plaque-row plaque-row-lingual" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
-    <StatusDot
-      className="plaque-dot"
-      active={value === true}
-      examined={value !== null}
-      uncertain={uncertain}
-      disabled={disabled}
-      tabIndex={tabIndex}
-      entry={entryLabel ? {
-        kind: 'pi',
-        label: entryLabel,
-        value,
-        tabIndex,
-        commit: (val) => onChange(val === true ? true : val === false ? false : null),
-      } : undefined}
-      onToggle={(scope) => { onChange(nextPlaqueState(value)); focusNextTabIndex(tabIndex, scope); }}
-      onClear={() => onChange(null)}
-    />
-  </div>
-));
+}) => {
+  const { skipFilled } = useEntryOrder();
+  return (
+    <div className="plaque-row plaque-row-lingual" style={{ pointerEvents: disabled ? 'none' : 'auto' }}>
+      <StatusDot
+        className="plaque-dot"
+        active={value === true}
+        examined={value !== null}
+        uncertain={uncertain}
+        disabled={disabled}
+        tabIndex={tabIndex}
+        dataSide="lingual"
+        dataMetric="pi"
+        entry={entryLabel ? {
+          kind: 'pi',
+          label: entryLabel,
+          value,
+          tabIndex,
+          commit: (val) => onChange(val === true ? true : val === false ? false : null),
+        } : undefined}
+        onToggle={(scope) => { onChange(nextPlaqueState(value)); focusAdjacentEntry(tabIndex, 1, scope, { skipFilled }); }}
+        onClear={() => onChange(null)}
+      />
+    </div>
+  );
+});
 
 // GM cell: blank (null) is unrecorded, 0 is a measured margin at the CEJ,
 // negative is coronal to the CEJ. Entry: see gmShortcutValue tiers,
@@ -543,6 +560,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const keypad = useTouchKeypad();
+  const { skipFilled } = useEntryOrder();
   const entry: EntryTarget | undefined = entryLabel ? {
     kind: 'gm', label: entryLabel, value, tabIndex,
     commit: (val) => onChange(val as number | null),
@@ -554,6 +572,8 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
   return (
     <div
       data-perio-entry="true"
+      data-metric="gm"
+      data-filled={value != null ? 'true' : undefined}
       data-value={draft ?? (value == null ? '' : value)}
       tabIndex={disabled ? -1 : tabIndex}
       aria-disabled={disabled || undefined}
@@ -564,6 +584,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
       onBlur={() => setDraft(null)}
       onKeyDown={e => {
         if (disabled || e.metaKey) return;
+        if (handleEntryNavKeyDown(e, tabIndex)) return;
         if (e.key === 'Backspace' || e.key === 'Delete') {
           e.preventDefault();
           setDraft(null);
@@ -583,7 +604,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
         } else {
           commit(gmShortcutValue(digit, e.ctrlKey, e.altKey));
         }
-        focusNextTabIndex(tabIndex, entryScopeFromEl(e.currentTarget));
+        focusAdjacentEntry(tabIndex, 1, entryScopeFromEl(e.currentTarget), { skipFilled });
       }}
     >
       {draft ?? (value == null ? '' : value)}
@@ -627,12 +648,14 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
   entryLabel?: string;
 }) => {
   const keypad = useTouchKeypad();
+  const { skipFilled } = useEntryOrder();
   const entry: EntryTarget | undefined = entryLabel ? {
     kind: 'furc', label: entryLabel, value, tabIndex,
     commit: (val) => onChange(val as number | null),
   } : undefined;
-  const handleKey = (e: React.KeyboardEvent) => {
+  const handleKey = (e: React.KeyboardEvent<HTMLElement>) => {
     if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (handleEntryNavKeyDown(e, tabIndex)) return;
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
       onChange(null);
@@ -641,13 +664,15 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
     const n = parseInt(e.key);
     if (n >= 0 && n <= 4) {
       onChange(n);
-      focusNextTabIndex(tabIndex, entryScopeFromEl(e.currentTarget as HTMLElement));
+      focusAdjacentEntry(tabIndex, 1, entryScopeFromEl(e.currentTarget), { skipFilled });
     }
   };
   return (
     <div
       className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
       data-perio-entry="true"
+      data-metric="furc"
+      data-filled={value != null ? 'true' : undefined}
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
@@ -674,6 +699,7 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
   entryLabel?: string;
 }) => {
   const keypad = useTouchKeypad();
+  const { skipFilled } = useEntryOrder();
   const entry: EntryTarget | undefined = entryLabel ? {
     kind: 'mob', label: entryLabel, value, tabIndex,
     commit: (val) => onChange(val as number | null),
@@ -682,6 +708,8 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
     <div
       className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
       data-perio-entry="true"
+      data-metric="mob"
+      data-filled={value != null ? 'true' : undefined}
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
@@ -690,6 +718,7 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onKeyDown={e => {
         if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (handleEntryNavKeyDown(e, tabIndex)) return;
         if (e.key === 'Backspace' || e.key === 'Delete') {
           e.preventDefault();
           onChange(null);
@@ -698,7 +727,7 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
         const n = parseInt(e.key);
         if (n >= 0 && n <= 3) {
           onChange(n);
-          focusNextTabIndex(tabIndex, entryScopeFromEl(e.currentTarget as HTMLElement));
+          focusAdjacentEntry(tabIndex, 1, entryScopeFromEl(e.currentTarget), { skipFilled });
         }
       }}
       tabIndex={disabled ? -1 : (tabIndex ?? 0)}
@@ -997,6 +1026,7 @@ export interface ToothRowCellProps {
 
 export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', readOnly = false, invertLingual = false, hideToothChart = false, bopVisible = true, selected = false, onSelect, uncertain, onChange }: ToothRowCellProps) => {
   const { locale, messages: m } = usePerioI18n();
+  const { getTabIndex } = useEntryOrder();
   const isMissing = data.tooth_type === 'missing';
   const cfg = TOOTH_TYPE_CONFIG[data.tooth_type];
   const hasFurcation = isMolar(fdi);
@@ -1032,7 +1062,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     case 'pd': {
       const field = side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual';
       const values = data[field];
-      const tabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1, fdi, isUpper, side, i)) as [number, number, number];
+      const tabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'pd', side, i)) as [number, number, number];
       content = (
         <ProbingRow siteOrder={siteDisplayOrder(fdi)}
           values={values}
@@ -1053,7 +1083,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     case 'rec': {
       const field = side === 'buccal' ? 'recession_buccal' : 'recession_lingual';
       const values = data[field];
-      const tabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(201, fdi, isUpper, side, i)) as [number, number, number];
+      const tabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'gm', side, i)) as [number, number, number];
       content = (
         <RecessionRow siteOrder={siteDisplayOrder(fdi)}
           values={values}
@@ -1079,7 +1109,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
       break;
     }
     case 'ktw': {
-      const ktwTabIndex = 1201 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
+      const ktwTabIndex = getTabIndex(fdi, 'ktw', 'buccal', 0);
       content = (
         <KtwCell
           value={data.keratinized_tissue_width ?? null}
@@ -1095,7 +1125,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     case 'bop': {
       const field = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
       const values = data[field];
-      const tabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(401, fdi, isUpper, side, i)) as [number, number, number];
+      const tabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'bop', side, i)) as [number, number, number];
       content = (
         <BleedingRow siteOrder={siteDisplayOrder(fdi)}
           values={values}
@@ -1118,7 +1148,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     case 'sup': {
       const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
       const bopField = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
-      const tabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1401, fdi, isUpper, side, i)) as [number, number, number];
+      const tabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'sup', side, i)) as [number, number, number];
       content = (
         <SuppurationRow siteOrder={siteDisplayOrder(fdi)}
           values={data[field]}
@@ -1154,7 +1184,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
     case 'plq': {
       const plaque = normalizePlaque(data.plaque);
       if (side === 'buccal') {
-        const tabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(601, fdi, isUpper, 'buccal', i)) as [number, number, number];
+        const tabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'pi', 'buccal', i)) as [number, number, number];
         content = (
           <PlaqueBuccalRow siteOrder={siteDisplayOrder(fdi)}
             values={[plaque[0], plaque[1], plaque[2]]}
@@ -1170,7 +1200,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
           />
         );
       } else {
-        const tab = getSiteTabIndex(601, fdi, isUpper, 'lingual', 0, 1);
+        const tab = getTabIndex(fdi, 'pi', 'lingual', 0);
         content = (
           <PlaqueLingualRow
             value={plaque[3]}
@@ -1206,7 +1236,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
                 onChange(fdi, field, next.every((x) => x == null) ? null : next);
               }}
               disabled={isFurcationDisabled}
-              tabIndex={getSiteTabIndex(801, fdi, isUpper, side, i, furcVals.length)}
+              tabIndex={getTabIndex(fdi, 'furc', side, i)}
               entryLabel={`${fdi} ${joinSideSite(isUpper, side, furcVals.length > 1 ? (i === 0 ? m.mesial : m.distal) : '', locale, m)} ${m.furcLabel}`}
             />
           ); })}
@@ -1239,7 +1269,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
       break;
     }
     case 'mob': {
-      const mobTabIndex = 1001 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
+      const mobTabIndex = getTabIndex(fdi, 'mob', undefined, 0);
       content = (
         <MobilityCell
           value={data.mobility ?? null}
@@ -1281,8 +1311,24 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
 
 // ─── Main ToothColumn ────────────────────────────────────────────────────────
 
-export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hideToothChart = false, visibleItems, uncertain, locale, messages, onChange }: ToothColumnProps) => {
+export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hideToothChart = false, visibleItems, entryOrder, uncertain, locale, messages, onChange }: ToothColumnProps) => {
   const outer = usePerioI18n();
+  const outerEntryOrder = useEntryOrder();
+  const effectiveEntryOrder = entryOrder ?? null;
+  const entryOrderSig = entryOrder ? serializeEntryOrderKey(normalizeEntryOrder(entryOrder)) : '';
+  const visibleItemsSig = normalizeVisibleItems(visibleItems).join(',');
+  const localRankMap = useMemo(
+    () => (entryOrder ? buildEntryRankMap(entryOrder, normalizeVisibleItems(visibleItems)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [entryOrderSig, visibleItemsSig],
+  );
+  const getTabIndex = useCallback(
+    (tooth: number, metric: PerioItem, side?: 'buccal' | 'lingual', siteIdx = 0) =>
+      localRankMap
+        ? localRankMap.get(entryCellKey(tooth, metric, side, siteIdx)) ?? 0
+        : outerEntryOrder.getTabIndex(tooth, metric, side, siteIdx),
+    [localRankMap, outerEntryOrder],
+  );
   const effectiveLocale = locale ?? outer.locale;
   const m = locale || messages
     ? resolvePerioMessages(effectiveLocale, messages)
@@ -1454,18 +1500,18 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
     onChange(fdi, 'suppuration_lingual', null);
   }, [fdi, onChange]);
 
-  const mobTabIndex = 1001 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
-  const ktwTabIndex = 1201 + (isUpper ? 0 : 16) + (isUpper ? UPPER_TEETH_LEFT_TO_RIGHT : LOWER_TEETH_LEFT_TO_RIGHT).indexOf(fdi);
-  const supBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1401, fdi, isUpper, 'buccal', i)) as [number, number, number];
-  const supLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1401, fdi, isUpper, 'lingual', i)) as [number, number, number];
-  const pdBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1, fdi, isUpper, 'buccal', i)) as [number, number, number];
-  const pdLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(1, fdi, isUpper, 'lingual', i)) as [number, number, number];
-  const recBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(201, fdi, isUpper, 'buccal', i)) as [number, number, number];
-  const recLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(201, fdi, isUpper, 'lingual', i)) as [number, number, number];
-  const bopBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(401, fdi, isUpper, 'buccal', i)) as [number, number, number];
-  const bopLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(401, fdi, isUpper, 'lingual', i)) as [number, number, number];
-  const plqBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getSiteTabIndex(601, fdi, isUpper, 'buccal', i)) as [number, number, number];
-  const plqLingualTab = getSiteTabIndex(601, fdi, isUpper, 'lingual', 0, 1);
+  const mobTabIndex = getTabIndex(fdi, 'mob', undefined, 0);
+  const ktwTabIndex = getTabIndex(fdi, 'ktw', 'buccal', 0);
+  const supBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'sup', 'buccal', i)) as [number, number, number];
+  const supLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'sup', 'lingual', i)) as [number, number, number];
+  const pdBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'pd', 'buccal', i)) as [number, number, number];
+  const pdLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'pd', 'lingual', i)) as [number, number, number];
+  const recBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'gm', 'buccal', i)) as [number, number, number];
+  const recLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'gm', 'lingual', i)) as [number, number, number];
+  const bopBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'bop', 'buccal', i)) as [number, number, number];
+  const bopLingualTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'bop', 'lingual', i)) as [number, number, number];
+  const plqBuccalTabs: [number, number, number] = [0, 1, 2].map((i) => getTabIndex(fdi, 'pi', 'buccal', i)) as [number, number, number];
+  const plqLingualTab = getTabIndex(fdi, 'pi', 'lingual', 0);
 
   const mobVal = data.mobility ?? null;
 
@@ -1502,7 +1548,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
             value={data.tooth_type === 'implant' ? null : v}
             onChange={(val) => handleFurcLingual(i, val)}
             disabled={isFurcationDisabled}
-            tabIndex={getSiteTabIndex(801, fdi, isUpper, 'lingual', i, furcLingual.length)}
+            tabIndex={getTabIndex(fdi, 'furc', 'lingual', i)}
             entryLabel={`${fdi} ${joinSideSite(isUpper, 'lingual', furcLingual.length > 1 ? (i === 0 ? m.mesial : m.distal) : '', effectiveLocale, m)} ${m.furcLabel}`}
           />
         ); })}
@@ -1523,7 +1569,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
   const buccalFurcation = visible.has('furc') ? (
     <div className="furcation-placeholder">
       {hasFurcation && (
-        <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getSiteTabIndex(801, fdi, isUpper, 'buccal', 0, 1)} entryLabel={`${fdi} ${m.buccal} ${m.furcLabel}`} />
+        <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getTabIndex(fdi, 'furc', 'buccal', 0)} entryLabel={`${fdi} ${m.buccal} ${m.furcLabel}`} />
       )}
     </div>
   ) : null;
@@ -1531,6 +1577,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
   // Furcation rendered inline within each side's section
   return (
     <PerioI18nProvider locale={locale ?? outer.locale} messages={messages}>
+    <OptionalEntryOrderProvider entryOrder={effectiveEntryOrder} visibleItems={visibleItems}>
     <TouchKeypadProvider>
     <div className={`perio-tooth-col ${data.tooth_type !== 'natural' ? data.tooth_type : ''}`}>
       {isUpper ? (
@@ -1596,6 +1643,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
       )}
     </div>
     </TouchKeypadProvider>
+    </OptionalEntryOrderProvider>
     </PerioI18nProvider>
   );
 }, (prev, next) => {
@@ -1608,6 +1656,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
     prev.hideToothChart === next.hideToothChart &&
     prev.locale === next.locale &&
     prev.messages === next.messages &&
+    prev.entryOrder === next.entryOrder &&
     normalizeVisibleItems(prev.visibleItems).join() ===
       normalizeVisibleItems(next.visibleItems).join();
 });

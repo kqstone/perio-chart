@@ -7,6 +7,9 @@ import {
   buildEntrySequence,
   entryCellKey,
   entryOrderEqual,
+  findAdjacentEntry,
+  findNextSideEntry,
+  findNextToothEntry,
   getOrderedQuadrantRunsPreview,
   matchEntryOrderPreset,
   normalizeEntryOrder,
@@ -237,5 +240,81 @@ describe('traversal semantics', () => {
       '28:furc:lingual:1',
       '28:furc:lingual:0',
     ]);
+  });
+});
+
+describe('DOM navigation helpers', () => {
+  interface MockEl {
+    tabIndex: number;
+    disabled?: boolean;
+    attrs: Record<string, string | undefined>;
+    classes: string[];
+    getAttribute: (name: string) => string | null;
+    closest: (sel: string) => MockEl | null;
+    classList: { contains: (c: string) => boolean };
+    focus: () => void;
+  }
+
+  function makeNode(
+    tabIndex: number,
+    fdi: string,
+    opts?: {
+      side?: string;
+      metric?: string;
+      filled?: boolean;
+      disabled?: boolean;
+      classes?: string[];
+    },
+  ): MockEl {
+    const attrs: Record<string, string | undefined> = {
+      'data-fdi': fdi,
+      'data-side': opts?.side,
+      'data-metric': opts?.metric,
+      'data-filled': opts?.filled ? 'true' : undefined,
+      'aria-disabled': opts?.disabled ? 'true' : undefined,
+    };
+    const node: MockEl = {
+      tabIndex,
+      disabled: opts?.disabled,
+      attrs,
+      classes: opts?.classes ?? [],
+      getAttribute: (name) => attrs[name] ?? null,
+      closest: (sel) => (sel === '[data-fdi]' ? node : null),
+      classList: { contains: (c) => (opts?.classes ?? []).includes(c) },
+      focus: () => undefined,
+    };
+    return node;
+  }
+
+  function makeScope(nodes: MockEl[]): ParentNode {
+    return {
+      querySelectorAll: () => nodes,
+      querySelector: () => null,
+    } as unknown as ParentNode;
+  }
+
+  it('skips disabled cells and optionally skips filled cells', () => {
+    const n1 = makeNode(1, '18', { metric: 'pd', side: 'buccal', filled: true });
+    const n2 = makeNode(2, '18', { metric: 'pd', side: 'buccal', disabled: true });
+    const n3 = makeNode(3, '18', { metric: 'pd', side: 'buccal', filled: true });
+    const n4 = makeNode(4, '18', { metric: 'pd', side: 'buccal', filled: false });
+    const scope = makeScope([n4, n1, n3, n2]);
+
+    expect(findAdjacentEntry(1, 1, scope)).toBe(n3);
+    expect(findAdjacentEntry(1, 1, scope, { skipFilled: true })).toBe(n4);
+    expect(findAdjacentEntry(4, -1, scope)).toBe(n3);
+  });
+
+  it('finds next tooth and next side entry for SUP shortcuts', () => {
+    const a = makeNode(1, '18', { metric: 'sup', side: 'buccal' });
+    const b = makeNode(2, '18', { metric: 'sup', side: 'buccal' });
+    const c = makeNode(3, '18', { metric: 'pd', side: 'buccal' });
+    const d = makeNode(4, '18', { metric: 'sup', side: 'lingual', classes: ['sup-dot'] });
+    const e = makeNode(5, '17', { metric: 'pd', side: 'buccal' });
+    const scope = makeScope([a, b, c, d, e]);
+    a.closest = (sel) => (sel === '.perio-section' ? (scope as unknown as MockEl) : sel === '[data-fdi]' ? a : null);
+
+    expect(findNextToothEntry(a as unknown as HTMLElement, scope)).toBe(e);
+    expect(findNextSideEntry(1, a as unknown as HTMLElement, 'sup')).toBe(d);
   });
 });

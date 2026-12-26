@@ -16,6 +16,12 @@ import {
   type TouchKeypadContextValue,
 } from './touchKeypadLogic';
 import { usePerioI18n, type PerioMessages } from './i18n';
+import {
+  entryScopeFromEl,
+  findAdjacentEntry,
+  findNextSideEntry,
+} from './entrySequence';
+import { useEntryOrder } from './EntryOrderContext';
 
 const ROMAN = ['0', 'I', 'II', 'III', 'IV'];
 const KTW_VALUES = Array.from({ length: 16 }, (_, i) => i);
@@ -39,78 +45,6 @@ const KeypadButton: React.FC<{
     {label}
   </button>
 );
-
-function entryScopeFor(el: HTMLElement | null): ParentNode {
-  return el?.closest('.perio-section') ?? document;
-}
-
-function isEntryDisabled(el: HTMLElement): boolean {
-  return (el as HTMLInputElement).disabled || el.getAttribute('aria-disabled') === 'true';
-}
-
-function neighbourCell(
-  currentTabIndex: number | undefined,
-  dir: 1 | -1,
-  currentEl: HTMLElement | null,
-): HTMLElement | null {
-  if (currentTabIndex == null) return null;
-  const scope = entryScopeFor(currentEl);
-  const nodes = scope.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
-  let best: HTMLElement | null = null;
-  let bestTab = dir === 1 ? Infinity : -Infinity;
-  for (let i = 0; i < nodes.length; i += 1) {
-    const el = nodes[i];
-    if (isEntryDisabled(el)) continue;
-    const tab = el.tabIndex;
-    if (tab <= 0) continue;
-    if (
-      dir === 1
-        ? tab > currentTabIndex && tab < bestTab
-        : tab < currentTabIndex && tab > bestTab
-    ) {
-      best = el;
-      bestTab = tab;
-    }
-  }
-  return best;
-}
-
-function nextSideSupCell(
-  currentTabIndex: number | undefined,
-  currentEl: HTMLElement | null,
-): HTMLElement | null {
-  if (currentTabIndex == null) return null;
-  const scope = entryScopeFor(currentEl);
-  const current =
-    currentEl ??
-    scope.querySelector<HTMLElement>(`[data-perio-entry="true"][tabindex="${currentTabIndex}"]`);
-  const currentFdi = current?.closest('[data-fdi]')?.getAttribute('data-fdi');
-  const currentSide = current?.getAttribute('data-side');
-  const nodes = scope.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
-  let bestSup: HTMLElement | null = null;
-  let bestSupTab = Infinity;
-  let fallback: HTMLElement | null = null;
-  let fallbackTab = Infinity;
-  for (let i = 0; i < nodes.length; i += 1) {
-    const el = nodes[i];
-    if (isEntryDisabled(el)) continue;
-    const tab = el.tabIndex;
-    if (tab <= currentTabIndex) continue;
-    if (tab < fallbackTab) {
-      fallback = el;
-      fallbackTab = tab;
-    }
-    if (el.classList.contains('sup-dot')) {
-      const fdi = el.closest('[data-fdi]')?.getAttribute('data-fdi');
-      const side = el.getAttribute('data-side');
-      if (((fdi && fdi !== currentFdi) || (side && side !== currentSide)) && tab < bestSupTab) {
-        bestSup = el;
-        bestSupTab = tab;
-      }
-    }
-  }
-  return bestSup ?? fallback;
-}
 
 function displayValue(target: EntryTarget, m: PerioMessages): string {
   const { kind, value } = target;
@@ -140,6 +74,7 @@ export const TouchKeypadProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ enabled = true, children }) => {
   const { messages: m } = usePerioI18n();
+  const { skipFilled } = useEntryOrder();
   const [target, setTarget] = useState<EntryTarget | null>(null);
   const [activeEl, setActiveEl] = useState<HTMLElement | null>(null);
   const [placement, setPlacement] = useState<KeypadPlacement>('bottom');
@@ -266,11 +201,17 @@ export const TouchKeypadProvider: React.FC<{
     else if (rect.bottom > safeBottom) window.scrollBy(0, rect.bottom - safeBottom);
   }, [close, panelHeight]);
 
-  const move = useCallback((dir: 1 | -1) => {
+  const move = useCallback((dir: 1 | -1, respectSkipFilled = false) => {
     const current = targetRef.current;
     if (!current) return;
-    focusCell(neighbourCell(current.tabIndex, dir, activeElRef.current), dir);
-  }, [focusCell]);
+    const scope = entryScopeFromEl(activeElRef.current);
+    focusCell(
+      findAdjacentEntry(current.tabIndex, dir, scope, {
+        skipFilled: respectSkipFilled && skipFilled,
+      }),
+      dir,
+    );
+  }, [focusCell, skipFilled]);
 
   const scheduleAdvance = useCallback((fn: () => void) => {
     if (advanceTimerRef.current != null) {
@@ -291,7 +232,7 @@ export const TouchKeypadProvider: React.FC<{
     const updated = { ...current, value };
     targetRef.current = updated;
     setTarget(updated);
-    scheduleAdvance(() => move(1));
+    scheduleAdvance(() => move(1, true));
   }, [move, scheduleAdvance]);
 
   const commitStay = useCallback((value: EntryValue) => {
@@ -316,7 +257,7 @@ export const TouchKeypadProvider: React.FC<{
     const updated = { ...current, value: true };
     targetRef.current = updated;
     setTarget(updated);
-    scheduleAdvance(() => move(1));
+    scheduleAdvance(() => move(1, true));
   }, [move, scheduleAdvance]);
 
   const handleNoSupAndNext = useCallback(() => {
@@ -326,7 +267,7 @@ export const TouchKeypadProvider: React.FC<{
     current.onNoSupAndNext?.();
     scheduleAdvance(() => {
       const latest = targetRef.current;
-      focusCell(nextSideSupCell(latest?.tabIndex, activeElRef.current), 1);
+      focusCell(findNextSideEntry(latest?.tabIndex, activeElRef.current, 'sup'), 1);
     });
   }, [focusCell, scheduleAdvance]);
 
@@ -338,7 +279,7 @@ export const TouchKeypadProvider: React.FC<{
     const updated = { ...current, value: null };
     targetRef.current = updated;
     setTarget(updated);
-    scheduleAdvance(() => move(1));
+    scheduleAdvance(() => move(1, true));
   }, [move, scheduleAdvance]);
 
   let keys: React.ReactNode = null;

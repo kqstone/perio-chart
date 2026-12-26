@@ -2,6 +2,8 @@ import React, { memo, useId, useMemo } from 'react';
 import { ToothRowCell, ToothTypePickerHost } from './ToothColumn';
 import { getArchRowSpecs, type ArchRowSpec } from './boardRows';
 import { TouchKeypadProvider } from './TouchKeypad';
+import { EntryOrderProvider } from './EntryOrderContext';
+import type { EntryOrderConfig } from './entrySequence';
 import {
   TOOTH_COL_WIDTH,
   TOOTH_SVG_HEIGHT,
@@ -351,12 +353,17 @@ export const PerioChartBoard: React.FC<{
   /** Click on any tooth cell (chart-only selection). */
   onToothSelect?: (fdi: number) => void;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
+  /**
+   * Custom entry progression habit (scope, quadrant order, snake/same-dir,
+   * metric order, site order, skipFilled). Defaults to board-row metric snake.
+   */
+  entryOrder?: Partial<EntryOrderConfig> | null;
   /** UI language. Defaults to the enclosing PerioI18nProvider, else 'zh'. */
   locale?: PerioLocale;
   /** Override individual UI strings. */
   messages?: Partial<PerioMessages>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
+}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, entryOrder, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
   const outer = usePerioI18n();
   const items = normalizeVisibleItems(visibleItems);
   const only = teeth ? new Set(teeth) : null;
@@ -369,6 +376,7 @@ export const PerioChartBoard: React.FC<{
   const showLower = lowerRight.length + lowerLeft.length > 0;
   return (
   <PerioI18nProvider locale={locale ?? outer.locale} messages={locale || messages ? messages : outer.messages}>
+  <EntryOrderProvider entryOrder={entryOrder} visibleItems={items}>
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
     <ToothTypePickerHost enabled={!readOnly}>
     <div className={`perio-section${chartOnly ? ' perio-chart-only' : ''}`}>
@@ -423,6 +431,7 @@ export const PerioChartBoard: React.FC<{
     </div>
     </ToothTypePickerHost>
   </TouchKeypadProvider>
+  </EntryOrderProvider>
   </PerioI18nProvider>
   );
 };
