@@ -11,6 +11,7 @@ import {
   ALL_FDI_TEETH,
   ALL_PERIO_DSL_FIELDS,
   GM_SIGN_CONTRACT,
+  HEALTH_DEFAULTS,
   KTW_LIMITS,
   NON_PROBABLE_TYPES,
   PD_LIMITS,
@@ -284,6 +285,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     siteIndex: 0 | 1 | 2,
   ): number | null => {
     if (def.kind === 'exact') return def.value;
+    if (def.kind === 'triple') return def.values[siteIndex];
+    if (def.kind === 'six') return side === 'buccal' ? def.buccal[siteIndex] : def.lingual[siteIndex];
     const ext = extMap.get(def.extensionId);
     if (!ext?.resolveDepthValue) return null;
     return ext.resolveDepthValue({
@@ -406,9 +409,14 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     });
   }
 
-  // Track explicitly touched PD/GM sites so defaults/auto-fill never overwrite explicit clears.
+  // Track explicitly touched PD/GM sites and non-depth explicit clears so defaults/health/auto-fill never overwrite them.
   const assignedPdSites = new Set<string>();
   const assignedGmSites = new Set<string>();
+  const assignedBopSides = new Set<string>();
+  const assignedSupSides = new Set<string>();
+  const assignedPiSites = new Set<string>();
+  const assignedMobTeeth = new Set<number>();
+  const assignedFurcTargets = new Set<string>();
   // Delta sites skipped for lacking a base value must NOT block explicit *_DEFAULT rules,
   // but should still prevent automatic B/A fill from fabricating values into empty sites.
   const deltaSkippedPdSites = new Set<string>();
@@ -621,7 +629,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   // 2. PD & 3. REC / GM
   if (scopeFieldsSet.has('PD')) {
     applyDepthRules('PD', program.pdRules, assignedPdSites, deltaSkippedPdSites);
-  } else if (program.pdRules.length > 0 || program.defaults.pd !== null) {
+  } else if (program.pdRules.length > 0 || program.defaults.pd !== null || program.health.pd !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -632,7 +640,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
 
   if (scopeFieldsSet.has('REC')) {
     applyDepthRules('REC', program.recRules, assignedGmSites, deltaSkippedGmSites);
-  } else if (program.recRules.length > 0 || program.defaults.gm !== null) {
+  } else if (program.recRules.length > 0 || program.defaults.gm !== null || program.health.gm !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -709,6 +717,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
                 noteKeepSkipped(line, fdi, 'BOP');
                 continue;
               }
+              assignedBopSides.add(`${fdi}.${s}`);
               if (tooth[field] !== null) {
                 recordPatch(fdi, field, tooth[field], null, line);
                 tooth[field] = null;
@@ -744,7 +753,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         if (changed) affectedTeethSet.add(fdi);
       }
     }
-  } else if (program.bopRules.length > 0 || program.defaults.bop !== null) {
+  } else if (program.bopRules.length > 0 || program.defaults.bop !== null || program.health.bop !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -788,6 +797,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
                 noteKeepSkipped(line, fdi, 'PI');
                 continue;
               }
+              assignedPiSites.add(`${fdi}.${idx}`);
               nextPlaque[idx] = null;
               changed = true;
             } else if (mode === 'keep' && nextPlaque[idx] !== null) {
@@ -803,7 +813,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         if (changed) affectedTeethSet.add(fdi);
       }
     }
-  } else if (program.plqRules.length > 0 || program.defaults.pi !== null) {
+  } else if (program.plqRules.length > 0 || program.defaults.pi !== null || program.health.pi !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -843,6 +853,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
             noteKeepSkipped(line, fdi, 'MOB');
             continue;
           }
+          assignedMobTeeth.add(fdi);
           tooth.mobility = null;
           recordPatch(fdi, 'mobility', prev, null, line);
           continue;
@@ -856,7 +867,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         affectedTeethSet.add(fdi);
       }
     }
-  } else if (program.tmRules.length > 0 || program.defaults.mob !== null) {
+  } else if (program.tmRules.length > 0 || program.defaults.mob !== null || program.health.mob !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -926,6 +937,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
               noteKeepSkipped(line, fdi, 'FURC B');
               return;
             }
+            assignedFurcTargets.add(`${fdi}.B`);
             tooth.furcation_buccal = null;
             recordPatch(fdi, 'furcation_buccal', prevArr, null, line);
             changed = true;
@@ -949,6 +961,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
               noteKeepSkipped(line, fdi, idx === 0 ? 'FURC ML/L' : 'FURC DL');
               return;
             }
+            assignedFurcTargets.add(`${fdi}.L.${idx}`);
             arr[idx] = null;
             const nextArr = arr.every((v) => v == null) ? null : arr;
             tooth.furcation_lingual = nextArr;
@@ -976,7 +989,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         if (changed) affectedTeethSet.add(fdi);
       }
     }
-  } else if (program.fiRules.length > 0 || program.defaults.furc !== null) {
+  } else if (program.fiRules.length > 0 || program.defaults.furc !== null || program.health.furc !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -1078,6 +1091,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
               noteKeepSkipped(line, fdi, 'SUP');
               continue;
             }
+            assignedSupSides.add(`${fdi}.${side}`);
             if (tooth[field] !== null) {
               recordPatch(fdi, field, tooth[field], null, line);
               tooth[field] = null;
@@ -1142,7 +1156,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         if (changed) affectedTeethSet.add(fdi);
       }
     }
-  } else if (program.supRules.length > 0 || program.defaults.sup !== null) {
+  } else if (program.supRules.length > 0 || program.defaults.sup !== null || program.health.sup !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
       severity: 'warning',
@@ -1185,6 +1199,122 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
     return filled;
+  };
+
+  const applyNonDepthDefaultsToTooth = (
+    fdi: number,
+    values: {
+      bop: boolean | null;
+      sup: boolean | null;
+      pi: boolean | null;
+      mob: number | null;
+      furc: number | null;
+      ktw: number | null;
+    },
+  ): number => {
+    const tooth = chartData[String(fdi)];
+    if (!tooth || tooth.tooth_type === 'missing') return 0;
+    const isProbable = !NON_PROBABLE_TYPES.has(tooth.tooth_type);
+    let count = 0;
+
+    if (values.bop !== null && scopeFieldsSet.has('BOP') && isProbable && !isSkipped(fdi, 'BOP')) {
+      for (const [side, field] of [
+        ['buccal', 'bleeding_buccal'],
+        ['lingual', 'bleeding_lingual'],
+      ] as const) {
+        if (assignedBopSides.has(`${fdi}.${side}`)) continue;
+        if (!Array.isArray(tooth[field])) {
+          const val: BoolTriple = [values.bop, values.bop, values.bop];
+          tooth[field] = val;
+          recordPatch(fdi, field, null, [...val], 0);
+          assignedBopSides.add(`${fdi}.${side}`);
+          count += 1;
+        }
+      }
+    }
+    if (values.sup !== null && scopeFieldsSet.has('SUP') && isProbable && !isSkipped(fdi, 'SUP')) {
+      for (const [side, field] of [
+        ['buccal', 'suppuration_buccal'],
+        ['lingual', 'suppuration_lingual'],
+      ] as const) {
+        if (assignedSupSides.has(`${fdi}.${side}`)) continue;
+        if (!Array.isArray(tooth[field])) {
+          const val: BoolTriple = [values.sup, values.sup, values.sup];
+          tooth[field] = val;
+          recordPatch(fdi, field, null, [...val], 0);
+          assignedSupSides.add(`${fdi}.${side}`);
+          count += 1;
+        }
+      }
+    }
+    if (values.pi !== null && scopeFieldsSet.has('PLQ') && isProbable && !isSkipped(fdi, 'PLQ')) {
+      const before = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
+      const next = [...before] as PlaqueQuad;
+      let changed = false;
+      for (let i = 0; i < 4; i += 1) {
+        if (assignedPiSites.has(`${fdi}.${i}`)) continue;
+        if (next[i] === null) {
+          next[i] = values.pi;
+          assignedPiSites.add(`${fdi}.${i}`);
+          changed = true;
+        }
+      }
+      if (changed) {
+        tooth.plaque = next;
+        recordPatch(fdi, 'plaque', before, [...next], 0);
+        count += 1;
+      }
+    }
+    if (
+      values.mob !== null &&
+      scopeFieldsSet.has('TM') &&
+      !isSkipped(fdi, 'TM') &&
+      !assignedMobTeeth.has(fdi) &&
+      tooth.mobility == null
+    ) {
+      tooth.mobility = values.mob;
+      recordPatch(fdi, 'mobility', null, values.mob, 0);
+      assignedMobTeeth.add(fdi);
+      count += 1;
+    }
+    if (
+      values.furc !== null &&
+      scopeFieldsSet.has('FI') &&
+      isProbable &&
+      tooth.tooth_type !== 'implant' &&
+      isMolar(fdi) &&
+      !isSkipped(fdi, 'FI')
+    ) {
+      if (!assignedFurcTargets.has(`${fdi}.B`) && !tooth.furcation_buccal) {
+        tooth.furcation_buccal = [values.furc];
+        recordPatch(fdi, 'furcation_buccal', null, [values.furc], 0);
+        assignedFurcTargets.add(`${fdi}.B`);
+        count += 1;
+      }
+      const lingualBlocked = isUpperMolar(fdi)
+        ? assignedFurcTargets.has(`${fdi}.L.0`) || assignedFurcTargets.has(`${fdi}.L.1`)
+        : assignedFurcTargets.has(`${fdi}.L.0`);
+      if (!tooth.furcation_lingual && !lingualBlocked) {
+        const nextL = isUpperMolar(fdi) ? [values.furc, values.furc] : [values.furc];
+        tooth.furcation_lingual = nextL;
+        recordPatch(fdi, 'furcation_lingual', null, [...nextL], 0);
+        assignedFurcTargets.add(`${fdi}.L.0`);
+        if (isUpperMolar(fdi)) assignedFurcTargets.add(`${fdi}.L.1`);
+        count += 1;
+      }
+    }
+    if (
+      values.ktw !== null &&
+      scopeFieldsSet.has('KTW') &&
+      isProbable &&
+      !isSkipped(fdi, 'KTW') &&
+      tooth.keratinized_tissue_width == null
+    ) {
+      tooth.keratinized_tissue_width = values.ktw;
+      recordPatch(fdi, 'keratinized_tissue_width', null, values.ktw, 0);
+      count += 1;
+    }
+    return count;
   };
 
   const mentionedFieldsByTooth = new Map<number, Set<PerioDslField>>();
@@ -1241,81 +1371,123 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
     }
   }
   for (const fdi of scopeTeethSet) {
-    const tooth = chartData[String(fdi)];
-    if (!tooth || tooth.tooth_type === 'missing') continue;
-    const isProbable = !NON_PROBABLE_TYPES.has(tooth.tooth_type);
+    const filled = applyNonDepthDefaultsToTooth(fdi, {
+      bop: program.defaults.bop,
+      sup: program.defaults.sup,
+      pi: program.defaults.pi,
+      mob: program.defaults.mob,
+      furc: program.defaults.furc,
+      ktw: program.defaults.ktw,
+    });
+    if (filled > 0) {
+      otherDefaultFilledCount += filled;
+      affectedTeethSet.add(fdi);
+    }
+  }
 
-    if (program.defaults.bop !== null && scopeFieldsSet.has('BOP') && isProbable && !isSkipped(fdi, 'BOP')) {
-      for (const field of ['bleeding_buccal', 'bleeding_lingual'] as const) {
-        if (!Array.isArray(tooth[field])) {
-          const val: BoolTriple = [program.defaults.bop, program.defaults.bop, program.defaults.bop];
-          tooth[field] = val;
-          recordPatch(fdi, field, null, [...val], 0);
-          otherDefaultFilledCount += 1;
-        }
-      }
-    }
-    if (program.defaults.sup !== null && scopeFieldsSet.has('SUP') && isProbable && !isSkipped(fdi, 'SUP')) {
-      for (const field of ['suppuration_buccal', 'suppuration_lingual'] as const) {
-        if (!Array.isArray(tooth[field])) {
-          const val: BoolTriple = [program.defaults.sup, program.defaults.sup, program.defaults.sup];
-          tooth[field] = val;
-          recordPatch(fdi, field, null, [...val], 0);
-          otherDefaultFilledCount += 1;
-        }
-      }
-    }
-    if (program.defaults.pi !== null && scopeFieldsSet.has('PLQ') && isProbable && !isSkipped(fdi, 'PLQ')) {
-      const before = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
-      const next = [...before] as PlaqueQuad;
-      let changed = false;
-      for (let i = 0; i < 4; i += 1) {
-        if (next[i] === null) {
-          next[i] = program.defaults.pi;
-          changed = true;
-        }
-      }
-      if (changed) {
-        tooth.plaque = next;
-        recordPatch(fdi, 'plaque', before, [...next], 0);
-        otherDefaultFilledCount += 1;
-      }
-    }
-    if (program.defaults.mob !== null && scopeFieldsSet.has('TM') && !isSkipped(fdi, 'TM') && tooth.mobility == null) {
-      tooth.mobility = program.defaults.mob;
-      recordPatch(fdi, 'mobility', null, program.defaults.mob, 0);
-      otherDefaultFilledCount += 1;
-    }
+  // 8b. HEALTH / *_HEALTH presets (lower priority than explicit rules and *_DEFAULT, higher than auto-fill B/A).
+  const healthTeethSet = program.health.teeth
+    ? new Set(program.health.teeth.filter((fdi) => scopeTeethSet.has(fdi)))
+    : null;
+  const hasHealthDirective =
+    healthTeethSet !== null ||
+    program.health.pd !== null ||
+    program.health.gm !== null ||
+    program.health.bop !== null ||
+    program.health.sup !== null ||
+    program.health.pi !== null ||
+    program.health.mob !== null ||
+    program.health.furc !== null;
+
+  let healthPdFilledSites = 0;
+  let healthGmFilledSites = 0;
+  let healthOtherFilledCount = 0;
+
+  if (hasHealthDirective) {
+    const getDeterministicVal = (
+      def: DslDefaultValue,
+      side: 'buccal' | 'lingual',
+      idx: 0 | 1 | 2,
+    ): number | null => {
+      if (def.kind === 'exact') return def.value;
+      if (def.kind === 'triple') return def.values[idx];
+      if (def.kind === 'six') return side === 'buccal' ? def.buccal[idx] : def.lingual[idx];
+      return null;
+    };
+
+    const effectiveHealthPd: DslDefaultValue | null =
+      program.health.pd ??
+      (healthTeethSet ? { kind: 'triple', values: [...HEALTH_DEFAULTS.pd] } : null);
+    const effectiveHealthGm: DslDefaultValue | null =
+      program.health.gm ??
+      (healthTeethSet ? { kind: 'triple', values: [...HEALTH_DEFAULTS.gm] } : null);
+
+    // Warn if both PD_HEALTH and GM_HEALTH are active and produce negative CAL at any site.
     if (
-      program.defaults.furc !== null &&
-      scopeFieldsSet.has('FI') &&
-      isProbable &&
-      tooth.tooth_type !== 'implant' &&
-      isMolar(fdi) &&
-      !isSkipped(fdi, 'FI')
+      effectiveHealthPd &&
+      effectiveHealthGm &&
+      scopeFieldsSet.has('PD') &&
+      scopeFieldsSet.has('REC')
     ) {
-      if (!tooth.furcation_buccal) {
-        tooth.furcation_buccal = [program.defaults.furc];
-        recordPatch(fdi, 'furcation_buccal', null, [program.defaults.furc], 0);
-        otherDefaultFilledCount += 1;
+      let hasNegCal = false;
+      for (const side of ['buccal', 'lingual'] as const) {
+        for (const idx of [0, 1, 2] as const) {
+          const pdVal = getDeterministicVal(effectiveHealthPd, side, idx);
+          const gmVal = getDeterministicVal(effectiveHealthGm, side, idx);
+          if (pdVal != null && gmVal != null && pdVal + gmVal < 0) {
+            hasNegCal = true;
+            break;
+          }
+        }
+        if (hasNegCal) break;
       }
-      if (!tooth.furcation_lingual) {
-        const nextL = isUpperMolar(fdi) ? [program.defaults.furc, program.defaults.furc] : [program.defaults.furc];
-        tooth.furcation_lingual = nextL;
-        recordPatch(fdi, 'furcation_lingual', null, [...nextL], 0);
-        otherDefaultFilledCount += 1;
+      if (hasNegCal) {
+        pushDiagnostic(diagnostics, warnings, {
+          code: 'HEALTH_CAL_NEGATIVE',
+          severity: 'warning',
+          line: 1,
+          message: 'PD_HEALTH 与 GM_HEALTH 组合存在 CAL < 0 的位点（PD + GM < 0），请确认两者是否匹配',
+          hint: '默认健康基准为 PD_HEALTH: 3,2,3 与 GM_HEALTH: -3,-2,-3（CAL = 0）',
+        });
       }
     }
-    if (
-      program.defaults.ktw !== null &&
-      scopeFieldsSet.has('KTW') &&
-      isProbable &&
-      !isSkipped(fdi, 'KTW') &&
-      tooth.keratinized_tissue_width == null
-    ) {
-      tooth.keratinized_tissue_width = program.defaults.ktw;
-      recordPatch(fdi, 'keratinized_tissue_width', null, program.defaults.ktw, 0);
-      otherDefaultFilledCount += 1;
+
+    for (const fdi of scopeTeethSet) {
+      const inHealthGroup = healthTeethSet?.has(fdi) ?? false;
+      const toothPd =
+        program.health.pd ??
+        (inHealthGroup ? ({ kind: 'triple', values: [...HEALTH_DEFAULTS.pd] } as DslDefaultValue) : null);
+      const toothGm =
+        program.health.gm ??
+        (inHealthGroup ? ({ kind: 'triple', values: [...HEALTH_DEFAULTS.gm] } as DslDefaultValue) : null);
+
+      if (toothPd && scopeFieldsSet.has('PD')) {
+        const filled = fillEmptyDepthSites(fdi, 'PD', toothPd, assignedPdSites);
+        if (filled > 0) {
+          healthPdFilledSites += filled;
+          affectedTeethSet.add(fdi);
+        }
+      }
+      if (toothGm && scopeFieldsSet.has('REC')) {
+        const filled = fillEmptyDepthSites(fdi, 'REC', toothGm, assignedGmSites);
+        if (filled > 0) {
+          healthGmFilledSites += filled;
+          affectedTeethSet.add(fdi);
+        }
+      }
+
+      const filledOther = applyNonDepthDefaultsToTooth(fdi, {
+        bop: program.health.bop ?? (inHealthGroup ? HEALTH_DEFAULTS.bop : null),
+        sup: program.health.sup ?? (inHealthGroup ? HEALTH_DEFAULTS.sup : null),
+        pi: program.health.pi ?? (inHealthGroup ? HEALTH_DEFAULTS.pi : null),
+        mob: program.health.mob ?? (inHealthGroup ? HEALTH_DEFAULTS.mob : null),
+        furc: program.health.furc ?? (inHealthGroup ? HEALTH_DEFAULTS.furc : null),
+        ktw: null,
+      });
+      if (filledOther > 0) {
+        healthOtherFilledCount += filledOther;
+        affectedTeethSet.add(fdi);
+      }
     }
   }
 
@@ -1393,6 +1565,15 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   }
   if (otherDefaultFilledCount > 0) {
     summaryLines.push(`其余指标默认填入：${otherDefaultFilledCount} 项`);
+  }
+  if (healthPdFilledSites > 0) {
+    summaryLines.push(`健康预设 PD 填入：${healthPdFilledSites} 个位点`);
+  }
+  if (healthGmFilledSites > 0) {
+    summaryLines.push(`健康预设 GM 填入：${healthGmFilledSites} 个位点`);
+  }
+  if (healthOtherFilledCount > 0) {
+    summaryLines.push(`健康预设其他指标：${healthOtherFilledCount} 项`);
   }
   if (mentionedSitesFilled > 0) {
     summaryLines.push(`提及牙未提及位点：补填 ${mentionedSitesFilled} 个位点`);

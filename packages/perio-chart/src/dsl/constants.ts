@@ -84,6 +84,21 @@ export const KTW_LIMITS = {
   maxMm: KTW_MAX,
 } as const;
 
+/**
+ * Clinical healthy baseline defaults used by `HEALTH` and `*_HEALTH` DSL
+ * commands. Aligns with `CAL = PD + GM` so `[3,2,3] + [-3,-2,-3] = [0,0,0]`.
+ * KTW is intentionally excluded because it has no universal fixed healthy value.
+ */
+export const HEALTH_DEFAULTS = {
+  pd: [3, 2, 3] as const,
+  gm: [-3, -2, -3] as const,
+  bop: false,
+  sup: false,
+  pi: false,
+  mob: 0,
+  furc: 0,
+} as const;
+
 export const SITE_ORDER_SPEC = {
   buccal: ['MB', 'B_MID', 'DB'] as const,
   lingual: ['ML', 'L_MID', 'DL'] as const,

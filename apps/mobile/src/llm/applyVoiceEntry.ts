@@ -53,17 +53,34 @@ export function resolveEntryMode(currentChart: ChartData, autoFill: AutoFillOpti
 const DEFAULT_CMD_RE =
   /^\s*(?:@(?:OVR|KEEP)\s+)?(?:PD|GM|REC|BOP|SUP|PI|PLQ|MOB|TM|FURC|FI|KTW)_DEFAULT\s*:/i;
 
-/** Drop *_DEFAULT lines in incremental entry unless the input explicitly mentions 余牙/余位点. */
+const HEALTH_CMD_RE =
+  /^\s*(?:@(?:OVR|KEEP)\s+)?(?:HEALTH(?:\s*:|$)|(?:PD|GM|REC|BOP|SUP|PI|PLQ|MOB|TM|FURC|FI)_HEALTH(?:\s*:|$))/i;
+
+const HEALTH_CUE_RE = /余|健康|正常/;
+
+/**
+ * Drop `*_DEFAULT:` lines in incremental entry unless the input explicitly mentions 余,
+ * and drop `HEALTH` / `*_HEALTH` lines unless the input explicitly mentions 余/健康/正常.
+ */
 export function guardDefaultCommands(
   dslText: string,
   inputText: string,
   incremental: boolean,
 ): { dslText: string; stripped: boolean } {
-  if (!incremental || inputText.includes('余')) {
+  if (!incremental) {
+    return { dslText, stripped: false };
+  }
+  const allowDefaults = inputText.includes('余');
+  const allowHealth = HEALTH_CUE_RE.test(inputText);
+  if (allowDefaults && allowHealth) {
     return { dslText, stripped: false };
   }
   const lines = dslText.split('\n');
-  const kept = lines.filter((line) => !DEFAULT_CMD_RE.test(line));
+  const kept = lines.filter((line) => {
+    if (!allowDefaults && DEFAULT_CMD_RE.test(line)) return false;
+    if (!allowHealth && HEALTH_CMD_RE.test(line)) return false;
+    return true;
+  });
   return { dslText: kept.join('\n'), stripped: kept.length !== lines.length };
 }
 

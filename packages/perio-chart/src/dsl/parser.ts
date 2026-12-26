@@ -5,6 +5,7 @@ import {
   FIELD_DISPLAY_NAME,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
+  HEALTH_DEFAULTS,
   KTW_LIMITS,
   MOB_LIMITS,
   PD_LIMITS,
@@ -24,6 +25,7 @@ import type {
   DslWhereClause,
   DslWhereCondition,
   FlagOp,
+  HealthRules,
   ParseDslOptions,
   ParsedDslProgram,
   SiteCoord,
@@ -128,6 +130,18 @@ const TOP_LEVEL_COMMANDS = new Set<string>([
   'FURC_DEFAULT',
   'FI_DEFAULT',
   'KTW_DEFAULT',
+  'HEALTH',
+  'PD_HEALTH',
+  'GM_HEALTH',
+  'REC_HEALTH',
+  'BOP_HEALTH',
+  'SUP_HEALTH',
+  'PI_HEALTH',
+  'PLQ_HEALTH',
+  'MOB_HEALTH',
+  'TM_HEALTH',
+  'FURC_HEALTH',
+  'FI_HEALTH',
   'SEQ',
   'PD',
   'REC',
@@ -967,6 +981,119 @@ function parseDefaultDepthValue(
   return null;
 }
 
+function parseHealthDepthValue(
+  rawValue: string,
+  field: 'PD' | 'REC',
+  extensions: readonly DslExtension[],
+  diagnostics: DslDiagnostic[],
+  warnings: string[],
+  line: number,
+): DslDefaultValue | null {
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return {
+      kind: 'triple',
+      values: field === 'REC' ? [...HEALTH_DEFAULTS.gm] : [...HEALTH_DEFAULTS.pd],
+    };
+  }
+  const label = field === 'REC' ? 'GM_HEALTH' : 'PD_HEALTH';
+  if (hasCmUnit(trimmed)) {
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'CM_SCALE_BLOCKED',
+      severity: 'error',
+      line,
+      message: `${label} 检测到厘米单位 "${trimmed}"，已拦截`,
+      hint: '牙周检查单位为毫米（mm）',
+    });
+    return null;
+  }
+
+  const cleaned = trimmed.replace(/mm$/i, '').trim();
+
+  // Six-site form: "3,2,3/3,2,3" or "-3,-2,-3/-3,-2,-3"
+  if (cleaned.includes('/')) {
+    const halves = cleaned.split('/').map((part) => part.trim());
+    if (halves.length === 2) {
+      const bParts = halves[0].split(/[\s,]+/).filter(Boolean);
+      const lParts = halves[1].split(/[\s,]+/).filter(Boolean);
+      if (bParts.length === 3 && lParts.length === 3) {
+        const buccal: number[] = [];
+        const lingual: number[] = [];
+        for (const p of bParts) {
+          if (isClearToken(p)) {
+            pushDiagnostic(diagnostics, warnings, {
+              code: 'INVALID_VALUE',
+              severity: 'error',
+              line,
+              message: `${label} 不支持置空符 "${p}"`,
+              hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3' : '3,2,3'}`,
+            });
+            return null;
+          }
+          const num = parseValidatedMmNumber(p, field, diagnostics, warnings, line);
+          if (num == null) return null;
+          buccal.push(num);
+        }
+        for (const p of lParts) {
+          if (isClearToken(p)) {
+            pushDiagnostic(diagnostics, warnings, {
+              code: 'INVALID_VALUE',
+              severity: 'error',
+              line,
+              message: `${label} 不支持置空符 "${p}"`,
+              hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3' : '3,2,3'}`,
+            });
+            return null;
+          }
+          const num = parseValidatedMmNumber(p, field, diagnostics, warnings, line);
+          if (num == null) return null;
+          lingual.push(num);
+        }
+        return {
+          kind: 'six',
+          buccal: buccal as [number, number, number],
+          lingual: lingual as [number, number, number],
+        };
+      }
+    }
+    pushDiagnostic(diagnostics, warnings, {
+      code: 'INVALID_VALUE',
+      severity: 'error',
+      line,
+      message: `无法解析 ${label} 六位点序列 "${rawValue}"`,
+      hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3/-3,-2,-3' : '3,2,3/3,2,3'}`,
+    });
+    return null;
+  }
+
+  // Three-site triple: "3,2,3" or "-3,-2,-3"
+  const tripleParts = cleaned.split(/[\s,]+/).filter(Boolean);
+  if (tripleParts.length === 3 && !looksLikeRandomOrRange(cleaned)) {
+    const values: number[] = [];
+    for (const p of tripleParts) {
+      if (isClearToken(p)) {
+        pushDiagnostic(diagnostics, warnings, {
+          code: 'INVALID_VALUE',
+          severity: 'error',
+          line,
+          message: `${label} 不支持置空符 "${p}"`,
+          hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3' : '3,2,3'}`,
+        });
+        return null;
+      }
+      const num = parseValidatedMmNumber(p, field, diagnostics, warnings, line);
+      if (num == null) return null;
+      values.push(num);
+    }
+    return {
+      kind: 'triple',
+      values: values as [number, number, number],
+    };
+  }
+
+  return parseDefaultDepthValue(rawValue, field, extensions, diagnostics, warnings, line);
+}
+
 function splitDeltaOperator(text: string): { lhs: string; sign: 1 | -1; rhs: string } | null {
   const match = text.match(/^(.*?)\s*(\+=|-=)\s*(.+)$/);
   if (!match) return null;
@@ -1443,6 +1570,30 @@ function emptyDefaults(): DefaultRules {
   };
 }
 
+function emptyHealthRules(): HealthRules {
+  return {
+    teeth: null,
+    pd: null,
+    gm: null,
+    bop: null,
+    sup: null,
+    pi: null,
+    mob: null,
+    furc: null,
+  };
+}
+
+function mergeHealthTeeth(health: HealthRules, teeth: number[]): void {
+  if (teeth.length === 0) return;
+  if (!health.teeth) {
+    health.teeth = [...new Set(teeth)];
+    return;
+  }
+  const merged = new Set(health.teeth);
+  for (const fdi of teeth) merged.add(fdi);
+  health.teeth = [...merged];
+}
+
 /** Parse compact periodontal DSL text into a structured AST. Pure & extension-gated. */
 export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}): ParsedDslProgram {
   const extensions = options.extensions ?? [];
@@ -1456,6 +1607,7 @@ export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}
     scopeTeeth: null,
     scopeFields: null,
     defaults: emptyDefaults(),
+    health: emptyHealthRules(),
     missingTeeth: [],
     toothTypes: [],
     skipRules: [],
@@ -1883,14 +2035,46 @@ export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}
 
     const colonIdx = stmt.indexOf(':');
     if (colonIdx === -1) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'INVALID_LINE',
-        severity: 'error',
-        line,
-        message: `忽略非指令行: ${stmt}`,
-        hint: '指令格式例如 PD: 16 B = 5 或复合行 16 PD:B=4,3,5;MOB:1',
-      });
-      return;
+      const bareCmd = stmt.toUpperCase();
+      switch (bareCmd) {
+        case 'HEALTH':
+          mergeHealthTeeth(program.health, [...ALL_FDI_TEETH]);
+          return;
+        case 'PD_HEALTH':
+          program.health.pd = { kind: 'triple', values: [...HEALTH_DEFAULTS.pd] };
+          return;
+        case 'GM_HEALTH':
+        case 'REC_HEALTH':
+          program.health.gm = { kind: 'triple', values: [...HEALTH_DEFAULTS.gm] };
+          return;
+        case 'BOP_HEALTH':
+          program.health.bop = HEALTH_DEFAULTS.bop;
+          return;
+        case 'SUP_HEALTH':
+          program.health.sup = HEALTH_DEFAULTS.sup;
+          return;
+        case 'PI_HEALTH':
+        case 'PLQ_HEALTH':
+          program.health.pi = HEALTH_DEFAULTS.pi;
+          return;
+        case 'MOB_HEALTH':
+        case 'TM_HEALTH':
+          program.health.mob = HEALTH_DEFAULTS.mob;
+          return;
+        case 'FURC_HEALTH':
+        case 'FI_HEALTH':
+          program.health.furc = HEALTH_DEFAULTS.furc;
+          return;
+        default:
+          pushDiagnostic(diagnostics, warnings, {
+            code: 'INVALID_LINE',
+            severity: 'error',
+            line,
+            message: `忽略非指令行: ${stmt}`,
+            hint: '指令格式例如 PD: 16 B = 5、HEALTH 或复合行 16 PD:B=4,3,5;MOB:1',
+          });
+          return;
+      }
     }
 
     const cmd = stmt.slice(0, colonIdx).trim().toUpperCase();
@@ -1994,6 +2178,70 @@ export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}
           } else {
             program.defaults.ktw = n;
           }
+        }
+        break;
+      }
+      case 'HEALTH': {
+        if (!rawBody) {
+          mergeHealthTeeth(program.health, [...ALL_FDI_TEETH]);
+        } else {
+          const teeth = parseToothSpecInternal(rawBody, diagnostics, warnings, line);
+          if (teeth.length > 0) mergeHealthTeeth(program.health, teeth);
+        }
+        break;
+      }
+      case 'PD_HEALTH': {
+        const val = parseHealthDepthValue(rawBody, 'PD', extensions, diagnostics, warnings, line);
+        if (val) program.health.pd = val;
+        break;
+      }
+      case 'GM_HEALTH':
+      case 'REC_HEALTH': {
+        const val = parseHealthDepthValue(rawBody, 'REC', extensions, diagnostics, warnings, line);
+        if (val) program.health.gm = val;
+        break;
+      }
+      case 'BOP_HEALTH':
+      case 'SUP_HEALTH':
+      case 'PI_HEALTH':
+      case 'PLQ_HEALTH': {
+        const defaultVal =
+          cmd === 'BOP_HEALTH'
+            ? HEALTH_DEFAULTS.bop
+            : cmd === 'SUP_HEALTH'
+              ? HEALTH_DEFAULTS.sup
+              : HEALTH_DEFAULTS.pi;
+        const val = rawBody ? parseBoolDefault(rawBody) : defaultVal;
+        if (val === null) {
+          pushDiagnostic(diagnostics, warnings, {
+            code: 'INVALID_VALUE',
+            severity: 'error',
+            line,
+            message: `无效的 ${cmd} 值: ${rawBody}`,
+            hint: '允许值: + / - / NONE / TRUE / FALSE',
+          });
+        } else if (cmd === 'BOP_HEALTH') program.health.bop = val;
+        else if (cmd === 'SUP_HEALTH') program.health.sup = val;
+        else program.health.pi = val;
+        break;
+      }
+      case 'MOB_HEALTH':
+      case 'TM_HEALTH': {
+        if (!rawBody) {
+          program.health.mob = HEALTH_DEFAULTS.mob;
+        } else {
+          const parsed = parseValidatedGrade(rawBody, 'TM', diagnostics, warnings, line);
+          if (parsed && parsed.kind === 'grade') program.health.mob = parsed.grade;
+        }
+        break;
+      }
+      case 'FURC_HEALTH':
+      case 'FI_HEALTH': {
+        if (!rawBody) {
+          program.health.furc = HEALTH_DEFAULTS.furc;
+        } else {
+          const parsed = parseValidatedGrade(rawBody, 'FI', diagnostics, warnings, line);
+          if (parsed && parsed.kind === 'grade') program.health.furc = parsed.grade;
         }
         break;
       }

@@ -132,6 +132,9 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
             'BOP: ALL WHERE PD>=4 = +',
             'PD_DEFAULT: 2',
             'GM_DEFAULT: 0',
+            'HEALTH',
+            'PD_HEALTH: 3,2,3',
+            'GM_HEALTH: -3,-2,-3',
             '16 PD:B=4,3,5;KTW:2;SUP:+DL;FURC:B=4',
           ].join('\n')}
           style={{ fontFamily: 'monospace', fontSize: 13 }}

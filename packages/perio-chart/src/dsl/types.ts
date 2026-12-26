@@ -28,7 +28,8 @@ export type DslDiagnosticCode =
   | 'MISSING_CLEARED'
   | 'DELTA_NO_BASE'
   | 'WHERE_INVALID'
-  | 'SEQ_LENGTH_MISMATCH';
+  | 'SEQ_LENGTH_MISMATCH'
+  | 'HEALTH_CAL_NEGATIVE';
 
 export interface DslDiagnostic {
   code: DslDiagnosticCode;
@@ -84,6 +85,12 @@ export type DepthRuleValue =
 
 export type DslDefaultValue =
   | { kind: 'exact'; value: number }
+  | { kind: 'triple'; values: [number, number, number] }
+  | {
+      kind: 'six';
+      buccal: [number, number, number];
+      lingual: [number, number, number];
+    }
   | DslDepthExtValue;
 
 export interface FlagOp {
@@ -180,6 +187,18 @@ export interface DefaultRules {
   ktw: number | null;
 }
 
+export interface HealthRules {
+  /** When non-null, `HEALTH` enables all 7 healthy defaults on these teeth. */
+  teeth: number[] | null;
+  pd: DslDefaultValue | null;
+  gm: DslDefaultValue | null;
+  bop: boolean | null;
+  sup: boolean | null;
+  pi: boolean | null;
+  mob: number | null;
+  furc: number | null;
+}
+
 export interface ParsedSeqRule {
   field: 'PD' | 'REC';
   teeth: number[];
@@ -196,6 +215,7 @@ export interface ParsedDslProgram {
   scopeTeeth: number[] | null;
   scopeFields: PerioDslField[] | null;
   defaults: DefaultRules;
+  health: HealthRules;
   missingTeeth: Array<{ teeth: number[]; mode?: DslWriteMode; line?: number }>;
   toothTypes: Array<{ teeth: number[]; toothType: ToothType; mode?: DslWriteMode; line?: number }>;
   skipRules: Array<{ teeth: number[]; fields: PerioDslField[]; line?: number }>;

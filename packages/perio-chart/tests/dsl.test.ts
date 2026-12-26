@@ -6,6 +6,7 @@ import {
 import {
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
+  HEALTH_DEFAULTS,
   MOB_LIMITS,
   PD_LIMITS,
   applyPerioRuleDsl,
@@ -402,5 +403,168 @@ describe('ChartPatchOp IR, WHERE selector, SEQ shorthand, and lossless full-char
     expect(fiRes.summaryLines.some((l) => l.includes('未提及牙'))).toBe(false);
     expect(fiRes.summaryLines.some((l) => l.includes('提及牙未提及位点'))).toBe(false);
     expect(fiRes.affectedTeeth).toEqual([46]);
+  });
+});
+
+describe('HEALTH and *_HEALTH clinical presets', () => {
+  it('fills all 7 healthy defaults with CAL=0 and respects missing/implant/molar/KTW guards', () => {
+    expect(HEALTH_DEFAULTS.pd).toEqual([3, 2, 3]);
+    expect(HEALTH_DEFAULTS.gm).toEqual([-3, -2, -3]);
+
+    const res = applyPerioRuleDsl(
+      ['MISSING: 18', 'TYPE:IMPLANT: 26', 'HEALTH'].join('\n'),
+    );
+    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+
+    // Upper molar 16
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(res.chartData['16'].probing_depth_lingual).toEqual([3, 2, 3]);
+    expect(res.chartData['16'].recession_buccal).toEqual([-3, -2, -3]);
+    expect(res.chartData['16'].recession_lingual).toEqual([-3, -2, -3]);
+    expect(res.chartData['16'].bleeding_buccal).toEqual([false, false, false]);
+    expect(res.chartData['16'].bleeding_lingual).toEqual([false, false, false]);
+    expect(res.chartData['16'].suppuration_buccal).toEqual([false, false, false]);
+    expect(res.chartData['16'].suppuration_lingual).toEqual([false, false, false]);
+    expect(res.chartData['16'].plaque).toEqual([false, false, false, false]);
+    expect(res.chartData['16'].mobility).toBe(0);
+    expect(res.chartData['16'].furcation_buccal).toEqual([0]);
+    expect(res.chartData['16'].furcation_lingual).toEqual([0, 0]);
+    expect(res.chartData['16'].keratinized_tissue_width).toBeNull();
+    // CAL = PD + GM = 0
+    for (let i = 0; i < 3; i += 1) {
+      expect(
+        res.chartData['16'].probing_depth_buccal[i]! + res.chartData['16'].recession_buccal[i]!,
+      ).toBe(0);
+      expect(
+        res.chartData['16'].probing_depth_lingual[i]! + res.chartData['16'].recession_lingual[i]!,
+      ).toBe(0);
+    }
+
+    // Lower molar 46 has single lingual furcation entrance
+    expect(res.chartData['46'].furcation_buccal).toEqual([0]);
+    expect(res.chartData['46'].furcation_lingual).toEqual([0]);
+
+    // Non-molar 11 has no furcation
+    expect(res.chartData['11'].furcation_buccal).toBeNull();
+    expect(res.chartData['11'].furcation_lingual).toBeNull();
+
+    // Implant 26 gets PD/GM/BOP/SUP/PI/MOB but NO furcation
+    expect(res.chartData['26'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(res.chartData['26'].mobility).toBe(0);
+    expect(res.chartData['26'].furcation_buccal).toBeNull();
+    expect(res.chartData['26'].furcation_lingual).toBeNull();
+
+    // Missing 18 stays completely empty
+    expect(res.chartData['18'].tooth_type).toBe('missing');
+    expect(res.chartData['18'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['18'].mobility).toBeNull();
+    expect(res.summaryLines.some((l) => l.includes('健康预设'))).toBe(true);
+  });
+
+  it('keeps individual *_HEALTH commands orthogonal and supports triple/six-site overrides and aliases', () => {
+    const pdOnly = applyPerioRuleDsl('PD_HEALTH');
+    expect(pdOnly.chartData['11'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(pdOnly.chartData['11'].recession_buccal).toEqual([null, null, null]);
+    expect(pdOnly.chartData['11'].bleeding_buccal).toBeNull();
+    expect(pdOnly.chartData['11'].mobility).toBeNull();
+
+    const custom = applyPerioRuleDsl(
+      [
+        'PD_HEALTH: 4,2,3/3,2,4',
+        'REC_HEALTH: -4,-2,-3/-3,-2,-4',
+        'BOP_HEALTH: -',
+        'SUP_HEALTH: -',
+        'PLQ_HEALTH: -',
+        'TM_HEALTH: 0',
+        'FI_HEALTH: 0',
+      ].join('\n'),
+    );
+    expect(custom.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(custom.chartData['16'].probing_depth_buccal).toEqual([4, 2, 3]);
+    expect(custom.chartData['16'].probing_depth_lingual).toEqual([3, 2, 4]);
+    expect(custom.chartData['16'].recession_buccal).toEqual([-4, -2, -3]);
+    expect(custom.chartData['16'].recession_lingual).toEqual([-3, -2, -4]);
+    expect(custom.chartData['16'].bleeding_buccal).toEqual([false, false, false]);
+    expect(custom.chartData['16'].plaque).toEqual([false, false, false, false]);
+    expect(custom.chartData['16'].mobility).toBe(0);
+    expect(custom.chartData['16'].furcation_buccal).toEqual([0]);
+  });
+
+  it('enforces precedence: explicit rules > *_DEFAULT > HEALTH > autoFill, and supports tooth/field scoping', () => {
+    const res = applyPerioRuleDsl(
+      [
+        'PD: 16 MB = 6',
+        'PD_DEFAULT: 2',
+        'HEALTH: 11-16',
+        'SKIP: 14',
+      ].join('\n'),
+      { autoFillMentionedSites: true, defaultPdValue: 1 },
+    );
+    // Explicit MB=6 kept, remaining 16 PD sites filled by PD_DEFAULT=2 (not HEALTH 3,2,3)
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([6, 2, 2]);
+    // 16 GM/BOP/SUP/PI/MOB/FURC filled by HEALTH
+    expect(res.chartData['16'].recession_buccal).toEqual([-3, -2, -3]);
+    expect(res.chartData['16'].bleeding_buccal).toEqual([false, false, false]);
+    // 14 skipped completely
+    expect(res.chartData['14'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['14'].recession_buccal).toEqual([null, null, null]);
+    expect(res.chartData['14'].bleeding_buccal).toBeNull();
+    // 21 outside HEALTH: 11-16 gets PD_DEFAULT=2 only, no HEALTH GM/BOP
+    expect(res.chartData['21'].probing_depth_buccal).toEqual([2, 2, 2]);
+    expect(res.chartData['21'].recession_buccal).toEqual([null, null, null]);
+    expect(res.chartData['21'].bleeding_buccal).toBeNull();
+
+    // SCOPE_FIELDS: PD restricts HEALTH silently; explicit out-of-scope GM_HEALTH warns
+    const scoped = applyPerioRuleDsl('SCOPE_FIELDS: PD\nHEALTH');
+    expect(scoped.chartData['11'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(scoped.chartData['11'].recession_buccal).toEqual([null, null, null]);
+    expect(scoped.diagnostics.filter((d) => d.code === 'OUT_OF_SCOPE')).toHaveLength(0);
+
+    const scopedExplicit = applyPerioRuleDsl('SCOPE_FIELDS: PD\nGM_HEALTH: -3,-2,-3');
+    expect(scopedExplicit.diagnostics.some((d) => d.code === 'OUT_OF_SCOPE')).toBe(true);
+  });
+
+  it('protects explicit clears (_/CLR) on BOP/SUP/PI/MOB/FURC from HEALTH and *_DEFAULT re-fill', () => {
+    const res = applyPerioRuleDsl(
+      [
+        'BOP: 16 B = _',
+        'SUP: 16 L = CLR',
+        'PI: 16 M = _',
+        'MOB: 16 = _',
+        'FURC: 16 B = _',
+        'FURC: 46 L = _',
+        'HEALTH',
+      ].join('\n'),
+    );
+    expect(res.chartData['16'].bleeding_buccal).toBeNull();
+    expect(res.chartData['16'].bleeding_lingual).toEqual([false, false, false]);
+    expect(res.chartData['16'].suppuration_buccal).toEqual([false, false, false]);
+    expect(res.chartData['16'].suppuration_lingual).toBeNull();
+    expect(res.chartData['16'].plaque).toEqual([null, false, false, false]);
+    expect(res.chartData['16'].mobility).toBeNull();
+    expect(res.chartData['16'].furcation_buccal).toBeNull();
+    expect(res.chartData['16'].furcation_lingual).toEqual([0, 0]);
+    expect(res.chartData['46'].furcation_buccal).toEqual([0]);
+    expect(res.chartData['46'].furcation_lingual).toBeNull();
+  });
+
+  it('warns on negative CAL mismatch and rejects invalid/bracket/random syntax in clinical mode', () => {
+    const negCal = applyPerioRuleDsl('HEALTH\nPD_HEALTH: 2,2,2');
+    expect(negCal.diagnostics.some((d) => d.code === 'HEALTH_CAL_NEGATIVE')).toBe(true);
+    expect(negCal.chartData['11'].probing_depth_buccal).toEqual([2, 2, 2]);
+    expect(negCal.chartData['11'].recession_buccal).toEqual([-3, -2, -3]);
+
+    const invalid = applyPerioRuleDsl(
+      [
+        'PD_HEALTH[3,2,3]',
+        'PD_HEALTH: 3,_,3',
+        'PD_HEALTH: 2-3',
+        'GM_HEALTH: -1cm',
+      ].join('\n'),
+    );
+    expect(invalid.diagnostics.some((d) => d.code === 'INVALID_LINE')).toBe(true);
+    expect(invalid.diagnostics.some((d) => d.code === 'INVALID_VALUE')).toBe(true);
+    expect(invalid.diagnostics.some((d) => d.code === 'RANDOM_DISABLED_IN_CLINICAL')).toBe(true);
+    expect(invalid.diagnostics.some((d) => d.code === 'CM_SCALE_BLOCKED')).toBe(true);
   });
 });

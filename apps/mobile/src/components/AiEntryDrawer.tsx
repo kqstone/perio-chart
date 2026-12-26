@@ -330,7 +330,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
           rows={5}
           value={dslText}
           onChange={(e) => setDslText(e.target.value)}
-          placeholder={'云端返回的规则文本会显示在这里，也可直接手写，例如：\nMISSING: 18, 12\nSEQ PD 18-16 B: 323 334 546\nBOP: ALL WHERE PD>=4 = +\nPD_DEFAULT: 2'}
+          placeholder={'云端返回的规则文本会显示在这里，也可直接手写，例如：\nMISSING: 18, 12\nSEQ PD 18-16 B: 323 334 546\nBOP: ALL WHERE PD>=4 = +\nHEALTH\nPD_DEFAULT: 2'}
           style={{ fontFamily: 'monospace', fontSize: 12 }}
         />
 

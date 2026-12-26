@@ -386,7 +386,7 @@ describe('perioRuleDsl', () => {
     expect(prompt).not.toContain('PLQ: <');
   });
 
-  it('guards all *_DEFAULT commands in incremental mode unless 余 is dictated', () => {
+  it('guards all *_DEFAULT and HEALTH / *_HEALTH commands in incremental mode', () => {
     const dsl = 'PD: 16 B = 4\nGM_DEFAULT: 0\nBOP_DEFAULT: -\nKTW_DEFAULT: 3';
     expect(guardDefaultCommands(dsl, '16颊侧4毫米', true)).toEqual({
       dslText: 'PD: 16 B = 4',
@@ -396,6 +396,30 @@ describe('perioRuleDsl', () => {
       dslText: dsl,
       stripped: false,
     });
+
+    const healthDsl = 'PD: 16 B = 4\nHEALTH\nHEALTH: 11-17\nPD_HEALTH: 3,2,3\nGM_HEALTH';
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米', true)).toEqual({
+      dslText: 'PD: 16 B = 4',
+      stripped: true,
+    });
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米，其余健康', true)).toEqual({
+      dslText: healthDsl,
+      stripped: false,
+    });
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米，其他牙正常', true)).toEqual({
+      dslText: healthDsl,
+      stripped: false,
+    });
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米', false)).toEqual({
+      dslText: healthDsl,
+      stripped: false,
+    });
+
+    const prompt = buildPerioLlmSystemPrompt({ enableRandom: false });
+    expect(prompt).toContain('HEALTH[: <FDI列表/区间/语义组/排除>]');
+    expect(prompt).toContain('PD_HEALTH[: <单值 | M,Mid,D | 颊3/舌3>]');
+    expect(prompt).toContain('3,2,3');
+    expect(prompt).toContain('-3,-2,-3');
   });
 
   it('adapts LLM prompt for clinical deterministic mode (enableRandom=false) and rejects random LLM output', async () => {
