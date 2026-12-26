@@ -25,6 +25,10 @@ export default defineConfig({
         replacement: resolve(__dirname, '../../packages/perio-chart/src/PerioChart.css'),
       },
       {
+        find: '@kqstone/perio-chart/dsl',
+        replacement: resolve(__dirname, '../../packages/perio-chart/src/dsl/index.ts'),
+      },
+      {
         find: /^@kqstone\/perio-chart$/,
         replacement: resolve(__dirname, '../../packages/perio-chart/src/index.ts'),
       },

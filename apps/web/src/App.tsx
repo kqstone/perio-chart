@@ -43,6 +43,7 @@ import {
   SearchOutlined,
   SplitCellsOutlined,
   SwapOutlined,
+  ThunderboltOutlined,
   UndoOutlined,
   UploadOutlined,
   UserAddOutlined,
@@ -110,6 +111,8 @@ import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
 import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
+import type { ApplyDslResult } from '@kqstone/perio-chart/dsl';
+import { DslEntryModal } from './components/DslEntryModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 import { MergeConflictModal } from './components/MergeConflictModal';
@@ -540,6 +543,7 @@ export default function App({
   }, [floatPanel]);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
+  const [dslOpen, setDslOpen] = useState(false);
   const livePanelsOpenRef = useRef(false);
   useEffect(() => {
     livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || printMounted;
@@ -2763,6 +2767,57 @@ export default function App({
     [activePatient, defaultEntryItemsForNewChart, loadFirstPage, message, openPatient, searchQuery]
   );
 
+  const handleApplyDsl = useCallback(
+    (nextChartData: ChartData, result: ApplyDslResult) => {
+      if (!activeChart || activeMergedViewIdRef.current || readOnly) return;
+      const normalizedData = buildChartData(nextChartData, { legacyZeroBlank: false });
+      const nextItems = autoRevealDataItems(visibleItemsRef.current, normalizedData);
+      const preservedDate = chartDateRef.current;
+      visibleItemsRef.current = nextItems;
+      setVisibleItems(nextItems);
+      setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
+      historyPush(
+        {
+          data: normalizedData,
+          chartDate: preservedDate,
+          pra: praInputsRef.current,
+          visibleItems: nextItems,
+        },
+        { transaction: true }
+      );
+      auditSourceRef.current = 'dsl';
+      pendingSyncDataRef.current = normalizedData;
+      latestChartDataRef.current = normalizedData;
+      setCurrentChartData(normalizedData);
+      setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
+      const toastKey = `dsl-apply-${Date.now()}`;
+      message.open({
+        key: toastKey,
+        type: 'success',
+        duration: 5,
+        content: (
+          <Space size={8}>
+            <span>
+              已应用 DSL 变更（{result.affectedTeeth.length} 颗牙 / {result.patches.length} 处）
+            </span>
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto' }}
+              onClick={() => {
+                message.destroy(toastKey);
+                handleUndo();
+              }}
+            >
+              撤销
+            </Button>
+          </Space>
+        ),
+      });
+    },
+    [activeChart, handleUndo, historyPush, message, readOnly]
+  );
+
   const handleApplyQrToCurrent = useCallback(
     (decoded: DecodedChartQrResult) => {
       // Hard guard at the write entry, whatever opened the scanner and
@@ -3949,12 +4004,25 @@ export default function App({
 
                   {activeChart || isMergedViewActive ? (
                     <>
-                      {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
+                      {activeChart && !isMergedViewActive && (!readOnly || !preferences.hideEntryItemsPanel) ? (
                         <div
                           className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
                           style={{ top: floatTopOffset }}
                           ref={floatActionsTopRef}
                         >
+                          {!readOnly ? (
+                            <Tooltip placement="left" title="DSL 快速录入（临床模式）">
+                              <button
+                                type="button"
+                                className={`float-icon-btn${dslOpen ? ' on' : ''}`}
+                                aria-label="DSL 快速录入"
+                                aria-haspopup="dialog"
+                                onClick={() => setDslOpen(true)}
+                              >
+                                <ThunderboltOutlined />
+                              </button>
+                            </Tooltip>
+                          ) : null}
                           {!readOnly && onPreferencesChange ? (
                             <Tooltip
                               placement="left"
@@ -4428,6 +4496,12 @@ export default function App({
         notes=""
         chartData={exportQrData}
         mergedSnapshot={exportQrMerged}
+      />
+      <DslEntryModal
+        open={dslOpen && activeChart != null && !activeMergedViewId && !readOnly}
+        onClose={() => setDslOpen(false)}
+        currentChart={latestChartDataRef.current}
+        onApply={handleApplyDsl}
       />
       <QrScanModal
         open={scanQrOpen}
