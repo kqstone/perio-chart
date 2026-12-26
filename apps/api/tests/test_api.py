@@ -310,7 +310,6 @@ async def test_create_chart_inherit_tooth_types(client):
     )
     source_data["26"]["tooth_type"] = "crown"
     source_data["26"]["probing_depth_buccal"] = [4, 3, 4]
-    source_data["17"]["tooth_type"] = "invalid_type"
     source_data["99"] = {**blank_tooth(), "tooth_type": "missing"}
 
     res = await client.post(
@@ -320,6 +319,14 @@ async def test_create_chart_inherit_tooth_types(client):
     )
     assert res.status_code == 201, res.text
     source_id = res.json()["id"]
+
+    # Inherit fallback for corrupted/legacy invalid tooth_type stored in DB.
+    from app.schemas import apply_inherited_tooth_types
+
+    legacy_fallback = apply_inherited_tooth_types(
+        blank_chart(), {"17": {**blank_tooth(), "tooth_type": "invalid_type"}}
+    )
+    assert legacy_fallback["17"]["tooth_type"] == "natural"
 
     # Inherit tooth types only.
     res = await client.post(

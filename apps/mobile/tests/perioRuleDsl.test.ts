@@ -1,8 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDefaultChartData, createDefaultToothData } from '@kqstone/perio-chart';
-import { applyPerioRuleDsl, buildPerioLlmSystemPrompt, isChartEmpty, normalizeAsrText, parsePerioRuleDsl } from '../src/llm/perioRuleDsl';
-import { generateAndApplyEntry, guardPdDefault } from '../src/llm/applyVoiceEntry';
+import {
+  applyPerioRuleDsl as applyCoreDsl,
+  isChartEmpty,
+  parsePerioRuleDsl as parseCoreDsl,
+  type ApplyDslOptions,
+  type ParseDslOptions,
+} from '@kqstone/perio-chart/dsl';
+import { createRandomDslExtension } from '@kqstone/perio-chart/dsl-random';
+import { buildPerioLlmSystemPrompt, normalizeAsrText } from '../src/llm/promptBuilder';
+import { generateAndApplyEntry, guardDefaultCommands, guardPdDefault } from '../src/llm/applyVoiceEntry';
 import { loadLlmConfig } from '../src/storage/localStore';
+
+const randomExt = createRandomDslExtension();
+const applyPerioRuleDsl = (dsl: string, opts: ApplyDslOptions = {}) =>
+  applyCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
+const parsePerioRuleDsl = (dsl: string, opts: ParseDslOptions = {}) =>
+  parseCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
 
 describe('perioRuleDsl', () => {
   it('handles the user example: UR 1,3-6 prox 5-8, UL 4/6/7 prox 5-9, remaining 2-4, UR 8,2 missing', () => {
@@ -182,6 +196,7 @@ describe('perioRuleDsl', () => {
       currentChart: base,
       autoFillUnmentionedTeeth: true,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: async () => ['PD: 16 PROX = 3-4', 'PD_DEFAULT: 2-4'].join('\n'),
     });
 
@@ -212,6 +227,7 @@ describe('perioRuleDsl', () => {
       currentChart: base,
       autoFillUnmentionedTeeth: true,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: async () => '@OVR PD: 16 PROX = 3-4',
     });
     expect(ovr.result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
@@ -233,6 +249,7 @@ describe('perioRuleDsl', () => {
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: async () => 'PD: 16 PROX = 5-8',
     });
     expect(incremental).toBe(false);
@@ -260,14 +277,13 @@ describe('perioRuleDsl', () => {
       expect(v).toBeGreaterThanOrEqual(1);
       expect(v).toBeLessThanOrEqual(3);
     }
-    // TM default is blank, not 0 (A trigger/count unchanged).
+    // TM default is blank, not 0 (no fake auto-fill count).
     expect(res.chartData['36'].mobility).toBeNull();
     expect(res.chartData['36'].furcation_buccal).toBeNull();
 
     const tmOnly = applyPerioRuleDsl('TM: 46 = 1', { seed: 5, autoFillUnmentionedTeeth: true });
     expect(tmOnly.chartData['36'].mobility).toBeNull();
-    // A still triggers and counts unmentioned teeth for TM alone.
-    expect(tmOnly.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
+    expect(tmOnly.summaryLines.some((line) => line.includes('未提及牙'))).toBe(false);
     expect(tmOnly.chartData['36'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
@@ -298,8 +314,8 @@ describe('perioRuleDsl', () => {
     expect(res.chartData['36'].furcation_lingual).toBeNull();
     expect(res.chartData['16'].furcation_lingual).toBeNull();
     expect(res.chartData['11'].furcation_buccal).toBeNull();
-    // A counting unchanged: unmentioned teeth still counted for FI.
-    expect(res.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
+    // No fake auto-fill count when FI leaves unmentioned entrances blank.
+    expect(res.summaryLines.some((line) => line.includes('未提及牙'))).toBe(false);
 
     const ml = applyPerioRuleDsl('FI: 16 ML = 2', { seed: 2 });
     expect(ml.chartData['16'].furcation_lingual).toEqual([2, null]);
@@ -329,6 +345,10 @@ describe('perioRuleDsl', () => {
       config = loadLlmConfig();
       expect(config.autoFillUnmentionedTeeth).toBe(false);
       expect(config.autoFillMentionedSites).toBe(true);
+      expect(config.enableRandom).toBe(false);
+      store.set('perio_mobile_llm_config_v1', JSON.stringify({ enableRandom: true }));
+      config = loadLlmConfig();
+      expect(config.enableRandom).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -361,9 +381,73 @@ describe('perioRuleDsl', () => {
     const prompt = buildPerioLlmSystemPrompt({ uiScopeFields: ['REC', 'PLQ', 'TM', 'FI'] });
     expect(prompt).toContain('SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,KTW,SUP,TYPE>');
     expect(prompt).toContain('GM,PI,MOB,FURC');
-    expect(prompt).toContain('MOB: 46 = 1');
+    expect(prompt).toContain('MOB:1;FURC:B=2');
     expect(prompt).not.toContain('REC: <');
     expect(prompt).not.toContain('PLQ: <');
+  });
+
+  it('guards all *_DEFAULT and HEALTH / *_HEALTH commands in incremental mode', () => {
+    const dsl = 'PD: 16 B = 4\nGM_DEFAULT: 0\nBOP_DEFAULT: -\nKTW_DEFAULT: 3';
+    expect(guardDefaultCommands(dsl, '16颊侧4毫米', true)).toEqual({
+      dslText: 'PD: 16 B = 4',
+      stripped: true,
+    });
+    expect(guardDefaultCommands(dsl, '16颊侧4毫米，余牙默认', true)).toEqual({
+      dslText: dsl,
+      stripped: false,
+    });
+
+    const healthDsl = 'PD: 16 B = 4\nHEALTH\nHEALTH: 11-17\nPD_HEALTH: 3,2,3\nGM_HEALTH';
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米', true)).toEqual({
+      dslText: 'PD: 16 B = 4',
+      stripped: true,
+    });
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米，其余健康', true)).toEqual({
+      dslText: healthDsl,
+      stripped: false,
+    });
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米，其他牙正常', true)).toEqual({
+      dslText: healthDsl,
+      stripped: false,
+    });
+    expect(guardDefaultCommands(healthDsl, '16颊侧4毫米', false)).toEqual({
+      dslText: healthDsl,
+      stripped: false,
+    });
+
+    const prompt = buildPerioLlmSystemPrompt({ enableRandom: false });
+    expect(prompt).toContain('HEALTH[: <FDI列表/区间/语义组/排除>]');
+    expect(prompt).toContain('PD_HEALTH[: <单值 | M,Mid,D | 颊3/舌3>]');
+    expect(prompt).toContain('3,2,3');
+    expect(prompt).toContain('-3,-2,-3');
+  });
+
+  it('adapts LLM prompt for clinical deterministic mode (enableRandom=false) and rejects random LLM output', async () => {
+    const detPrompt = buildPerioLlmSystemPrompt({ enableRandom: false });
+    expect(detPrompt).toContain('临床确定性模式');
+    expect(detPrompt).toContain('SEQ PD');
+    expect(detPrompt).toContain('WHERE');
+    expect(detPrompt).toContain('KTW');
+    expect(detPrompt).toContain('SUP');
+    expect(detPrompt).toContain('0~19mm');
+    expect(detPrompt).toContain('-19~19mm');
+    expect(detPrompt).toContain('FURC 根分叉：0~4');
+    expect(detPrompt).not.toContain('按位点稳定哈希');
+    expect(detPrompt).not.toContain('逐牙一致随机');
+    expect(detPrompt).not.toContain('邻牙平滑相关');
+    expect(detPrompt).not.toContain('PD_DEFAULT: 2-4');
+
+    const res = await generateAndApplyEntry({
+      inputText: '16颊侧5到8',
+      config: {} as never,
+      currentChart: createDefaultChartData(),
+      autoFillUnmentionedTeeth: false,
+      autoFillMentionedSites: false,
+      enableRandom: false,
+      convertFn: async () => 'PD: 16 B = 5-8',
+    });
+    expect(res.result.diagnostics.some((d) => d.code === 'RANDOM_DISABLED_IN_CLINICAL')).toBe(true);
+    expect(res.result.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
   });
 });
 

@@ -8,7 +8,7 @@ import {
   TOOTH_TYPE_CONFIG,
 } from './types';
 import type { BoolSiteValue, BoolTriple, PlaqueQuad, SiteTriple, ToothData, ToothFieldValue, ToothType, ToothUncertain } from './types';
-import { KTW_MAX, KTW_MIN, normalizeKtw } from './types';
+import { GM_MAX, GM_MIN, KTW_MAX, KTW_MIN, PD_MAX, normalizeKtw } from './types';
 import { computeCalValue } from './calValue';
 import { getPdSeverityLevel, pdSeverityCellStyle } from './pdSeverity';
 import { gmShortcutValue } from './gmEntry';
@@ -230,7 +230,7 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
           }
           if (!/^[0-9]$/.test(e.key)) return; // Ctrl+Z/Y bubble to host undo/redo
           e.preventDefault();
-          const val = (e.ctrlKey ? 10 : 0) + Number(e.key);
+          const val = Math.min(PD_MAX, (e.ctrlKey ? 10 : 0) + Number(e.key));
           onChange(i, val);
           focusAdjacentEntry(tabIndices?.[i], 1, entryScopeFromEl(e.currentTarget), { skipFilled });
         }}
@@ -567,7 +567,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
   } : undefined;
   const commit = (val: number | null) => {
     setDraft(null);
-    onChange(val == null ? null : Math.min(20, Math.max(-19, val)));
+    onChange(val == null ? null : Math.min(GM_MAX, Math.max(GM_MIN, val)));
   };
   return (
     <div

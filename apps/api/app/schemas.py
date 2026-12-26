@@ -62,15 +62,66 @@ def apply_inherited_tooth_types(
     return result
 
 
+PD_MIN = 0
+PD_MAX = 19
+GM_MIN = -19
+GM_MAX = 19
+MOB_MIN = 0
+MOB_MAX = 3
+FURC_MIN = 0
+FURC_MAX = 4
+
+
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
 def validate_chart_data_metrics(data: dict[str, Any]) -> dict[str, Any]:
-    """Validate optional KTW/BOP/SUP/PI fields on ToothData entries without rejecting legacy shapes."""
+    """Validate ToothData metric fields on write payloads without breaking legacy omitted keys."""
     for fdi, tooth in data.items():
         if not isinstance(tooth, dict):
             continue
+        if "tooth_type" in tooth and tooth["tooth_type"] is not None:
+            if not isinstance(tooth["tooth_type"], str) or tooth["tooth_type"] not in TOOTH_TYPES:
+                raise ValueError(f"牙位 {fdi} 的 tooth_type 不合法: {tooth['tooth_type']}")
+        for field in ("probing_depth_buccal", "probing_depth_lingual"):
+            if field in tooth and tooth[field] is not None:
+                arr = tooth[field]
+                if not isinstance(arr, list) or len(arr) != 3 or not all(
+                    item is None or (_is_strict_int(item) and PD_MIN <= item <= PD_MAX)
+                    for item in arr
+                ):
+                    raise ValueError(
+                        f"牙位 {fdi} 的 {field} 须为长度为 3 的 {PD_MIN}-{PD_MAX} 整数或 null 数组"
+                    )
+        for field in ("recession_buccal", "recession_lingual"):
+            if field in tooth and tooth[field] is not None:
+                arr = tooth[field]
+                if not isinstance(arr, list) or len(arr) != 3 or not all(
+                    item is None or (_is_strict_int(item) and GM_MIN <= item <= GM_MAX)
+                    for item in arr
+                ):
+                    raise ValueError(
+                        f"牙位 {fdi} 的 {field} 须为长度为 3 的 {GM_MIN}-{GM_MAX} 整数或 null 数组"
+                    )
+        if "mobility" in tooth and tooth["mobility"] is not None:
+            mob = tooth["mobility"]
+            if not _is_strict_int(mob) or not (MOB_MIN <= mob <= MOB_MAX):
+                raise ValueError(f"牙位 {fdi} 的 mobility 须为 {MOB_MIN}-{MOB_MAX} 整数或 null")
+        for field in ("furcation_buccal", "furcation_lingual"):
+            if field in tooth and tooth[field] is not None:
+                arr = tooth[field]
+                if not isinstance(arr, list) or not (1 <= len(arr) <= 2) or not all(
+                    item is None or (_is_strict_int(item) and FURC_MIN <= item <= FURC_MAX)
+                    for item in arr
+                ):
+                    raise ValueError(
+                        f"牙位 {fdi} 的 {field} 须为长度 1-2 的 {FURC_MIN}-{FURC_MAX} 整数或 null 数组"
+                    )
         if "keratinized_tissue_width" in tooth:
             ktw = tooth["keratinized_tissue_width"]
             if ktw is not None:
-                if isinstance(ktw, bool) or not isinstance(ktw, int) or ktw < 0 or ktw > 15:
+                if not _is_strict_int(ktw) or ktw < 0 or ktw > 15:
                     raise ValueError(
                         f"牙位 {fdi} 的 keratinized_tissue_width 须为 0-15 整数或 null"
                     )

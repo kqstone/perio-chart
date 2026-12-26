@@ -43,6 +43,7 @@ import {
   SearchOutlined,
   SplitCellsOutlined,
   SwapOutlined,
+  ThunderboltOutlined,
   UndoOutlined,
   UploadOutlined,
   UserAddOutlined,
@@ -110,6 +111,8 @@ import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
 import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
+import type { ApplyDslResult } from '@kqstone/perio-chart/dsl';
+import { DslEntryModal } from './components/DslEntryModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 import { MergeConflictModal } from './components/MergeConflictModal';
@@ -540,10 +543,11 @@ export default function App({
   }, [floatPanel]);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
+  const [dslOpen, setDslOpen] = useState(false);
   const livePanelsOpenRef = useRef(false);
   useEffect(() => {
-    livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || printMounted;
-  }, [floatPanel, printMounted, scanQrOpen]);
+    livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || dslOpen || printMounted;
+  }, [dslOpen, floatPanel, printMounted, scanQrOpen]);
 
   const [patientAudit, setPatientAudit] = useState<AuditEventItem[]>([]);
   const [loadingPatientAudit, setLoadingPatientAudit] = useState(false);
@@ -912,8 +916,10 @@ export default function App({
         praInputsRef.current = inputs;
         visibleItemsRef.current = items;
         pendingSyncDataRef.current = null;
+        auditSourceRef.current = undefined;
         qrUndoMetaRef.current = null;
         setQrUndoMeta(null);
+        setDslOpen(false);
         historyClear({
           data: normalized,
           chartDate: detail.chart_date,
@@ -949,7 +955,7 @@ export default function App({
         setLoadingChart(false);
       }
     },
-    [historyClear, message]
+    [historyClear, message, setDslOpen]
   );
 
   const autoSave = useAutoSave<ChartSnapshot, ChartUpdatePayload>({
@@ -976,13 +982,21 @@ export default function App({
     save: async (diff) => {
       const chartId = activeChart?.id;
       if (!chartId) throw new Error('无活动检查表');
-      const updated = await updateChart(chartId, {
-        ...diff,
-        expected_version: versionRef.current,
-        lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
-        audit_source: auditSourceRef.current,
-        force_overwrite: forceOverwriteRef.current || undefined,
-      });
+      let updated;
+      try {
+        updated = await updateChart(chartId, {
+          ...diff,
+          expected_version: versionRef.current,
+          lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
+          audit_source: auditSourceRef.current,
+          force_overwrite: forceOverwriteRef.current || undefined,
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          auditSourceRef.current = undefined;
+        }
+        throw err;
+      }
       auditSourceRef.current = undefined;
       forceOverwriteRef.current = false;
       versionRef.current = updated.version ?? versionRef.current + 1;
@@ -1148,6 +1162,7 @@ export default function App({
     praInputsRef.current = blankPra;
     visibleItemsRef.current = blankItems;
     pendingSyncDataRef.current = null;
+    auditSourceRef.current = undefined;
     setActiveChart(null);
     setChartDate('');
     setCurrentChartData(blankData);
@@ -1155,6 +1170,7 @@ export default function App({
     setVisibleItems(blankItems);
     setSyncData(undefined);
     setFloatPanel(null);
+    setDslOpen(false);
     qrUndoMetaRef.current = null;
     setQrUndoMeta(null);
     historyClear({
@@ -1163,7 +1179,7 @@ export default function App({
       pra: blankPra,
       visibleItems: blankItems,
     });
-  }, [historyClear]);
+  }, [historyClear, setDslOpen]);
 
   const openPatient = useCallback(
     async (
@@ -2582,13 +2598,19 @@ export default function App({
   const handleUndo = useCallback(() => {
     if (readOnly) return;
     const snap = historyUndo();
-    if (snap) applyHistorySnapshot(snap);
+    if (snap) {
+      auditSourceRef.current = undefined;
+      applyHistorySnapshot(snap);
+    }
   }, [applyHistorySnapshot, historyUndo, readOnly]);
 
   const handleRedo = useCallback(() => {
     if (readOnly) return;
     const snap = historyRedo();
-    if (snap) applyHistorySnapshot(snap);
+    if (snap) {
+      auditSourceRef.current = undefined;
+      applyHistorySnapshot(snap);
+    }
   }, [applyHistorySnapshot, historyRedo, readOnly]);
 
   useEffect(() => {
@@ -2646,6 +2668,7 @@ export default function App({
 
   const handleConflictReload = async () => {
     if (!activeChart) return;
+    auditSourceRef.current = undefined;
     autoSave.clearConflict();
     await loadChartDetail(activeChart.id);
     setWorkspaceToken((t) => t + 1);
@@ -2654,6 +2677,7 @@ export default function App({
   const handleConflictForce = async () => {
     const serverVersion = (autoSave.error as ApiError | null)?.detail?.version;
     if (typeof serverVersion === 'number') versionRef.current = serverVersion;
+    auditSourceRef.current = undefined;
     forceOverwriteRef.current = true;
     autoSave.clearConflict();
     const ok = await autoSave.flushNow();
@@ -2761,6 +2785,57 @@ export default function App({
       }
     },
     [activePatient, defaultEntryItemsForNewChart, loadFirstPage, message, openPatient, searchQuery]
+  );
+
+  const handleApplyDsl = useCallback(
+    (nextChartData: ChartData, result: ApplyDslResult) => {
+      if (!activeChart || activeMergedViewIdRef.current || readOnly) return;
+      const normalizedData = buildChartData(nextChartData, { legacyZeroBlank: false });
+      const nextItems = autoRevealDataItems(visibleItemsRef.current, normalizedData);
+      const preservedDate = chartDateRef.current;
+      visibleItemsRef.current = nextItems;
+      setVisibleItems(nextItems);
+      setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
+      historyPush(
+        {
+          data: normalizedData,
+          chartDate: preservedDate,
+          pra: praInputsRef.current,
+          visibleItems: nextItems,
+        },
+        { transaction: true }
+      );
+      auditSourceRef.current = 'dsl';
+      pendingSyncDataRef.current = normalizedData;
+      latestChartDataRef.current = normalizedData;
+      setCurrentChartData(normalizedData);
+      setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
+      const toastKey = `dsl-apply-${Date.now()}`;
+      message.open({
+        key: toastKey,
+        type: 'success',
+        duration: 5,
+        content: (
+          <Space size={8}>
+            <span>
+              已应用 DSL 变更（{result.affectedTeeth.length} 颗牙 / {result.patches.length} 处）
+            </span>
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto' }}
+              onClick={() => {
+                message.destroy(toastKey);
+                handleUndo();
+              }}
+            >
+              撤销
+            </Button>
+          </Space>
+        ),
+      });
+    },
+    [activeChart, handleUndo, historyPush, message, readOnly]
   );
 
   const handleApplyQrToCurrent = useCallback(
@@ -3955,6 +4030,22 @@ export default function App({
                           style={{ top: floatTopOffset }}
                           ref={floatActionsTopRef}
                         >
+                          {!readOnly ? (
+                            <Tooltip placement="left" title="DSL 快速录入（临床模式）">
+                              <button
+                                type="button"
+                                className={`float-icon-btn${dslOpen ? ' on' : ''}`}
+                                aria-label="DSL 快速录入"
+                                aria-haspopup="dialog"
+                                onClick={() => {
+                                  setCurrentChartData(latestChartDataRef.current);
+                                  setDslOpen(true);
+                                }}
+                              >
+                                <ThunderboltOutlined />
+                              </button>
+                            </Tooltip>
+                          ) : null}
                           {!readOnly && onPreferencesChange ? (
                             <Tooltip
                               placement="left"
@@ -4428,6 +4519,13 @@ export default function App({
         notes=""
         chartData={exportQrData}
         mergedSnapshot={exportQrMerged}
+      />
+      <DslEntryModal
+        key={activePatient?.id && activeChart?.id ? `${activePatient.id}:${activeChart.id}` : 'closed'}
+        open={dslOpen && activeChart != null && !activeMergedViewId && !readOnly}
+        onClose={() => setDslOpen(false)}
+        currentChart={currentChartData}
+        onApply={handleApplyDsl}
       />
       <QrScanModal
         open={scanQrOpen}

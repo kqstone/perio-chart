@@ -40,7 +40,7 @@ function createRichSampleChart(): ChartData {
     recession_buccal: [-2, 0, 1],
     probing_depth_lingual: [4, 3, 5],
     bleeding_lingual: [true, false, false],
-    recession_lingual: [-10, 0, 20],
+    recession_lingual: [-10, 0, 19],
     furcation_buccal: [1],
     furcation_lingual: [0, 3],
     plaque: [true, false, true, false],
@@ -49,7 +49,7 @@ function createRichSampleChart(): ChartData {
   chart['36'] = {
     tooth_type: 'implant',
     mobility: null,
-    probing_depth_buccal: [20, 12, 5],
+    probing_depth_buccal: [19, 12, 5],
     bleeding_buccal: [true, false, false],
     recession_buccal: [0, 0, 0],
     probing_depth_lingual: [4, 3, 4],

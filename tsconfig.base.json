@@ -12,7 +12,9 @@
     "noEmit": true,
     "types": ["node"],
     "paths": {
-      "@kqstone/perio-chart": ["./packages/perio-chart/src/index.ts"]
+      "@kqstone/perio-chart": ["./packages/perio-chart/src/index.ts"],
+      "@kqstone/perio-chart/dsl": ["./packages/perio-chart/src/dsl/index.ts"],
+      "@kqstone/perio-chart/dsl-random": ["./packages/perio-chart/src/dsl/extensions/random.ts"]
     }
   }
 }

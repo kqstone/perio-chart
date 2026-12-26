@@ -9,6 +9,8 @@ export interface LlmConfig {
   autoFillUnmentionedTeeth: boolean;
   /** B: mentioned teeth get unmentioned empty sites filled. Default on. */
   autoFillMentionedSites: boolean;
+  /** Enable `@kqstone/perio-chart/dsl-random` extension (ranges & ~s/~t/~adj). Default off. */
+  enableRandom: boolean;
 }
 
 const CHART_STORAGE_KEY = 'perio_mobile_chart_v1';
@@ -21,6 +23,7 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   model: 'deepseek-chat',
   autoFillUnmentionedTeeth: false,
   autoFillMentionedSites: true,
+  enableRandom: false,
 };
 
 export function loadStoredChart(): ChartData {
@@ -54,6 +57,7 @@ export function loadLlmConfig(): LlmConfig {
       // Migrate the old single auto-fill switch: A off, B follows old value.
       autoFillUnmentionedTeeth: rest.autoFillUnmentionedTeeth ?? false,
       autoFillMentionedSites: rest.autoFillMentionedSites ?? legacyAutoFill ?? true,
+      enableRandom: rest.enableRandom === true,
     };
   } catch {
     return { ...DEFAULT_LLM_CONFIG };

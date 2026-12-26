@@ -24,6 +24,7 @@ const mockConfig: LlmConfig = {
   model: 'mock-model',
   autoFillUnmentionedTeeth: false,
   autoFillMentionedSites: true,
+  enableRandom: false,
 };
 
 function makeClinicalSampleChart(): ChartData {
@@ -312,6 +313,7 @@ describe('generateAndApplyEntry limited carryover', () => {
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: mockConvert,
     });
 

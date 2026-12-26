@@ -26,6 +26,108 @@ const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
 const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc', 'ktw', 'sup'];
 const TOOTH_TYPES = new Set(['natural', 'implant', 'crown', 'bridge', 'removable', 'missing']);
+const PD_MIN = 0;
+const PD_MAX = 19;
+const GM_MIN = -19;
+const GM_MAX = 19;
+const MOB_MIN = 0;
+const MOB_MAX = 3;
+const FURC_MIN = 0;
+const FURC_MAX = 4;
+const KTW_MIN = 0;
+const KTW_MAX = 15;
+
+function isStrictInt(val) {
+  return typeof val === 'number' && Number.isInteger(val);
+}
+
+/** Validate ToothData metric fields on write payloads, mirroring apps/api/app/schemas.py. */
+export function validateChartDataMetrics(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('检查表 data 须为对象');
+  }
+  for (const [fdi, tooth] of Object.entries(data)) {
+    if (!tooth || typeof tooth !== 'object' || Array.isArray(tooth)) continue;
+    if ('tooth_type' in tooth && tooth.tooth_type != null) {
+      if (typeof tooth.tooth_type !== 'string' || !TOOTH_TYPES.has(tooth.tooth_type)) {
+        throw new Error(`牙位 ${fdi} 的 tooth_type 不合法: ${tooth.tooth_type}`);
+      }
+    }
+    for (const field of ['probing_depth_buccal', 'probing_depth_lingual']) {
+      if (field in tooth && tooth[field] != null) {
+        const arr = tooth[field];
+        if (
+          !Array.isArray(arr) ||
+          arr.length !== 3 ||
+          !arr.every((item) => item === null || (isStrictInt(item) && item >= PD_MIN && item <= PD_MAX))
+        ) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度为 3 的 ${PD_MIN}-${PD_MAX} 整数或 null 数组`);
+        }
+      }
+    }
+    for (const field of ['recession_buccal', 'recession_lingual']) {
+      if (field in tooth && tooth[field] != null) {
+        const arr = tooth[field];
+        if (
+          !Array.isArray(arr) ||
+          arr.length !== 3 ||
+          !arr.every((item) => item === null || (isStrictInt(item) && item >= GM_MIN && item <= GM_MAX))
+        ) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度为 3 的 ${GM_MIN}-${GM_MAX} 整数或 null 数组`);
+        }
+      }
+    }
+    if ('mobility' in tooth && tooth.mobility != null) {
+      const mob = tooth.mobility;
+      if (!isStrictInt(mob) || mob < MOB_MIN || mob > MOB_MAX) {
+        throw new Error(`牙位 ${fdi} 的 mobility 须为 ${MOB_MIN}-${MOB_MAX} 整数或 null`);
+      }
+    }
+    for (const field of ['furcation_buccal', 'furcation_lingual']) {
+      if (field in tooth && tooth[field] != null) {
+        const arr = tooth[field];
+        if (
+          !Array.isArray(arr) ||
+          arr.length < 1 ||
+          arr.length > 2 ||
+          !arr.every((item) => item === null || (isStrictInt(item) && item >= FURC_MIN && item <= FURC_MAX))
+        ) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度 1-2 的 ${FURC_MIN}-${FURC_MAX} 整数或 null 数组`);
+        }
+      }
+    }
+    if ('keratinized_tissue_width' in tooth && tooth.keratinized_tissue_width != null) {
+      const ktw = tooth.keratinized_tissue_width;
+      if (!isStrictInt(ktw) || ktw < KTW_MIN || ktw > KTW_MAX) {
+        throw new Error(`牙位 ${fdi} 的 keratinized_tissue_width 须为 ${KTW_MIN}-${KTW_MAX} 整数或 null`);
+      }
+    }
+    for (const field of [
+      'bleeding_buccal',
+      'bleeding_lingual',
+      'suppuration_buccal',
+      'suppuration_lingual',
+    ]) {
+      if (field in tooth && tooth[field] != null) {
+        const val = tooth[field];
+        if (!Array.isArray(val) || val.length !== 3 || !val.every((item) => typeof item === 'boolean')) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度为 3 的布尔数组或 null`);
+        }
+      }
+    }
+    if ('plaque' in tooth && tooth.plaque != null) {
+      const plq = tooth.plaque;
+      if (
+        !Array.isArray(plq) ||
+        plq.length !== 4 ||
+        !plq.every((item) => item === null || typeof item === 'boolean')
+      ) {
+        throw new Error(`牙位 ${fdi} 的 plaque 须为长度为 4 的布尔或 null 数组`);
+      }
+    }
+  }
+  return data;
+}
 const VALID_FDI_TEETH = [
   '18', '17', '16', '15', '14', '13', '12', '11',
   '21', '22', '23', '24', '25', '26', '27', '28',
@@ -1297,6 +1399,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       if (!payload.copy_from_chart_id && payload.inherit_tooth_types === true && latest) {
         data = applyInheritedToothTypes(data, parseJsonObject(latest.data_json));
       }
+      if (!payload.copy_from_chart_id && payload.data !== undefined) {
+        validateChartDataMetrics(data);
+      }
       const pra = normalizePra(payload, latest ?? {});
       const id = randomUUID();
       const ts = nowIso();
@@ -1353,6 +1458,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         throw err;
       }
       const pra = normalizePra(payload, row);
+      if (payload.data !== undefined) {
+        validateChartDataMetrics(payload.data);
+      }
       const before = chartState(row);
       const baseVersion = Number(row.version ?? 1);
       const next = {
@@ -1396,6 +1504,19 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             action: 'chart.force_overwrite', changes,
             baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
           });
+        } else if (payload.audit_source === 'dsl') {
+          flushBuffer(id);
+          const changes = diffChartStates(before, after);
+          if (changes.length) {
+            const snapshotId = saveSnapshot(updated, 'pre_dsl', before);
+            recordEvent({
+              patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
+              action: 'chart.dsl_apply', changes,
+              summary: summarize('chart.dsl_apply', changes),
+              metadata: { source: 'dsl' },
+              baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
+            });
+          }
         } else {
           bufferChartEdit(updated, before, after, baseVersion, payload.audit_source);
         }

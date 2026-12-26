@@ -1,7 +1,11 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  entry: {
+    index: 'src/index.ts',
+    dsl: 'src/dsl/index.ts',
+    'dsl-random': 'src/dsl/extensions/random.ts',
+  },
   format: ['esm'],
   target: 'es2022',
   platform: 'browser',
@@ -9,5 +13,6 @@ export default defineConfig({
   dts: true,
   clean: true,
   treeshake: true,
+  splitting: true,
   external: ['react', 'react-dom', 'react/jsx-runtime', 'antd', '@ant-design/icons'],
 });

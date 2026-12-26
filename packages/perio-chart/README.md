@@ -123,6 +123,14 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 
 ## 2.0.0 变更（破坏性）
 
+- **PD / GM 数值边界收窄与边界常量导出**：
+  - `PD` 上限由 `20` 收窄为 **`19`**（合法范围 `0..19` mm）；`GM` 上限由 `20` 收窄为 **`19`**（合法范围 `-19..19` mm）。
+  - `MOB` 为 `0..3`、`FURC` 为 `0..4`（支持 IV 度）、`KTW` 为 `0..15`。
+  - 根入口新增导出常量：`PD_MIN`、`PD_MAX`、`GM_MIN`、`GM_MAX`、`MOB_MIN`、`MOB_MAX`、`FURC_MIN`、`FURC_MAX`。
+  - `ToothColumn` 快捷键/输入、触摸键盘 `touchDigitValue` 与二维码编码 `encodeChartQrPayload` 均统一按 `PD 0–19`、`GM -19–19` 限幅。
+- **新增子路径导出 `@kqstone/perio-chart/dsl` 与 `@kqstone/perio-chart/dsl-random`**：
+  - `@kqstone/perio-chart/dsl`（临床确定性内核）：提供 `parsePerioRuleDsl`、`applyPerioRuleDsl`、`serializeChartToDsl`、`serializeKtwSupToDsl`、`parseToothSpec`、`formatDiagnosticsForRepair` 等，以及 `ChartPatchOp` IR、`WHERE` 选择器、`SEQ` 速记、增量 `@KEEP` / 覆盖 `@OVR`、`SKIP` 保护与边界常量。**不含任何随机逻辑**；临床输入中出现区间随机或 `~s`/`~t`/`~adj` 会报 `RANDOM_DISABLED_IN_CLINICAL` 错误。
+  - `@kqstone/perio-chart/dsl-random`（可选随机扩展）：提供 `createRandomDslExtension`、`hashStringToSeed`、`RANDOM_MODE_DOCS` 等，仅供演示/模拟场景显式挂载（如 `applyPerioRuleDsl(text, { extensions: [createRandomDslExtension()], seed })`），支持区间随机（如 `2-4`）与 `~s`/`~t`/`~adj` 控制后缀。
 - **BOP / SUP / PI 未检查态与 `null` 统一**：
   - 所有未录入 / 未检查状态统一使用 `null`（输入侧仍保留 `?` 兼容老数据，运行态由 `buildChartData` / `normalize*` 统一归一为 `null`，不再 `delete` 属性）。
   - `ToothData.bleeding_buccal` / `bleeding_lingual` 与 `suppuration_buccal` / `suppuration_lingual` 统一为**单侧牙面级** `BoolTriple | null`（`[boolean, boolean, boolean] | null`）。`null` 为未检查，数组为已检查（全 `false` 为阴性）。编辑一侧不再连带初始化对侧。
@@ -282,6 +290,14 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 
 ## Breaking changes in 2.0.0
 
+- **Narrowed PD / GM bounds and exported limit constants**:
+  - `PD` upper bound narrowed from `20` to **`19`** (valid range `0..19` mm); `GM` upper bound narrowed from `20` to **`19`** (valid range `-19..19` mm).
+  - `MOB` is `0..3`, `FURC` is `0..4` (including grade IV), and `KTW` is `0..15`.
+  - Root entry exports `PD_MIN`, `PD_MAX`, `GM_MIN`, `GM_MAX`, `MOB_MIN`, `MOB_MAX`, `FURC_MIN`, `FURC_MAX`.
+  - `ToothColumn` entry/shortcuts, `touchDigitValue`, and `encodeChartQrPayload` all clamp to `PD 0–19` and `GM -19–19`.
+- **New subpath exports `@kqstone/perio-chart/dsl` and `@kqstone/perio-chart/dsl-random`**:
+  - `@kqstone/perio-chart/dsl` (clinical deterministic core): exports `parsePerioRuleDsl`, `applyPerioRuleDsl`, `serializeChartToDsl`, `serializeKtwSupToDsl`, `parseToothSpec`, `formatDiagnosticsForRepair`, etc., with `ChartPatchOp` IR, `WHERE` selectors, `SEQ` shorthand, `@KEEP` / `@OVR`, and `SKIP` guards. **Contains no random logic**; numeric ranges and `~s`/`~t`/`~adj` fail with `RANDOM_DISABLED_IN_CLINICAL`.
+  - `@kqstone/perio-chart/dsl-random` (opt-in random extension): exports `createRandomDslExtension`, `hashStringToSeed`, `RANDOM_MODE_DOCS`, etc. Attach explicitly via `applyPerioRuleDsl(text, { extensions: [createRandomDslExtension()], seed })` only for non-clinical simulation/demo flows.
 - **Unexamined state for BOP / SUP / PI and `null` unification**:
   - Runtime, default, storage, sync, and export representations now use explicit `null` for unrecorded/unexamined states (optional `?` remains for legacy inputs; `buildChartData` / `normalize*` normalize `undefined` to `null` instead of deleting keys).
   - `ToothData.bleeding_buccal` / `bleeding_lingual` and `suppuration_buccal` / `suppuration_lingual` are strictly **single-side** `BoolTriple | null` (`[boolean, boolean, boolean] | null`). Editing one side never initializes the opposite side.

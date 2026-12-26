@@ -1,7 +1,11 @@
 import { deflateSync, inflateSync } from 'fflate';
 import {
+  GM_MAX,
+  GM_MIN,
   KTW_MAX,
   KTW_MIN,
+  PD_MAX,
+  PD_MIN,
   LOWER_TEETH_LEFT_TO_RIGHT,
   UPPER_TEETH_LEFT_TO_RIGHT,
   buildChartData,
@@ -551,8 +555,8 @@ export async function encodeChartQrPayload({
       tooth.recession_lingual.some((v) => v != null);
     writer.writeBits(hasRecession ? 1 : 0, 1);
 
-    const encodePd = (v: number | null) => (v == null ? 0 : clampInt(v, 0, 20) + 1);
-    const encodeGm = (v: number | null) => (v == null ? 0 : clampInt(v, -19, 20) + 20);
+    const encodePd = (v: number | null) => (v == null ? 0 : clampInt(v, PD_MIN, PD_MAX) + 1);
+    const encodeGm = (v: number | null) => (v == null ? 0 : clampInt(v, GM_MIN, GM_MAX) + 20);
     for (let i = 0; i < 3; i += 1) {
       writer.writeBits(encodePd(tooth.probing_depth_buccal[i]), 5);
     }

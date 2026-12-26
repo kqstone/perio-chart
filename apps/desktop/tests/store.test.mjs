@@ -401,13 +401,21 @@ test('chartsCreate inherit_tooth_types overlays only valid tooth_type from lates
     probing_depth_buccal: [4, 3, 4],
     keratinized_tissue_width: 4,
   };
-  sourceData['17'].tooth_type = 'invalid_type';
   sourceData['99'] = { ...makeBlankTooth(), tooth_type: 'missing' };
 
   const sourceChart = store.chartsCreate(patient.id, {
     chart_date: '2026-03-01',
     data: sourceData,
   });
+
+  // Simulate corrupted/legacy invalid tooth_type already stored in SQLite.
+  const corrupted = JSON.parse(
+    store.db.prepare('SELECT data_json FROM charts WHERE id = ?').get(sourceChart.id).data_json
+  );
+  corrupted['17'].tooth_type = 'invalid_type';
+  store.db
+    .prepare('UPDATE charts SET data_json = ? WHERE id = ?')
+    .run(JSON.stringify(corrupted), sourceChart.id);
 
   // Inherit tooth types only.
   const blankInput = makeBlankChart();
@@ -465,4 +473,77 @@ test('chartsCreate inherit_tooth_types overlays only valid tooth_type from lates
   assert.equal(copied.data['16'].keratinized_tissue_width, 3);
   assert.deepEqual(copied.data['16'].suppuration_buccal, [true, false, false]);
   assert.deepEqual(copied.data['26'].probing_depth_buccal, [4, 3, 4]);
+});
+
+test('desktop store validates metric bounds and records pre_dsl snapshot + chart.dsl_apply audit', (t) => {
+  const store = openStore({ dataDir: tempDir(t) });
+
+  const patient = store.patientsCreate({ record_no: 'DSL-DSK-1', name: 'DSL 患者' });
+  const chart = store.chartsCreate(patient.id, {
+    chart_date: '2026-12-26',
+    data: {
+      16: {
+        tooth_type: 'natural',
+        mobility: 0,
+        probing_depth_buccal: [0, 10, 19],
+        probing_depth_lingual: [2, 2, 2],
+        recession_buccal: [-19, 0, 19],
+        recession_lingual: [0, 0, 0],
+        furcation_buccal: [4],
+        furcation_lingual: [0, 2],
+        bleeding_buccal: [false, false, false],
+        bleeding_lingual: [false, false, false],
+        plaque: [null, false, true, false],
+        keratinized_tissue_width: 3,
+      },
+    },
+  });
+
+  // Invalid bounds rejected on both create and update.
+  const invalidCases = [
+    { tooth_type: 'alien' },
+    { probing_depth_buccal: [-1, 2, 3] },
+    { probing_depth_buccal: [20, 2, 3] },
+    { probing_depth_lingual: [2, 3] },
+    { probing_depth_buccal: [true, 2, 3] },
+    { recession_buccal: [-20, 0, 0] },
+    { recession_buccal: [20, 0, 0] },
+    { recession_lingual: [0, 0, 1.5] },
+    { mobility: 4 },
+    { mobility: -1 },
+    { mobility: false },
+    { furcation_buccal: [5] },
+    { furcation_lingual: [0, 1, 2] },
+    { keratinized_tissue_width: 16 },
+    { bleeding_buccal: [true, false, null] },
+    { plaque: [true, false, false] },
+  ];
+  for (const patch of invalidCases) {
+    assert.throws(() => store.chartsUpdate(chart.id, { data: { 16: patch } }));
+    assert.throws(() =>
+      store.chartsCreate(patient.id, { chart_date: '2026-12-27', data: { 16: patch } })
+    );
+  }
+
+  // Regular buffered edit followed by audit_source='dsl' flushes buffer,
+  // snapshots pre_dsl, and writes chart.dsl_apply event.
+  store.chartsUpdate(chart.id, { data: { 16: { probing_depth_buccal: [3, 2, 2] } } });
+  store.chartsUpdate(chart.id, {
+    data: { 16: { probing_depth_buccal: [5, 6, 7] } },
+    audit_source: 'dsl',
+  });
+
+  const events = store.auditChart(chart.id).items;
+  const actions = events.map((e) => e.action);
+  assert.ok(actions.includes('chart.update'), `expected chart.update in ${actions}`);
+  assert.ok(actions.includes('chart.dsl_apply'), `expected chart.dsl_apply in ${actions}`);
+  const dslEvent = events.find((e) => e.action === 'chart.dsl_apply');
+  assert.equal(dslEvent.metadata.source, 'dsl');
+  assert.ok(dslEvent.snapshot_id);
+
+  const snaps = store.db
+    .prepare('SELECT reason FROM local_chart_snapshots WHERE chart_id = ?')
+    .all(chart.id)
+    .map((r) => r.reason);
+  assert.ok(snaps.includes('pre_dsl'), `expected pre_dsl in ${snaps}`);
 });
