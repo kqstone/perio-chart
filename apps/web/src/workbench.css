@@ -1048,19 +1048,32 @@ body { background: #f8fafc; }
   display: flex;
   flex-direction: column;
 }
-.entry-items-float,
-.chart-float-controls {
+.chart-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  position: relative;
+  z-index: 30;
+}
+.chart-control-anchor {
+  position: relative;
+}
+.entry-items-float {
   position: absolute;
   top: 10px;
   right: 12px;
   z-index: 30;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
 }
 .entry-order-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
   box-sizing: border-box;
-  width: 196px;
+  width: 204px;
   background: #fff;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
@@ -1128,18 +1141,32 @@ body { background: #f8fafc; }
 }
 .entry-items-collapsed {
   border: 1px solid #cbd5e1;
-  background: rgba(255, 255, 255, 0.94);
+  background: #fff;
   border-radius: 8px;
   padding: 4px 10px;
   font: inherit;
   font-size: 12px;
   color: #334155;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  white-space: nowrap;
+}
+.entry-items-collapsed:hover {
+  border-color: #93c5fd;
+  background: #f8fafc;
+}
+.entry-items-collapsed.is-open {
+  border-color: #1677ff;
+  color: #1677ff;
+  background: #eff6ff;
 }
 .entry-items-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
   box-sizing: border-box;
-  width: 132px;
+  width: 136px;
   background: #fff;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
@@ -1173,7 +1200,7 @@ body { background: #f8fafc; }
 }
 @media print {
   .entry-items-float,
-  .chart-float-controls { display: none; }
+  .chart-controls-bar { display: none; }
 }
 
 /* Stats rings/trends/history (指标变化). */

@@ -456,6 +456,28 @@ export default function App({
   }, [visibleItems]);
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
   const [entryOrderPanelOpen, setEntryOrderPanelOpen] = useState(false);
+  const chartControlsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!itemsPanelOpen && !entryOrderPanelOpen) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && chartControlsRef.current?.contains(target)) return;
+      setItemsPanelOpen(false);
+      setEntryOrderPanelOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setItemsPanelOpen(false);
+        setEntryOrderPanelOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [itemsPanelOpen, entryOrderPanelOpen]);
   const [historyController] = useState(
     () =>
       new ChartHistoryController<HistorySnapshot>({
@@ -3870,6 +3892,59 @@ export default function App({
                     </div>
                   ) : activeChart ? (
                     <div className="chart-board-wrap">
+                    {(!preferences.hideEntryItemsPanel || (!readOnly && onPreferencesChange)) ? (
+                    <div className="chart-controls-bar" ref={chartControlsRef}>
+                      {!readOnly && onPreferencesChange ? (
+                        <EntryOrderFloat
+                          value={preferences.entryOrder}
+                          open={entryOrderPanelOpen}
+                          onOpenChange={(next) => {
+                            setEntryOrderPanelOpen(next);
+                            if (next) setItemsPanelOpen(false);
+                          }}
+                          onChange={(entryOrder) =>
+                            onPreferencesChange({ ...preferences, entryOrder })
+                          }
+                        />
+                      ) : null}
+                      {!preferences.hideEntryItemsPanel ? (
+                      <div className="chart-control-anchor">
+                        <button
+                          type="button"
+                          className={`entry-items-collapsed${itemsPanelOpen ? ' is-open' : ''}`}
+                          aria-expanded={itemsPanelOpen}
+                          aria-haspopup="dialog"
+                          onClick={() => {
+                            const next = !itemsPanelOpen;
+                            setItemsPanelOpen(next);
+                            if (next) setEntryOrderPanelOpen(false);
+                          }}
+                        >
+                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} {itemsPanelOpen ? '▴' : '▾'}
+                        </button>
+                        {itemsPanelOpen ? (
+                          <div className="entry-items-panel" role="dialog" aria-label="选择录入指标">
+                            <div className="entry-items-list">
+                              {ALL_PERIO_ITEMS.map((item) => (
+                                <Checkbox
+                                  key={item}
+                                  checked={visibleItems.includes(item)}
+                                  disabled={
+                                    readOnly ||
+                                    (visibleItems.length === 1 && visibleItems.includes(item))
+                                  }
+                                  onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                                >
+                                  {PERIO_ITEM_LABELS[item]}
+                                </Checkbox>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                      ) : null}
+                    </div>
+                    ) : null}
                     <Card size="small" loading={loadingChart} className="workspace-card">
                       <PerioChartWorkspace
                         key={`${activeChart.id}-${workspaceToken}`}
@@ -3887,62 +3962,6 @@ export default function App({
                         onSave={handleManualSave}
                       />
                     </Card>
-                    {(!preferences.hideEntryItemsPanel || (!readOnly && onPreferencesChange)) ? (
-                    <div className="chart-float-controls">
-                      {!readOnly && onPreferencesChange ? (
-                        <EntryOrderFloat
-                          value={preferences.entryOrder}
-                          open={entryOrderPanelOpen}
-                          onOpenChange={(next) => {
-                            setEntryOrderPanelOpen(next);
-                            if (next) setItemsPanelOpen(false);
-                          }}
-                          onChange={(entryOrder) =>
-                            onPreferencesChange({ ...preferences, entryOrder })
-                          }
-                        />
-                      ) : null}
-                      {!preferences.hideEntryItemsPanel ? (
-                      itemsPanelOpen ? (
-                        <div className="entry-items-panel">
-                          <button
-                            type="button"
-                            className="entry-items-title"
-                            onClick={() => setItemsPanelOpen(false)}
-                          >
-                            录入指标<span aria-hidden="true">▴</span>
-                          </button>
-                          <div className="entry-items-list">
-                            {ALL_PERIO_ITEMS.map((item) => (
-                              <Checkbox
-                                key={item}
-                                checked={visibleItems.includes(item)}
-                                disabled={
-                                  readOnly ||
-                                  (visibleItems.length === 1 && visibleItems.includes(item))
-                                }
-                                onChange={(e) => toggleVisibleItem(item, e.target.checked)}
-                              >
-                                {PERIO_ITEM_LABELS[item]}
-                              </Checkbox>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="entry-items-collapsed"
-                          onClick={() => {
-                            setItemsPanelOpen(true);
-                            setEntryOrderPanelOpen(false);
-                          }}
-                        >
-                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
-                        </button>
-                      )
-                      ) : null}
-                    </div>
-                    ) : null}
                     </div>
                   ) : null}
 
