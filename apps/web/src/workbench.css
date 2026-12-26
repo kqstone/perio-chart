@@ -756,10 +756,22 @@ body { background: #f8fafc; }
 .float-actions {
   position: fixed; right: 28px; bottom: 28px; z-index: 40; width: 58px;
   display: flex; flex-direction: column; align-items: center; gap: 12px;
+  opacity: 0.45;
+  transition: opacity 0.2s ease;
 }
 .float-actions-top {
   position: fixed; right: 28px; top: 184px; z-index: 40; width: 58px;
   display: flex; flex-direction: column; align-items: center; gap: 10px;
+  opacity: 0.45;
+  transition: opacity 0.2s ease;
+}
+.float-actions:hover,
+.float-actions:focus-within,
+.float-actions.is-active,
+.float-actions-top:hover,
+.float-actions-top:focus-within,
+.float-actions-top.is-active {
+  opacity: 1;
 }
 .float-icon-btn {
   position: relative;

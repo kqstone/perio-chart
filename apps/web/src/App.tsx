@@ -3926,7 +3926,10 @@ export default function App({
                   {activeChart || isMergedViewActive ? (
                     <>
                       {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
-                        <div className="float-actions-top" ref={floatActionsTopRef}>
+                        <div
+                          className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
+                          ref={floatActionsTopRef}
+                        >
                           {!readOnly && onPreferencesChange ? (
                             <Tooltip
                               placement="left"
@@ -3970,7 +3973,10 @@ export default function App({
                           ) : null}
                         </div>
                       ) : null}
-                      <div className="float-actions" ref={floatActionsRef}>
+                      <div
+                        className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
+                        ref={floatActionsRef}
+                      >
                         <button
                           type="button"
                           className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
