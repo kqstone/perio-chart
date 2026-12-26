@@ -291,10 +291,14 @@ export function recordChartAuditEvent(
   return requestJson(`/api/charts/${id}/audit-events`, jsonInit('POST', { action }));
 }
 
-export function acquirePatientLock(id: string, holderId: string): Promise<PatientLockState> {
+export function acquirePatientLock(
+  id: string,
+  holderId: string,
+  force = false
+): Promise<PatientLockState> {
   return requestJson<PatientLockState>(
     `/api/patients/${id}/lock`,
-    jsonInit('POST', { holder_id: holderId })
+    jsonInit('POST', { holder_id: holderId, force })
   );
 }
 

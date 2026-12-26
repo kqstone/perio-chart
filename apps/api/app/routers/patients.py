@@ -764,10 +764,11 @@ async def acquire_patient_lock(
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
-    lock = await acquire_lock(
-        db, patient=patient, user=user, holder_id=payload.holder_id, request=request
+    lock, took_over, forced = await acquire_lock(
+        db, patient=patient, user=user, holder_id=payload.holder_id,
+        request=request, force=payload.force,
     )
-    return lock_body(lock)
+    return lock_body(lock, took_over=took_over, forced=forced)
 
 
 @router.post("/{patient_id}/lock/heartbeat")

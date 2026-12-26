@@ -205,6 +205,8 @@ export interface PatientLockState {
   holder_id?: string;
   expires_at?: string;
   ttl_seconds?: number;
+  took_over?: boolean;
+  forced?: boolean;
 }
 
 export interface PatientPage {
