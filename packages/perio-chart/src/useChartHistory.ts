@@ -48,8 +48,41 @@ function clone<T>(value: T): T {
   return deepClone(value);
 }
 
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b || Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  let definedA = 0;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i];
+    if (objA[key] === undefined) continue;
+    definedA += 1;
+    if (!sameValue(objA[key], objB[key])) return false;
+  }
+  const keysB = Object.keys(objB);
+  let definedB = 0;
+  for (let i = 0; i < keysB.length; i += 1) {
+    if (objB[keysB[i]] !== undefined) definedB += 1;
+  }
+  return definedA === definedB;
+}
+
 function sameSnapshot(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return sameValue(a, b);
 }
 
 /** Framework-free history controller; the React hook below wraps it. */

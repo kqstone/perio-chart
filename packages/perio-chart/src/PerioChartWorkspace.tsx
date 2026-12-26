@@ -222,13 +222,16 @@ export const PerioChartWorkspace: React.FC<{
       };
     });
     setCellConfidence((prev) => {
-      const next = { ...prev };
-      Object.keys(next).forEach((key) => {
+      let next: Record<string, number> | null = null;
+      for (const key of Object.keys(prev)) {
         if (key === prefix || key.startsWith(`${prefix}.`)) {
+          if (!next) {
+            next = { ...prev };
+          }
           delete next[key];
         }
-      });
-      return next;
+      }
+      return next ?? prev;
     });
     setIsDirty(true);
   }, []);

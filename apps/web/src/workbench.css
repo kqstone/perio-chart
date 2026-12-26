@@ -222,7 +222,9 @@
     text-align: right;
   }
 
-  .print-sheet-board input {
+  .print-sheet-board input,
+  .print-sheet-board .perio-num-cell,
+  .print-sheet-board .ktw-input {
     border: 1px solid #cbd5e1 !important;
     background: transparent !important;
   }
@@ -231,31 +233,34 @@
 /* Modern minimal workbench (example web/desktop only). */
 body { background: #f8fafc; }
 
-/* Minimal narrow scrollbars: hidden until hover to avoid visual clutter and layout shift. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-*:hover {
-  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
-}
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border-radius: 999px;
-}
-*:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(148, 163, 184, 0.45);
-}
-*:hover::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(100, 116, 139, 0.65);
+/* Minimal narrow scrollbars: desktop fine-pointer only so touch taps never
+   trigger universal *:hover style recalculation on tablet browsers. */
+@media (hover: hover) and (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 999px;
+  }
+  *:hover::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.45);
+  }
+  *:hover::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(100, 116, 139, 0.65);
+  }
 }
 
 .app-shell { min-height: 100vh; background: #f8fafc; color: #0f172a; }
@@ -644,7 +649,8 @@ body { background: #f8fafc; }
   flex: 1 1 auto;
   min-height: 0;
   border-radius: 12px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .chart-empty-card {
   flex: 1 1 auto;

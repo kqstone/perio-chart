@@ -1,4 +1,4 @@
-import React, { useCallback, memo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, memo, useRef, useState } from 'react';
 import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
 import {
@@ -98,15 +98,30 @@ function getSiteTabIndex(
   return base + archOffset + 48 + (15 - toothPos) * 3 + (siteCount - 1 - displayPos);
 }
 
-function focusNextTabIndex(currentTabIndex?: number) {
+function isEntryDisabled(el: HTMLElement): boolean {
+  return (el as HTMLInputElement).disabled || el.getAttribute('aria-disabled') === 'true';
+}
+
+function focusNextTabIndex(currentTabIndex?: number, scope?: ParentNode | null) {
   if (currentTabIndex == null || currentTabIndex < 1) return;
-  const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>('[tabindex]'),
-  )
-    .filter((el) => el.tabIndex > currentTabIndex && !(el as HTMLInputElement).disabled)
-    .sort((a, b) => a.tabIndex - b.tabIndex);
-  const next = candidates[0];
+  const root = scope ?? document;
+  const nodes = root.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
+  let next: HTMLElement | null = null;
+  let bestTab = Infinity;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (isEntryDisabled(el)) continue;
+    const tab = el.tabIndex;
+    if (tab > currentTabIndex && tab < bestTab) {
+      next = el;
+      bestTab = tab;
+    }
+  }
   if (next) next.focus();
+}
+
+function entryScopeFromEl(el: HTMLElement | null | undefined): ParentNode {
+  return el?.closest('.perio-section') ?? document;
 }
 
 // ─── Memoized sub-components ─────────────────────────────────────────────────
@@ -120,7 +135,7 @@ const EntryDot = memo(({ className, active, uncertain, disabled, tabIndex, onTog
   uncertain?: boolean;
   disabled?: boolean;
   tabIndex?: number;
-  onToggle: () => void;
+  onToggle: (scope: ParentNode) => void;
   entry?: EntryTarget;
 }) => {
   const chordRef = useRef(false);
@@ -134,7 +149,7 @@ const EntryDot = memo(({ className, active, uncertain, disabled, tabIndex, onTog
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else { onToggle(); keypad.close(); }
+        else { onToggle(entryScopeFromEl(e.currentTarget)); keypad.close(); }
       }}
       onKeyDown={e => {
         if (disabled) return;
@@ -142,13 +157,13 @@ const EntryDot = memo(({ className, active, uncertain, disabled, tabIndex, onTog
         if (e.ctrlKey || e.metaKey || e.altKey) { chordRef.current = true; return; }
         if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault();
-          if (!e.repeat) onToggle();
+          if (!e.repeat) onToggle(entryScopeFromEl(e.currentTarget));
         }
       }}
       onKeyUp={e => {
         if (disabled || e.key !== 'Control' || chordRef.current) return;
         e.preventDefault();
-        onToggle();
+        onToggle(entryScopeFromEl(e.currentTarget));
       }}
     />
   );
@@ -177,17 +192,15 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
   return (
   <div className="three-cell-row">
     {siteOrder.map((i) => { const v = values[i]; return (
-      <input
+      <div
         key={i}
-        type="text"
-        readOnly
-        inputMode="none"
         data-perio-entry="true"
-        value={v == null ? '' : v}
-        tabIndex={tabIndices?.[i]}
-        className={`${v != null ? `pd-severity pd-severity-${getPdSeverityLevel(v, bopValues?.[i])}` : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
+        data-value={v == null ? '' : v}
+        tabIndex={disabled ? -1 : tabIndices?.[i]}
+        aria-disabled={disabled || undefined}
+        aria-label={entryLabels?.[i]}
+        className={`perio-num-cell ${v != null ? `pd-severity pd-severity-${getPdSeverityLevel(v, bopValues?.[i])}` : ''} ${v != null && String(v).length >= 2 ? 'two-digit' : ''} ${uncertain?.[i] ? 'uncertain' : ''}`.trim()}
         style={v != null ? (pdSeverityCellStyle(v, bopValues?.[i]) as React.CSSProperties) : undefined}
-        disabled={disabled}
         onFocus={(e) => { const entry = entryFor(i); if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
         onClick={(e) => { const entry = entryFor(i); if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
         onKeyDown={e => {
@@ -201,9 +214,11 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
           e.preventDefault();
           const val = (e.ctrlKey ? 10 : 0) + Number(e.key);
           onChange(i, val);
-          focusNextTabIndex(tabIndices?.[i]);
+          focusNextTabIndex(tabIndices?.[i], entryScopeFromEl(e.currentTarget));
         }}
-      />
+      >
+        {v == null ? '' : v}
+      </div>
     ); })}
   </div>
   );
@@ -226,7 +241,7 @@ const BleedingRow = memo(({ values, onChange, disabled, uncertain, tabIndices, e
           kind: 'bop', label: entryLabels[i], value: values[i], tabIndex: tabIndices?.[i],
           commit: (val) => onChange(i, val === true),
         } : undefined}
-        onToggle={() => { onChange(i, !values[i]); focusNextTabIndex(tabIndices?.[i]); }} />
+        onToggle={(scope) => { onChange(i, !values[i]); focusNextTabIndex(tabIndices?.[i], scope); }} />
     ))}
   </div>
 ));
@@ -240,8 +255,8 @@ const SupDot = memo(({ active, examined, uncertain, disabled, tabIndex, onToggle
   uncertain?: boolean;
   disabled?: boolean;
   tabIndex?: number;
-  onToggle: () => void;
-  onMarkBoth: () => void;
+  onToggle: (scope: ParentNode) => void;
+  onMarkBoth: (scope: ParentNode) => void;
   entry?: EntryTarget;
 }) => {
   const chordRef = useRef(false);
@@ -256,7 +271,7 @@ const SupDot = memo(({ active, examined, uncertain, disabled, tabIndex, onToggle
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else { onToggle(); keypad.close(); }
+        else { onToggle(entryScopeFromEl(e.currentTarget)); keypad.close(); }
       }}
       onKeyDown={(e) => {
         if (disabled) return;
@@ -264,18 +279,18 @@ const SupDot = memo(({ active, examined, uncertain, disabled, tabIndex, onToggle
         if (e.ctrlKey || e.metaKey || e.altKey) { chordRef.current = true; return; }
         if (e.key === 'b' || e.key === 'B' || (e.key === ' ' && e.shiftKey)) {
           e.preventDefault();
-          if (!e.repeat) onMarkBoth();
+          if (!e.repeat) onMarkBoth(entryScopeFromEl(e.currentTarget));
           return;
         }
         if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault();
-          if (!e.repeat) onToggle();
+          if (!e.repeat) onToggle(entryScopeFromEl(e.currentTarget));
         }
       }}
       onKeyUp={(e) => {
         if (disabled || e.key !== 'Control' || chordRef.current) return;
         e.preventDefault();
-        onToggle();
+        onToggle(entryScopeFromEl(e.currentTarget));
       }}
     />
   );
@@ -314,8 +329,8 @@ const SuppurationRow = memo(({ values, onChange, onMarkBoth, onNoSupAndNext, dis
               onMarkBopAndSup: () => onMarkBoth(i),
               onNoSupAndNext,
             } : undefined}
-            onToggle={() => { onChange(i, !siteVal); focusNextTabIndex(tabIndices?.[i]); }}
-            onMarkBoth={() => { onMarkBoth(i); focusNextTabIndex(tabIndices?.[i]); }}
+            onToggle={(scope) => { onChange(i, !siteVal); focusNextTabIndex(tabIndices?.[i], scope); }}
+            onMarkBoth={(scope) => { onMarkBoth(i); focusNextTabIndex(tabIndices?.[i], scope); }}
           />
         );
       })}
@@ -337,6 +352,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
   const { messages: m } = usePerioI18n();
   const [draftOne, setDraftOne] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const cellRef = useRef<HTMLDivElement | null>(null);
   const keypad = useTouchKeypad();
   const normVal = normalizeKtw(value);
 
@@ -347,7 +363,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
     }
   };
 
-  const commit = (next: number | null, advance: boolean) => {
+  const commit = (next: number | null, advance: boolean, scope?: ParentNode) => {
     clearTimer();
     setDraftOne(false);
     if (next == null) {
@@ -355,7 +371,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
     } else if (next >= KTW_MIN && next <= KTW_MAX) {
       onChange(next);
     }
-    if (advance) focusNextTabIndex(tabIndex);
+    if (advance) focusNextTabIndex(tabIndex, scope ?? entryScopeFromEl(cellRef.current));
   };
 
   const entry: EntryTarget | undefined = entryLabel ? {
@@ -380,17 +396,15 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
 
   return (
     <div className="ktw-cell-wrap">
-      <input
-        type="text"
-        readOnly
-        inputMode="none"
+      <div
+        ref={cellRef}
         data-perio-entry="true"
-        value={draftOne ? '1' : normVal == null ? '' : normVal}
-        tabIndex={tabIndex}
+        data-value={draftOne ? '1' : normVal == null ? '' : normVal}
+        tabIndex={disabled ? -1 : tabIndex}
+        aria-disabled={disabled || undefined}
         title={titleText}
         aria-label={entryLabel ?? baseTitle}
         className={`ktw-input ${severityClass} ${normVal != null && normVal >= 10 ? 'two-digit' : ''}`.trim()}
-        disabled={disabled}
         onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
         onClick={(e) => {
           if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget);
@@ -439,7 +453,9 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
           }
           commit(digit, true);
         }}
-      />
+      >
+        {draftOne ? '1' : normVal == null ? '' : normVal}
+      </div>
     </div>
   );
 });
@@ -461,7 +477,7 @@ const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndice
           kind: 'pi', label: entryLabels[i], value: values[i], tabIndex: tabIndices?.[i],
           commit: (val) => onChange(i, val === true),
         } : undefined}
-        onToggle={() => { onChange(i, !values[i]); focusNextTabIndex(tabIndices?.[i]); }} />
+        onToggle={(scope) => { onChange(i, !values[i]); focusNextTabIndex(tabIndices?.[i], scope); }} />
     ))}
   </div>
 ));
@@ -481,7 +497,7 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex,
         kind: 'pi', label: entryLabel, value, tabIndex,
         commit: (val) => onChange(val === true),
       } : undefined}
-      onToggle={() => { onChange(!value); focusNextTabIndex(tabIndex); }} />
+      onToggle={(scope) => { onChange(!value); focusNextTabIndex(tabIndex, scope); }} />
   </div>
 ));
 
@@ -507,15 +523,13 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
     onChange(val == null ? null : Math.min(20, Math.max(-19, val)));
   };
   return (
-    <input
-      type="text"
-      readOnly
-      inputMode="none"
+    <div
       data-perio-entry="true"
-      value={draft ?? (value == null ? '' : value)}
-      tabIndex={tabIndex}
-      className={`${value != null && String(value).length >= 2 ? 'two-digit' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
-      disabled={disabled}
+      data-value={draft ?? (value == null ? '' : value)}
+      tabIndex={disabled ? -1 : tabIndex}
+      aria-disabled={disabled || undefined}
+      aria-label={entryLabel}
+      className={`perio-num-cell ${value != null && String(value).length >= 2 ? 'two-digit' : ''} ${uncertain ? 'uncertain' : ''}`.trim()}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onClick={(e) => { if (!disabled && entry && clickIsTouch(e)) keypad.activate(entry, e.currentTarget); else keypad.close(); }}
       onBlur={() => setDraft(null)}
@@ -540,9 +554,11 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
         } else {
           commit(gmShortcutValue(digit, e.ctrlKey, e.altKey));
         }
-        focusNextTabIndex(tabIndex);
+        focusNextTabIndex(tabIndex, entryScopeFromEl(e.currentTarget));
       }}
-    />
+    >
+      {draft ?? (value == null ? '' : value)}
+    </div>
   );
 });
 
@@ -592,7 +608,7 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
     const n = parseInt(e.key);
     if (n >= 0 && n <= 4) {
       onChange(n);
-      focusNextTabIndex(tabIndex);
+      focusNextTabIndex(tabIndex, entryScopeFromEl(e.currentTarget as HTMLElement));
     }
   };
   return (
@@ -643,7 +659,7 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
         const n = parseInt(e.key);
         if (n >= 0 && n <= 3) {
           onChange(n);
-          focusNextTabIndex(tabIndex);
+          focusNextTabIndex(tabIndex, entryScopeFromEl(e.currentTarget as HTMLElement));
         }
       }}
       tabIndex={disabled ? -1 : (tabIndex ?? 0)}
@@ -654,17 +670,32 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
   );
 });
 
-const ToothTypePicker = memo(({ fdi, current, onChange, children }: {
+interface ActiveTypePicker {
   fdi: number;
   current: ToothType;
   onChange: (t: ToothType) => void;
-  children: React.ReactNode;
-}) => {
+  anchorEl: HTMLElement;
+  rect: { left: number; top: number; width: number; height: number };
+}
+
+interface ToothTypePickerContextValue {
+  hasHost: boolean;
+  toggle: (next: Omit<ActiveTypePicker, 'rect'>) => void;
+}
+
+const ToothTypePickerContext = createContext<ToothTypePickerContextValue>({
+  hasHost: false,
+  toggle: () => undefined,
+});
+
+const ToothTypePickerContent: React.FC<{
+  fdi: number;
+  current: ToothType;
+  onPick: (t: ToothType) => void;
+}> = ({ fdi, current, onPick }) => {
   const { messages: m, toothTypeLabel } = usePerioI18n();
-  const [open, setOpen] = useState(false);
   const types = Object.keys(TOOTH_TYPE_CONFIG) as ToothType[];
-  const pick = (type: ToothType) => { onChange(type); setOpen(false); };
-  const content = (
+  return (
     <div className="perio-tooth-type-picker" role="radiogroup" aria-label={m.toothTypeTitle}>
       {types.map((type, idx) => (
         <button
@@ -673,7 +704,7 @@ const ToothTypePicker = memo(({ fdi, current, onChange, children }: {
           role="radio"
           aria-checked={current === type}
           className={`perio-tooth-type-option${current === type ? ' is-selected' : ''}${type === 'missing' ? ' is-missing' : ''}`}
-          onClick={() => pick(type)}
+          onClick={() => onPick(type)}
           onKeyDown={(e) => {
             const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1
               : e.key === 'ArrowDown' ? 3 : e.key === 'ArrowUp' ? -3 : 0;
@@ -696,9 +727,142 @@ const ToothTypePicker = memo(({ fdi, current, onChange, children }: {
       ))}
     </div>
   );
+};
+
+/**
+ * Single shared Popover host per board: avoids mounting 96 antd Popover
+ * instances (3 per tooth) and eagerly building 576 ToothSvg thumbnail elements
+ * when entering the chart.
+ */
+export const ToothTypePickerHost: React.FC<{
+  enabled?: boolean;
+  children: React.ReactNode;
+}> = ({ enabled = true, children }) => {
+  const { messages: m } = usePerioI18n();
+  const [active, setActive] = useState<ActiveTypePicker | null>(null);
+  const activeRef = useRef<ActiveTypePicker | null>(null);
+
+  const close = useCallback(() => {
+    activeRef.current = null;
+    setActive(null);
+  }, []);
+
+  const toggle = useCallback((next: Omit<ActiveTypePicker, 'rect'>) => {
+    if (!enabled) return;
+    if (activeRef.current?.anchorEl === next.anchorEl) {
+      close();
+      return;
+    }
+    const r = next.anchorEl.getBoundingClientRect();
+    const entry: ActiveTypePicker = {
+      ...next,
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+    };
+    activeRef.current = entry;
+    setActive(entry);
+  }, [close, enabled]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      const node = e.target as HTMLElement | null;
+      if (!node) return;
+      if (node.closest('.ant-popover')) return;
+      if (node.closest('[data-perio-type-trigger="true"]')) return;
+      close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    const onMove = () => close();
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
+    };
+  }, [active, close]);
+
+  const contextValue = useMemo<ToothTypePickerContextValue>(
+    () => ({ hasHost: true, toggle }),
+    [toggle],
+  );
+
+  return (
+    <ToothTypePickerContext.Provider value={contextValue}>
+      {children}
+      {active && (
+        <Popover
+          content={
+            <ToothTypePickerContent
+              fdi={active.fdi}
+              current={active.current}
+              onPick={(type) => {
+                active.onChange(type);
+                close();
+              }}
+            />
+          }
+          title={<span>{m.toothTypeTitle}<span style={{ float: 'right', color: '#888' }}>{active.fdi}</span></span>}
+          placement="bottom"
+          open
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              left: active.rect.left,
+              top: active.rect.top,
+              width: active.rect.width,
+              height: active.rect.height,
+              pointerEvents: 'none',
+            }}
+          />
+        </Popover>
+      )}
+    </ToothTypePickerContext.Provider>
+  );
+};
+
+const ToothTypePicker = memo(({ fdi, current, onChange, children }: {
+  fdi: number;
+  current: ToothType;
+  onChange: (t: ToothType) => void;
+  children: React.ReactElement<{ onClick?: React.MouseEventHandler<HTMLElement>; 'data-perio-type-trigger'?: string }>;
+}) => {
+  const { messages: m } = usePerioI18n();
+  const host = useContext(ToothTypePickerContext);
+  const [open, setOpen] = useState(false);
+
+  if (host.hasHost) {
+    const prevOnClick = children.props.onClick;
+    return React.cloneElement(children, {
+      'data-perio-type-trigger': 'true',
+      onClick: (e: React.MouseEvent<HTMLElement>) => {
+        prevOnClick?.(e);
+        host.toggle({ fdi, current, onChange, anchorEl: e.currentTarget });
+      },
+    });
+  }
+
   return (
     <Popover
-      content={content}
+      content={
+        open ? (
+          <ToothTypePickerContent
+            fdi={fdi}
+            current={current}
+            onPick={(type) => {
+              onChange(type);
+              setOpen(false);
+            }}
+          />
+        ) : null
+      }
       title={<span>{m.toothTypeTitle}<span style={{ float: 'right', color: '#888' }}>{fdi}</span></span>}
       trigger="click"
       placement="bottom"

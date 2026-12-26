@@ -1,5 +1,5 @@
 import React, { memo, useId, useMemo } from 'react';
-import { ToothRowCell } from './ToothColumn';
+import { ToothRowCell, ToothTypePickerHost } from './ToothColumn';
 import { getArchRowSpecs, type ArchRowSpec } from './boardRows';
 import { TouchKeypadProvider } from './TouchKeypad';
 import {
@@ -38,6 +38,35 @@ const furcationTrianglePoints = (m: FurcationMarker): string => {
     return `${m.x},${m.y - hh} ${m.x - hw},${m.y + hh} ${m.x + hw},${m.y + hh}`;
   }
   return `${m.x - hw},${m.y - hh} ${m.x + hw},${m.y - hh} ${m.x},${m.y + hh}`;
+};
+
+const sideToothFieldsEqual = (
+  a: ToothData | undefined,
+  b: ToothData | undefined,
+  side: 'buccal' | 'lingual',
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.tooth_type !== b.tooth_type) return false;
+  if (side === 'buccal') {
+    return (
+      a.probing_depth_buccal === b.probing_depth_buccal &&
+      a.recession_buccal === b.recession_buccal &&
+      a.bleeding_buccal === b.bleeding_buccal &&
+      a.suppuration_buccal === b.suppuration_buccal &&
+      a.furcation_buccal === b.furcation_buccal &&
+      a.plaque === b.plaque &&
+      a.keratinized_tissue_width === b.keratinized_tissue_width
+    );
+  }
+  return (
+    a.probing_depth_lingual === b.probing_depth_lingual &&
+    a.recession_lingual === b.recession_lingual &&
+    a.bleeding_lingual === b.bleeding_lingual &&
+    a.suppuration_lingual === b.suppuration_lingual &&
+    a.furcation_lingual === b.furcation_lingual &&
+    a.plaque === b.plaque
+  );
 };
 
 const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingual = false, visibleItems }: {
@@ -154,6 +183,32 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingu
       ))}
     </svg>
   );
+}, (prev, next) => {
+  if (
+    prev.side !== next.side ||
+    prev.midlineGap !== next.midlineGap ||
+    prev.invertLingual !== next.invertLingual ||
+    prev.teeth.length !== next.teeth.length
+  ) {
+    return false;
+  }
+  const prevItems = prev.visibleItems;
+  const nextItems = next.visibleItems;
+  if (prevItems !== nextItems) {
+    if (!prevItems || !nextItems || prevItems.length !== nextItems.length) return false;
+    for (let i = 0; i < prevItems.length; i += 1) {
+      if (prevItems[i] !== nextItems[i]) return false;
+    }
+  }
+  for (let i = 0; i < prev.teeth.length; i += 1) {
+    const fdi = prev.teeth[i];
+    if (fdi !== next.teeth[i]) return false;
+    const key = String(fdi);
+    if (!sideToothFieldsEqual(prev.chartData[key], next.chartData[key], prev.side)) {
+      return false;
+    }
+  }
+  return true;
 });
 
 const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, invertLingual, hideToothChart, visibleItems, chartOnly, selectedTooth, onToothSelect, uncertainByTooth, onToothChange }: {
@@ -315,6 +370,7 @@ export const PerioChartBoard: React.FC<{
   return (
   <PerioI18nProvider locale={locale ?? outer.locale} messages={locale || messages ? messages : outer.messages}>
   <TouchKeypadProvider key={readOnly ? 'readonly' : 'editable'} enabled={!readOnly}>
+    <ToothTypePickerHost enabled={!readOnly}>
     <div className={`perio-section${chartOnly ? ' perio-chart-only' : ''}`}>
       <div
         style={{
@@ -365,6 +421,7 @@ export const PerioChartBoard: React.FC<{
         )}
       </div>
     </div>
+    </ToothTypePickerHost>
   </TouchKeypadProvider>
   </PerioI18nProvider>
   );

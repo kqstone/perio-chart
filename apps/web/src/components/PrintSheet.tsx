@@ -5,6 +5,8 @@ import { RISK_LABELS, type ExamStats, type PraResult } from '../pra';
 import { PraRadar } from './PraPanel';
 import { CurrentStatsPanel } from './StatsTrends';
 
+const NOOP_TOOTH_CHANGE = () => undefined;
+
 /**
  * Print-only A4 portrait sheet. Hidden on screen; @media print in
  * workbench.css shows only this sheet and hides the app shell, so the
@@ -29,7 +31,7 @@ export const PrintSheet: React.FC<{
   visibleItems?: readonly PerioItem[] | null;
   /** Source exam dates when printing a derived merged chart. */
   mergedSources?: readonly string[];
-}> = ({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => {
+}> = React.memo(({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => {
   const effective = normalizeVisibleItems(visibleItems);
   const hasExtraItems = effective.includes('ktw') || effective.includes('sup');
   return (
@@ -49,7 +51,7 @@ export const PrintSheet: React.FC<{
       ) : null}
     </div>
     <div className="print-sheet-board">
-      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} visibleItems={visibleItems} onToothChange={() => undefined} />
+      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} visibleItems={visibleItems} onToothChange={NOOP_TOOTH_CHANGE} />
     </div>
     <div className="print-sheet-summary">
       <div className="print-sheet-stats">
@@ -92,4 +94,4 @@ export const PrintSheet: React.FC<{
     ) : null}
   </div>
   );
-};
+});
