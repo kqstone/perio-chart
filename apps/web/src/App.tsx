@@ -22,6 +22,7 @@ import {
   Tooltip,
 } from 'antd';
 import {
+  AppstoreOutlined,
   ArrowLeftOutlined,
   CalendarOutlined,
   CloseOutlined,
@@ -41,6 +42,7 @@ import {
   ScanOutlined,
   SearchOutlined,
   SplitCellsOutlined,
+  SwapOutlined,
   UndoOutlined,
   UploadOutlined,
   UserAddOutlined,
@@ -500,6 +502,7 @@ export default function App({
   const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
   const floatActionsRef = useRef<HTMLDivElement | null>(null);
+  const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
   const floatCardRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!floatPanel) return undefined;
@@ -507,6 +510,7 @@ export default function App({
       const target = e.target as Element | null;
       if (!target) return;
       if (floatActionsRef.current?.contains(target)) return;
+      if (floatActionsTopRef.current?.contains(target)) return;
       if (floatCardRef.current?.contains(target)) return;
       // Keep PRA open while interacting with Ant Design portal popups (e.g. Select dropdowns).
       if (
@@ -3921,37 +3925,52 @@ export default function App({
 
                   {activeChart || isMergedViewActive ? (
                     <>
+                      {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
+                        <div className="float-actions-top" ref={floatActionsTopRef}>
+                          {!readOnly && onPreferencesChange ? (
+                            <Tooltip
+                              placement="left"
+                              title={
+                                preferences.entryOrder.skipFilled
+                                  ? '录入习惯（已开启跳过已填格）'
+                                  : '录入习惯'
+                              }
+                            >
+                              <button
+                                type="button"
+                                className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
+                                aria-label="录入习惯"
+                                aria-expanded={floatPanel === 'order'}
+                                aria-haspopup="dialog"
+                                onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
+                              >
+                                <SwapOutlined />
+                                {preferences.entryOrder.skipFilled ? (
+                                  <span className="float-icon-dot" aria-hidden="true" />
+                                ) : null}
+                              </button>
+                            </Tooltip>
+                          ) : null}
+                          {!preferences.hideEntryItemsPanel ? (
+                            <Tooltip
+                              placement="left"
+                              title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                            >
+                              <button
+                                type="button"
+                                className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
+                                aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
+                                aria-expanded={floatPanel === 'items'}
+                                aria-haspopup="dialog"
+                                onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
+                              >
+                                <AppstoreOutlined />
+                              </button>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                      ) : null}
                       <div className="float-actions" ref={floatActionsRef}>
-                        {activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
-                          <button
-                            type="button"
-                            className={`float-btn rect${floatPanel === 'order' ? ' on' : ''}`}
-                            aria-expanded={floatPanel === 'order'}
-                            aria-haspopup="dialog"
-                            title="快捷切换录入习惯与跳过已填格"
-                            onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
-                          >
-                            <span>习惯</span>
-                            {preferences.entryOrder.skipFilled ? (
-                              <span className="float-btn-sub">跳填</span>
-                            ) : null}
-                          </button>
-                        ) : null}
-                        {activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
-                          <button
-                            type="button"
-                            className={`float-btn rect${floatPanel === 'items' ? ' on' : ''}`}
-                            aria-expanded={floatPanel === 'items'}
-                            aria-haspopup="dialog"
-                            title="选择当前检查表显示的录入指标"
-                            onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
-                          >
-                            <span>指标</span>
-                            <span className="float-btn-sub">
-                              {visibleItems.length}/{ALL_PERIO_ITEMS.length}
-                            </span>
-                          </button>
-                        ) : null}
                         <button
                           type="button"
                           className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
