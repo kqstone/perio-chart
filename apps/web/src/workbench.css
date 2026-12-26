@@ -21,6 +21,15 @@
     display: none !important;
   }
 
+  /* Ant Design portals (modal/message holders) live as direct body
+     children outside #root. Left in the print layout, their preferred
+     width makes Chromium shrink-to-fit a single sheet (no forced page
+     break) to ~0.65x at wide window widths, while multi-sheet
+     print-all paginates at 1x. Nothing outside #root ever prints. */
+  body > *:not(#root) {
+    display: none !important;
+  }
+
   .print-sheet {
     display: block;
     /* One sheet = one A4 page: fixed printable height (297mm - 2x10mm
