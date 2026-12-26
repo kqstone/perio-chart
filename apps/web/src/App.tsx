@@ -241,6 +241,14 @@ interface PrintPreviewMeta {
   mode: 'single' | 'all';
 }
 
+interface PrintSheetItem {
+  chartDate: string;
+  data: ChartData;
+  pra: PraInputs;
+  visibleItems: PerioItem[];
+  mergedSources?: string[];
+}
+
 interface PrintCompletedEvent {
   chartIds: string[];
   mode: 'single' | 'all';
@@ -386,38 +394,10 @@ export default function App({
   const [exportQrMerged, setExportQrMerged] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
   const [printMounted, setPrintMounted] = useState(false);
-  const [printData, setPrintData] = useState<ChartData | null>(null);
-  const [printSheets, setPrintSheets] = useState<Array<{
-    chartDate: string;
-    data: ChartData;
-    pra: PraInputs;
-    visibleItems: PerioItem[];
-    mergedSources?: string[];
-  }> | null>(null);
-  const [printMergedSources, setPrintMergedSources] = useState<string[] | undefined>(undefined);
-  // Lazy-mount PrintSheet only while printing (avoid keeping a second full
-  // PerioChartBoard mounted in the DOM during charting). Supports Ctrl+P via
-  // beforeprint/afterprint as well as toolbar Print buttons.
-  useEffect(() => {
-    const onBeforePrint = () => {
-      flushSync(() => {
-        setCurrentChartData(latestChartDataRef.current);
-        setPrintMounted(true);
-      });
-    };
-    const onAfterPrint = () => {
-      setPrintMounted(false);
-      setPrintSheets(null);
-      setPrintData(null);
-      setPrintMergedSources(undefined);
-    };
-    window.addEventListener('beforeprint', onBeforePrint);
-    window.addEventListener('afterprint', onAfterPrint);
-    return () => {
-      window.removeEventListener('beforeprint', onBeforePrint);
-      window.removeEventListener('afterprint', onAfterPrint);
-    };
-  }, []);
+  const [printSheets, setPrintSheets] = useState<PrintSheetItem[] | null>(null);
+  const printSheetsRef = useRef<PrintSheetItem[] | null>(null);
+  const printSeqRef = useRef(0);
+  const activeMergedSheetRef = useRef<PrintSheetItem | null>(null);
   // Desktop print audit is recorded only after the main process confirms
   // printing succeeded (cancel/failure never writes an audit event).
   useEffect(() => {
@@ -594,6 +574,19 @@ export default function App({
   }, [activeMergedView, mergedPreviewSources]);
   const isMergedViewActive = Boolean(activeMergedView && activeMergedDerived);
   const effectiveReadOnly = readOnly || isMergedViewActive;
+  useEffect(() => {
+    if (activeMergedView && activeMergedDerived) {
+      activeMergedSheetRef.current = {
+        chartDate: activeMergedView.displayDate,
+        data: activeMergedDerived.data,
+        pra: activeMergedDerived.praInputs,
+        visibleItems: normalizeVisibleItems(activeMergedDerived.visibleItems),
+        mergedSources: activeMergedDerived.orderedSources.map((s) => s.chart_date),
+      };
+    } else {
+      activeMergedSheetRef.current = null;
+    }
+  }, [activeMergedView, activeMergedDerived]);
 
   const mergedViewsSig = useMemo(
     () =>
@@ -2215,6 +2208,100 @@ export default function App({
     });
   };
 
+  const buildCurrentPrintSheet = useCallback((): PrintSheetItem | null => {
+    if (!activePatientRef.current) return null;
+    if (activeMergedViewIdRef.current && activeMergedSheetRef.current) {
+      return activeMergedSheetRef.current;
+    }
+    if (!activeChartRef.current) return null;
+    return {
+      chartDate: chartDateRef.current,
+      data: latestChartDataRef.current,
+      pra: praInputsRef.current,
+      visibleItems: normalizeVisibleItems(visibleItemsRef.current),
+    };
+  }, []);
+
+  // Lazy-mount PrintSheet only while printing (avoid keeping a second full
+  // PerioChartBoard mounted in the DOM during charting). Supports Ctrl+P via
+  // beforeprint/afterprint as well as toolbar Print buttons through the same
+  // printSheets pipeline.
+  useEffect(() => {
+    const onBeforePrint = () => {
+      flushSync(() => {
+        if (!printSheetsRef.current) {
+          const sheet = buildCurrentPrintSheet();
+          if (sheet) {
+            const nextSheets = [sheet];
+            printSheetsRef.current = nextSheets;
+            setPrintSheets(nextSheets);
+          }
+        }
+        setPrintMounted(true);
+      });
+    };
+    const onAfterPrint = () => {
+      printSheetsRef.current = null;
+      setPrintMounted(false);
+      setPrintSheets(null);
+    };
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, [buildCurrentPrintSheet]);
+
+  const runPrintSheets = useCallback(
+    async (
+      sheets: PrintSheetItem[],
+      meta: PrintPreviewMeta,
+      errorFallback: string,
+    ): Promise<void> => {
+      const seq = ++printSeqRef.current;
+      printSheetsRef.current = sheets;
+      setPrintSheets(sheets);
+      setPrintMounted(true);
+      const electronPrint = getElectronPrintAPI()?.printPreview;
+      if (electronPrint) {
+        try {
+          await waitForPrintReady();
+          await electronPrint(meta);
+        } catch (err) {
+          message.error(err instanceof Error ? err.message : errorFallback);
+        } finally {
+          if (printSeqRef.current === seq) {
+            printSheetsRef.current = null;
+            setPrintMounted(false);
+            setPrintSheets(null);
+          }
+        }
+      } else {
+        meta.chartIds.forEach((id) => {
+          void recordChartAuditEvent(id, 'print').catch(() => undefined);
+        });
+        await waitForPrintReady();
+        window.print();
+      }
+    },
+    [message],
+  );
+
+  const handlePrintSingle = useCallback(() => {
+    const sheet = buildCurrentPrintSheet();
+    if (!sheet) return;
+    const chartIds =
+      !activeMergedViewIdRef.current && activeChartRef.current
+        ? [activeChartRef.current.id]
+        : [];
+    void runPrintSheets(
+      [sheet],
+      { chartIds, mode: 'single' },
+      '打开打印预览失败',
+    );
+  }, [buildCurrentPrintSheet, runPrintSheets]);
+
   const handlePrintAll = async () => {
     if (!activePatient || displayChartList.length === 0) return;
     try {
@@ -2249,13 +2336,7 @@ export default function App({
         });
       }
 
-      const sheets: Array<{
-        chartDate: string;
-        data: ChartData;
-        pra: PraInputs;
-        visibleItems: PerioItem[];
-        mergedSources?: string[];
-      }> = [];
+      const sheets: PrintSheetItem[] = [];
 
       for (const entry of displayChartList) {
         if (entry.kind === 'single') {
@@ -2281,40 +2362,22 @@ export default function App({
             chartDate: entry.view.displayDate,
             data: derived.data,
             pra: derived.praInputs,
-            visibleItems: derived.visibleItems,
+            visibleItems: normalizeVisibleItems(derived.visibleItems),
             mergedSources: derived.orderedSources.map((s) => s.chart_date),
           });
         }
       }
 
       sheets.sort((a, b) => a.chartDate.localeCompare(b.chartDate));
-      setPrintSheets(sheets);
-      setPrintMergedSources(undefined);
-      setPrintMounted(true);
-      const electronPrint = getElectronPrintAPI()?.printPreview;
-      if (electronPrint) {
-        try {
-          await waitForPrintReady();
-          await electronPrint({
-            chartIds: details.map((d) => d.id),
-            mode: 'all',
-          });
-        } finally {
-          setPrintMounted(false);
-          setPrintSheets(null);
-          setPrintMergedSources(undefined);
-        }
-      } else {
-        details.forEach((d) => {
-          void recordChartAuditEvent(d.id, 'print').catch(() => undefined);
-        });
-        await waitForPrintReady();
-        window.print();
-      }
+      await runPrintSheets(
+        sheets,
+        { chartIds: details.map((d) => d.id), mode: 'all' },
+        '打印全部失败',
+      );
     } catch (err) {
+      printSheetsRef.current = null;
       setPrintMounted(false);
       setPrintSheets(null);
-      setPrintMergedSources(undefined);
       message.error(err instanceof Error ? err.message : '打印全部失败');
     }
   };
@@ -3700,41 +3763,7 @@ export default function App({
                         icon={<PrinterOutlined />}
                         aria-label="打印"
                         disabled={!activeChart && !isMergedViewActive}
-                        onClick={() => {
-                          setPrintSheets(null);
-                          if (isMergedViewActive && activeMergedDerived) {
-                            setPrintData(activeMergedDerived.data);
-                            setPrintMergedSources(
-                              activeMergedDerived.orderedSources.map((s) => s.chart_date),
-                            );
-                          } else {
-                            setPrintData(latestChartDataRef.current);
-                            setPrintMergedSources(undefined);
-                          }
-                          const chartIds =
-                            !isMergedViewActive && activeChart ? [activeChart.id] : [];
-                          setPrintMounted(true);
-                          const electronPrint = getElectronPrintAPI()?.printPreview;
-                          if (electronPrint) {
-                            void waitForPrintReady()
-                              .then(() => electronPrint({ chartIds, mode: 'single' }))
-                              .catch((err) => {
-                                message.error(
-                                  err instanceof Error ? err.message : '打开打印预览失败'
-                                );
-                              })
-                              .finally(() => {
-                                setPrintMounted(false);
-                                setPrintData(null);
-                                setPrintMergedSources(undefined);
-                              });
-                          } else {
-                            chartIds.forEach((id) => {
-                              void recordChartAuditEvent(id, 'print').catch(() => undefined);
-                            });
-                            void waitForPrintReady().then(() => window.print());
-                          }
-                        }}
+                        onClick={handlePrintSingle}
                       />
                     </Tooltip>
                     <Tooltip title={!activeChart ? '请先选择或新建检查表' : '保存'}>
@@ -4281,53 +4310,28 @@ export default function App({
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />
-      {activePatient && printMounted && printSheets ? (
-        printSheets.map((sheet, index) => {
-          const sheetStats = computeExamStats(sheet.data);
-          return (
-            <PrintSheet
-              key={`${sheet.chartDate}-${index}`}
-              patientName={draft.name || activePatient.name}
-              gender={draft.gender}
-              birthDate={draft.birth_date}
-              chartDate={sheet.chartDate}
-              chartData={sheet.data}
-              stats={sheetStats}
-              pra={computePra(sheetStats, sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
-              pageIndex={index + 1}
-              pageTotal={printSheets.length}
-              invertLingual={preferences.invertLingual}
-              visibleItems={sheet.visibleItems}
-              mergedSources={sheet.mergedSources}
-            />
-          );
-        })
-      ) : activePatient && printMounted && (activeChart || isMergedViewActive) ? (() => {
-        const sheetData = printData ?? effectiveChartData;
-        const sheetStats = printData ? computeExamStats(printData) : currentStats;
-        const sheetPra = printData
-          ? computePra(sheetStats, effectivePraInputs, draft.birth_date, effectiveChartDate, effectiveVisibleItems)
-          : currentPra;
-        return (
-          <PrintSheet
-            patientName={draft.name || activePatient.name}
-            gender={draft.gender}
-            birthDate={draft.birth_date}
-            chartDate={effectiveChartDate}
-            chartData={sheetData}
-            stats={sheetStats}
-            pra={sheetPra}
-            invertLingual={preferences.invertLingual}
-            visibleItems={effectiveVisibleItems}
-            mergedSources={
-              printMergedSources ??
-              (isMergedViewActive && activeMergedDerived
-                ? activeMergedDerived.orderedSources.map((s) => s.chart_date)
-                : undefined)
-            }
-          />
-        );
-      })() : null}
+      {activePatient && printMounted && printSheets
+        ? printSheets.map((sheet, index) => {
+            const sheetStats = computeExamStats(sheet.data);
+            return (
+              <PrintSheet
+                key={`${sheet.chartDate}-${index}`}
+                patientName={draft.name || activePatient.name}
+                gender={draft.gender}
+                birthDate={draft.birth_date}
+                chartDate={sheet.chartDate}
+                chartData={sheet.data}
+                stats={sheetStats}
+                pra={computePra(sheetStats, sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
+                pageIndex={index + 1}
+                pageTotal={printSheets.length}
+                invertLingual={preferences.invertLingual}
+                visibleItems={sheet.visibleItems}
+                mergedSources={sheet.mergedSources}
+              />
+            );
+          })
+        : null}
     </>
   );
 }
