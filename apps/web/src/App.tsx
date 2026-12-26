@@ -523,6 +523,40 @@ export default function App({
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
+  const floatActionsRef = useRef<HTMLDivElement | null>(null);
+  const floatCardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!floatPanel) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      if (floatActionsRef.current?.contains(target)) return;
+      if (floatCardRef.current?.contains(target)) return;
+      // Keep PRA open while interacting with Ant Design portal popups (e.g. Select dropdowns).
+      if (
+        target.closest(
+          '.ant-select-dropdown, .ant-dropdown, .ant-popover, .ant-picker-dropdown, .ant-modal-root'
+        )
+      ) {
+        return;
+      }
+      setFloatPanel(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        const openSelect = document.querySelector(
+          '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'
+        );
+        if (!openSelect) setFloatPanel(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [floatPanel]);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
   const livePanelsOpenRef = useRef(false);
@@ -3749,6 +3783,59 @@ export default function App({
                         自动保存
                       </span>
                     ) : null}
+                    {activeChart && !isMergedViewActive && (!preferences.hideEntryItemsPanel || (!readOnly && onPreferencesChange)) ? (
+                    <div className="chart-toolbar-controls" ref={chartControlsRef}>
+                      {!readOnly && onPreferencesChange ? (
+                        <EntryOrderFloat
+                          value={preferences.entryOrder}
+                          open={entryOrderPanelOpen}
+                          onOpenChange={(next) => {
+                            setEntryOrderPanelOpen(next);
+                            if (next) setItemsPanelOpen(false);
+                          }}
+                          onChange={(entryOrder) =>
+                            onPreferencesChange({ ...preferences, entryOrder })
+                          }
+                        />
+                      ) : null}
+                      {!preferences.hideEntryItemsPanel ? (
+                      <div className="chart-control-anchor">
+                        <button
+                          type="button"
+                          className={`entry-items-collapsed${itemsPanelOpen ? ' is-open' : ''}`}
+                          aria-expanded={itemsPanelOpen}
+                          aria-haspopup="dialog"
+                          onClick={() => {
+                            const next = !itemsPanelOpen;
+                            setItemsPanelOpen(next);
+                            if (next) setEntryOrderPanelOpen(false);
+                          }}
+                        >
+                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} {itemsPanelOpen ? '▴' : '▾'}
+                        </button>
+                        {itemsPanelOpen ? (
+                          <div className="entry-items-panel" role="dialog" aria-label="选择录入指标">
+                            <div className="entry-items-list">
+                              {ALL_PERIO_ITEMS.map((item) => (
+                                <Checkbox
+                                  key={item}
+                                  checked={visibleItems.includes(item)}
+                                  disabled={
+                                    readOnly ||
+                                    (visibleItems.length === 1 && visibleItems.includes(item))
+                                  }
+                                  onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                                >
+                                  {PERIO_ITEM_LABELS[item]}
+                                </Checkbox>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                      ) : null}
+                    </div>
+                    ) : null}
                     <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
                       <Dropdown
                         disabled={!activeChart && !isMergedViewActive}
@@ -3892,59 +3979,6 @@ export default function App({
                     </div>
                   ) : activeChart ? (
                     <div className="chart-board-wrap">
-                    {(!preferences.hideEntryItemsPanel || (!readOnly && onPreferencesChange)) ? (
-                    <div className="chart-controls-bar" ref={chartControlsRef}>
-                      {!readOnly && onPreferencesChange ? (
-                        <EntryOrderFloat
-                          value={preferences.entryOrder}
-                          open={entryOrderPanelOpen}
-                          onOpenChange={(next) => {
-                            setEntryOrderPanelOpen(next);
-                            if (next) setItemsPanelOpen(false);
-                          }}
-                          onChange={(entryOrder) =>
-                            onPreferencesChange({ ...preferences, entryOrder })
-                          }
-                        />
-                      ) : null}
-                      {!preferences.hideEntryItemsPanel ? (
-                      <div className="chart-control-anchor">
-                        <button
-                          type="button"
-                          className={`entry-items-collapsed${itemsPanelOpen ? ' is-open' : ''}`}
-                          aria-expanded={itemsPanelOpen}
-                          aria-haspopup="dialog"
-                          onClick={() => {
-                            const next = !itemsPanelOpen;
-                            setItemsPanelOpen(next);
-                            if (next) setEntryOrderPanelOpen(false);
-                          }}
-                        >
-                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} {itemsPanelOpen ? '▴' : '▾'}
-                        </button>
-                        {itemsPanelOpen ? (
-                          <div className="entry-items-panel" role="dialog" aria-label="选择录入指标">
-                            <div className="entry-items-list">
-                              {ALL_PERIO_ITEMS.map((item) => (
-                                <Checkbox
-                                  key={item}
-                                  checked={visibleItems.includes(item)}
-                                  disabled={
-                                    readOnly ||
-                                    (visibleItems.length === 1 && visibleItems.includes(item))
-                                  }
-                                  onChange={(e) => toggleVisibleItem(item, e.target.checked)}
-                                >
-                                  {PERIO_ITEM_LABELS[item]}
-                                </Checkbox>
-                              ))}
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
-                      ) : null}
-                    </div>
-                    ) : null}
                     <Card size="small" loading={loadingChart} className="workspace-card">
                       <PerioChartWorkspace
                         key={`${activeChart.id}-${workspaceToken}`}
@@ -3967,7 +4001,7 @@ export default function App({
 
                   {activeChart || isMergedViewActive ? (
                     <>
-                      <div className="float-actions">
+                      <div className="float-actions" ref={floatActionsRef}>
                         <button
                           type="button"
                           className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
@@ -3994,7 +4028,7 @@ export default function App({
                         </button>
                       </div>
                       {floatPanel === 'stats' ? (
-                        <div className="float-card stats-float-card">
+                        <div className="float-card stats-float-card" ref={floatCardRef}>
                           <div className="float-card-head">
                             <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
                             <button type="button" onClick={() => setFloatPanel(null)}>
@@ -4005,7 +4039,7 @@ export default function App({
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (
-                        <div className="float-card">
+                        <div className="float-card" ref={floatCardRef}>
                           <div className="float-card-head">
                             <strong>PRA 风险因素参考分层</strong>
                             <PraOverallBadge pra={currentPra} />

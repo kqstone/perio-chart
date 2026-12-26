@@ -1048,13 +1048,10 @@ body { background: #f8fafc; }
   display: flex;
   flex-direction: column;
 }
-.chart-controls-bar {
-  display: flex;
+.chart-toolbar-controls {
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 6px;
   position: relative;
   z-index: 30;
 }
@@ -1140,15 +1137,18 @@ body { background: #f8fafc; }
   font-size: 10px;
 }
 .entry-items-collapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
   border: 1px solid #cbd5e1;
   background: #fff;
   border-radius: 8px;
-  padding: 4px 10px;
+  padding: 0 10px;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   color: #334155;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
   white-space: nowrap;
 }
 .entry-items-collapsed:hover {
@@ -1200,7 +1200,7 @@ body { background: #f8fafc; }
 }
 @media print {
   .entry-items-float,
-  .chart-controls-bar { display: none; }
+  .chart-toolbar-controls { display: none; }
 }
 
 /* Stats rings/trends/history (指标变化). */
