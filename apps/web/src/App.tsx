@@ -3875,6 +3875,7 @@ export default function App({
                         invertLingual={preferences.invertLingual}
                         hideToothChart={preferences.hideToothChart}
                         visibleItems={visibleItems}
+                        entryOrder={preferences.entryOrder}
                         savedToken={savedToken}
                         syncChartData={syncData}
                         onDirtyChange={handleWorkspaceDirty}

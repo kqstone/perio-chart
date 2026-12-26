@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_PREFERENCES } from '../src/preferences';
 import {
   DEFAULT_SYNC_SERVER_URL,
   REBIND_CONFIRM_TEXT,
@@ -172,6 +173,7 @@ describe('desktopSyncHelpers', () => {
       hideToothChart: false,
       hideEntryItemsPanel: false,
       defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
+      entryOrder: DEFAULT_PREFERENCES.entryOrder,
     });
     expect(
       preferencesEqual(prefs!, {
@@ -179,16 +181,36 @@ describe('desktopSyncHelpers', () => {
         hideToothChart: false,
         hideEntryItemsPanel: false,
         defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
+        entryOrder: DEFAULT_PREFERENCES.entryOrder,
       })
     ).toBe(true);
+    expect(
+      preferencesEqual(prefs!, {
+        invertLingual: true,
+        hideToothChart: false,
+        hideEntryItemsPanel: false,
+        defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
+        entryOrder: { ...DEFAULT_PREFERENCES.entryOrder, scope: 'tooth' },
+      })
+    ).toBe(false);
     expect(
       preferencesEqual(prefs!, {
         invertLingual: false,
         hideToothChart: false,
         hideEntryItemsPanel: false,
         defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
+        entryOrder: DEFAULT_PREFERENCES.entryOrder,
       })
     ).toBe(false);
+    expect(
+      normalizeDisplayPreferences({
+        entryOrder: { scope: 'quadrant', quadrantOrder: [1, 2, 3, 4], skipFilled: true },
+      })?.entryOrder
+    ).toMatchObject({
+      scope: 'quadrant',
+      quadrantOrder: [1, 2, 3, 4],
+      skipFilled: true,
+    });
     expect(
       normalizeDisplayPreferences({ defaultEntryItems: ['sup', 'pd', 'nope', 'ktw'] })
         ?.defaultEntryItems

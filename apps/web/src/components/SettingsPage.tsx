@@ -14,6 +14,7 @@ import {
   SlidersOutlined,
 } from '@ant-design/icons';
 import type { DisplayPreferences } from '../preferences';
+import EntryOrderSettingsCard from './EntryOrderSettingsCard';
 
 type SettingsTab = 'account' | 'preferences' | 'developer' | 'about';
 
@@ -172,6 +173,7 @@ export default function SettingsPage({
           ) : tab === 'developer' && developerContent ? (
             developerContent
           ) : tab === 'preferences' ? (
+            <>
             <div className="settings-card">
               <div className="settings-card-title">牙周检查表显示</div>
               <PreferenceRow
@@ -234,6 +236,11 @@ export default function SettingsPage({
                 }
               />
             </div>
+            <EntryOrderSettingsCard
+              value={preferences.entryOrder}
+              onChange={(entryOrder) => onPreferencesChange({ ...preferences, entryOrder })}
+            />
+            </>
           ) : (
             <div className="settings-card">
               <div className="settings-card-title">PerioChart 牙周检查表</div>
