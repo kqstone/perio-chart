@@ -501,6 +501,7 @@ export default function App({
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
+  const [floatTopOffset, setFloatTopOffset] = useState<number>(160);
   const floatActionsRef = useRef<HTMLDivElement | null>(null);
   const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
   const floatCardRef = useRef<HTMLDivElement | null>(null);
@@ -614,6 +615,29 @@ export default function App({
   }, [activeMergedView, mergedPreviewSources]);
   const isMergedViewActive = Boolean(activeMergedView && activeMergedDerived);
   const effectiveReadOnly = readOnly || isMergedViewActive;
+  useEffect(() => {
+    if (!activeChart || isMergedViewActive) return undefined;
+    const measure = () => {
+      const firstRow = document.querySelector<HTMLElement>('.workspace-card .perio-arch-row');
+      if (!firstRow) return;
+      const top = Math.round(firstRow.getBoundingClientRect().top);
+      if (top >= 80 && top < window.innerHeight - 120) {
+        setFloatTopOffset((prev) => (prev === top ? prev : top));
+      }
+    };
+    const raf = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    const bodyInner = document.querySelector('.patient-body-inner');
+    const ro = typeof ResizeObserver !== 'undefined' && bodyInner
+      ? new ResizeObserver(measure)
+      : null;
+    if (ro && bodyInner) ro.observe(bodyInner);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [activeChart, isMergedViewActive, visibleItems, loadingChart]);
   useEffect(() => {
     if (activeMergedView && activeMergedDerived) {
       activeMergedSheetRef.current = {
@@ -3928,6 +3952,7 @@ export default function App({
                       {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
                         <div
                           className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
+                          style={{ top: floatTopOffset }}
                           ref={floatActionsTopRef}
                         >
                           {!readOnly && onPreferencesChange ? (
@@ -4005,6 +4030,7 @@ export default function App({
                       {floatPanel === 'order' && activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
                         <div
                           className="float-card entry-order-float-card"
+                          style={{ top: floatTopOffset }}
                           ref={floatCardRef}
                           role="dialog"
                           aria-label="快捷切换录入习惯"
@@ -4027,6 +4053,7 @@ export default function App({
                       {floatPanel === 'items' && activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
                         <div
                           className="float-card entry-items-float-card"
+                          style={{ top: floatTopOffset }}
                           ref={floatCardRef}
                           role="dialog"
                           aria-label="选择录入指标"
