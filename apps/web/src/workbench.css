@@ -760,7 +760,7 @@ body { background: #f8fafc; }
   transition: opacity 0.2s ease;
 }
 .float-actions-top {
-  position: fixed; right: 28px; top: 184px; z-index: 40; width: 58px;
+  position: fixed; right: 28px; top: 136px; z-index: 40; width: 58px;
   display: flex; flex-direction: column; align-items: center; gap: 10px;
   opacity: 0.45;
   transition: opacity 0.2s ease;
@@ -811,13 +811,13 @@ body { background: #f8fafc; }
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16); padding: 18px;
 }
 .entry-order-float-card {
-  top: 184px;
+  top: 136px;
   right: 100px;
   width: 280px;
   padding: 14px 16px;
 }
 .entry-items-float-card {
-  top: 184px;
+  top: 136px;
   right: 100px;
   width: 220px;
   padding: 14px 16px;
