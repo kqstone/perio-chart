@@ -1,5 +1,5 @@
 import { buildChartData, type ChartData, type ToothData } from '@kqstone/perio-chart';
-import { ALL_FDI_TEETH, isToothEmpty } from './perioRuleDsl';
+import { ALL_FDI_TEETH, isToothEmpty } from '@kqstone/perio-chart/dsl';
 
 export interface PreviousRound {
   inputText: string;

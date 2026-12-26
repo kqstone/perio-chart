@@ -21,9 +21,10 @@ import {
   parseToothSpec,
   type ApplyDslResult,
   type PerioDslField,
-} from '../llm/perioRuleDsl';
+} from '@kqstone/perio-chart/dsl';
+import { createRandomDslExtension } from '@kqstone/perio-chart/dsl-random';
 import { convertTextToPerioDsl } from '../llm/llmClient';
-import { guardPdDefault, resolveEntryMode } from '../llm/applyVoiceEntry';
+import { guardDefaultCommands, resolveEntryMode } from '../llm/applyVoiceEntry';
 import {
   buildChartStructureSummary,
   getPreviousRound,
@@ -85,6 +86,8 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const [autoFillMentionedSites, setAutoFillMentionedSites] = useState(
     config.autoFillMentionedSites,
   );
+  const [enableRandom, setEnableRandom] = useState(true);
+  const randomExt = useMemo(() => createRandomDslExtension(), []);
 
   const [loadingLlm, setLoadingLlm] = useState(false);
   const [dslText, setDslText] = useState('');
@@ -147,9 +150,10 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
       resetScopedFields: entryMode.resetScopedFields,
       uiScopeTeeth: resolvedUiScopeTeeth,
       uiScopeFields: resolvedUiScopeFields,
+      extensions: enableRandom ? [randomExt] : [],
       seed,
     });
-  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, seed]);
+  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, enableRandom, randomExt, seed]);
 
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
@@ -163,15 +167,16 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
         uiScopeFields: resolvedUiScopeFields,
         currentChart,
         incremental: entryMode.incremental,
+        enableRandom,
         previousRound: carriedOver && previousRound ? previousRound : undefined,
         chartStructureSummary: buildChartStructureSummary(currentChart),
       });
-      const guarded = guardPdDefault(output, speechText, entryMode.incremental);
+      const guarded = guardDefaultCommands(output, speechText, entryMode.incremental);
       setDslText(guarded.dslText);
       setSeed((s) => s + 1);
       setPreviousRound({ inputText: speechText, dslText: guarded.dslText });
       if (guarded.stripped) {
-        message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
+        message.info('增量录入：未明确提及余牙，已忽略默认规则');
       } else {
         message.success('已生成紧凑规则文本，请核对后应用');
       }
@@ -279,6 +284,16 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
               }
             />
           </Flex>
+          <Flex align="center" justify="space-between">
+            <Text style={{ fontSize: 12 }}>
+              启用随机扩展（区间随机与 ~s/~t/~adj）
+            </Text>
+            <Switch
+              size="small"
+              checked={enableRandom}
+              onChange={setEnableRandom}
+            />
+          </Flex>
         </Flex>
 
         <Button
@@ -300,7 +315,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
               规则文本（可直接编辑并本地实时展开）
             </Text>
           </Space>
-          {dslText.trim() ? (
+          {enableRandom && dslText.trim() ? (
             <Button size="small" icon={<ReloadOutlined />} onClick={() => setSeed((s) => s + 1)}>
               重随区间值
             </Button>
@@ -311,7 +326,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
           rows={5}
           value={dslText}
           onChange={(e) => setDslText(e.target.value)}
-          placeholder={'云端返回的规则文本会显示在这里，也可直接手写，例如：\nMISSING: 18, 12\nPD: 11, 13-16 PROX = 5-8\nPD_DEFAULT: 2-4'}
+          placeholder={'云端返回的规则文本会显示在这里，也可直接手写，例如：\nMISSING: 18, 12\nSEQ PD 18-16 B: 323 334 546\nBOP: ALL WHERE PD>=4 = +\nPD_DEFAULT: 2'}
           style={{ fontFamily: 'monospace', fontSize: 12 }}
         />
 
@@ -343,6 +358,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
                 )}
             <Space wrap size={[6, 6]}>
               <Tag color="blue">影响牙位: {previewResult.affectedTeeth.length} 颗</Tag>
+              <Tag color="cyan">变更项: {previewResult.patches.length} 处</Tag>
               {previewResult.summaryLines.map((line) => (
                 <Tag key={line}>{line}</Tag>
               ))}

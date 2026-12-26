@@ -8,16 +8,24 @@ import {
   ALL_FDI_TEETH,
   GM_SIGN_CONTRACT,
   TOOTH_GROUPS,
-  applyPerioRuleDsl,
-  buildPerioLlmSystemPrompt,
+  applyPerioRuleDsl as applyCoreDsl,
   extractChartTypeSummary,
   formatGmSignPromptRule,
-  hashStringToSeed,
   normalizeGmValue,
-  parsePerioRuleDsl,
+  parsePerioRuleDsl as parseCoreDsl,
   parseToothSpec,
-} from '../src/llm/perioRuleDsl';
+  type ApplyDslOptions,
+  type ParseDslOptions,
+} from '@kqstone/perio-chart/dsl';
+import { createRandomDslExtension, hashStringToSeed } from '@kqstone/perio-chart/dsl-random';
+import { buildPerioLlmSystemPrompt } from '../src/llm/promptBuilder';
 import { generateAndApplyEntry } from '../src/llm/applyVoiceEntry';
+
+const randomExt = createRandomDslExtension();
+const applyPerioRuleDsl = (dsl: string, opts: ApplyDslOptions = {}) =>
+  applyCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
+const parsePerioRuleDsl = (dsl: string, opts: ParseDslOptions = {}) =>
+  parseCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
 
 describe('semantic tooth groups and exclusions', () => {
   it('expands ALL!WISDOM to 28 teeth excluding 18/28/38/48', () => {
@@ -98,7 +106,7 @@ describe('blank (_ / CLR) vs true zero (0)', () => {
       furcation_buccal: [2],
       furcation_lingual: [1],
     };
-    const cleared = applyPerioRuleDsl('TM: 46 = _\nFI: 46 B = CLR', {
+    const cleared = applyPerioRuleDsl('@OVR TM: 46 = _\n@OVR FI: 46 B = CLR', {
       baseChart: base,
       resetScopedFields: false,
     });
@@ -121,7 +129,7 @@ describe('blank (_ / CLR) vs true zero (0)', () => {
       bleeding_buccal: [true, true, true],
       plaque: [true, true, true, true],
     };
-    const res = applyPerioRuleDsl('BOP: 16 B = _\nPI: 16 M = CLR', {
+    const res = applyPerioRuleDsl('@OVR BOP: 16 B = _\n@OVR PI: 16 M = CLR', {
       baseChart: base,
       resetScopedFields: false,
     });
@@ -138,12 +146,12 @@ describe('BOP/PLQ per-site signed +/- and NONE', () => {
       bleeding_buccal: [false, true, true],
       bleeding_lingual: [true, false, false],
     };
-    // Under incremental default @KEEP: +MB sets true, -DB keeps existing true with warning
+    // Under incremental default @KEEP: both examined false and true stay protected
     const keepRes = applyPerioRuleDsl('BOP: 16 +MB,-DB', {
       baseChart: base,
       resetScopedFields: false,
     });
-    expect(keepRes.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
+    expect(keepRes.chartData['16'].bleeding_buccal).toEqual([false, true, true]);
     expect(keepRes.diagnostics?.some((d) => d.code === 'KEEP_SKIPPED')).toBe(true);
 
     // Under @OVR: -DB turns false
@@ -240,10 +248,9 @@ describe('SKIP command', () => {
       ['PD: 16 PROX = 5', 'SKIP: 16', 'SKIP: 17', 'PD_DEFAULT: 2-3'].join('\n'),
       { autoFillUnmentionedTeeth: true, autoFillMentionedSites: true },
     );
-    expect(res.chartData['16'].probing_depth_buccal[0]).toBe(5);
-    // Mid sites stay null because 16 was SKIPped
-    expect(res.chartData['16'].probing_depth_buccal[1]).toBeNull();
-    expect(res.chartData['16'].probing_depth_lingual[1]).toBeNull();
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['16'].probing_depth_lingual).toEqual([null, null, null]);
+    expect(res.diagnostics?.some((d) => d.code === 'SKIP_BLOCKED' && d.tooth === 16)).toBe(true);
     // 17 stays completely blank despite PD_DEFAULT and A
     expect(res.chartData['17'].probing_depth_buccal).toEqual([null, null, null]);
     expect(res.chartData['17'].probing_depth_lingual).toEqual([null, null, null]);
@@ -255,8 +262,9 @@ describe('SKIP command', () => {
     const res = applyPerioRuleDsl('16 SKIP\nPD: 16 PROX = 6', {
       autoFillMentionedSites: true,
     });
-    expect(res.chartData['16'].probing_depth_buccal).toEqual([6, null, 6]);
-    expect(res.chartData['16'].probing_depth_lingual).toEqual([6, null, 6]);
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['16'].probing_depth_lingual).toEqual([null, null, null]);
+    expect(res.diagnostics?.some((d) => d.code === 'SKIP_BLOCKED' && d.tooth === 16)).toBe(true);
   });
 });
 
@@ -384,9 +392,9 @@ describe('clinical safety gates and structured diagnostics', () => {
     expect(cmDiags).toHaveLength(3);
   });
 
-  it('rejects out-of-range PD (<0, >20), GM (<-19, >20), TM/FI (>3, <0)', () => {
+  it('rejects out-of-range PD (<0, >19), GM (<-19, >19), TM (>3), FI (>4)', () => {
     const res = applyPerioRuleDsl(
-      ['PD: 16 B = -1', 'GM: 16 B = -25', 'TM: 16 = 4', 'FI: 16 B = 4'].join('\n'),
+      ['PD: 16 B = -1', 'GM: 16 B = -25', 'TM: 16 = 4', 'FI: 16 B = 5'].join('\n'),
       { autoFillMentionedSites: false },
     );
     expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
@@ -442,7 +450,7 @@ describe('clinical safety gates and structured diagnostics', () => {
       mobility: 2,
       furcation_buccal: [2],
     };
-    const once = applyPerioRuleDsl('MISSING: 18\nPD: 18 B = 5', {
+    const once = applyPerioRuleDsl('@OVR MISSING: 18\nPD: 18 B = 5', {
       baseChart: base,
       resetScopedFields: false,
     });
@@ -479,7 +487,7 @@ describe('clinical safety gates and structured diagnostics', () => {
   it('GM sign contract single source aligns with CAL = PD + GM', () => {
     expect(GM_SIGN_CONTRACT.formula).toBe('CAL = PD + GM');
     expect(GM_SIGN_CONTRACT.minMm).toBe(-19);
-    expect(GM_SIGN_CONTRACT.maxMm).toBe(20);
+    expect(GM_SIGN_CONTRACT.maxMm).toBe(19);
     expect(formatGmSignPromptRule()).toContain(GM_SIGN_CONTRACT.positiveLabel);
     expect(formatGmSignPromptRule()).toContain(GM_SIGN_CONTRACT.negativeLabel);
     expect(normalizeGmValue(-0.2)).toBe(0);
@@ -640,7 +648,7 @@ describe('relative delta (+= / -=)', () => {
       resetScopedFields: false,
       autoFillMentionedSites: false,
     });
-    expect(res.chartData['11'].probing_depth_buccal).toEqual([20, 7, 9]);
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([19, 7, 9]);
     expect(res.chartData['11'].probing_depth_lingual).toEqual([6, null, 4]);
   });
 

@@ -4,7 +4,7 @@ import {
   applyPerioRuleDsl,
   parsePerioRuleDsl,
   serializeKtwSupToDsl,
-} from '../src/llm/perioRuleDsl';
+} from '@kqstone/perio-chart/dsl';
 
 describe('mobile DSL KTW & SUP tokens', () => {
   it('parses and applies KTW (0, 15, clear) and rejects out-of-range values', () => {
