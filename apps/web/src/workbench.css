@@ -755,7 +755,7 @@ body { background: #f8fafc; }
 }
 .float-actions {
   position: fixed; right: 28px; bottom: 28px; z-index: 40;
-  display: flex; flex-direction: column; gap: 12px;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
 .float-btn {
   width: 58px; height: 58px; border-radius: 50%; border: 0; cursor: pointer;
@@ -763,12 +763,35 @@ body { background: #f8fafc; }
   box-shadow: 0 6px 18px rgba(13, 148, 136, 0.35);
 }
 .float-btn.alt { background: #fff; color: #0f766e; border: 1px solid #99f6e4; }
+.float-btn.rect {
+  width: 58px; min-height: 44px; height: auto; padding: 6px 4px;
+  border-radius: 12px;
+  background: #fff; color: #334155; border: 1px solid #cbd5e1;
+  font-weight: 600; font-size: 12px; line-height: 1.25;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+.float-btn.rect:hover { border-color: #5eead4; color: #0f766e; }
+.float-btn-sub { font-size: 11px; font-weight: 500; color: #64748b; font-variant-numeric: tabular-nums; }
 .float-btn.on { outline: 3px solid rgba(13, 148, 136, 0.3); }
+.float-btn.rect.on { border-color: #0d9488; color: #0f766e; }
 .float-card {
   position: fixed; right: 100px; top: 88px; z-index: 41; width: 420px;
   max-height: calc(100vh - 112px); overflow-y: auto;
   background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16); padding: 18px;
+}
+.entry-order-float-card {
+  top: auto;
+  bottom: 28px;
+  width: 280px;
+  padding: 14px 16px;
+}
+.entry-items-float-card {
+  top: auto;
+  bottom: 28px;
+  width: 220px;
+  padding: 14px 16px;
 }
 .float-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .float-card-head strong { flex: 1; font-size: 16px; }
@@ -1048,80 +1071,62 @@ body { background: #f8fafc; }
   display: flex;
   flex-direction: column;
 }
-.chart-toolbar-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  position: relative;
-  z-index: 30;
-}
-.chart-control-anchor {
-  position: relative;
-}
-.entry-items-float {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 30;
-}
-.entry-order-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  box-sizing: border-box;
-  width: 204px;
-  background: #fff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
-  overflow: hidden;
+.entry-order-float-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .entry-order-float-list {
   display: flex;
   flex-direction: column;
-  padding: 6px;
-  gap: 2px;
+  gap: 4px;
 }
 .entry-order-float-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border: 0;
-  border-radius: 6px;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
   background: transparent;
-  padding: 6px 8px;
+  padding: 7px 10px;
   font: inherit;
-  font-size: 12px;
   color: #334155;
   cursor: pointer;
   text-align: left;
 }
-.entry-order-float-item:hover { background: #f1f5f9; }
+.entry-order-float-item:hover { background: #f8fafc; border-color: #e2e8f0; }
 .entry-order-float-item.is-selected {
-  background: #eff6ff;
-  color: #1677ff;
-  font-weight: 600;
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
 }
-.entry-order-float-check { font-size: 11px; }
-.entry-order-float-custom {
-  font-size: 11px;
-  color: #64748b;
-  padding: 4px 8px 2px;
-}
-.entry-order-float-foot {
-  border-top: 1px solid #e2e8f0;
-  background: #f8fafc;
-  padding: 8px 10px;
+.entry-order-float-item-text {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
+  min-width: 0;
+}
+.entry-order-float-label { font-size: 13px; font-weight: 600; }
+.entry-order-float-sub { font-size: 11px; color: #64748b; line-height: 1.35; }
+.entry-order-float-check { font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.entry-order-float-custom {
+  font-size: 12px;
+  color: #64748b;
+  padding: 4px 10px 0;
+}
+.entry-order-float-foot {
+  border-top: 1px solid #f1f5f9;
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .entry-order-float-switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 13px;
   color: #334155;
 }
 .entry-order-float-hint {
@@ -1132,75 +1137,22 @@ body { background: #f8fafc; }
 .entry-order-float-hint code {
   padding: 0 4px;
   border-radius: 3px;
-  background: #e2e8f0;
+  background: #f1f5f9;
   color: #0f172a;
   font-size: 10px;
 }
-.entry-items-collapsed {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  border: 1px solid #cbd5e1;
-  background: #fff;
-  border-radius: 8px;
-  padding: 0 10px;
-  font: inherit;
+.entry-items-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.entry-items-grid .ant-checkbox-wrapper {
   font-size: 13px;
-  color: #334155;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.entry-items-collapsed:hover {
-  border-color: #93c5fd;
-  background: #f8fafc;
-}
-.entry-items-collapsed.is-open {
-  border-color: #1677ff;
-  color: #1677ff;
-  background: #eff6ff;
-}
-.entry-items-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  box-sizing: border-box;
-  width: 136px;
-  background: #fff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
-  overflow: hidden;
-}
-.entry-items-title {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  border: 0;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  padding: 7px 10px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  color: #0f172a;
-  cursor: pointer;
-}
-.entry-items-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px 10px;
-}
-.entry-items-list .ant-checkbox-wrapper {
-  font-size: 12px;
   margin-inline-start: 0;
 }
 @media print {
-  .entry-items-float,
-  .chart-toolbar-controls { display: none; }
+  .float-actions,
+  .float-card { display: none; }
 }
 
 /* Stats rings/trends/history (指标变化). */

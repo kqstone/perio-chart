@@ -136,7 +136,7 @@ import {
   type ImportSourceFile,
 } from './importCompat';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
-import EntryOrderFloat from './components/EntryOrderFloat';
+import EntryOrderFloatPanel from './components/EntryOrderFloat';
 import {
   getLocalTodayDate,
   resolveOpenChartTarget,
@@ -454,30 +454,6 @@ export default function App({
   useEffect(() => {
     visibleItemsRef.current = visibleItems;
   }, [visibleItems]);
-  const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
-  const [entryOrderPanelOpen, setEntryOrderPanelOpen] = useState(false);
-  const chartControlsRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!itemsPanelOpen && !entryOrderPanelOpen) return undefined;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (target && chartControlsRef.current?.contains(target)) return;
-      setItemsPanelOpen(false);
-      setEntryOrderPanelOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setItemsPanelOpen(false);
-        setEntryOrderPanelOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [itemsPanelOpen, entryOrderPanelOpen]);
   const [historyController] = useState(
     () =>
       new ChartHistoryController<HistorySnapshot>({
@@ -522,7 +498,7 @@ export default function App({
     undefined
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
-  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
+  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
   const floatActionsRef = useRef<HTMLDivElement | null>(null);
   const floatCardRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -918,8 +894,6 @@ export default function App({
         });
         setCurrentChartData(normalized);
         setVisibleItems(items);
-        setItemsPanelOpen(false);
-        setEntryOrderPanelOpen(false);
         setPraInputs(inputs);
         setChartDate(detail.chart_date);
         setFloatPanel(null);
@@ -1153,7 +1127,6 @@ export default function App({
     setVisibleItems(blankItems);
     setSyncData(undefined);
     setFloatPanel(null);
-    setItemsPanelOpen(false);
     qrUndoMetaRef.current = null;
     setQrUndoMeta(null);
     historyClear({
@@ -3783,59 +3756,6 @@ export default function App({
                         自动保存
                       </span>
                     ) : null}
-                    {activeChart && !isMergedViewActive && (!preferences.hideEntryItemsPanel || (!readOnly && onPreferencesChange)) ? (
-                    <div className="chart-toolbar-controls" ref={chartControlsRef}>
-                      {!readOnly && onPreferencesChange ? (
-                        <EntryOrderFloat
-                          value={preferences.entryOrder}
-                          open={entryOrderPanelOpen}
-                          onOpenChange={(next) => {
-                            setEntryOrderPanelOpen(next);
-                            if (next) setItemsPanelOpen(false);
-                          }}
-                          onChange={(entryOrder) =>
-                            onPreferencesChange({ ...preferences, entryOrder })
-                          }
-                        />
-                      ) : null}
-                      {!preferences.hideEntryItemsPanel ? (
-                      <div className="chart-control-anchor">
-                        <button
-                          type="button"
-                          className={`entry-items-collapsed${itemsPanelOpen ? ' is-open' : ''}`}
-                          aria-expanded={itemsPanelOpen}
-                          aria-haspopup="dialog"
-                          onClick={() => {
-                            const next = !itemsPanelOpen;
-                            setItemsPanelOpen(next);
-                            if (next) setEntryOrderPanelOpen(false);
-                          }}
-                        >
-                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} {itemsPanelOpen ? '▴' : '▾'}
-                        </button>
-                        {itemsPanelOpen ? (
-                          <div className="entry-items-panel" role="dialog" aria-label="选择录入指标">
-                            <div className="entry-items-list">
-                              {ALL_PERIO_ITEMS.map((item) => (
-                                <Checkbox
-                                  key={item}
-                                  checked={visibleItems.includes(item)}
-                                  disabled={
-                                    readOnly ||
-                                    (visibleItems.length === 1 && visibleItems.includes(item))
-                                  }
-                                  onChange={(e) => toggleVisibleItem(item, e.target.checked)}
-                                >
-                                  {PERIO_ITEM_LABELS[item]}
-                                </Checkbox>
-                              ))}
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
-                      ) : null}
-                    </div>
-                    ) : null}
                     <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
                       <Dropdown
                         disabled={!activeChart && !isMergedViewActive}
@@ -4002,6 +3922,36 @@ export default function App({
                   {activeChart || isMergedViewActive ? (
                     <>
                       <div className="float-actions" ref={floatActionsRef}>
+                        {activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
+                          <button
+                            type="button"
+                            className={`float-btn rect${floatPanel === 'order' ? ' on' : ''}`}
+                            aria-expanded={floatPanel === 'order'}
+                            aria-haspopup="dialog"
+                            title="快捷切换录入习惯与跳过已填格"
+                            onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
+                          >
+                            <span>习惯</span>
+                            {preferences.entryOrder.skipFilled ? (
+                              <span className="float-btn-sub">跳填</span>
+                            ) : null}
+                          </button>
+                        ) : null}
+                        {activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
+                          <button
+                            type="button"
+                            className={`float-btn rect${floatPanel === 'items' ? ' on' : ''}`}
+                            aria-expanded={floatPanel === 'items'}
+                            aria-haspopup="dialog"
+                            title="选择当前检查表显示的录入指标"
+                            onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
+                          >
+                            <span>指标</span>
+                            <span className="float-btn-sub">
+                              {visibleItems.length}/{ALL_PERIO_ITEMS.length}
+                            </span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
@@ -4027,6 +3977,58 @@ export default function App({
                           PRA
                         </button>
                       </div>
+                      {floatPanel === 'order' && activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
+                        <div
+                          className="float-card entry-order-float-card"
+                          ref={floatCardRef}
+                          role="dialog"
+                          aria-label="快捷切换录入习惯"
+                        >
+                          <div className="float-card-head">
+                            <strong>录入习惯</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <EntryOrderFloatPanel
+                            value={preferences.entryOrder}
+                            onChange={(entryOrder) =>
+                              onPreferencesChange({ ...preferences, entryOrder })
+                            }
+                            onSelectPreset={() => setFloatPanel(null)}
+                          />
+                        </div>
+                      ) : null}
+                      {floatPanel === 'items' && activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
+                        <div
+                          className="float-card entry-items-float-card"
+                          ref={floatCardRef}
+                          role="dialog"
+                          aria-label="选择录入指标"
+                        >
+                          <div className="float-card-head">
+                            <strong>录入指标</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <div className="entry-items-grid">
+                            {ALL_PERIO_ITEMS.map((item) => (
+                              <Checkbox
+                                key={item}
+                                checked={visibleItems.includes(item)}
+                                disabled={
+                                  readOnly ||
+                                  (visibleItems.length === 1 && visibleItems.includes(item))
+                                }
+                                onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                              >
+                                {PERIO_ITEM_LABELS[item]}
+                              </Checkbox>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
                       {floatPanel === 'stats' ? (
                         <div className="float-card stats-float-card" ref={floatCardRef}>
                           <div className="float-card-head">
