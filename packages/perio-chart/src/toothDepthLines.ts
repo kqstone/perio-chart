@@ -61,14 +61,26 @@ export interface QuadrantDepthLines {
   /** Furcation involvement markers with grade 1-4 at root furcation positions. */
   furcationMarkers: FurcationMarker[];
   /**
-   * Buccal KTW (mucogingival junction) polyline segments. KTW is a single
-   * recorded value per tooth, so each recorded tooth draws a horizontal
-   * mesial-to-distal segment (between its mesial/distal site x positions,
-   * same endpoints as the PD/GM lines) at KTW mm apical to the central
-   * buccal gingival margin (blank GM sits on the CEJ, same as the REC
-   * line); adjacent recorded teeth then connect segment-end to
-   * segment-start. Unrecorded/missing teeth break the line. Never drawn
-   * on lingual/palatal. No numeric labels on the chart.
+   * Buccal KTW (mucogingival junction) smooth polyline segments.
+   *
+   * Depth `d` is measured in mm from the CEJ (0) with apical positive; blank GM
+   * counts as 0. KTW is recorded at a single buccal central site per tooth, so
+   * each recorded tooth builds 3 buccal control knots in screen order
+   * (`siteDisplayOrder`, distal->center->mesial on right quadrants):
+   * - Exact central anchor: `dMid = GMmid + KTW` (must be passed through).
+   * - Converged side knots: `dSide = max(GMside, dMid + 0.5 * (GMside - GMmid))`,
+   *   absorbing half the GM difference to avoid zig-zags while clamping implied
+   *   side KTW >= 0 (never coronal to GM).
+   *
+   * Consecutive knots are interpolated with Fritsch-Carlson / PCHIP monotone
+   * cubic Hermite splines (C¹ smooth, exact at every knot, zero overshoot,
+   * reflection-symmetric for right-quadrant mirroring) and densely sampled.
+   * Every sample is floor-clamped to `d >= GMinterp` (linear interpolation of
+   * neighboring knots' GM) so the curve never crosses coronal to the GM line.
+   *
+   * Adjacent recorded teeth connect segment-end to segment-start. Unrecorded,
+   * missing, bridge, or removable teeth break the line. Never drawn on
+   * lingual/palatal. No numeric labels on the chart.
    */
   ktwSegments: DepthPoint[][];
 }
@@ -124,6 +136,119 @@ function buildDepthFillSegment(
   };
 }
 
+interface KtwKnot {
+  x: number;
+  gm: number;
+  d: number;
+  cejPxY: number;
+  apicalDir: 1 | -1;
+}
+
+/**
+ * One-sided three-point shape-preserving endpoint slope for PCHIP.
+ * Strictly symmetric under horizontal reflection and prevents overshoot.
+ */
+function computePchipEndpointSlope(h0: number, h1: number, d0: number, d1: number): number {
+  let m = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+  if (Math.sign(m) !== Math.sign(d0)) {
+    m = 0;
+  } else if (Math.abs(m) > Math.abs(3 * d0)) {
+    m = 3 * d0;
+  }
+  return m;
+}
+
+/**
+ * Computes Fritsch-Butland / PCHIP monotone cubic Hermite slopes at each knot.
+ * - Guarantees exact interpolation at every knot (including central KTW anchors).
+ * - Preserves local monotonicity (no ringing/overshoot; flat spans stay flat).
+ * - Symmetric under horizontal mirroring (preserves right-quadrant site flip).
+ */
+function computePchipSlopes(xs: number[], ys: number[]): number[] {
+  const n = xs.length;
+  if (n < 2) return new Array(n).fill(0);
+  const h: number[] = [];
+  const delta: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = xs[i + 1] - xs[i];
+    h.push(dx);
+    delta.push(dx > 0 ? (ys[i + 1] - ys[i]) / dx : 0);
+  }
+  if (n === 2) return [delta[0], delta[0]];
+
+  const m = new Array<number>(n).fill(0);
+  m[0] = computePchipEndpointSlope(h[0], h[1], delta[0], delta[1]);
+  m[n - 1] = computePchipEndpointSlope(h[n - 2], h[n - 3], delta[n - 2], delta[n - 3]);
+  for (let i = 1; i < n - 1; i++) {
+    if (delta[i - 1] === 0 || delta[i] === 0 || Math.sign(delta[i - 1]) !== Math.sign(delta[i])) {
+      m[i] = 0;
+    } else {
+      const w1 = 2 * h[i] + h[i - 1];
+      const w2 = h[i] + 2 * h[i - 1];
+      m[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i]);
+    }
+  }
+  return m;
+}
+
+/**
+ * Samples a smooth PCHIP curve through KTW knots into polyline points.
+ * Every sampled depth is floor-clamped against the linear GM interpolation
+ * between its bracketing knots (`d = Math.max(gmInterp, dSpline)`), ensuring
+ * the rendered KTW curve is never coronal to the GM line anywhere along a span.
+ * Knot endpoints are emitted directly so every knot (especially central
+ * `dMid = GMmid + KTW`) is preserved exactly without smoothing loss.
+ */
+function sampleSmoothKtwSegment(knots: KtwKnot[]): DepthPoint[] {
+  const n = knots.length;
+  if (n < 2) return [];
+  const xs = knots.map((k) => k.x);
+  const ds = knots.map((k) => k.d);
+  const slopes = computePchipSlopes(xs, ds);
+
+  const points: DepthPoint[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const k0 = knots[i];
+    const k1 = knots[i + 1];
+    const h = k1.x - k0.x;
+    const subSteps = Math.max(4, Math.ceil(h / 4));
+
+    if (i === 0) {
+      points.push({
+        x: Number(k0.x.toFixed(2)),
+        y: Number((k0.cejPxY + k0.apicalDir * Math.max(k0.gm, k0.d) * DEPTH_PX_PER_MM).toFixed(2)),
+      });
+    }
+
+    for (let s = 1; s < subSteps; s++) {
+      const t = s / subSteps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      const dSpline = h00 * k0.d + h10 * h * slopes[i] + h01 * k1.d + h11 * h * slopes[i + 1];
+      const gmInterp = k0.gm + (k1.gm - k0.gm) * t;
+      // Never allow the smooth curve to cross coronal to the linearly interpolated GM line.
+      const dClamped = Math.max(gmInterp, dSpline);
+      const x = k0.x + h * t;
+      const cejPxY = k0.cejPxY + (k1.cejPxY - k0.cejPxY) * t;
+      const apicalDir = k0.apicalDir;
+      points.push({
+        x: Number(x.toFixed(2)),
+        y: Number((cejPxY + apicalDir * dClamped * DEPTH_PX_PER_MM).toFixed(2)),
+      });
+    }
+
+    points.push({
+      x: Number(k1.x.toFixed(2)),
+      y: Number((k1.cejPxY + k1.apicalDir * Math.max(k1.gm, k1.d) * DEPTH_PX_PER_MM).toFixed(2)),
+    });
+  }
+  return points;
+}
+
 /**
  * Builds REC (gingival margin) and PD (probing depth) polyline segments for a quadrant row.
  * - Baseline is each tooth's CEJ (`cejY`).
@@ -150,7 +275,7 @@ export function buildQuadrantDepthLines(
   const plaqueDots: DepthPoint[] = [];
   const furcationMarkers: FurcationMarker[] = [];
   const ktwSegments: DepthPoint[][] = [];
-  let currentKtw: DepthPoint[] = [];
+  let currentKtwKnots: KtwKnot[] = [];
   let currentRec: DepthPoint[] = [];
   let currentPd: DepthPoint[] = [];
   let currentPdVals: number[] = [];
@@ -172,12 +297,12 @@ export function buildQuadrantDepthLines(
   };
 
   const flushKtwSegment = () => {
-    // Each recorded tooth contributes its own mesial-to-distal pair, so a
-    // lone tooth is already a horizontal segment; no tick special case.
-    if (currentKtw.length > 1) {
-      ktwSegments.push(currentKtw);
+    // Each recorded tooth contributes 3 buccal knots in screen order, so a lone
+    // tooth already produces a smooth 3-knot segment.
+    if (currentKtwKnots.length > 1) {
+      ktwSegments.push(sampleSmoothKtwSegment(currentKtwKnots));
     }
-    currentKtw = [];
+    currentKtwKnots = [];
   };
 
   teeth.forEach((fdi, colIdx) => {
@@ -224,20 +349,29 @@ export function buildQuadrantDepthLines(
         ? normalizeKtw(data.keratinized_tissue_width)
         : null;
       if (ktw != null) {
-        const apicalDir = spec.cejY > 55 ? -1 : 1;
-        // KTW is measured from the gingival margin to the mucogingival
-        // junction: point sits KTW mm apical to the central buccal GM
-        // (blank GM = CEJ), on the same px/mm scale as PD/GM lines.
-        const gmCenter = data.recession_buccal[1] ?? 0;
-        const ktwY = Number((cejPxY + apicalDir * (gmCenter + ktw) * DEPTH_PX_PER_MM).toFixed(2));
-        // One value per tooth => horizontal mesial-to-distal segment at
-        // that level (screen left-to-right; mesial/distal swap on right
-        // quadrants but the segment is the same). The polyline then
-        // connects this segment's end to the next tooth's start.
-        currentKtw.push(
-          { x: Number(xs[0].toFixed(2)), y: ktwY },
-          { x: Number(xs[2].toFixed(2)), y: ktwY },
-        );
+        const apicalDir: 1 | -1 = spec.cejY > 55 ? -1 : 1;
+        const order = siteDisplayOrder(fdi);
+        // KTW is recorded at the single buccal central site (order[1] is always 1).
+        // Depth d is relative to CEJ (0), apical positive; blank GM counts as 0.
+        // - Central anchor is exact: dMid = gmMid + ktw.
+        // - Sides absorb half the GM difference from the center and are clamped
+        //   at their own GM so implied side KTW = dSide - gmSide >= 0:
+        //   dSide = max(gmSide, dMid + 0.5 * (gmSide - gmMid)).
+        // Adjacent recorded teeth connect smoothly in screen order (right
+        // quadrants mirrored distal -> center -> mesial).
+        const gmMid = data.recession_buccal?.[order[1]] ?? 0;
+        const dMid = gmMid + ktw;
+        order.forEach((i, pos) => {
+          const gmSite = data.recession_buccal?.[i] ?? 0;
+          const d = pos === 1 ? dMid : Math.max(gmSite, dMid + 0.5 * (gmSite - gmMid));
+          currentKtwKnots.push({
+            x: xs[pos],
+            gm: gmSite,
+            d,
+            cejPxY,
+            apicalDir,
+          });
+        });
       } else {
         flushKtwSegment();
       }
