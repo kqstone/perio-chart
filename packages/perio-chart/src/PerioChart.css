@@ -4,7 +4,6 @@
   font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
   font-size: 11px;
   background: #fff;
-  overflow-x: auto;
   user-select: none;
   padding: 8px 4px;
 }
@@ -253,6 +252,14 @@
   box-sizing: border-box;
 }
 
+.perio-tooth-cell:not(.row-svg) {
+  contain: layout style;
+}
+
+[data-perio-entry="true"] {
+  touch-action: manipulation;
+}
+
 .perio-tooth-cell + .perio-tooth-cell {
   border-left: 1px dashed #94a3b8;
 }
@@ -366,11 +373,15 @@
   margin: 1px 0;
 }
 
-.three-cell-row input {
+.three-cell-row input,
+.three-cell-row .perio-num-cell {
   width: 15px;
   height: 17px;
   border: 1px solid #cbd5e1;
   border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   font-size: 12px;
   font-weight: 400;
@@ -381,7 +392,7 @@
   background: #fff;
   color: #0f172a;
   outline: none;
-  transition: all 0.15s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
   -moz-appearance: textfield;
   caret-color: transparent;
   cursor: pointer;
@@ -397,31 +408,40 @@
 /* Values shown with 2+ characters (two digits, negative one/two digits)
    shrink slightly to fit the 15px cell; positive single digits keep 12px.
    Print shares this stylesheet. */
-.three-cell-row input.two-digit {
+.three-cell-row input.two-digit,
+.three-cell-row .perio-num-cell.two-digit {
   font-size: 9px;
 }
 
 /* PD entry-cell colours come from pdSeverity.ts (single source shared
    with the tooth-chart depth fill): safe green, PD=4 BOP+ yellow,
    PD=5 light red, PD>=6 deep red. */
-.three-cell-row input.pd-severity {
+.three-cell-row input.pd-severity,
+.three-cell-row .perio-num-cell.pd-severity {
   background: var(--pd-bg);
   color: var(--pd-text);
   border-color: var(--pd-border);
 }
 
-.three-cell-row input.pd-severity-deep {
+.three-cell-row input.pd-severity-deep,
+.three-cell-row .perio-num-cell.pd-severity-deep {
   font-weight: 700;
 }
 
-.three-cell-row input:focus {
+.three-cell-row input:focus,
+.three-cell-row .perio-num-cell:focus {
   border-color: #4f46e5;
   box-shadow: 0 0 0 1px #4f46e5;
 }
 
-.three-cell-row input.uncertain {
+.three-cell-row input.uncertain,
+.three-cell-row .perio-num-cell.uncertain {
   background: #fffbe6;
   border-color: #fadb14;
+}
+
+[data-perio-entry="true"][aria-disabled="true"] {
+  cursor: not-allowed;
 }
 
 /* Bleeding dots */
@@ -437,7 +457,7 @@
   border-radius: 50%;
   border: 1px solid #cbd5e1;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -475,7 +495,7 @@
   border: 1px solid #cbd5e1;
   border-radius: 1px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
   background: #fff;
   margin: 0 1px;
 }
@@ -520,6 +540,9 @@
   height: 16px;
   border: 1px solid #cbd5e1;
   border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   font-size: 11px;
   font-weight: 500;
@@ -575,7 +598,7 @@
   border-radius: 3px;
   border: 1px solid #cbd5e1;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
   background: #fff;
 }
 
@@ -603,6 +626,7 @@
 
 @media print {
   .three-cell-row input:focus,
+  .three-cell-row .perio-num-cell:focus,
   .ktw-input:focus,
   .bleed-dot:focus, .sup-dot:focus, .plaque-dot:focus, .furcation-btn:focus,
   .mobility-input:focus {
@@ -810,7 +834,7 @@
   font-weight: 400;
   color: #94a3b8;
   background: #fff;
-  transition: all 0.15s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
 .furcation-btn.f1 {

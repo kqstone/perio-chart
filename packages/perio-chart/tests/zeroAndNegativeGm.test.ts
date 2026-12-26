@@ -176,9 +176,9 @@ describe('measured zero vs blank', () => {
     const html = renderToString(
       createElement(PerioChartBoard, { chartData: chart, onToothChange: () => undefined }),
     );
-    expect(html).toContain('value="0"');
-    expect(html).toContain('value="-3"');
-    expect(html).toContain('value=""');
+    expect(html).toContain('>0</div>');
+    expect(html).toContain('>-3</div>');
+    expect(html).toContain('></div>');
   });
 
   it('draws depth lines for an all-zero recorded side, not for blank', () => {

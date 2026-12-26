@@ -105,7 +105,9 @@ export class AutoSaveController<TSnapshot, TDiff> {
       this.pendingDirty = true;
       return;
     }
-    this.setState({ status: 'dirty' });
+    if (this.state.status !== 'dirty') {
+      this.setState({ status: 'dirty' });
+    }
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => void this.flush(), this.options.debounceMs);
     if (!this.maxWaitTimer) {

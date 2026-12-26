@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -19,32 +20,94 @@ import { usePerioI18n, type PerioMessages } from './i18n';
 const ROMAN = ['0', 'I', 'II', 'III', 'IV'];
 const KTW_VALUES = Array.from({ length: 16 }, (_, i) => i);
 
-function entryCells(): HTMLElement[] {
-  return Array.from(
-    document.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]'),
-  ).filter((el) => el.tabIndex > 0 && !(el as HTMLInputElement).disabled);
+const KeypadButton: React.FC<{
+  label: React.ReactNode;
+  onPress: () => void;
+  className?: string;
+  disabled?: boolean;
+  ariaLabel?: string;
+}> = ({ label, onPress, className, disabled, ariaLabel }) => (
+  <button
+    type="button"
+    tabIndex={-1}
+    className={`perio-keypad-key ${className ?? ''}`.trim()}
+    disabled={disabled}
+    aria-label={ariaLabel}
+    onPointerDown={(e) => e.preventDefault()}
+    onClick={onPress}
+  >
+    {label}
+  </button>
+);
+
+function entryScopeFor(el: HTMLElement | null): ParentNode {
+  return el?.closest('.perio-section') ?? document;
 }
 
-function neighbourCell(currentTabIndex: number | undefined, dir: 1 | -1): HTMLElement | null {
-  if (currentTabIndex == null) return null;
-  const cells = entryCells()
-    .filter((el) => (dir === 1 ? el.tabIndex > currentTabIndex : el.tabIndex < currentTabIndex))
-    .sort((a, b) => a.tabIndex - b.tabIndex);
-  return dir === 1 ? (cells[0] ?? null) : (cells[cells.length - 1] ?? null);
+function isEntryDisabled(el: HTMLElement): boolean {
+  return (el as HTMLInputElement).disabled || el.getAttribute('aria-disabled') === 'true';
 }
 
-function nextToothSupCell(currentTabIndex: number | undefined): HTMLElement | null {
+function neighbourCell(
+  currentTabIndex: number | undefined,
+  dir: 1 | -1,
+  currentEl: HTMLElement | null,
+): HTMLElement | null {
   if (currentTabIndex == null) return null;
-  const current = document.querySelector<HTMLElement>(`[data-perio-entry="true"][tabindex="${currentTabIndex}"]`);
+  const scope = entryScopeFor(currentEl);
+  const nodes = scope.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
+  let best: HTMLElement | null = null;
+  let bestTab = dir === 1 ? Infinity : -Infinity;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (isEntryDisabled(el)) continue;
+    const tab = el.tabIndex;
+    if (tab <= 0) continue;
+    if (
+      dir === 1
+        ? tab > currentTabIndex && tab < bestTab
+        : tab < currentTabIndex && tab > bestTab
+    ) {
+      best = el;
+      bestTab = tab;
+    }
+  }
+  return best;
+}
+
+function nextToothSupCell(
+  currentTabIndex: number | undefined,
+  currentEl: HTMLElement | null,
+): HTMLElement | null {
+  if (currentTabIndex == null) return null;
+  const scope = entryScopeFor(currentEl);
+  const current =
+    currentEl ??
+    scope.querySelector<HTMLElement>(`[data-perio-entry="true"][tabindex="${currentTabIndex}"]`);
   const currentFdi = current?.closest('[data-fdi]')?.getAttribute('data-fdi');
-  const cells = entryCells()
-    .filter((el) => el.tabIndex > currentTabIndex)
-    .sort((a, b) => a.tabIndex - b.tabIndex);
-  const differentTooth = cells.find((el) => {
-    const fdi = el.closest('[data-fdi]')?.getAttribute('data-fdi');
-    return fdi && fdi !== currentFdi && el.classList.contains('sup-dot');
-  });
-  return differentTooth ?? cells[0] ?? null;
+  const nodes = scope.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
+  let bestSup: HTMLElement | null = null;
+  let bestSupTab = Infinity;
+  let fallback: HTMLElement | null = null;
+  let fallbackTab = Infinity;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (isEntryDisabled(el)) continue;
+    const tab = el.tabIndex;
+    if (tab <= currentTabIndex) continue;
+    if (tab < fallbackTab) {
+      fallback = el;
+      fallbackTab = tab;
+    }
+    if (el.classList.contains('sup-dot')) {
+      const fdi = el.closest('[data-fdi]')?.getAttribute('data-fdi');
+      if (fdi && fdi !== currentFdi && tab < bestSupTab) {
+        bestSup = el;
+        bestSupTab = tab;
+      }
+    }
+  }
+  return bestSup ?? fallback;
 }
 
 function displayValue(target: EntryTarget, m: PerioMessages): string {
@@ -79,34 +142,62 @@ export const TouchKeypadProvider: React.FC<{
   const [placement, setPlacement] = useState<KeypadPlacement>('bottom');
   const [plus10, setPlus10] = useState(false);
   const [negative, setNegative] = useState(false);
-  const [advancing, setAdvancing] = useState(false);
 
-  const panelHeight = () =>
-    document.querySelector<HTMLElement>('.perio-touch-keypad')?.offsetHeight ?? 190;
+  const enabledRef = useRef(enabled);
+  const targetRef = useRef<EntryTarget | null>(null);
+  const activeElRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const advancingRef = useRef(false);
+  const advanceTimerRef = useRef<number | null>(null);
+  const suppressNextSyncMeasureRef = useRef(false);
+
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
+
+  useEffect(() => () => {
+    if (advanceTimerRef.current != null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+  }, []);
+
+  const panelHeight = useCallback(
+    () => panelRef.current?.offsetHeight ?? 190,
+    [],
+  );
 
   const placeFor = useCallback((el: HTMLElement) => {
     setPlacement(decideKeypadPlacement(el.getBoundingClientRect(), window.innerHeight, panelHeight()));
-  }, []);
+  }, [panelHeight]);
 
   const activate = useCallback((next: EntryTarget, el: HTMLElement) => {
-    if (!enabled) return;
+    if (!enabledRef.current) return;
+    activeElRef.current = el;
+    targetRef.current = next;
     setActiveEl(el);
     setPlus10(false);
     setNegative(false);
     setTarget(next);
     placeFor(el);
-  }, [enabled, placeFor]);
+  }, [placeFor]);
 
   const syncIfOpen = useCallback((next: EntryTarget, el: HTMLElement) => {
-    if (!enabled || !target) return;
+    if (!enabledRef.current || !targetRef.current) return;
+    activeElRef.current = el;
+    targetRef.current = next;
     setActiveEl(el);
     setPlus10(false);
     setNegative(false);
     setTarget(next);
-    placeFor(el);
-  }, [enabled, target, placeFor]);
+    if (!suppressNextSyncMeasureRef.current) {
+      placeFor(el);
+    }
+  }, [placeFor]);
 
   const close = useCallback(() => {
+    targetRef.current = null;
+    activeElRef.current = null;
     setTarget(null);
     setActiveEl(null);
   }, []);
@@ -156,7 +247,12 @@ export const TouchKeypadProvider: React.FC<{
       if (dir === 1) close();
       return;
     }
-    next.focus({ preventScroll: true });
+    suppressNextSyncMeasureRef.current = true;
+    try {
+      next.focus({ preventScroll: true });
+    } finally {
+      suppressNextSyncMeasureRef.current = false;
+    }
     const rect = next.getBoundingClientRect();
     const panelH = panelHeight();
     const place = decideKeypadPlacement(rect, window.innerHeight, panelH);
@@ -165,52 +261,71 @@ export const TouchKeypadProvider: React.FC<{
     const safeBottom = place === 'bottom' ? window.innerHeight - panelH - 20 : window.innerHeight - 8;
     if (rect.top < safeTop) window.scrollBy(0, rect.top - safeTop);
     else if (rect.bottom > safeBottom) window.scrollBy(0, rect.bottom - safeBottom);
-  }, [close]);
+  }, [close, panelHeight]);
 
   const move = useCallback((dir: 1 | -1) => {
-    if (!target) return;
-    focusCell(neighbourCell(target.tabIndex, dir), dir);
-  }, [target, focusCell]);
+    const current = targetRef.current;
+    if (!current) return;
+    focusCell(neighbourCell(current.tabIndex, dir, activeElRef.current), dir);
+  }, [focusCell]);
+
+  const scheduleAdvance = useCallback((fn: () => void) => {
+    if (advanceTimerRef.current != null) {
+      window.clearTimeout(advanceTimerRef.current);
+    }
+    advanceTimerRef.current = window.setTimeout(() => {
+      advanceTimerRef.current = null;
+      advancingRef.current = false;
+      fn();
+    }, 0);
+  }, []);
 
   const commitAndAdvance = useCallback((value: EntryValue) => {
-    if (!target || advancing) return;
-    setAdvancing(true);
-    target.commit(value);
-    setTarget({ ...target, value });
-    window.setTimeout(() => {
-      setAdvancing(false);
-      move(1);
-    }, 0);
-  }, [target, advancing, move]);
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.commit(value);
+    const updated = { ...current, value };
+    targetRef.current = updated;
+    setTarget(updated);
+    scheduleAdvance(() => move(1));
+  }, [move, scheduleAdvance]);
 
   const commitStay = useCallback((value: EntryValue) => {
-    if (!target) return;
-    target.commit(value);
-    setTarget({ ...target, value });
-  }, [target]);
+    const current = targetRef.current;
+    if (!current) return;
+    current.commit(value);
+    const updated = { ...current, value };
+    targetRef.current = updated;
+    setTarget(updated);
+  }, []);
 
   const contextValue = useMemo<TouchKeypadContextValue>(
     () => ({ enabled, activate, syncIfOpen, close }),
     [enabled, activate, syncIfOpen, close],
   );
 
-  const keyButton = (
-    label: React.ReactNode,
-    onPress: () => void,
-    opts: { className?: string; disabled?: boolean; ariaLabel?: string } = {},
-  ) => (
-    <button
-      type="button"
-      tabIndex={-1}
-      className={`perio-keypad-key ${opts.className ?? ''}`.trim()}
-      disabled={opts.disabled}
-      aria-label={opts.ariaLabel}
-      onPointerDown={(e) => e.preventDefault()}
-      onClick={onPress}
-    >
-      {label}
-    </button>
-  );
+  const handleMarkBopAndSup = useCallback(() => {
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.onMarkBopAndSup?.();
+    const updated = { ...current, value: true };
+    targetRef.current = updated;
+    setTarget(updated);
+    scheduleAdvance(() => move(1));
+  }, [move, scheduleAdvance]);
+
+  const handleNoSupAndNext = useCallback(() => {
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.onNoSupAndNext?.();
+    scheduleAdvance(() => {
+      const latest = targetRef.current;
+      focusCell(nextToothSupCell(latest?.tabIndex, activeElRef.current), 1);
+    });
+  }, [focusCell, scheduleAdvance]);
 
   let keys: React.ReactNode = null;
   if (target) {
@@ -220,27 +335,33 @@ export const TouchKeypadProvider: React.FC<{
         <>
           <div className="perio-keypad-digits">
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d) => (
-              <React.Fragment key={d}>
-                {keyButton(String(d), () => {
+              <KeypadButton
+                key={d}
+                label={String(d)}
+                onPress={() => {
                   commitAndAdvance(touchDigitValue(kind, d, plus10, negative));
                   setPlus10(false);
                   setNegative(false);
-                })}
-              </React.Fragment>
+                }}
+              />
             ))}
-            {keyButton('+10', () => setPlus10((v) => !v), {
-              className: `perio-keypad-plus10 ${plus10 ? 'is-on' : ''}`,
-            })}
-            {keyButton(m.negativeButton, () => setNegative((v) => !v), {
-              className: `perio-keypad-negative ${negative ? 'is-on' : ''}`,
-              disabled: kind === 'pd',
-              ariaLabel: kind === 'pd' ? m.negativeUnavailablePd : m.negativeToggle,
-            })}
+            <KeypadButton
+              label="+10"
+              className={`perio-keypad-plus10 ${plus10 ? 'is-on' : ''}`}
+              onPress={() => setPlus10((v) => !v)}
+            />
+            <KeypadButton
+              label={m.negativeButton}
+              className={`perio-keypad-negative ${negative ? 'is-on' : ''}`}
+              disabled={kind === 'pd'}
+              ariaLabel={kind === 'pd' ? m.negativeUnavailablePd : m.negativeToggle}
+              onPress={() => setNegative((v) => !v)}
+            />
           </div>
           <div className="perio-keypad-actions">
-            {keyButton(m.clear, () => commitAndAdvance(null))}
-            {keyButton(m.backspace, () => commitStay(null))}
-            {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
+            <KeypadButton label={m.clear} onPress={() => commitAndAdvance(null)} />
+            <KeypadButton label={m.backspace} onPress={() => commitStay(null)} />
+            <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
           </div>
         </>
       );
@@ -249,73 +370,74 @@ export const TouchKeypadProvider: React.FC<{
         <>
           <div className="perio-keypad-ktw-grid">
             {KTW_VALUES.map((v) => (
-              <React.Fragment key={v}>
-                {keyButton(v === 0 ? '0 mm' : String(v), () => commitAndAdvance(v), {
-                  className: [
-                    value === v ? 'is-on' : '',
-                    v === 0 ? 'perio-keypad-ktw-zero' : v < 2 ? 'perio-keypad-ktw-low' : '',
-                  ].filter(Boolean).join(' '),
-                  ariaLabel: v === 0 ? m.ktwZeroWarning : `${v} mm`,
-                })}
-              </React.Fragment>
+              <KeypadButton
+                key={v}
+                label={v === 0 ? '0 mm' : String(v)}
+                className={[
+                  value === v ? 'is-on' : '',
+                  v === 0 ? 'perio-keypad-ktw-zero' : v < 2 ? 'perio-keypad-ktw-low' : '',
+                ].filter(Boolean).join(' ')}
+                ariaLabel={v === 0 ? m.ktwZeroWarning : `${v} mm`}
+                onPress={() => commitAndAdvance(v)}
+              />
             ))}
           </div>
           <div className="perio-keypad-actions">
-            {keyButton(m.clear, () => commitAndAdvance(null), {
-              className: value == null ? 'perio-keypad-clear-on' : '',
-              ariaLabel: m.ktwUnrecorded,
-            })}
-            {keyButton(m.backspace, () => commitStay(null))}
-            {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
+            <KeypadButton
+              label={m.clear}
+              className={value == null ? 'perio-keypad-clear-on' : ''}
+              ariaLabel={m.ktwUnrecorded}
+              onPress={() => commitAndAdvance(null)}
+            />
+            <KeypadButton label={m.backspace} onPress={() => commitStay(null)} />
+            <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
           </div>
         </>
       );
     } else if (kind === 'sup') {
       keys = (
         <div className="perio-keypad-choices">
-          {keyButton(m.positive, () => commitAndAdvance(true), {
-            className: `perio-keypad-sup-positive ${value === true ? 'is-on' : ''}`,
-          })}
-          {keyButton(m.negative, () => commitAndAdvance(false), {
-            className: `perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`,
-          })}
-          {target.onMarkBopAndSup
-            ? keyButton(m.markBopSup, () => {
-                if (advancing) return;
-                setAdvancing(true);
-                target.onMarkBopAndSup?.();
-                setTarget({ ...target, value: true });
-                window.setTimeout(() => {
-                  setAdvancing(false);
-                  move(1);
-                }, 0);
-              }, { className: 'perio-keypad-bop-sup' })
-            : null}
-          {target.onNoSupAndNext
-            ? keyButton(m.supNoAndNext, () => {
-                if (advancing) return;
-                setAdvancing(true);
-                target.onNoSupAndNext?.();
-                window.setTimeout(() => {
-                  setAdvancing(false);
-                  focusCell(nextToothSupCell(target.tabIndex), 1);
-                }, 0);
-              })
-            : null}
-          {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
+          <KeypadButton
+            label={m.positive}
+            className={`perio-keypad-sup-positive ${value === true ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(true)}
+          />
+          <KeypadButton
+            label={m.negative}
+            className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(false)}
+          />
+          {target.onMarkBopAndSup ? (
+            <KeypadButton
+              label={m.markBopSup}
+              className="perio-keypad-bop-sup"
+              onPress={handleMarkBopAndSup}
+            />
+          ) : null}
+          {target.onNoSupAndNext ? (
+            <KeypadButton
+              label={m.supNoAndNext}
+              onPress={handleNoSupAndNext}
+            />
+          ) : null}
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );
     } else if (kind === 'bop' || kind === 'pi') {
       keys = (
         <div className="perio-keypad-choices">
-          {keyButton(m.positive, () => commitAndAdvance(true), {
-            className: `perio-keypad-positive ${value === true ? 'is-on' : ''}`,
-          })}
-          {keyButton(m.negative, () => commitAndAdvance(false), {
-            className: `perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`,
-          })}
-          {keyButton(m.clear, () => commitAndAdvance(false))}
-          {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
+          <KeypadButton
+            label={m.positive}
+            className={`perio-keypad-positive ${value === true ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(true)}
+          />
+          <KeypadButton
+            label={m.negative}
+            className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(false)}
+          />
+          <KeypadButton label={m.clear} onPress={() => commitAndAdvance(false)} />
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );
     } else {
@@ -323,16 +445,19 @@ export const TouchKeypadProvider: React.FC<{
       keys = (
         <div className="perio-keypad-choices">
           {ROMAN.slice(0, maxGrade + 1).map((roman, grade) => (
-            <React.Fragment key={roman}>
-              {keyButton(roman, () => commitAndAdvance(grade), {
-                className: value === grade ? 'is-on' : '',
-              })}
-            </React.Fragment>
+            <KeypadButton
+              key={roman}
+              label={roman}
+              className={value === grade ? 'is-on' : ''}
+              onPress={() => commitAndAdvance(grade)}
+            />
           ))}
-          {keyButton(m.clear, () => commitAndAdvance(null), {
-            className: value == null ? 'perio-keypad-clear-on' : '',
-          })}
-          {keyButton(m.nextCell, () => move(1), { className: 'perio-keypad-next' })}
+          <KeypadButton
+            label={m.clear}
+            className={value == null ? 'perio-keypad-clear-on' : ''}
+            onPress={() => commitAndAdvance(null)}
+          />
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );
     }
@@ -343,6 +468,7 @@ export const TouchKeypadProvider: React.FC<{
       {children}
       {target && (
         <div
+          ref={panelRef}
           className={`perio-touch-keypad perio-touch-keypad-${placement}`}
           role="group"
           aria-label={`${m.keypadAria} ${target.label}`}
@@ -354,8 +480,8 @@ export const TouchKeypadProvider: React.FC<{
             <span className="perio-keypad-current">{displayValue(target, m)}</span>
             <span className="perio-keypad-hint">{kindHint(m)[target.kind]}</span>
             <span className="perio-keypad-head-actions">
-              {keyButton(m.prevCell, () => move(-1), { className: 'perio-keypad-nav' })}
-              {keyButton('×', close, { className: 'perio-keypad-close', ariaLabel: m.closeKeypad })}
+              <KeypadButton label={m.prevCell} className="perio-keypad-nav" onPress={() => move(-1)} />
+              <KeypadButton label="×" className="perio-keypad-close" ariaLabel={m.closeKeypad} onPress={close} />
             </span>
           </div>
           {keys}

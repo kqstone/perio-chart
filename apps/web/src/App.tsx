@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Alert,
   App as AntdApp,
@@ -46,6 +47,7 @@ import {
 } from '@ant-design/icons';
 import {
   ALL_PERIO_ITEMS,
+  ChartHistoryController,
   DEFAULT_PERIO_ITEMS,
   PERIO_ITEM_LABELS,
   PerioChartWorkspace,
@@ -54,7 +56,6 @@ import {
   createDefaultChartData,
   isDefaultVisibleItems,
   normalizeVisibleItems,
-  useChartHistory,
   type ChartData,
   type DecodedChartQrResult,
   type PerioItem,
@@ -174,6 +175,36 @@ interface HistorySnapshot {
   visibleItems: PerioItem[];
 }
 
+function sameChartValue(a: unknown, b: unknown): boolean {
+  if (a === b || Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameChartValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  let definedA = 0;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i];
+    if (objA[key] === undefined) continue;
+    definedA += 1;
+    if (!sameChartValue(objA[key], objB[key])) return false;
+  }
+  const keysB = Object.keys(objB);
+  let definedB = 0;
+  for (let i = 0; i < keysB.length; i += 1) {
+    if (objB[keysB[i]] !== undefined) definedB += 1;
+  }
+  return definedA === definedB;
+}
+
 /**
  * Coalesce key for a data change: the single changed cell path
  * (e.g. "16.pd_buccal.0"), or undefined when many cells changed.
@@ -189,11 +220,11 @@ function chartDiffKey(prev: ChartData, next: ChartData): string | undefined {
     for (const field of fields) {
       const av = a?.[field];
       const bv = b?.[field];
-      if (JSON.stringify(av) === JSON.stringify(bv)) continue;
+      if (sameChartValue(av, bv)) continue;
       if (Array.isArray(av) && Array.isArray(bv)) {
-        const idx = av.findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(bv[i]));
+        const idx = av.findIndex((v, i) => !sameChartValue(v, bv[i]));
         const multi = av.some(
-          (v, i) => i !== idx && JSON.stringify(v) !== JSON.stringify(bv[i])
+          (v, i) => i !== idx && !sameChartValue(v, bv[i])
         );
         changed.push(multi ? `${toothKey}.${field}` : `${toothKey}.${field}.${idx}`);
       } else {
@@ -354,6 +385,7 @@ export default function App({
   const [exportQrOpen, setExportQrOpen] = useState(false);
   const [exportQrMerged, setExportQrMerged] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
+  const [printMounted, setPrintMounted] = useState(false);
   const [printData, setPrintData] = useState<ChartData | null>(null);
   const [printSheets, setPrintSheets] = useState<Array<{
     chartDate: string;
@@ -363,6 +395,29 @@ export default function App({
     mergedSources?: string[];
   }> | null>(null);
   const [printMergedSources, setPrintMergedSources] = useState<string[] | undefined>(undefined);
+  // Lazy-mount PrintSheet only while printing (avoid keeping a second full
+  // PerioChartBoard mounted in the DOM during charting). Supports Ctrl+P via
+  // beforeprint/afterprint as well as toolbar Print buttons.
+  useEffect(() => {
+    const onBeforePrint = () => {
+      flushSync(() => {
+        setCurrentChartData(latestChartDataRef.current);
+        setPrintMounted(true);
+      });
+    };
+    const onAfterPrint = () => {
+      setPrintMounted(false);
+      setPrintSheets(null);
+      setPrintData(null);
+      setPrintMergedSources(undefined);
+    };
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
   // Desktop print audit is recorded only after the main process confirms
   // printing succeeded (cancel/failure never writes an audit event).
   useEffect(() => {
@@ -417,21 +472,57 @@ export default function App({
     visibleItemsRef.current = visibleItems;
   }, [visibleItems]);
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
-  const history = useChartHistory<HistorySnapshot>({
-    data: createDefaultChartData(),
-    chartDate: '',
-    pra: { boneLossPercent: null, smoking: '', systemic: '' },
-    visibleItems: [...DEFAULT_PERIO_ITEMS],
-  });
+  const [historyController] = useState(
+    () =>
+      new ChartHistoryController<HistorySnapshot>({
+        data: createDefaultChartData(),
+        chartDate: '',
+        pra: { boneLossPercent: null, smoking: '', systemic: '' },
+        visibleItems: [...DEFAULT_PERIO_ITEMS],
+      })
+  );
   const [qrUndoMeta, setQrUndoMeta] = useState<{ depth: number; time: string } | null>(null);
+  const qrUndoMetaRef = useRef<{ depth: number; time: string } | null>(null);
+  useEffect(() => {
+    qrUndoMetaRef.current = qrUndoMeta;
+  }, [qrUndoMeta]);
+  // Subscribe only to toolbar-visible flags so continuous cell typing does not
+  // re-render the entire 4k-line App shell on every keystroke.
+  const historyFlags = useSyncExternalStore(
+    historyController.subscribe,
+    () => {
+      const s = historyController.getState();
+      const meta = qrUndoMetaRef.current;
+      const isQrUndo = meta !== null && s.undoDepth === meta.depth;
+      return `${s.canUndo ? 1 : 0}${s.canRedo ? 1 : 0}${isQrUndo ? 1 : 0}`;
+    },
+    () => '000'
+  );
+  const canUndo = historyFlags[0] === '1';
+  const canRedo = historyFlags[1] === '1';
+  const isQrUndoActive = historyFlags[2] === '1';
+  const historyPush = useCallback(
+    (next: HistorySnapshot, opts?: Parameters<typeof historyController.push>[1]) =>
+      historyController.push(next, opts),
+    [historyController]
+  );
+  const historyUndo = useCallback(() => historyController.undo(), [historyController]);
+  const historyRedo = useCallback(() => historyController.redo(), [historyController]);
+  const historyClear = useCallback(
+    (next?: HistorySnapshot) => historyController.clear(next),
+    [historyController]
+  );
   const [syncData, setSyncData] = useState<{ data: ChartData; token: number } | undefined>(
     undefined
   );
-  const { push: historyPush, undo: historyUndo, redo: historyRedo, clear: historyClear } = history;
-  const pendingSyncDataRef = useRef<string | null>(null);
+  const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
+  const livePanelsOpenRef = useRef(false);
+  useEffect(() => {
+    livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || printMounted;
+  }, [floatPanel, printMounted, scanQrOpen]);
 
   const [patientAudit, setPatientAudit] = useState<AuditEventItem[]>([]);
   const [loadingPatientAudit, setLoadingPatientAudit] = useState(false);
@@ -745,6 +836,7 @@ export default function App({
         praInputsRef.current = inputs;
         visibleItemsRef.current = items;
         pendingSyncDataRef.current = null;
+        qrUndoMetaRef.current = null;
         setQrUndoMeta(null);
         historyClear({
           data: normalized,
@@ -790,7 +882,7 @@ export default function App({
     getSnapshot: () => snapshotRef.current,
     buildDiff: (baseline, current) => {
       const diff: ChartUpdatePayload = {};
-      if (JSON.stringify(baseline.data) !== JSON.stringify(current.data)) {
+      if (!sameChartValue(baseline.data, current.data)) {
         diff.data = current.data;
       }
       if (baseline.boneLossPercent !== current.boneLossPercent) {
@@ -799,7 +891,7 @@ export default function App({
       if (baseline.smoking !== current.smoking) diff.smoking = current.smoking;
       if (baseline.systemic !== current.systemic) diff.systemic = current.systemic;
       if (baseline.chartDate !== current.chartDate) diff.chart_date = current.chartDate;
-      if (JSON.stringify(baseline.visibleItems) !== JSON.stringify(current.visibleItems)) {
+      if (!sameChartValue(baseline.visibleItems, current.visibleItems)) {
         diff.visible_items = isDefaultVisibleItems(current.visibleItems)
           ? null
           : current.visibleItems;
@@ -873,7 +965,7 @@ export default function App({
   useEffect(() => {
     if (!activeChart || readOnly || activeMergedViewId) return;
     snapshotRef.current = {
-      data: currentChartData,
+      data: latestChartDataRef.current,
       boneLossPercent: praInputs.boneLossPercent,
       smoking: praInputs.smoking,
       systemic: praInputs.systemic,
@@ -882,7 +974,7 @@ export default function App({
     };
     autoSave.update();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeChart?.id, activeMergedViewId, chartDate, currentChartData, praInputs, readOnly, visibleItems]);
+  }, [activeChart?.id, activeMergedViewId, chartDate, praInputs, readOnly, visibleItems]);
 
   // Heartbeat while holding the edit lock. A 409 only means our lease is
   // gone (expired while the tab was backgrounded/asleep, or taken over);
@@ -980,6 +1072,7 @@ export default function App({
     setSyncData(undefined);
     setFloatPanel(null);
     setItemsPanelOpen(false);
+    qrUndoMetaRef.current = null;
     setQrUndoMeta(null);
     historyClear({
       data: blankData,
@@ -2169,13 +2262,20 @@ export default function App({
       sheets.sort((a, b) => a.chartDate.localeCompare(b.chartDate));
       setPrintSheets(sheets);
       setPrintMergedSources(undefined);
+      setPrintMounted(true);
       const electronPrint = getElectronPrintAPI()?.printPreview;
       if (electronPrint) {
-        await waitForPrintReady();
-        await electronPrint({
-          chartIds: details.map((d) => d.id),
-          mode: 'all',
-        });
+        try {
+          await waitForPrintReady();
+          await electronPrint({
+            chartIds: details.map((d) => d.id),
+            mode: 'all',
+          });
+        } finally {
+          setPrintMounted(false);
+          setPrintSheets(null);
+          setPrintMergedSources(undefined);
+        }
       } else {
         details.forEach((d) => {
           void recordChartAuditEvent(d.id, 'print').catch(() => undefined);
@@ -2184,6 +2284,9 @@ export default function App({
         window.print();
       }
     } catch (err) {
+      setPrintMounted(false);
+      setPrintSheets(null);
+      setPrintMergedSources(undefined);
       message.error(err instanceof Error ? err.message : '打印全部失败');
     }
   };
@@ -2232,7 +2335,7 @@ export default function App({
   // Undo/redo: apply the snapshot atomically through the normal edit channel
   // so workspace, chartDate, PRA, visibleItems, stats and auto-save stay aligned.
   const applyHistorySnapshot = useCallback((snap: HistorySnapshot) => {
-    pendingSyncDataRef.current = JSON.stringify(snap.data);
+    pendingSyncDataRef.current = snap.data;
     latestChartDataRef.current = snap.data;
     chartDateRef.current = snap.chartDate;
     praInputsRef.current = snap.pra;
@@ -2250,11 +2353,24 @@ export default function App({
     (_dirty: boolean, data: ChartData) => {
       const pending = pendingSyncDataRef.current;
       if (pending !== null) {
-        if (JSON.stringify(data) !== pending) return; // stale pre-sync echo
+        if (!sameChartValue(data, pending)) return; // stale pre-sync echo
         pendingSyncDataRef.current = null;
       }
       latestChartDataRef.current = data;
-      setCurrentChartData(data);
+      if (livePanelsOpenRef.current) {
+        setCurrentChartData(data);
+      }
+      if (!readOnly && !activeMergedViewIdRef.current && activeChartRef.current) {
+        snapshotRef.current = {
+          data,
+          boneLossPercent: praInputsRef.current.boneLossPercent,
+          smoking: praInputsRef.current.smoking,
+          systemic: praInputsRef.current.systemic,
+          chartDate: chartDateRef.current,
+          visibleItems: visibleItemsRef.current,
+        };
+        autoSaveRef.current.update();
+      }
       if (!readOnly) {
         historyPush(
           {
@@ -2263,12 +2379,11 @@ export default function App({
             pra: praInputsRef.current,
             visibleItems: visibleItemsRef.current,
           },
-          { coalesceKey: chartDiffKey(history.controller.presentSnapshot.data, data) }
+          { coalesceKey: chartDiffKey(historyController.presentSnapshot.data, data) }
         );
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [historyPush, readOnly]
+    [historyController, historyPush, readOnly]
   );
 
   const updatePraInputs = useCallback(
@@ -2518,10 +2633,12 @@ export default function App({
         hour12: false,
       });
       if (pushed) {
-        setQrUndoMeta({ depth: history.controller.getState().undoDepth, time: timeText });
+        const nextMeta = { depth: historyController.getState().undoDepth, time: timeText };
+        qrUndoMetaRef.current = nextMeta;
+        setQrUndoMeta(nextMeta);
       }
       auditSourceRef.current = 'qr_scan';
-      pendingSyncDataRef.current = JSON.stringify(normalizedData);
+      pendingSyncDataRef.current = normalizedData;
       latestChartDataRef.current = normalizedData;
       setCurrentChartData(normalizedData);
       setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
@@ -2572,7 +2689,7 @@ export default function App({
         ),
       });
     },
-    [activeChart, handleRedo, handleUndo, history.controller, historyPush, message, readOnly]
+    [activeChart, handleRedo, handleUndo, historyController, historyPush, message, readOnly]
   );
 
   // Patient audit timeline (basic tab).
@@ -2707,27 +2824,38 @@ export default function App({
     isMergedViewActive && activeMergedDerived ? activeMergedDerived.praInputs : praInputs;
   const effectiveVisibleItems =
     isMergedViewActive && activeMergedDerived ? activeMergedDerived.visibleItems : visibleItems;
-  const currentStats = computeExamStats(effectiveChartData);
-  const currentPra = computePra(
-    currentStats,
-    effectivePraInputs,
-    draft.birth_date,
-    effectiveChartDate,
-    effectiveVisibleItems,
+  const currentStats = useMemo(
+    () => computeExamStats(effectiveChartData),
+    [effectiveChartData],
   );
-  const latestPra = latestChart
-    ? computePra(
-        computeExamStats(latestChart.data),
-        {
-          boneLossPercent: latestChart.bone_loss_percent,
-          smoking: latestChart.smoking ?? '',
-          systemic: latestChart.systemic ?? '',
-        },
+  const currentPra = useMemo(
+    () =>
+      computePra(
+        currentStats,
+        effectivePraInputs,
         draft.birth_date,
-        latestChart.chart_date,
-        latestChart.visible_items
-      )
-    : null;
+        effectiveChartDate,
+        effectiveVisibleItems,
+      ),
+    [currentStats, effectivePraInputs, draft.birth_date, effectiveChartDate, effectiveVisibleItems],
+  );
+  const latestPra = useMemo(
+    () =>
+      latestChart
+        ? computePra(
+            computeExamStats(latestChart.data),
+            {
+              boneLossPercent: latestChart.bone_loss_percent,
+              smoking: latestChart.smoking ?? '',
+              systemic: latestChart.systemic ?? '',
+            },
+            draft.birth_date,
+            latestChart.chart_date,
+            latestChart.visible_items
+          )
+        : null,
+    [latestChart, draft.birth_date],
+  );
 
   return (
     <>
@@ -3428,6 +3556,7 @@ export default function App({
                                 message.error(MERGED_SCAN_BLOCKED_MESSAGE);
                                 return;
                               }
+                              setCurrentChartData(latestChartDataRef.current);
                               setScanQrOpen(true);
                             }}
                           />
@@ -3436,14 +3565,14 @@ export default function App({
                           title={
                             !activeChart
                               ? '请先选择或新建检查表'
-                              : qrUndoMeta && history.undoDepth === qrUndoMeta.depth
+                              : qrUndoMeta && isQrUndoActive
                                 ? `撤销：扫码录入（${qrUndoMeta.time}）`
                                 : '撤销'
                           }
                         >
                           <Button
                             icon={<UndoOutlined />}
-                            disabled={!activeChart || effectiveReadOnly || !history.canUndo}
+                            disabled={!activeChart || effectiveReadOnly || !canUndo}
                             onClick={handleUndo}
                             aria-label="撤销"
                           />
@@ -3451,7 +3580,7 @@ export default function App({
                         <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
                           <Button
                             icon={<RedoOutlined />}
-                            disabled={!activeChart || effectiveReadOnly || !history.canRedo}
+                            disabled={!activeChart || effectiveReadOnly || !canRedo}
                             onClick={handleRedo}
                             aria-label="重做"
                           />
@@ -3545,6 +3674,7 @@ export default function App({
                           }
                           const chartIds =
                             !isMergedViewActive && activeChart ? [activeChart.id] : [];
+                          setPrintMounted(true);
                           const electronPrint = getElectronPrintAPI()?.printPreview;
                           if (electronPrint) {
                             void waitForPrintReady()
@@ -3553,6 +3683,11 @@ export default function App({
                                 message.error(
                                   err instanceof Error ? err.message : '打开打印预览失败'
                                 );
+                              })
+                              .finally(() => {
+                                setPrintMounted(false);
+                                setPrintData(null);
+                                setPrintMergedSources(undefined);
                               });
                           } else {
                             chartIds.forEach((id) => {
@@ -3634,7 +3769,10 @@ export default function App({
                           <Button
                             icon={<ScanOutlined />}
                             disabled={readOnly}
-                            onClick={() => setScanQrOpen(true)}
+                            onClick={() => {
+                              setCurrentChartData(latestChartDataRef.current);
+                              setScanQrOpen(true);
+                            }}
                           >
                             扫码新建
                           </Button>
@@ -3672,9 +3810,7 @@ export default function App({
                         savedToken={savedToken}
                         syncChartData={syncData}
                         onDirtyChange={handleWorkspaceDirty}
-                        onSave={async () => {
-                          await handleManualSave();
-                        }}
+                        onSave={handleManualSave}
                       />
                     </Card>
                     {!preferences.hideEntryItemsPanel ? (
@@ -3725,7 +3861,10 @@ export default function App({
                           type="button"
                           className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
                           onClick={() =>
-                            setFloatPanel((v) => (v === 'stats' ? null : 'stats'))
+                            setFloatPanel((v) => {
+                              if (v !== 'stats') setCurrentChartData(latestChartDataRef.current);
+                              return v === 'stats' ? null : 'stats';
+                            })
                           }
                         >
                           统计
@@ -3733,7 +3872,12 @@ export default function App({
                         <button
                           type="button"
                           className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
-                          onClick={() => setFloatPanel((v) => (v === 'pra' ? null : 'pra'))}
+                          onClick={() =>
+                            setFloatPanel((v) => {
+                              if (v !== 'pra') setCurrentChartData(latestChartDataRef.current);
+                              return v === 'pra' ? null : 'pra';
+                            })
+                          }
                         >
                           PRA
                         </button>
@@ -4098,49 +4242,53 @@ export default function App({
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />
-      {activePatient && printSheets ? (
-        printSheets.map((sheet, index) => (
+      {activePatient && printMounted && printSheets ? (
+        printSheets.map((sheet, index) => {
+          const sheetStats = computeExamStats(sheet.data);
+          return (
+            <PrintSheet
+              key={`${sheet.chartDate}-${index}`}
+              patientName={draft.name || activePatient.name}
+              gender={draft.gender}
+              birthDate={draft.birth_date}
+              chartDate={sheet.chartDate}
+              chartData={sheet.data}
+              stats={sheetStats}
+              pra={computePra(sheetStats, sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
+              pageIndex={index + 1}
+              pageTotal={printSheets.length}
+              invertLingual={preferences.invertLingual}
+              visibleItems={sheet.visibleItems}
+              mergedSources={sheet.mergedSources}
+            />
+          );
+        })
+      ) : activePatient && printMounted && (activeChart || isMergedViewActive) ? (() => {
+        const sheetData = printData ?? effectiveChartData;
+        const sheetStats = printData ? computeExamStats(printData) : currentStats;
+        const sheetPra = printData
+          ? computePra(sheetStats, effectivePraInputs, draft.birth_date, effectiveChartDate, effectiveVisibleItems)
+          : currentPra;
+        return (
           <PrintSheet
-            key={`${sheet.chartDate}-${index}`}
             patientName={draft.name || activePatient.name}
             gender={draft.gender}
             birthDate={draft.birth_date}
-            chartDate={sheet.chartDate}
-            chartData={sheet.data}
-            stats={computeExamStats(sheet.data)}
-            pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
-            pageIndex={index + 1}
-            pageTotal={printSheets.length}
+            chartDate={effectiveChartDate}
+            chartData={sheetData}
+            stats={sheetStats}
+            pra={sheetPra}
             invertLingual={preferences.invertLingual}
-            visibleItems={sheet.visibleItems}
-            mergedSources={sheet.mergedSources}
+            visibleItems={effectiveVisibleItems}
+            mergedSources={
+              printMergedSources ??
+              (isMergedViewActive && activeMergedDerived
+                ? activeMergedDerived.orderedSources.map((s) => s.chart_date)
+                : undefined)
+            }
           />
-        ))
-      ) : activePatient && (activeChart || isMergedViewActive) ? (
-        <PrintSheet
-          patientName={draft.name || activePatient.name}
-          gender={draft.gender}
-          birthDate={draft.birth_date}
-          chartDate={effectiveChartDate}
-          chartData={printData ?? effectiveChartData}
-          stats={computeExamStats(printData ?? effectiveChartData)}
-          pra={computePra(
-            computeExamStats(printData ?? effectiveChartData),
-            effectivePraInputs,
-            draft.birth_date,
-            effectiveChartDate,
-            effectiveVisibleItems
-          )}
-          invertLingual={preferences.invertLingual}
-          visibleItems={effectiveVisibleItems}
-          mergedSources={
-            printMergedSources ??
-            (isMergedViewActive && activeMergedDerived
-              ? activeMergedDerived.orderedSources.map((s) => s.chart_date)
-              : undefined)
-          }
-        />
-      ) : null}
+        );
+      })() : null}
     </>
   );
 }

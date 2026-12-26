@@ -118,16 +118,28 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
 
   const today = getLocalTodayDate();
   const newChartDate = resolveQrNewChartDate(decoded?.meta?.chart_date, today);
-  const overwriteDecision = evaluateQrOverwriteGuard({
-    hasActiveChart,
-    mergedViewActive,
-    readOnly,
-    chartDate: targetChartDate,
-    chartData: targetChartData,
-    pra: targetPra,
-    today,
-  });
-  const contentSummary = summarizeChartContent(targetChartData, targetPra);
+  const overwriteDecision = open
+    ? evaluateQrOverwriteGuard({
+        hasActiveChart,
+        mergedViewActive,
+        readOnly,
+        chartDate: targetChartDate,
+        chartData: targetChartData,
+        pra: targetPra,
+        today,
+      })
+    : {
+        canOverwrite: false,
+        blockReason: null,
+        needsConfirm: false,
+        isNotToday: false,
+        isNonEmpty: false,
+        defaultFocus: null,
+        message: '',
+      };
+  const contentSummary = open && confirmOverwriteOpen
+    ? summarizeChartContent(targetChartData, targetPra)
+    : { teethCount: 0, itemCount: 0, labels: [] as string[] };
 
   const stopCamera = useCallback(() => {
     if (rafRef.current != null) {
