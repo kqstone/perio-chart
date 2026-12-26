@@ -204,6 +204,65 @@ async def test_patient_lock_expires_and_takeover_audited(client):
 
 
 @pytest.mark.asyncio
+async def test_force_takeover_live_lock(client):
+    """Read-only session force-takes-over a live lease after confirmation:
+    holder transfers, previous holder heartbeat/write are refused, and
+    the takeover is audited as forced. Plain acquire still conflicts."""
+    headers, patient, chart = await _make_chart(client, "LOCK-FORCE")
+    pid, cid = patient["id"], chart["id"]
+    assert (await _acquire(client, headers, pid, "tab-a")).status_code == 200
+
+    # Without force the live lease still refuses the other session.
+    res = await _acquire(client, headers, pid, "tab-b")
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "PATIENT_LOCKED"
+
+    res = await client.post(
+        f"/api/patients/{pid}/lock",
+        json={"holder_id": "tab-b", "force": True},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["holder_id"] == "tab-b"
+    assert res.json()["took_over"] is True
+    assert res.json()["forced"] is True
+
+    # Previous holder: heartbeat and writes now refused.
+    res = await client.post(
+        f"/api/patients/{pid}/lock/heartbeat",
+        json={"holder_id": "tab-a"},
+        headers=headers,
+    )
+    assert res.status_code == 409
+    res = await client.put(
+        f"/api/charts/{cid}",
+        json={"smoking": "light", "lock_holder_id": "tab-a"},
+        headers=headers,
+    )
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "PATIENT_LOCKED"
+
+    # New holder writes and heartbeats fine.
+    res = await client.put(
+        f"/api/charts/{cid}",
+        json={"smoking": "light", "lock_holder_id": "tab-b"},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    res = await client.post(
+        f"/api/patients/{pid}/lock/heartbeat",
+        json={"holder_id": "tab-b"},
+        headers=headers,
+    )
+    assert res.status_code == 200
+
+    res = await client.get(f"/api/patients/{pid}/audit", headers=headers)
+    takeover = [e for e in res.json()["items"] if e["action"] == "lock.takeover"]
+    assert len(takeover) == 1
+    await _release(client, headers, pid, "tab-b")
+
+
+@pytest.mark.asyncio
 async def test_expired_lock_heartbeat_revives_same_holder(client):
     """Background-tab throttling/sleep stalls heartbeats past the TTL; the
     same holder's next heartbeat revives its own expired lease instead of

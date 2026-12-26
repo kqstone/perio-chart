@@ -2,8 +2,10 @@
 
 Opening a patient acquires the lease; the holder may write anything
 inside the patient (basic info, charts, PRA), other sessions of the
-same owner open read-only. Frontend heartbeats every ~30s, the lease
-dies after 90s without one. Writes are refused (409 PATIENT_LOCKED)
+same owner open read-only. Frontend heartbeats every ~10s, the lease
+dies after 90s without one. A read-only session may force-takeover a
+live lease after explicit confirmation; the previous holder learns on
+its next heartbeat (or refused write) and flips to read-only. Writes are refused (409 PATIENT_LOCKED)
 only while a *different* holder's lease is live: with no live lease
 the optimistic-lock version check is the guard, which keeps batch
 operations and lock-unaware clients working.
@@ -36,12 +38,16 @@ def lock_conflict(lock: PatientEditLock) -> HTTPException:
     )
 
 
-def lock_body(lock: PatientEditLock) -> dict:
+def lock_body(
+    lock: PatientEditLock, *, took_over: bool = False, forced: bool = False
+) -> dict:
     return {
         "locked": True,
         "holder_id": lock.holder_id,
         "expires_at": lock.expires_at.isoformat(),
         "ttl_seconds": LOCK_TTL_SECONDS,
+        "took_over": took_over,
+        "forced": forced,
     }
 
 
@@ -65,24 +71,32 @@ async def assert_lock_holder(
 
 
 async def acquire_lock(
-    db: AsyncSession, *, patient, user, holder_id: str, request=None
-) -> PatientEditLock:
+    db: AsyncSession, *, patient, user, holder_id: str, request=None,
+    force: bool = False,
+) -> tuple[PatientEditLock, bool, bool]:
     """Acquire or renew the lease; 409 PATIENT_LOCKED if another live
-    session holds it (the caller then opens read-only). Taking over an
-    expired lease flushes the previous session's audit buffer and
-    records a lock.takeover event."""
+    session holds it (the caller then opens read-only), unless force
+    is set, which transfers a live lease to this session. Taking over
+    (expired or forced) flushes the previous session's audit buffer
+    and records a lock.takeover event. Returns (lock, took_over,
+    forced)."""
     now = datetime.now(timezone.utc)
     existing = await db.get(PatientEditLock, patient.id)
-    takeover_from = (
-        existing.holder_id
-        if existing is not None
+    expired_other = (
+        existing is not None
         and ensure_aware_utc(existing.expires_at) <= now
         and existing.holder_id != holder_id
-        else None
     )
     lock = await live_lock(db, patient.id)
-    if lock is not None and lock.holder_id != holder_id:
+    forced = bool(
+        force and lock is not None and lock.holder_id != holder_id
+    )
+    if lock is not None and lock.holder_id != holder_id and not force:
         raise lock_conflict(lock)
+    takeover_from = (
+        existing.holder_id if existing is not None and (expired_other or forced)
+        else None
+    )
     if lock is None:
         lock = PatientEditLock(
             patient_id=patient.id,
@@ -94,6 +108,10 @@ async def acquire_lock(
         )
         db.add(lock)
     else:
+        if forced:
+            lock.holder_id = holder_id
+            lock.owner_id = user.id
+            lock.acquired_at = now
         lock.heartbeat_at = now
         lock.expires_at = now + timedelta(seconds=LOCK_TTL_SECONDS)
     if takeover_from:
@@ -104,12 +122,12 @@ async def acquire_lock(
                 entity_id=patient.id, action="lock.takeover",
                 patient_id=patient.id,
                 summary=summarize("lock.takeover", []),
-                metadata={"previous_holder": takeover_from},
+                metadata={"previous_holder": takeover_from, "forced": forced},
                 request=request,
             )
     await db.commit()
     await db.refresh(lock)
-    return lock
+    return lock, takeover_from is not None, forced
 
 
 async def heartbeat_lock(

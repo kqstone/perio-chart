@@ -217,6 +217,9 @@ class MergedViewDeletePayload(BaseModel):
 
 class LockPayload(BaseModel):
     holder_id: str = Field(min_length=1, max_length=64)
+    # Force-takeover a live lease held by another session. Only sent after
+    # the explicit confirmation dialog in the web UI.
+    force: bool = False
 
 
 class DeletePayload(BaseModel):

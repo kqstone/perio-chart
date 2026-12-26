@@ -719,6 +719,25 @@ export default function App({
     }
   }, []);
 
+  // Another session force-took-over (or otherwise now holds) the lease:
+  // flip this session to read-only and tell the user explicitly, once.
+  const flipToReadOnlyAfterTakeover = useCallback(
+    (patientId: string) => {
+      if (lockRef.current?.patientId !== patientId || lockRef.current.mode !== 'editor') {
+        return;
+      }
+      lockRef.current = { patientId, mode: 'readonly' };
+      setLockMode('readonly');
+      modal.warning({
+        title: '编辑已被其他设备接管',
+        content:
+          '该患者已由其他设备强制接管编辑，当前设备已转为只读。如有未保存的修改，将无法继续保存；重新加载可查看最新内容。',
+        okText: '知道了',
+      });
+    },
+    [modal]
+  );
+
   const loadChartDetail = useCallback(
     async (chartId: string) => {
       setLoadingChart(true);
@@ -914,9 +933,7 @@ export default function App({
             (err.code === 'PATIENT_LOCKED' || err.status === 409) &&
             stillEditing()
           ) {
-            lockRef.current = { patientId, mode: 'readonly' };
-            setLockMode('readonly');
-            message.warning('该患者正在被其他设备编辑，当前为只读');
+            flipToReadOnlyAfterTakeover(patientId);
           }
           // Network/other errors: keep editing, next heartbeat retries.
         }
@@ -926,7 +943,7 @@ export default function App({
         if (lockRenewRef.current?.promise === promise) lockRenewRef.current = null;
       });
     };
-    const timer = window.setInterval(renew, 30000);
+    const timer = window.setInterval(renew, 10000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') renew();
     };
@@ -939,7 +956,18 @@ export default function App({
       window.removeEventListener('focus', renew);
       window.removeEventListener('online', renew);
     };
-  }, [activePatient, lockMode, message]);
+  }, [activePatient, flipToReadOnlyAfterTakeover, lockMode]);
+
+  // A save refused with PATIENT_LOCKED means another session took over
+  // between heartbeats: flip to read-only right away instead of showing
+  // the version-conflict force-overwrite path.
+  useEffect(() => {
+    if (isDesktopApp || lockMode !== 'editor' || !activePatient) return;
+    const err = autoSave.error;
+    if (err instanceof ApiError && err.code === 'PATIENT_LOCKED') {
+      flipToReadOnlyAfterTakeover(activePatient.id);
+    }
+  }, [activePatient, autoSave.error, flipToReadOnlyAfterTakeover, lockMode]);
 
   const autoSaveRef = useRef(autoSave);
   useEffect(() => {
@@ -2350,19 +2378,30 @@ export default function App({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleRedo, handleUndo, readOnly]);
 
-  const handleTakeover = async () => {
+  const handleTakeover = () => {
     if (!activePatient) return;
-    try {
-      await acquirePatientLock(activePatient.id, lockHolderId());
-      lockRef.current = { patientId: activePatient.id, mode: 'editor' };
-      setLockMode('editor');
-      await openPatient(activePatient.id, activeChart?.id, tab, 'refresh');
-      message.success('已接管编辑');
-    } catch (err) {
-      message.warning(
-        err instanceof Error ? err.message : '仍被其他设备编辑，请稍后再试'
-      );
-    }
+    const patientId = activePatient.id;
+    modal.confirm({
+      title: '强制接管编辑？',
+      content:
+        '该患者正在被其他设备编辑。强制接管后，其他设备将转为只读并收到提示，其未保存的修改可能无法保存。确定接管吗？',
+      okText: '强制接管',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await acquirePatientLock(patientId, lockHolderId(), true);
+          lockRef.current = { patientId, mode: 'editor' };
+          setLockMode('editor');
+          await openPatient(patientId, activeChart?.id, tab, 'refresh');
+          message.success('已强制接管编辑，其他设备已转为只读');
+        } catch (err) {
+          message.warning(
+            err instanceof Error ? err.message : '接管失败，请稍后再试'
+          );
+        }
+      },
+    });
   };
 
   const handleConflictReload = async () => {
@@ -3009,8 +3048,8 @@ export default function App({
                 style={{ marginBottom: 12 }}
                 title="该患者正在被其他设备编辑，当前为只读"
                 action={
-                  <Button size="small" onClick={() => void handleTakeover()}>
-                    接管编辑
+                  <Button size="small" danger onClick={handleTakeover}>
+                    强制接管编辑
                   </Button>
                 }
               />
@@ -3575,7 +3614,7 @@ export default function App({
                     </Tooltip>
                   </div>
 
-                  {autoSave.status === 'conflict' && activeChart ? (
+                  {autoSave.status === 'conflict' && activeChart && !readOnly ? (
                     <Alert
                       type="error"
                       showIcon
