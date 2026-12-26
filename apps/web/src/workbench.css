@@ -1048,11 +1048,83 @@ body { background: #f8fafc; }
   display: flex;
   flex-direction: column;
 }
-.entry-items-float {
+.entry-items-float,
+.chart-float-controls {
   position: absolute;
   top: 10px;
   right: 12px;
   z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.entry-order-panel {
+  box-sizing: border-box;
+  width: 196px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+.entry-order-float-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 2px;
+}
+.entry-order-float-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+}
+.entry-order-float-item:hover { background: #f1f5f9; }
+.entry-order-float-item.is-selected {
+  background: #eff6ff;
+  color: #1677ff;
+  font-weight: 600;
+}
+.entry-order-float-check { font-size: 11px; }
+.entry-order-float-custom {
+  font-size: 11px;
+  color: #64748b;
+  padding: 4px 8px 2px;
+}
+.entry-order-float-foot {
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.entry-order-float-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #334155;
+}
+.entry-order-float-hint {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.4;
+}
+.entry-order-float-hint code {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #e2e8f0;
+  color: #0f172a;
+  font-size: 10px;
 }
 .entry-items-collapsed {
   border: 1px solid #cbd5e1;
@@ -1100,7 +1172,8 @@ body { background: #f8fafc; }
   margin-inline-start: 0;
 }
 @media print {
-  .entry-items-float { display: none; }
+  .entry-items-float,
+  .chart-float-controls { display: none; }
 }
 
 /* Stats rings/trends/history (指标变化). */

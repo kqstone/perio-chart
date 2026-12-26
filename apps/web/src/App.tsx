@@ -136,6 +136,7 @@ import {
   type ImportSourceFile,
 } from './importCompat';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
+import EntryOrderFloat from './components/EntryOrderFloat';
 import {
   getLocalTodayDate,
   resolveOpenChartTarget,
@@ -314,10 +315,12 @@ function computeStats(
 export default function App({
   headerExtra,
   preferences = DEFAULT_PREFERENCES,
+  onPreferencesChange,
   onRegisterSyncCallbacks,
 }: {
   headerExtra?: React.ReactNode;
   preferences?: DisplayPreferences;
+  onPreferencesChange?: (prefs: DisplayPreferences) => void;
   onRegisterSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void;
 }) {
   const { message, modal } = AntdApp.useApp();
@@ -452,6 +455,7 @@ export default function App({
     visibleItemsRef.current = visibleItems;
   }, [visibleItems]);
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
+  const [entryOrderPanelOpen, setEntryOrderPanelOpen] = useState(false);
   const [historyController] = useState(
     () =>
       new ChartHistoryController<HistorySnapshot>({
@@ -859,6 +863,7 @@ export default function App({
         setCurrentChartData(normalized);
         setVisibleItems(items);
         setItemsPanelOpen(false);
+        setEntryOrderPanelOpen(false);
         setPraInputs(inputs);
         setChartDate(detail.chart_date);
         setFloatPanel(null);
@@ -3882,9 +3887,23 @@ export default function App({
                         onSave={handleManualSave}
                       />
                     </Card>
-                    {!preferences.hideEntryItemsPanel ? (
-                    <div className="entry-items-float">
-                      {itemsPanelOpen ? (
+                    {(!preferences.hideEntryItemsPanel || (!readOnly && onPreferencesChange)) ? (
+                    <div className="chart-float-controls">
+                      {!readOnly && onPreferencesChange ? (
+                        <EntryOrderFloat
+                          value={preferences.entryOrder}
+                          open={entryOrderPanelOpen}
+                          onOpenChange={(next) => {
+                            setEntryOrderPanelOpen(next);
+                            if (next) setItemsPanelOpen(false);
+                          }}
+                          onChange={(entryOrder) =>
+                            onPreferencesChange({ ...preferences, entryOrder })
+                          }
+                        />
+                      ) : null}
+                      {!preferences.hideEntryItemsPanel ? (
+                      itemsPanelOpen ? (
                         <div className="entry-items-panel">
                           <button
                             type="button"
@@ -3913,11 +3932,15 @@ export default function App({
                         <button
                           type="button"
                           className="entry-items-collapsed"
-                          onClick={() => setItemsPanelOpen(true)}
+                          onClick={() => {
+                            setItemsPanelOpen(true);
+                            setEntryOrderPanelOpen(false);
+                          }}
                         >
                           ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
                         </button>
-                      )}
+                      )
+                      ) : null}
                     </div>
                     ) : null}
                     </div>
