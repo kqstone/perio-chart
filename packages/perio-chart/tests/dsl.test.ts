@@ -1,0 +1,275 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createDefaultChartData,
+  createDefaultToothData,
+} from '@kqstone/perio-chart';
+import {
+  FURC_LIMITS,
+  GM_SIGN_CONTRACT,
+  MOB_LIMITS,
+  PD_LIMITS,
+  applyPerioRuleDsl,
+  parsePerioRuleDsl,
+  serializeChartToDsl,
+  serializeKtwSupToDsl,
+} from '@kqstone/perio-chart/dsl';
+import {
+  createRandomDslExtension,
+  hashStringToSeed,
+} from '@kqstone/perio-chart/dsl-random';
+
+describe('@kqstone/perio-chart/dsl clinical mode & random extension boundary', () => {
+  it('blocks ranges and ~s/~t/~adj in clinical mode with RANDOM_DISABLED_IN_CLINICAL', () => {
+    const dsl = [
+      'PD: 16 PROX = 5-8',
+      'PD: 17 B = 4-6~s',
+      'GM: 11 B = 0-2~t',
+      'PD_DEFAULT: 2-4~adj',
+      'GM_DEFAULT: 0-1',
+      '@OVR PD: 11 ALL -= 1-4~s',
+    ].join('\n');
+
+    const res = applyPerioRuleDsl(dsl);
+    const errors = res.diagnostics.filter((d) => d.code === 'RANDOM_DISABLED_IN_CLINICAL');
+    expect(errors).toHaveLength(6);
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['17'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['11'].recession_buccal).toEqual([null, null, null]);
+    expect(res.chartData['21'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+
+  it('allows deterministic *_DEFAULT commands in clinical mode without overwriting existing/cleared/skipped values', () => {
+    const base = createDefaultChartData();
+    base['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [5, 0, null],
+      bleeding_buccal: [true, false, false],
+      keratinized_tissue_width: 0,
+    };
+    const res = applyPerioRuleDsl(
+      [
+        'SKIP: 18',
+        'PD: 17 B = _',
+        'PD_DEFAULT: 2',
+        'GM_DEFAULT: 0',
+        'BOP_DEFAULT: -',
+        'SUP_DEFAULT: -',
+        'PI_DEFAULT: -',
+        'MOB_DEFAULT: 0',
+        'FURC_DEFAULT: 0',
+        'KTW_DEFAULT: 3',
+      ].join('\n'),
+      { baseChart: base, resetScopedFields: false },
+    );
+
+    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([5, 0, 2]);
+    expect(res.chartData['16'].bleeding_buccal).toEqual([true, false, false]);
+    expect(res.chartData['16'].bleeding_lingual).toEqual([false, false, false]);
+    expect(res.chartData['16'].keratinized_tissue_width).toBe(0);
+    expect(res.chartData['17'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['18'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['18'].keratinized_tissue_width).toBeNull();
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([2, 2, 2]);
+    expect(res.chartData['11'].recession_buccal).toEqual([0, 0, 0]);
+    expect(res.chartData['11'].suppuration_buccal).toEqual([false, false, false]);
+    expect(res.chartData['11'].plaque).toEqual([false, false, false, false]);
+    expect(res.chartData['11'].mobility).toBe(0);
+    expect(res.chartData['11'].furcation_buccal).toBeNull();
+    expect(res.chartData['16'].furcation_buccal).toEqual([0]);
+    expect(res.chartData['16'].furcation_lingual).toEqual([0, 0]);
+    expect(res.chartData['11'].keratinized_tissue_width).toBe(3);
+  });
+
+  it('enables ranges, ~s, ~t, ~adj, and random deltas when random extension is injected', () => {
+    const ext = createRandomDslExtension();
+    const dsl = 'PD: 11-16 PROX = 4-8~s\nPD: 21-26 B = 2-5~t\nPD_DEFAULT: 1-3~adj';
+    const r1 = applyPerioRuleDsl(dsl, { extensions: [ext] });
+    const r2 = applyPerioRuleDsl(dsl, { extensions: [ext] });
+    expect(r1.chartData).toEqual(r2.chartData);
+    expect(hashStringToSeed('abc')).toBe(hashStringToSeed('abc'));
+    expect(r1.summaryLines.some((l) => l.includes('扩展(random)'))).toBe(true);
+    expect(r1.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  });
+
+  it('does not fabricate PD values on autoFillMentionedSites without defaultPdValue or random extension', () => {
+    const res = applyPerioRuleDsl('PD: 16 MB = 5', { autoFillMentionedSites: true });
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([5, null, null]);
+
+    const withDet = applyPerioRuleDsl('PD: 16 MB = 5', {
+      autoFillMentionedSites: true,
+      defaultPdValue: 2,
+    });
+    expect(withDet.chartData['16'].probing_depth_buccal).toEqual([5, 2, 2]);
+  });
+});
+
+describe('unified bounds and bug fixes', () => {
+  it('enforces PD 0-19, GM -19..19, MOB 0-3, FURC 0-4', () => {
+    expect(PD_LIMITS).toEqual({ minMm: 0, maxMm: 19 });
+    expect(GM_SIGN_CONTRACT.minMm).toBe(-19);
+    expect(GM_SIGN_CONTRACT.maxMm).toBe(19);
+    expect(MOB_LIMITS).toEqual({ min: 0, max: 3 });
+    expect(FURC_LIMITS).toEqual({ min: 0, max: 4 });
+
+    const ok = applyPerioRuleDsl(
+      ['PD: 16 B = 19', 'GM: 16 B = 19', 'GM: 16 L = -19', 'MOB: 16 = 3', 'FURC: 16 B = 4'].join('\n'),
+    );
+    expect(ok.chartData['16'].probing_depth_buccal).toEqual([19, 19, 19]);
+    expect(ok.chartData['16'].recession_buccal).toEqual([19, 19, 19]);
+    expect(ok.chartData['16'].recession_lingual).toEqual([-19, -19, -19]);
+    expect(ok.chartData['16'].mobility).toBe(3);
+    expect(ok.chartData['16'].furcation_buccal).toEqual([4]);
+
+    const bad = applyPerioRuleDsl(
+      ['PD: 16 B = 20', 'GM: 16 B = 20', 'GM: 16 L = -20', 'MOB: 16 = 4', 'FURC: 16 B = 5'].join('\n'),
+    );
+    expect(bad.diagnostics.filter((d) => d.severity === 'error')).toHaveLength(5);
+    expect(bad.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(bad.chartData['16'].recession_buccal).toEqual([null, null, null]);
+    expect(bad.chartData['16'].mobility).toBeNull();
+    expect(bad.chartData['16'].furcation_buccal).toBeNull();
+  });
+
+  it('supports compound lines starting with += / -= and KTW deltas', () => {
+    const base = createDefaultChartData();
+    base['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [18, 4, 6],
+      keratinized_tissue_width: 2,
+    };
+    const res = applyPerioRuleDsl('16 PD+=2;KTW-=1', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([19, 6, 8]);
+    expect(res.chartData['16'].keratinized_tissue_width).toBe(1);
+    expect(res.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  });
+
+  it('enforces SKIP on explicit rules across all fields', () => {
+    const res = applyPerioRuleDsl(
+      ['SKIP: 16', 'PD: 16 B = 6', 'GM: 16 B = 2', 'BOP: 16 B', 'PI: 16 M', 'MOB: 16 = 2', 'FURC: 16 B = 2', 'KTW: 16 = 4', 'SUP: 16 B'].join('\n'),
+    );
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(res.chartData['16'].recession_buccal).toEqual([null, null, null]);
+    expect(res.chartData['16'].bleeding_buccal).toBeNull();
+    expect(res.chartData['16'].plaque).toEqual([null, null, null, null]);
+    expect(res.chartData['16'].mobility).toBeNull();
+    expect(res.chartData['16'].furcation_buccal).toBeNull();
+    expect(res.chartData['16'].keratinized_tissue_width).toBeNull();
+    expect(res.chartData['16'].suppuration_buccal).toBeNull();
+    expect(res.diagnostics.filter((d) => d.code === 'SKIP_BLOCKED')).toHaveLength(8);
+  });
+
+  it('honors @KEEP consistently for MISSING, clears, KTW same-value, SUP/BOP single-side NONE, and false->true', () => {
+    const base = createDefaultChartData();
+    base['18'] = { ...createDefaultToothData(), probing_depth_buccal: [4, 4, 4] };
+    base['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [5, 5, 5],
+      keratinized_tissue_width: 3,
+      bleeding_buccal: [false, true, false],
+      suppuration_buccal: [true, false, false],
+      suppuration_lingual: null,
+    };
+
+    const keepRes = applyPerioRuleDsl(
+      [
+        'MISSING: 18',
+        'PD: 16 B = _',
+        'KTW: 16 = 3',
+        'BOP: 16 +MB,-DB',
+        'SUP: 16 = NONE',
+      ].join('\n'),
+      { baseChart: base, resetScopedFields: false },
+    );
+
+    expect(keepRes.chartData['18'].tooth_type).toBe('natural');
+    expect(keepRes.diagnostics.some((d) => d.code === 'KEEP_SKIPPED' && d.tooth === 18 && d.line === 1)).toBe(true);
+    expect(keepRes.chartData['16'].probing_depth_buccal).toEqual([5, 5, 5]);
+    // KTW equal value under @KEEP emits no warning.
+    expect(keepRes.diagnostics.some((d) => d.code === 'KEEP_SKIPPED' && d.message.includes('KTW'))).toBe(false);
+    // BOP false -> true blocked under @KEEP.
+    expect(keepRes.chartData['16'].bleeding_buccal).toEqual([false, true, false]);
+    // SUP examined buccal preserved while unexamined lingual filled [false, false, false].
+    expect(keepRes.chartData['16'].suppuration_buccal).toEqual([true, false, false]);
+    expect(keepRes.chartData['16'].suppuration_lingual).toEqual([false, false, false]);
+  });
+});
+
+describe('ChartPatchOp IR, WHERE selector, SEQ shorthand, and lossless full-chart serializer', () => {
+  it('supports WHERE selectors and SEQ shorthand skipping missing teeth', () => {
+    const base = createDefaultChartData();
+    base['17'] = { ...createDefaultToothData(), tooth_type: 'missing' };
+
+    const seqRes = applyPerioRuleDsl('SEQ PD 18-16 B: 323 546', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(seqRes.chartData['18'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(seqRes.chartData['17'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(seqRes.chartData['16'].probing_depth_buccal).toEqual([5, 4, 6]);
+
+    const whereRes = applyPerioRuleDsl(
+      [
+        'BOP: ALL WHERE PD>=4 = +',
+        'SUP: ALL WHERE PD>=6 AND BOP==+ = +',
+      ].join('\n'),
+      { baseChart: seqRes.chartData, resetScopedFields: false },
+    );
+    expect(whereRes.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
+    expect(whereRes.chartData['18'].bleeding_buccal).toBeNull();
+    expect(whereRes.chartData['16'].suppuration_buccal).toEqual([false, false, true]);
+    expect(whereRes.patches.length).toBeGreaterThan(0);
+    expect(whereRes.patches.every((p) => p.fdi && p.field && 'before' in p && 'after' in p)).toBe(true);
+  });
+
+  it('losslessly roundtrips serializeChartToDsl -> applyPerioRuleDsl across all metrics', () => {
+    const chart = createDefaultChartData();
+    chart['18'] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    chart['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [0, 5, 19],
+      probing_depth_lingual: [4, null, 6],
+      recession_buccal: [-19, 0, 19],
+      recession_lingual: [null, 1, -2],
+      bleeding_buccal: [true, false, true],
+      bleeding_lingual: null,
+      suppuration_buccal: [false, false, false],
+      suppuration_lingual: [false, false, true],
+      plaque: [true, false, null, true],
+      mobility: 2,
+      furcation_buccal: [4],
+      furcation_lingual: [2, null],
+      keratinized_tissue_width: 0,
+    };
+    chart['26'] = {
+      ...createDefaultToothData(),
+      tooth_type: 'implant',
+      probing_depth_buccal: [3, 4, 3],
+      bleeding_buccal: [false, false, false],
+      bleeding_lingual: [false, false, false],
+      plaque: [false, false, false, false],
+      keratinized_tissue_width: 15,
+    };
+    chart['46'] = {
+      ...createDefaultToothData(),
+      mobility: 0,
+      furcation_buccal: [0],
+      furcation_lingual: [3],
+    };
+
+    const dsl = serializeChartToDsl(chart);
+    const parsed = parsePerioRuleDsl(dsl);
+    expect(parsed.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+
+    const round = applyPerioRuleDsl(dsl).chartData;
+    expect(round).toEqual(chart);
+
+    const ktwSup = serializeKtwSupToDsl(chart);
+    expect(ktwSup).toContain('KTW: 16 = 0');
+    expect(ktwSup).toContain('KTW: 26 = 15');
+    expect(ktwSup).toContain('SUP: 16 = -B,+DL');
+  });
+});

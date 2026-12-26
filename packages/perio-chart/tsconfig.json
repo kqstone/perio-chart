@@ -2,7 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@kqstone/perio-chart": ["./src/index.ts"]
+      "@kqstone/perio-chart": ["./src/index.ts"],
+      "@kqstone/perio-chart/dsl": ["./src/dsl/index.ts"],
+      "@kqstone/perio-chart/dsl-random": ["./src/dsl/extensions/random.ts"]
     }
   },
   "include": ["src", "tests", "tsup.config.ts"]
