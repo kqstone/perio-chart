@@ -6,8 +6,8 @@ import { createContext, useContext } from 'react';
  * PD/GM cells are read-only inputs (no soft keyboard, no caret), so touch
  * devices need an in-app keypad. Tapping any entry cell (PD/GM/BOP/PI/
  * MOB/FURC) with touch or pen opens a fixed panel whose keys follow the
- * field kind; mouse clicks keep the original behaviour (focus for PD/GM,
- * toggle for BOP/PI, cycle for MOB/FURC) and never open the panel. Entering
+ * field kind; mouse clicks only focus the cell (never mutate values or open
+ * the panel). Entering
  * a value advances focus to the next cell and the panel follows. The panel
  * docks to the bottom when the active cell is in the upper part of the
  * viewport and to the top when it is in the lower part, so it never covers
@@ -25,10 +25,12 @@ export interface EntryTarget {
   value: EntryValue;
   tabIndex?: number;
   commit: (value: EntryValue) => void;
-  /** Optional quick action for SUP cells to mark both BOP+SUP positive. */
+  /** Optional quick action for SUP cells to mark both BOP+SUP positive on the current side. */
   onMarkBopAndSup?: () => void;
-  /** Optional quick action for SUP cells to mark whole tooth negative and jump next tooth. */
+  /** Optional quick action for SUP cells to mark the current side negative and jump to the next side. */
   onNoSupAndNext?: () => void;
+  /** Optional quick action for side-level BOP/SUP cells to reset the current side to unexamined (null). */
+  onClearSide?: () => void;
 }
 
 export interface TouchKeypadContextValue {

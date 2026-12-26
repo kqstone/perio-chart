@@ -61,12 +61,14 @@ describe('isChartContentEmpty', () => {
     expect(isChartContentEmpty(data, null)).toBe(true);
   });
 
-  it('does not treat all-false BOP/PI as non-empty', () => {
+  it('treats examined all-false BOP/PI as non-empty (distinct from null unexamined)', () => {
     const data = createDefaultChartData();
     data['16'].bleeding_buccal = [false, false, false];
-    data['16'].bleeding_lingual = [false, false, false];
-    data['16'].plaque = [false, false, false, false];
-    expect(isChartContentEmpty(data, EMPTY_PRA)).toBe(true);
+    expect(isChartContentEmpty(data, EMPTY_PRA)).toBe(false);
+
+    const piOnly = createDefaultChartData();
+    piOnly['16'].plaque = [false, null, null, null];
+    expect(isChartContentEmpty(piOnly, EMPTY_PRA)).toBe(false);
   });
 
   it('treats PD 0 and negative GM as non-empty', () => {

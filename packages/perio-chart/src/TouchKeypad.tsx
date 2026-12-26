@@ -75,7 +75,7 @@ function neighbourCell(
   return best;
 }
 
-function nextToothSupCell(
+function nextSideSupCell(
   currentTabIndex: number | undefined,
   currentEl: HTMLElement | null,
 ): HTMLElement | null {
@@ -85,6 +85,7 @@ function nextToothSupCell(
     currentEl ??
     scope.querySelector<HTMLElement>(`[data-perio-entry="true"][tabindex="${currentTabIndex}"]`);
   const currentFdi = current?.closest('[data-fdi]')?.getAttribute('data-fdi');
+  const currentSide = current?.getAttribute('data-side');
   const nodes = scope.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]');
   let bestSup: HTMLElement | null = null;
   let bestSupTab = Infinity;
@@ -101,7 +102,8 @@ function nextToothSupCell(
     }
     if (el.classList.contains('sup-dot')) {
       const fdi = el.closest('[data-fdi]')?.getAttribute('data-fdi');
-      if (fdi && fdi !== currentFdi && tab < bestSupTab) {
+      const side = el.getAttribute('data-side');
+      if (((fdi && fdi !== currentFdi) || (side && side !== currentSide)) && tab < bestSupTab) {
         bestSup = el;
         bestSupTab = tab;
       }
@@ -112,8 +114,9 @@ function nextToothSupCell(
 
 function displayValue(target: EntryTarget, m: PerioMessages): string {
   const { kind, value } = target;
-  if (kind === 'bop' || kind === 'pi') return value ? m.positive : m.negative;
-  if (kind === 'sup') return value === true ? m.positive : value === false ? m.negative : m.supUnrecorded;
+  if (kind === 'bop' || kind === 'pi' || kind === 'sup') {
+    return value === true ? m.positive : value === false ? m.negative : m.unexamined;
+  }
   if (value == null) return m.empty;
   if (kind === 'ktw') return `${value} mm`;
   if (kind === 'mob' || kind === 'furc') return ROMAN[Number(value)] ?? String(value);
@@ -123,9 +126,9 @@ function displayValue(target: EntryTarget, m: PerioMessages): string {
 const kindHint = (m: PerioMessages): Record<EntryKind, string> => ({
   pd: m.hintPd,
   gm: m.hintGm,
-  bop: m.hintToggle,
+  bop: m.hintBop,
   sup: m.hintSup,
-  pi: m.hintToggle,
+  pi: m.hintPi,
   mob: m.hintGrade,
   furc: m.hintGrade,
   ktw: m.hintKtw,
@@ -323,9 +326,20 @@ export const TouchKeypadProvider: React.FC<{
     current.onNoSupAndNext?.();
     scheduleAdvance(() => {
       const latest = targetRef.current;
-      focusCell(nextToothSupCell(latest?.tabIndex, activeElRef.current), 1);
+      focusCell(nextSideSupCell(latest?.tabIndex, activeElRef.current), 1);
     });
   }, [focusCell, scheduleAdvance]);
+
+  const handleClearSide = useCallback(() => {
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.onClearSide?.();
+    const updated = { ...current, value: null };
+    targetRef.current = updated;
+    setTarget(updated);
+    scheduleAdvance(() => move(1));
+  }, [move, scheduleAdvance]);
 
   let keys: React.ReactNode = null;
   if (target) {
@@ -420,10 +434,17 @@ export const TouchKeypadProvider: React.FC<{
               onPress={handleNoSupAndNext}
             />
           ) : null}
+          {target.onClearSide ? (
+            <KeypadButton
+              label={m.clearSide}
+              className={value == null ? 'perio-keypad-clear-on' : ''}
+              onPress={handleClearSide}
+            />
+          ) : null}
           <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );
-    } else if (kind === 'bop' || kind === 'pi') {
+    } else if (kind === 'bop') {
       keys = (
         <div className="perio-keypad-choices">
           <KeypadButton
@@ -436,7 +457,34 @@ export const TouchKeypadProvider: React.FC<{
             className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
             onPress={() => commitAndAdvance(false)}
           />
-          <KeypadButton label={m.clear} onPress={() => commitAndAdvance(false)} />
+          {target.onClearSide ? (
+            <KeypadButton
+              label={m.clearSide}
+              className={value == null ? 'perio-keypad-clear-on' : ''}
+              onPress={handleClearSide}
+            />
+          ) : null}
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
+        </div>
+      );
+    } else if (kind === 'pi') {
+      keys = (
+        <div className="perio-keypad-choices">
+          <KeypadButton
+            label={m.positive}
+            className={`perio-keypad-positive ${value === true ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(true)}
+          />
+          <KeypadButton
+            label={m.negative}
+            className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(false)}
+          />
+          <KeypadButton
+            label={m.clear}
+            className={value == null ? 'perio-keypad-clear-on' : ''}
+            onPress={() => commitAndAdvance(null)}
+          />
           <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );

@@ -6,8 +6,11 @@ import {
   createDefaultToothData,
   isMolar,
   isUpperMolar,
+  normalizeBoolTriple,
   normalizePlaque,
+  type BoolTriple,
   type ChartData,
+  type PlaqueQuad,
   type ToothData,
   type ToothType,
 } from '@kqstone/perio-chart';
@@ -2321,13 +2324,15 @@ function cloneChartData(chart: ChartData): ChartData {
       ...src,
       probing_depth_buccal: [...src.probing_depth_buccal],
       probing_depth_lingual: [...src.probing_depth_lingual],
-      bleeding_buccal: [...src.bleeding_buccal] as [boolean, boolean, boolean],
-      bleeding_lingual: [...src.bleeding_lingual] as [boolean, boolean, boolean],
+      bleeding_buccal: Array.isArray(src.bleeding_buccal) ? ([...src.bleeding_buccal] as BoolTriple) : null,
+      bleeding_lingual: Array.isArray(src.bleeding_lingual) ? ([...src.bleeding_lingual] as BoolTriple) : null,
       recession_buccal: [...src.recession_buccal],
       recession_lingual: [...src.recession_lingual],
       furcation_buccal: src.furcation_buccal ? [...src.furcation_buccal] : null,
       furcation_lingual: src.furcation_lingual ? [...src.furcation_lingual] : null,
-      plaque: [...normalizePlaque(src.plaque)] as [boolean, boolean, boolean, boolean],
+      plaque: [...normalizePlaque(src.plaque)] as PlaqueQuad,
+      suppuration_buccal: Array.isArray(src.suppuration_buccal) ? ([...src.suppuration_buccal] as BoolTriple) : null,
+      suppuration_lingual: Array.isArray(src.suppuration_lingual) ? ([...src.suppuration_lingual] as BoolTriple) : null,
     };
   }
   return next;
@@ -2344,11 +2349,11 @@ function resetToothField(tooth: ToothData, field: PerioDslField): void {
       tooth.recession_lingual = [null, null, null];
       break;
     case 'BOP':
-      tooth.bleeding_buccal = [false, false, false];
-      tooth.bleeding_lingual = [false, false, false];
+      tooth.bleeding_buccal = null;
+      tooth.bleeding_lingual = null;
       break;
     case 'PLQ':
-      tooth.plaque = [false, false, false, false];
+      tooth.plaque = [null, null, null, null];
       break;
     case 'TM':
       tooth.mobility = null;
@@ -2361,8 +2366,8 @@ function resetToothField(tooth: ToothData, field: PerioDslField): void {
       tooth.keratinized_tissue_width = null;
       break;
     case 'SUP':
-      delete tooth.suppuration_buccal;
-      delete tooth.suppuration_lingual;
+      tooth.suppuration_buccal = null;
+      tooth.suppuration_lingual = null;
       break;
     case 'TYPE':
       tooth.tooth_type = 'natural';
@@ -2379,9 +2384,9 @@ export function isToothEmpty(tooth: ToothData): boolean {
     tooth.probing_depth_lingual.every((v) => v == null) &&
     tooth.recession_buccal.every((v) => v == null) &&
     tooth.recession_lingual.every((v) => v == null) &&
-    tooth.bleeding_buccal.every((v) => !v) &&
-    tooth.bleeding_lingual.every((v) => !v) &&
-    plaque.every((v) => !v) &&
+    !Array.isArray(tooth.bleeding_buccal) &&
+    !Array.isArray(tooth.bleeding_lingual) &&
+    plaque.every((v) => v === null) &&
     (tooth.furcation_buccal ?? []).every((v) => v == null) &&
     (tooth.furcation_lingual ?? []).every((v) => v == null) &&
     tooth.keratinized_tissue_width == null &&
@@ -2868,15 +2873,27 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         }
         let changed = false;
         for (const op of ops) {
-          for (const site of op.sites) {
-            const arr = site.side === 'buccal' ? tooth.bleeding_buccal : tooth.bleeding_lingual;
-            if (op.isClear) {
-              arr[site.index] = false;
+          if (op.isClear) {
+            const sidesToClear = new Set(op.sites.map((s) => s.side));
+            if (sidesToClear.has('buccal')) {
+              tooth.bleeding_buccal = null;
               changed = true;
-            } else if (!op.value && mode === 'keep' && arr[site.index]) {
+            }
+            if (sidesToClear.has('lingual')) {
+              tooth.bleeding_lingual = null;
+              changed = true;
+            }
+            continue;
+          }
+          for (const site of op.sites) {
+            const field = site.side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
+            const cur = normalizeBoolTriple(tooth[field]);
+            const arr = (cur ? [...cur] : [false, false, false]) as BoolTriple;
+            if (!op.value && mode === 'keep' && arr[site.index]) {
               noteKeepSkipped(line, fdi, 'BOP');
             } else {
               arr[site.index] = op.value;
+              tooth[field] = arr;
               changed = true;
             }
           }
@@ -2913,14 +2930,14 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           });
           continue;
         }
-        const nextPlaque = [...normalizePlaque(tooth.plaque)] as [boolean, boolean, boolean, boolean];
+        const nextPlaque = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
         let changed = false;
         for (const op of ops) {
           for (const idx of op.plaque) {
             if (op.isClear) {
-              nextPlaque[idx] = false;
+              nextPlaque[idx] = null;
               changed = true;
-            } else if (!op.value && mode === 'keep' && nextPlaque[idx]) {
+            } else if (!op.value && mode === 'keep' && nextPlaque[idx] === true) {
               noteKeepSkipped(line, fdi, 'PI');
             } else {
               nextPlaque[idx] = op.value;
@@ -3152,8 +3169,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           continue;
         }
         if (rule.isClear) {
-          delete tooth.suppuration_buccal;
-          delete tooth.suppuration_lingual;
+          tooth.suppuration_buccal = null;
+          tooth.suppuration_lingual = null;
           affectedTeethSet.add(fdi);
           continue;
         }
@@ -3170,21 +3187,20 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           affectedTeethSet.add(fdi);
           continue;
         }
+        // Strictly single-side initialization: only initialize the side(s)
+        // explicitly targeted by this rule's ops; leave the opposite side null.
         const ops: FlagOp[] = rule.ops ?? [{ sites: rule.sites, plaque: [], value: true }];
-        if (!Array.isArray(tooth.suppuration_buccal)) {
-          tooth.suppuration_buccal = [false, false, false];
-        }
-        if (!Array.isArray(tooth.suppuration_lingual)) {
-          tooth.suppuration_lingual = [false, false, false];
-        }
         let changed = false;
         for (const op of ops) {
           for (const site of op.sites) {
-            const arr = site.side === 'buccal' ? tooth.suppuration_buccal : tooth.suppuration_lingual;
+            const field = site.side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
+            const cur = normalizeBoolTriple(tooth[field]);
+            const arr = (cur ? [...cur] : [false, false, false]) as BoolTriple;
             if (!op.value && mode === 'keep' && arr[site.index]) {
               noteKeepSkipped(line, fdi, 'SUP');
             } else {
               arr[site.index] = op.value;
+              tooth[field] = arr;
               changed = true;
             }
           }
@@ -3520,8 +3536,10 @@ const SUP_LINGUAL_CODES = ['ML', 'L_MID', 'DL'] as const;
 /**
  * Serialize KTW/SUP (plus tooth_type when non-natural) into lossless DSL lines.
  * - KTW `null` is omitted; `0` emits `KTW: <fdi> = 0` (strictly distinct).
- * - SUP `undefined` (unexamined) is omitted; all-`false` emits `SUP: <fdi> = NONE`
- *   (strictly distinct from unexamined); positive sites emit `SUP: <fdi> = MB,L_MID,...`.
+ * - SUP `null` (unexamined) is omitted per side:
+ *   both sides examined all-`false` emits `SUP: <fdi> = NONE`;
+ *   single-side examined emits positive site codes and/or `-B` / `-L` so the
+ *   opposite unexamined side stays `null` on roundtrip.
  */
 export function serializeKtwSupToDsl(chartData: ChartData): string {
   const lines: string[] = [];
@@ -3538,21 +3556,27 @@ export function serializeKtwSupToDsl(chartData: ChartData): string {
     const hasB = Array.isArray(tooth.suppuration_buccal);
     const hasL = Array.isArray(tooth.suppuration_lingual);
     if (hasB || hasL) {
-      const pos: string[] = [];
+      const bPos: string[] = [];
+      const lPos: string[] = [];
       if (hasB && tooth.suppuration_buccal) {
         for (let i = 0; i < 3; i += 1) {
-          if (tooth.suppuration_buccal[i]) pos.push(SUP_BUCCAL_CODES[i]);
+          if (tooth.suppuration_buccal[i]) bPos.push(SUP_BUCCAL_CODES[i]);
         }
       }
       if (hasL && tooth.suppuration_lingual) {
         for (let i = 0; i < 3; i += 1) {
-          if (tooth.suppuration_lingual[i]) pos.push(SUP_LINGUAL_CODES[i]);
+          if (tooth.suppuration_lingual[i]) lPos.push(SUP_LINGUAL_CODES[i]);
         }
       }
-      if (pos.length === 0) {
+      if (hasB && hasL && bPos.length === 0 && lPos.length === 0) {
         lines.push(`SUP: ${fdi} = NONE`);
       } else {
-        lines.push(`SUP: ${fdi} = ${pos.join(',')}`);
+        const hasNegSide = (hasB && bPos.length === 0) || (hasL && lPos.length === 0);
+        const posPrefix = hasNegSide ? '+' : '';
+        const tokens: string[] = [];
+        if (hasB) tokens.push(...(bPos.length > 0 ? bPos.map((c) => `${posPrefix}${c}`) : ['-B']));
+        if (hasL) tokens.push(...(lPos.length > 0 ? lPos.map((c) => `${posPrefix}${c}`) : ['-L']));
+        lines.push(`SUP: ${fdi} = ${tokens.join(',')}`);
       }
     }
   }

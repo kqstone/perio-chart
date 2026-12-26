@@ -148,7 +148,7 @@ describe('buildChartStructureSummary', () => {
     expect(summary).toContain('空表');
     expect(summary).toContain('全口32牙未录');
     expect(summary).toContain('全部天然牙');
-    expect(summary).toContain('PD 0|GM 0|BOP 0|PI 0|MOB 0|FURC 0');
+    expect(summary).toContain('PD 0|GM 0|BOP 0|SUP 0|PI 0|MOB 0|FURC 0');
     expect(summary.length).toBeLessThanOrEqual(MAX_CHART_SUMMARY_CHARS);
   });
 

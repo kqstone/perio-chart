@@ -333,7 +333,7 @@ export function buildQuadrantDepthLines(
       const supVals = side === 'buccal' ? data.suppuration_buccal : data.suppuration_lingual;
       // xs are screen positions; right quadrants map distal->mesial.
       siteDisplayOrder(fdi).forEach((i, pos) => {
-        const showBop = visible.has('bop') && Boolean(bopVals[i]);
+        const showBop = visible.has('bop') && Boolean(bopVals?.[i]);
         const showSup = visible.has('sup') && Boolean(supVals?.[i]);
         if (showBop) {
           bopDots.push({ x: Number(xs[pos].toFixed(2)), y: bopY });
@@ -460,7 +460,8 @@ export function buildQuadrantDepthLines(
       currentRec.push({ x: Number(xs[pos].toFixed(2)), y: Number(gmY.toFixed(2)) });
       currentPd.push({ x: Number(xs[pos].toFixed(2)), y: Number(pdY.toFixed(2)) });
       currentPdVals.push(pd);
-      currentBopVals.push(visible.has('bop') && Boolean((side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual)[i]));
+      const sideBop = side === 'buccal' ? data.bleeding_buccal : data.bleeding_lingual;
+      currentBopVals.push(visible.has('bop') && Boolean(sideBop?.[i]));
     });
   });
 

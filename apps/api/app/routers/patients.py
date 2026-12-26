@@ -265,7 +265,7 @@ async def batch_export_patients(
     await db.commit()
     return {
         "format": "perio-chart-patient-export",
-        "schema_version": 3,
+        "schema_version": 4,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "patients": exported,
     }

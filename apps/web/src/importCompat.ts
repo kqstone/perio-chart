@@ -16,7 +16,10 @@ import {
   createDefaultChartData,
   isMolar,
   isUpperMolar,
+  type BoolSiteValue,
+  type BoolTriple,
   type ChartData,
+  type PlaqueQuad,
   type SiteTriple,
   type ToothData,
   type ToothType,
@@ -31,6 +34,7 @@ export type DetectedImportFormat =
   | 'perio-chart-v1'
   | 'perio-chart-v2'
   | 'perio-chart-v3'
+  | 'perio-chart-v4'
   | 'periochart.flat.v3'
   | 'unknown';
 
@@ -203,6 +207,7 @@ function detectFormat(parsed: unknown): DetectedImportFormat {
     if (parsed.schema_version === 1) return 'perio-chart-v1';
     if (parsed.schema_version === 2) return 'perio-chart-v2';
     if (parsed.schema_version === 3) return 'perio-chart-v3';
+    if (parsed.schema_version === 4) return 'perio-chart-v4';
     return 'unknown';
   }
   if (parsed.schema === 'periochart.flat.v3') {
@@ -285,7 +290,7 @@ function allocateExportId(
 function parseOwnPackage(
   fileName: string,
   parsed: Record<string, unknown>,
-  format: 'perio-chart-v1' | 'perio-chart-v2' | 'perio-chart-v3',
+  format: 'perio-chart-v1' | 'perio-chart-v2' | 'perio-chart-v3' | 'perio-chart-v4',
 ): ParsedFileResult {
   const warnings: ImportWarning[] = [];
   const invalid = validatePatientExportPackage(parsed);
@@ -351,7 +356,7 @@ function parseOwnPackage(
     }
 
     const mergedViews: PatientExportMergedView[] =
-      (format === 'perio-chart-v2' || format === 'perio-chart-v3') && Array.isArray(rawPatient.merged_views)
+      (format === 'perio-chart-v2' || format === 'perio-chart-v3' || format === 'perio-chart-v4') && Array.isArray(rawPatient.merged_views)
         ? rawPatient.merged_views.map((view) => ({
             source_refs: [...view.source_refs],
             display_date: normalizeDateString(asTrimmedString(view.display_date)) ?? view.display_date,
@@ -437,8 +442,8 @@ function parseFlatBool(
   key: string,
   fileName: string,
   warnings: ImportWarning[],
-): { value: boolean; wasBlank: boolean } {
-  if (!raw) return { value: false, wasBlank: true };
+): { value: BoolSiteValue; wasBlank: boolean } {
+  if (!raw) return { value: null, wasBlank: true };
   if (raw === '1') return { value: true, wasBlank: false };
   if (raw === '0') return { value: false, wasBlank: false };
   pushWarning(
@@ -450,6 +455,12 @@ function parseFlatBool(
     `${key}=${raw}`,
   );
   return { value: false, wasBlank: false };
+}
+
+function combineFlatPiPair(a: BoolSiteValue, b: BoolSiteValue): BoolSiteValue {
+  if (a === true || b === true) return true;
+  if (a === null && b === null) return null;
+  return false;
 }
 
 function parseFlatNumericKeepZero(
@@ -496,14 +507,17 @@ function createMissingToothData(): ToothData {
     tooth_type: 'missing',
     mobility: null,
     probing_depth_buccal: [null, null, null],
-    bleeding_buccal: [false, false, false],
+    bleeding_buccal: null,
     recession_buccal: [null, null, null],
     probing_depth_lingual: [null, null, null],
-    bleeding_lingual: [false, false, false],
+    bleeding_lingual: null,
     recession_lingual: [null, null, null],
     furcation_buccal: null,
     furcation_lingual: null,
-    plaque: [false, false, false, false],
+    plaque: [null, null, null, null],
+    keratinized_tissue_width: null,
+    suppuration_buccal: null,
+    suppuration_lingual: null,
   };
 }
 
@@ -815,34 +829,49 @@ function parseFlatV3(fileName: string, parsed: Record<string, unknown>): ParsedF
       return res.value;
     }) as SiteTriple;
 
-    // BOP (0/1 -> boolean).
-    const bopBuccal = rawBopBuccal.map((raw, i) => {
-      const res = parseFlatBool(raw, `bop_${nn}_${buccalSuffixes[i]}`, fileName, warnings);
-      if (res.wasBlank) blankBopCount += 1;
-      return res.value;
-    }) as [boolean, boolean, boolean];
-    const bopLingual = rawBopLingual.map((raw, i) => {
-      const res = parseFlatBool(raw, `bop_${nn}_${lingualSuffixes[i]}`, fileName, warnings);
-      if (res.wasBlank) blankBopCount += 1;
-      return res.value;
-    }) as [boolean, boolean, boolean];
+    // BOP: all-blank side stays null (unexamined); partially examined side coerces blanks to false.
+    const bopBRaw = rawBopBuccal.map((raw, i) =>
+      parseFlatBool(raw, `bop_${nn}_${buccalSuffixes[i]}`, fileName, warnings),
+    );
+    let bopBuccal: BoolTriple | null = null;
+    if (bopBRaw.some((r) => r.value !== null)) {
+      bopBuccal = bopBRaw.map((r) => {
+        if (r.value === null) {
+          blankBopCount += 1;
+          return false;
+        }
+        return r.value;
+      }) as BoolTriple;
+    }
+    const bopLRaw = rawBopLingual.map((raw, i) =>
+      parseFlatBool(raw, `bop_${nn}_${lingualSuffixes[i]}`, fileName, warnings),
+    );
+    let bopLingual: BoolTriple | null = null;
+    if (bopLRaw.some((r) => r.value !== null)) {
+      bopLingual = bopLRaw.map((r) => {
+        if (r.value === null) {
+          blankBopCount += 1;
+          return false;
+        }
+        return r.value;
+      }) as BoolTriple;
+    }
 
-    // PI: 6 sites -> 4 sites [mesial, buccal, distal, lingual]
-    // mesial = mb || ml/mp, buccal = b, distal = db || dl/dp, lingual = l/p
+    // PI: 6 sites -> 4 independent sites [mesial, buccal, distal, lingual]; blanks stay null.
     const piB = rawPiBuccal.map((raw, i) => {
       const res = parseFlatBool(raw, `pi_${nn}_${buccalSuffixes[i]}`, fileName, warnings);
       if (res.wasBlank) blankPiCount += 1;
       return res.value;
-    }) as [boolean, boolean, boolean];
+    });
     const piL = rawPiLingual.map((raw, i) => {
       const res = parseFlatBool(raw, `pi_${nn}_${lingualSuffixes[i]}`, fileName, warnings);
       if (res.wasBlank) blankPiCount += 1;
       return res.value;
-    }) as [boolean, boolean, boolean];
-    const plaque: [boolean, boolean, boolean, boolean] = [
-      piB[0] || piL[0],
+    });
+    const plaque: PlaqueQuad = [
+      combineFlatPiPair(piB[0], piL[0]),
       piB[1],
-      piB[2] || piL[2],
+      combineFlatPiPair(piB[2], piL[2]),
       piL[1],
     ];
 
@@ -983,15 +1012,16 @@ function parseFlatV3(fileName: string, parsed: Record<string, unknown>): ParsedF
       'warn',
     );
   }
-  if (blankBopCount > 0 || blankPiCount > 0) {
+  if (blankBopCount > 0) {
     pushWarning(
       warnings,
       fileName,
       'bool_blank_coerced',
-      `在位牙有空白布尔位点已按阴性（false）处理（BOP ${blankBopCount} 处，PI ${blankPiCount} 处）`,
+      `已检查牙面中部分空白 BOP 位点已按阴性（false）处理（${blankBopCount} 处）`,
       'info',
     );
   }
+  void blankPiCount;
 
   // Capture all unmapped non-empty fields (clinician, initial_exam, reevaluation, unknown keys, etc.).
   for (const [key, value] of Object.entries(parsed)) {
@@ -1372,7 +1402,7 @@ export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
   if (patients.length > 0) {
     const assembled: PatientExportPackage = {
       format: 'perio-chart-patient-export',
-      schema_version: 3,
+      schema_version: 4,
       exported_at: new Date().toISOString(),
       patients,
     };

@@ -38,7 +38,8 @@ const NULLABLE_ARRAY_FIELDS = [
 const BOOLEAN_ARRAY_FIELDS = [
   'bleeding_buccal',
   'bleeding_lingual',
-  'plaque',
+  'suppuration_buccal',
+  'suppuration_lingual',
 ] as const;
 
 /** Local calendar date formatted as YYYY-MM-DD (avoids UTC midnight drift). */
@@ -95,7 +96,8 @@ export function resolveQrNewChartDate(
 /**
  * Returns true only when a chart contains no clinical data and no PRA inputs.
  * - PD/GM: any non-null/non-undefined value (including 0 and negative GM) => non-empty.
- * - BOP/PI: any `true` => non-empty; all `false` alone does NOT count as non-empty.
+ * - BOP/SUP: any examined side (non-null/non-undefined array, even all false) => non-empty.
+ * - PI: any examined site (true or false, i.e. non-null/non-undefined) => non-empty.
  * - tooth_type !== 'natural' => non-empty.
  * - mobility / furcation: any non-null/non-undefined value (including 0) => non-empty.
  * - PRA: boneLossPercent != null (including 0), or smoking/systemic non-empty => non-empty.
@@ -132,13 +134,6 @@ export function isChartContentEmpty(
       return false;
     }
 
-    for (const field of ['suppuration_buccal', 'suppuration_lingual'] as const) {
-      const value = tooth[field];
-      if (value !== undefined) {
-        return false;
-      }
-    }
-
     for (const field of NULLABLE_ARRAY_FIELDS) {
       const value = tooth[field];
       if (value === null || value === undefined) continue;
@@ -150,9 +145,15 @@ export function isChartContentEmpty(
 
     for (const field of BOOLEAN_ARRAY_FIELDS) {
       const value = tooth[field];
-      if (value === null || value === undefined) continue;
-      if (!Array.isArray(value)) return false;
-      if (value.some((entry) => entry === true || (typeof entry !== 'boolean' && entry !== null && entry !== undefined))) {
+      if (value !== null && value !== undefined) {
+        return false;
+      }
+    }
+
+    const plaque = tooth.plaque;
+    if (plaque !== null && plaque !== undefined) {
+      if (!Array.isArray(plaque)) return false;
+      if (plaque.some((entry) => entry !== null && entry !== undefined)) {
         return false;
       }
     }
@@ -273,19 +274,16 @@ export function summarizeChartContent(
       for (const f of ['bleeding_buccal', 'bleeding_lingual'] as const) {
         const arr = tooth[f];
         if (Array.isArray(arr)) {
-          const n = arr.filter((v) => v === true).length;
-          if (n > 0) {
-            toothHasData = true;
-            itemCount += n;
-            labelSet.add('BOP');
-          }
+          toothHasData = true;
+          itemCount += Math.max(1, arr.filter((v) => v === true).length);
+          labelSet.add('BOP');
         }
       }
       if (Array.isArray(tooth.plaque)) {
-        const n = tooth.plaque.filter((v) => v === true).length;
-        if (n > 0) {
+        const examined = tooth.plaque.filter((v) => v === true || v === false);
+        if (examined.length > 0) {
           toothHasData = true;
-          itemCount += n;
+          itemCount += examined.length;
           labelSet.add('菌斑');
         }
       }

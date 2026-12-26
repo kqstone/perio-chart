@@ -11,14 +11,22 @@ export {
   createDefaultChartData,
   createDefaultToothData,
   groupUncertainByTooth,
+  hasBopData,
   hasKtwData,
+  hasPiData,
   hasSupData,
+  hasToothBopData,
+  hasToothKtwData,
+  hasToothPiData,
+  hasToothSupData,
   isBlankTooth,
   isMolar,
   isRightSideTooth,
   isUpperMolar,
   siteDisplayOrder,
   mergeChartFillEmpty,
+  normalizeBleedingTriple,
+  normalizeBoolTriple,
   normalizeKtw,
   normalizePlaque,
   normalizeSuppurationTriple,
@@ -26,8 +34,11 @@ export {
   plaqueLingual,
 } from './types';
 export type {
+  BoolSiteValue,
+  BoolTriple,
   BuildChartDataOptions,
   ChartData,
+  PlaqueQuad,
   SiteTriple,
   SiteValue,
   ToothData,
@@ -55,10 +66,21 @@ export {
   normalizeVisibleItems,
 } from './visibleItems';
 export type { PerioItem } from './visibleItems';
-export { computeKtwStats, computeSupStats } from './stats';
-export type { KtwGroupStats, KtwStats, SupGroupStats, SupStats } from './stats';
-export { KTW_CONFLICT_REVIEW_DIFF, mergeKtwValue, mergeSupSide } from './mergeRules';
-export type { KtwMergeOutcome, SupSideMergeOutcome } from './mergeRules';
+export { computeBopStats, computeKtwStats, computePiStats, computeSupStats } from './stats';
+export type {
+  BoolGroupStats,
+  BoolSideStats,
+  BopGroupStats,
+  BopStats,
+  KtwGroupStats,
+  KtwStats,
+  PiGroupStats,
+  PiStats,
+  SupGroupStats,
+  SupStats,
+} from './stats';
+export { KTW_CONFLICT_REVIEW_DIFF, mergeBoolSide, mergeKtwValue, mergePlaqueQuad, mergeSupSide } from './mergeRules';
+export type { BoolSideMergeOutcome, KtwMergeOutcome, PlaqueMergeOutcome, SupSideMergeOutcome } from './mergeRules';
 export { ToothColumn } from './ToothColumn';
 export { ToothSvg } from './ToothSvg';
 export type { ToothSvgProps } from './ToothSvg';

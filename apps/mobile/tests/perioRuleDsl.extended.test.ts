@@ -114,7 +114,7 @@ describe('blank (_ / CLR) vs true zero (0)', () => {
     expect(zeroed.chartData['46'].furcation_buccal).toEqual([0]);
   });
 
-  it('clears BOP/PI to false with _ or CLR while keeping 2-state boolean schema', () => {
+  it('clears BOP/PI to null with _ or CLR using tri-state unexamined schema', () => {
     const base = createDefaultChartData();
     base['16'] = {
       ...createDefaultToothData(),
@@ -125,8 +125,8 @@ describe('blank (_ / CLR) vs true zero (0)', () => {
       baseChart: base,
       resetScopedFields: false,
     });
-    expect(res.chartData['16'].bleeding_buccal).toEqual([false, false, false]);
-    expect(res.chartData['16'].plaque).toEqual([false, true, true, true]);
+    expect(res.chartData['16'].bleeding_buccal).toBeNull();
+    expect(res.chartData['16'].plaque).toEqual([null, true, true, true]);
   });
 });
 
@@ -452,7 +452,7 @@ describe('clinical safety gates and structured diagnostics', () => {
     });
     expect(once.chartData['18'].tooth_type).toBe('missing');
     expect(once.chartData['18'].probing_depth_buccal).toEqual([null, null, null]);
-    expect(once.chartData['18'].bleeding_buccal).toEqual([false, false, false]);
+    expect(once.chartData['18'].bleeding_buccal).toBeNull();
     expect(once.chartData['18'].mobility).toBeNull();
     expect(once.chartData['18'].furcation_buccal).toBeNull();
     expect(twice.chartData['18']).toEqual(once.chartData['18']);

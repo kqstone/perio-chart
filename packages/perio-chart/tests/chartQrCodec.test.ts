@@ -149,6 +149,9 @@ describe('chartQrCodec', () => {
       missingTeeth: 0,
       pd4PlusSites: 0,
       bopSites: 0,
+      bopExamined: false,
+      piExamined: false,
+      piPositiveSites: 0,
       ktwRecordedTeeth: 0,
       ktwLt2Teeth: 0,
       supExamined: false,
@@ -174,7 +177,7 @@ describe('chartQrCodec', () => {
     expect(encoded.qrCharLength).toBeLessThan(450);
 
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(3);
+    expect(decoded.version).toBe(4);
     expect(decoded.hasMeta).toBe(true);
     expect(decoded.meta).toEqual(meta);
     expect(decoded.chartData).toEqual(sample);

@@ -84,7 +84,7 @@ function Ring({
   detail,
   size = 104,
 }: {
-  percent: number;
+  percent: number | null;
   color: string;
   label: string;
   detail: string;
@@ -94,12 +94,16 @@ function Ring({
     <div className="stats-ring">
       <Donut
         size={size}
-        center={`${percent}%`}
+        center={percent == null ? '—' : `${percent}%`}
         sub={label}
-        segments={[
-          { value: percent, color },
-          { value: Math.max(0, 100 - percent), color: '#eef2f7' },
-        ]}
+        segments={
+          percent == null
+            ? [{ value: 100, color: '#eef2f7' }]
+            : [
+                { value: percent, color },
+                { value: Math.max(0, 100 - percent), color: '#eef2f7' },
+              ]
+        }
       />
       <div className="stats-ring-detail">{detail}</div>
     </div>
@@ -154,7 +158,7 @@ export const CurrentStatsPanel: React.FC<{
                     percent={stats.bopPercent}
                     color="#dc2626"
                     label="BOP"
-                    detail={`出血 ${stats.bopSites}/${stats.bopTotalSites}`}
+                    detail={stats.bop.hasData ? `出血 ${stats.bopSites}/${stats.bopTotalSites}` : '未检查'}
                   />
                 ) : null}
                 {visible.has('pi') ? (
@@ -163,7 +167,7 @@ export const CurrentStatsPanel: React.FC<{
                     percent={stats.plaquePercent}
                     color="#d97706"
                     label="PCR"
-                    detail={`菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}`}
+                    detail={stats.pi.hasData ? `菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}` : '未检查'}
                   />
                 ) : null}
               </div>
@@ -260,7 +264,7 @@ export const CurrentStatsPanel: React.FC<{
               percent={stats.bopPercent}
               color="#dc2626"
               label="BOP"
-              detail={`出血 ${stats.bopSites}/${stats.bopTotalSites}`}
+              detail={stats.bop.hasData ? `出血 ${stats.bopSites}/${stats.bopTotalSites}` : '未检查（与 0% 阴性区分）'}
             />
           ) : null}
           {visible.has('pi') ? (
@@ -269,7 +273,7 @@ export const CurrentStatsPanel: React.FC<{
               percent={stats.plaquePercent}
               color="#d97706"
               label="PCR"
-              detail={`菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}`}
+              detail={stats.pi.hasData ? `菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}` : '未检查（与 0% 阴性区分）'}
             />
           ) : null}
           <div className="stats-kpi">
@@ -466,10 +470,23 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
     return vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : 0;
   });
   const pdMax = items.map(({ tooth }) => maxPd(tooth) ?? 0);
-  const bopCount = items.map(({ tooth }) =>
-    tooth ? [...tooth.bleeding_buccal, ...tooth.bleeding_lingual].filter(Boolean).length : 0
-  );
-  const piCount = items.map(({ tooth }) => (tooth?.plaque ?? []).filter(Boolean).length);
+  const bopCount = items.map(({ tooth }) => {
+    if (!tooth) return null;
+    const hasB = Array.isArray(tooth.bleeding_buccal);
+    const hasL = Array.isArray(tooth.bleeding_lingual);
+    if (!hasB && !hasL) return null;
+    return [
+      ...(hasB ? tooth.bleeding_buccal! : []),
+      ...(hasL ? tooth.bleeding_lingual! : []),
+    ].filter(Boolean).length;
+  });
+  const piCount = items.map(({ tooth }) => {
+    if (!tooth || !Array.isArray(tooth.plaque)) return null;
+    const examined = tooth.plaque.filter((v) => v !== null);
+    if (examined.length === 0) return null;
+    return examined.filter(Boolean).length;
+  });
+  const fmtCount = (v: number | null) => (v == null ? '·' : String(v));
   return (
     <div className="tooth-compare">
       <div className="tooth-compare-cards">
@@ -509,13 +526,13 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
           <div className="tooth-bars">
             {items.map(({ row }, i) => (
               <div key={row.chartId} className="tooth-bar-group">
-                <i style={{ height: `${8 + bopCount[i] * 9}px`, background: '#dc2626' }} title={`BOP ${bopCount[i]}`} />
-                <i style={{ height: `${8 + piCount[i] * 13}px`, background: '#f59e0b' }} title={`PI ${piCount[i]}`} />
+                <i style={{ height: `${bopCount[i] == null ? 2 : 8 + bopCount[i]! * 9}px`, background: bopCount[i] == null ? '#cbd5e1' : '#dc2626' }} title={`BOP ${fmtCount(bopCount[i])}`} />
+                <i style={{ height: `${piCount[i] == null ? 2 : 8 + piCount[i]! * 13}px`, background: piCount[i] == null ? '#cbd5e1' : '#f59e0b' }} title={`PI ${fmtCount(piCount[i])}`} />
                 <span>{row.chartDate.slice(5)}</span>
               </div>
             ))}
           </div>
-          <small>BOP {bopCount.join(' → ')} · PI {piCount.join(' → ')}</small>
+          <small>BOP {bopCount.map(fmtCount).join(' → ')} · PI {piCount.map(fmtCount).join(' → ')}</small>
         </div>
       </div>
       <table className="stats-table">
@@ -537,7 +554,7 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
                 <td>{fmtTriple(fdi, tooth?.probing_depth_buccal)}</td>
                 <td>{fmtTriple(fdi, tooth?.probing_depth_lingual)}</td>
                 <td>{gm.length ? Math.max(...gm) : '·'}</td>
-                <td>{bopCount[i]}/{piCount[i]}</td>
+                <td>{fmtCount(bopCount[i])}/{fmtCount(piCount[i])}</td>
                 <td>{tooth?.mobility != null ? ROMAN[tooth.mobility] : '·'}</td>
                 <td>{furc.length ? ROMAN[Math.max(...furc)] : '·'}</td>
               </tr>
@@ -565,15 +582,15 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
   const prev = rows[rows.length - 2];
   const trends = useMemo(() => {
     if (!latest) return [];
-    const delta = (cur: number, before?: number, unit = '') => {
-      if (before == null) return null;
+    const delta = (cur?: number | null, before?: number | null, unit = '') => {
+      if (cur == null || before == null) return null;
       const d = Math.round((cur - before) * 10) / 10;
       return d === 0 ? '较上次持平' : `较上次 ${d > 0 ? '+' : ''}${d}${unit}`;
     };
     return [
       {
         title: 'BOP / SUP 阳性率',
-        value: `${latest.bopPercent}% / ${latest.sup.hasData ? `${latest.sup.percent?.toFixed(1)}%` : '—'}`,
+        value: `${latest.bopPercent != null ? `${latest.bopPercent}%` : '—'} / ${latest.sup.hasData ? `${latest.sup.percent?.toFixed(1)}%` : '—'}`,
         delta: delta(latest.bopPercent, prev?.bopPercent, '%'),
         color: '#dc2626',
         values: rows.map((r) => r.bopPercent),
@@ -582,7 +599,15 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
         fixedMin: 0,
         fixedMax: 100,
       },
-      { title: '菌斑 PCR', value: `${latest.plaquePercent}%`, delta: delta(latest.plaquePercent, prev?.plaquePercent, '%'), color: '#d97706', values: rows.map((r) => r.plaquePercent) },
+      {
+        title: '菌斑 PCR',
+        value: latest.plaquePercent != null ? `${latest.plaquePercent}%` : '—',
+        delta: delta(latest.plaquePercent, prev?.plaquePercent, '%'),
+        color: '#d97706',
+        values: rows.map((r) => r.plaquePercent),
+        fixedMin: 0,
+        fixedMax: 100,
+      },
       { title: 'PD 均值', value: `${latest.pdMean}mm`, delta: delta(latest.pdMean, prev?.pdMean), color: '#2563eb', values: rows.map((r) => r.pdMean) },
       { title: 'PD ≥4/≥5/≥6 位点', value: `${latest.pd4Plus}/${latest.pd5Plus}/${latest.pd6Plus}`, delta: delta(latest.pd4Plus, prev?.pd4Plus), color: '#dc2626', values: rows.map((r) => r.pd4Plus) },
       { title: 'GM 最大', value: `${latest.recMax}mm`, delta: delta(latest.recMax, prev?.recMax), color: '#9333ea', values: rows.map((r) => r.recMax) },
@@ -657,9 +682,9 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
                   ) : null}
                 </td>
                 <td>{r.missingTeeth}</td>
-                <td>{r.bopPercent}%</td>
+                <td>{r.bopPercent != null ? `${r.bopPercent}%` : '—'}</td>
                 <td>{r.sup.hasData ? `${r.sup.percent?.toFixed(1)}%` : '—'}</td>
-                <td>{r.plaquePercent}%</td>
+                <td>{r.plaquePercent != null ? `${r.plaquePercent}%` : '—'}</td>
                 <td>{r.pdMean}</td>
                 <td>{r.ktw.mean != null ? `${r.ktw.mean}mm` : '—'}</td>
                 <td>

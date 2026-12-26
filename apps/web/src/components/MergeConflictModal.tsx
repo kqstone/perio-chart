@@ -235,7 +235,7 @@ export const MergeConflictModal: React.FC<MergeConflictModalProps> = ({
       const v = arr[siteIdx];
       if (!isMissing && v != null) {
         display = v;
-        textColor = getPdSeverity(v, Boolean(bopArr[siteIdx])).textColor;
+        textColor = getPdSeverity(v, Boolean(bopArr?.[siteIdx])).textColor;
       }
     } else if (row === 'gm') {
       conflictKey = `${fdi}.gm.${side}.${siteIdx}`;
@@ -245,16 +245,25 @@ export const MergeConflictModal: React.FC<MergeConflictModalProps> = ({
     } else if (row === 'bop') {
       conflictKey = `${fdi}.bop.${side}.${siteIdx}`;
       const arr = side === 'buccal' ? tooth.bleeding_buccal : tooth.bleeding_lingual;
-      if (!isMissing && arr[siteIdx]) display = <span className="mc-dot mc-dot-bop" />;
+      if (!isMissing) {
+        if (!Array.isArray(arr)) display = <span className="mc-unexamined" title="未检查" />;
+        else if (arr[siteIdx]) display = <span className="mc-dot mc-dot-bop" />;
+      }
     } else if (row === 'sup') {
       conflictKey = `${fdi}.sup.${side}.${siteIdx}`;
       const arr = side === 'buccal' ? tooth.suppuration_buccal : tooth.suppuration_lingual;
-      if (!isMissing && arr?.[siteIdx]) display = <span className="mc-dot mc-dot-sup" />;
+      if (!isMissing) {
+        if (!Array.isArray(arr)) display = <span className="mc-unexamined mc-unexamined-sup" title="未检查" />;
+        else if (arr[siteIdx]) display = <span className="mc-dot mc-dot-sup" />;
+      }
     } else if (row === 'pi') {
       const piIdx = side === 'buccal' ? siteIdx : 3;
       conflictKey = `${fdi}.pi.${piIdx}`;
       const plq = normalizePlaque(tooth.plaque);
-      if (!isMissing && plq[piIdx]) display = <span className="mc-dot mc-dot-pi" />;
+      if (!isMissing) {
+        if (plq[piIdx] === null) display = <span className="mc-unexamined mc-unexamined-pi" title="未检查" />;
+        else if (plq[piIdx]) display = <span className="mc-dot mc-dot-pi" />;
+      }
     }
 
     const conflict = conflictKey ? derived.conflictByKey[conflictKey] : undefined;

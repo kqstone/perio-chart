@@ -31,20 +31,27 @@ function siteChanges(changes, fdi, sideLabel, metric, field, a, b) {
   }
 }
 
-function boolChanges(changes, fdi, sideLabel, metric, field, a, b) {
-  const av = a[field] ?? [false, false, false];
-  const bv = b[field] ?? [false, false, false];
+function triBoolChanges(changes, fdi, sideLabel, metric, field, a, b) {
+  const aHas = Array.isArray(a[field]);
+  const bHas = Array.isArray(b[field]);
+  if (!aHas && !bHas) return;
   for (let i = 0; i < 3; i += 1) {
-    const oldV = Boolean(av[i]);
-    const newV = Boolean(bv[i]);
+    const oldV = aHas ? (a[field][i] ? '有' : '无') : '未查';
+    const newV = bHas ? (b[field][i] ? '有' : '无') : '未查';
     if (oldV !== newV) {
       changes.push({
         path: `teeth.${fdi}.${field}.${i}`,
         label: `${fdi}牙 ${sideLabel} ${SITE_LABELS[i]}${metric}`,
-        old: oldV ? '有' : '无', new: newV ? '有' : '无',
+        old: oldV,
+        new: newV,
       });
     }
   }
+}
+
+function plaqueSiteLabel(value) {
+  if (value === null || value === undefined) return '未查';
+  return value ? '有' : '无';
 }
 
 export function diffChartStates(before, after) {
@@ -94,24 +101,8 @@ export function diffChartStates(before, after) {
     for (const [side, sideLabel] of [['buccal', '颊侧'], ['lingual', '舌侧']]) {
       siteChanges(changes, fdi, sideLabel, 'PD', `probing_depth_${side}`, a, b);
       siteChanges(changes, fdi, sideLabel, 'GM', `recession_${side}`, a, b);
-      boolChanges(changes, fdi, sideLabel, 'BOP', `bleeding_${side}`, a, b);
-      const supField = `suppuration_${side}`;
-      const aHasSup = Array.isArray(a[supField]);
-      const bHasSup = Array.isArray(b[supField]);
-      if (aHasSup || bHasSup) {
-        for (let i = 0; i < 3; i += 1) {
-          const oldV = aHasSup ? (a[supField][i] ? '有' : '无') : '未查';
-          const newV = bHasSup ? (b[supField][i] ? '有' : '无') : '未查';
-          if (oldV !== newV) {
-            changes.push({
-              path: `teeth.${fdi}.${supField}.${i}`,
-              label: `${fdi}牙 ${sideLabel} ${SITE_LABELS[i]}SUP`,
-              old: oldV,
-              new: newV,
-            });
-          }
-        }
-      }
+      triBoolChanges(changes, fdi, sideLabel, 'BOP', `bleeding_${side}`, a, b);
+      triBoolChanges(changes, fdi, sideLabel, 'SUP', `suppuration_${side}`, a, b);
       const av = a[`furcation_${side}`] || [];
       const bv = b[`furcation_${side}`] || [];
       for (let i = 0; i < Math.max(av.length, bv.length); i += 1) {
@@ -125,16 +116,16 @@ export function diffChartStates(before, after) {
         }
       }
     }
-    const av = a.plaque || [false, false, false, false];
-    const bv = b.plaque || [false, false, false, false];
+    const av = Array.isArray(a.plaque) ? a.plaque : [null, null, null, null];
+    const bv = Array.isArray(b.plaque) ? b.plaque : [null, null, null, null];
     for (let i = 0; i < 4; i += 1) {
-      const oldV = Boolean(av[i]);
-      const newV = Boolean(bv[i]);
+      const oldV = plaqueSiteLabel(av[i]);
+      const newV = plaqueSiteLabel(bv[i]);
       if (oldV !== newV) {
         changes.push({
           path: `teeth.${fdi}.plaque.${i}`,
           label: `${fdi}牙 ${PLAQUE_LABELS[i]}PI`,
-          old: oldV ? '有' : '无', new: newV ? '有' : '无',
+          old: oldV, new: newV,
         });
       }
     }

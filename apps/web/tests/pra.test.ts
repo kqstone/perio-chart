@@ -24,6 +24,38 @@ const baseStats: ExamStats = {
   recMaxLabel: '',
   psrSextants: Array.from({ length: 6 }, () => ({ score: 0, asterisk: false })),
   psrMax: 0,
+  bop: {
+    hasData: true,
+    recordedTeeth: 28,
+    positiveTeeth: 0,
+    positiveSites: 0,
+    totalSites: 168,
+    percent: 0,
+    buccalPositiveSites: 0,
+    buccalTotalSites: 84,
+    lingualPositiveSites: 0,
+    lingualTotalSites: 84,
+    upperPositiveSites: 0,
+    upperTotalSites: 84,
+    lowerPositiveSites: 0,
+    lowerTotalSites: 84,
+    natural: { recordedTeeth: 28, positiveSites: 0, totalSites: 168, percent: 0 },
+    implant: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+  },
+  pi: {
+    hasData: false,
+    recordedTeeth: 0,
+    positiveTeeth: 0,
+    positiveSites: 0,
+    totalSites: 0,
+    percent: null,
+    buccalPositiveSites: 0,
+    buccalTotalSites: 0,
+    lingualPositiveSites: 0,
+    lingualTotalSites: 0,
+    natural: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+    implant: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+  },
   ktw: {
     eligibleTeeth: 28,
     recordedTeeth: 0,
@@ -194,7 +226,7 @@ describe('computePra thresholds (Lang & Tonetti 2003)', () => {
     expect(settled.overall).toBe('high');
   });
 
-  it('hidden pd/bop make those PRA factors unrecorded', () => {
+  it('hidden pd/bop make those PRA factors unrecorded, and unexamined bop stays unset', () => {
     const pra = computePra(
       baseStats,
       { boneLossPercent: 30, smoking: 'none', systemic: 'none' },
@@ -208,6 +240,15 @@ describe('computePra thresholds (Lang & Tonetti 2003)', () => {
     expect(bop?.value).toBe('未录入');
     expect(pockets?.level).toBeNull();
     expect(pra.complete).toBe(false);
+
+    const unexaminedBop = computePra(
+      { ...baseStats, bopPercent: null, bop: { ...baseStats.bop, hasData: false, totalSites: 0, percent: null } },
+      { boneLossPercent: 10, smoking: 'none', systemic: 'none' },
+      '1990-01-01',
+      '2026-12-18',
+    );
+    expect(unexaminedBop.parameters[0]).toMatchObject({ key: 'bop', value: '未检查', level: null });
+    expect(unexaminedBop.complete).toBe(false);
   });
 
   it('next recall date adds months', () => {

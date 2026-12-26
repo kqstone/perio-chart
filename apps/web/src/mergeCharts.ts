@@ -8,12 +8,15 @@ import {
   isBlankTooth,
   isMolar,
   isUpperMolar,
+  normalizeBoolTriple,
   normalizeKtw,
   normalizePlaque,
   normalizeSuppurationTriple,
   normalizeVisibleItems,
+  type BoolTriple,
   type ChartData,
   type PerioItem,
+  type PlaqueQuad,
   type SiteTriple,
   type ToothData,
   type ToothType,
@@ -364,20 +367,29 @@ function mergeBoolTriple(params: {
   strategy: MergeStrategy;
   resolutions: Record<string, string>;
   conflicts: ConflictItem[];
-}): [boolean, boolean, boolean] {
+}): BoolTriple | null {
   const { fdi, side, dataField, activeSources, strategy, resolutions, conflicts } = params;
-  const result: [boolean, boolean, boolean] = [false, false, false];
-  // Only compare sources that actually have recorded data on this tooth;
-  // completely blank untouched teeth silently complement.
-  const examined = activeSources.filter((s) => !isBlankTooth(s.tooth));
-  if (examined.length === 0) return result;
-
-  for (let i = 0; i < 3; i += 1) {
-    const entries = examined.map(({ source, tooth, orderIndex }) => ({
+  // Only sources that actually examined BOP on this side participate;
+  // null/undefined stays unexamined (never silently treated as false).
+  const examined = activeSources
+    .map(({ source, tooth, orderIndex }) => ({
       sourceId: source.id,
       chartDate: source.chart_date,
       orderIndex,
-      value: Boolean(tooth[dataField][i]),
+      value: normalizeBoolTriple(tooth[dataField]),
+    }))
+    .filter((e): e is { sourceId: string; chartDate: string; orderIndex: number; value: BoolTriple } =>
+      e.value !== null,
+    );
+  if (examined.length === 0) return null;
+
+  const result: BoolTriple = [false, false, false];
+  for (let i = 0; i < 3; i += 1) {
+    const entries = examined.map((e) => ({
+      sourceId: e.sourceId,
+      chartDate: e.chartDate,
+      orderIndex: e.orderIndex,
+      value: Boolean(e.value[i]),
     }));
     const distinct = new Set(entries.map((e) => e.value));
     if (distinct.size === 1) {
@@ -411,19 +423,26 @@ function mergePlaque(params: {
   strategy: MergeStrategy;
   resolutions: Record<string, string>;
   conflicts: ConflictItem[];
-}): [boolean, boolean, boolean, boolean] {
+}): PlaqueQuad {
   const { fdi, activeSources, strategy, resolutions, conflicts } = params;
-  const result: [boolean, boolean, boolean, boolean] = [false, false, false, false];
-  const examined = activeSources.filter((s) => !isBlankTooth(s.tooth));
-  if (examined.length === 0) return result;
+  const result: PlaqueQuad = [null, null, null, null];
 
   for (let i = 0; i < 4; i += 1) {
-    const entries = examined.map(({ source, tooth, orderIndex }) => ({
-      sourceId: source.id,
-      chartDate: source.chart_date,
-      orderIndex,
-      value: normalizePlaque(tooth.plaque)[i],
-    }));
+    // Only sources that examined this specific PI site participate (null excluded).
+    const entries = activeSources
+      .map(({ source, tooth, orderIndex }) => ({
+        sourceId: source.id,
+        chartDate: source.chart_date,
+        orderIndex,
+        value: normalizePlaque(tooth.plaque)[i],
+      }))
+      .filter((e): e is { sourceId: string; chartDate: string; orderIndex: number; value: boolean } =>
+        e.value !== null,
+      );
+    if (entries.length === 0) {
+      result[i] = null;
+      continue;
+    }
     const distinct = new Set(entries.map((e) => e.value));
     if (distinct.size === 1) {
       result[i] = entries[0].value;
@@ -457,11 +476,11 @@ function mergeSupSideSources(params: {
   strategy: MergeStrategy;
   resolutions: Record<string, string>;
   conflicts: ConflictItem[];
-}): [boolean, boolean, boolean] | undefined {
+}): BoolTriple | null {
   const { fdi, side, activeSources, strategy, resolutions, conflicts } = params;
   const dataField = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
   // Only sources that actually examined SUP on this side participate;
-  // omitted/undefined stays unexamined (never silently treated as false).
+  // null/undefined stays unexamined (never silently treated as false).
   const examined = activeSources
     .map(({ source, tooth, orderIndex }) => ({
       sourceId: source.id,
@@ -469,10 +488,10 @@ function mergeSupSideSources(params: {
       orderIndex,
       value: normalizeSuppurationTriple(tooth[dataField]),
     }))
-    .filter((e): e is { sourceId: string; chartDate: string; orderIndex: number; value: [boolean, boolean, boolean] } =>
-      e.value !== undefined,
+    .filter((e): e is { sourceId: string; chartDate: string; orderIndex: number; value: BoolTriple } =>
+      e.value !== null,
     );
-  if (examined.length === 0) return undefined;
+  if (examined.length === 0) return null;
 
   const result: [boolean, boolean, boolean] = [false, false, false];
   for (let i = 0; i < 3; i += 1) {
@@ -846,9 +865,9 @@ export function deriveMerge(
       furcation_lingual,
       plaque,
       keratinized_tissue_width,
+      suppuration_buccal,
+      suppuration_lingual,
     };
-    if (suppuration_buccal !== undefined) mergedTooth.suppuration_buccal = suppuration_buccal;
-    if (suppuration_lingual !== undefined) mergedTooth.suppuration_lingual = suppuration_lingual;
     data[fdiKey] = mergedTooth;
   }
 

@@ -167,7 +167,7 @@ function getMaxToothPd(tooth: ToothData): number | null {
 }
 
 function hasAnyPlaque(tooth: ToothData): boolean {
-  return Array.isArray(tooth.plaque) && tooth.plaque.some(Boolean);
+  return Array.isArray(tooth.plaque) && tooth.plaque.some((v) => v !== null);
 }
 
 function formatMetricStat(label: string, teeth: readonly number[], includeList = true): string {
@@ -198,6 +198,7 @@ export function buildChartStructureSummary(chart: ChartData): string {
   const pdTeeth: number[] = [];
   const gmTeeth: number[] = [];
   const bopTeeth: number[] = [];
+  const supTeeth: number[] = [];
   const piTeeth: number[] = [];
   const mobTeeth: number[] = [];
   const furcTeeth: number[] = [];
@@ -248,8 +249,11 @@ export function buildChartStructureSummary(chart: ChartData): string {
     ) {
       gmTeeth.push(fdi);
     }
-    if (tooth.bleeding_buccal.some(Boolean) || tooth.bleeding_lingual.some(Boolean)) {
+    if (Array.isArray(tooth.bleeding_buccal) || Array.isArray(tooth.bleeding_lingual)) {
       bopTeeth.push(fdi);
+    }
+    if (Array.isArray(tooth.suppuration_buccal) || Array.isArray(tooth.suppuration_lingual)) {
+      supTeeth.push(fdi);
     }
     if (hasAnyPlaque(tooth)) {
       piTeeth.push(fdi);
@@ -278,7 +282,7 @@ export function buildChartStructureSummary(chart: ChartData): string {
     return [
       '状态:空表，全口32牙未录',
       '牙型:全部天然牙',
-      '指标:PD 0|GM 0|BOP 0|PI 0|MOB 0|FURC 0',
+      '指标:PD 0|GM 0|BOP 0|SUP 0|PI 0|MOB 0|FURC 0',
     ].join('\n');
   }
 
@@ -302,6 +306,7 @@ export function buildChartStructureSummary(chart: ChartData): string {
       formatMetricStat('PD', pdTeeth, withLists),
       formatMetricStat('GM', gmTeeth, withLists),
       formatMetricStat('BOP', bopTeeth, withLists),
+      formatMetricStat('SUP', supTeeth, withLists),
       formatMetricStat('PI', piTeeth, withLists),
       formatMetricStat('MOB', mobTeeth, withLists),
       formatMetricStat('FURC', furcTeeth, withLists),
