@@ -341,8 +341,8 @@ describe('importCompat flat.v3 mapping rules', () => {
     expect(data?.['18'].tooth_type).toBe('missing');
     expect(data?.['18'].probing_depth_buccal).toEqual([null, null, null]);
     expect(data?.['18'].recession_buccal).toEqual([null, null, null]);
-    expect(data?.['18'].bleeding_buccal).toEqual([false, false, false]);
-    expect(data?.['18'].plaque).toEqual([false, false, false, false]);
+    expect(data?.['18'].bleeding_buccal).toBeNull();
+    expect(data?.['18'].plaque).toEqual([null, null, null, null]);
     expect(data?.['18'].mobility).toBeNull();
     expect(data?.['18'].furcation_buccal).toBeNull();
     expect(data?.['18'].furcation_lingual).toBeNull();

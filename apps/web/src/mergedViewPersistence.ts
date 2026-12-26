@@ -192,7 +192,12 @@ export function validatePatientExportPackage(pkg: unknown): string | null {
   if (pkg.format !== 'perio-chart-patient-export') {
     return '不是有效的 perio-chart 患者导出文件';
   }
-  if (pkg.schema_version !== 1 && pkg.schema_version !== 2 && pkg.schema_version !== 3) {
+  if (
+    pkg.schema_version !== 1
+    && pkg.schema_version !== 2
+    && pkg.schema_version !== 3
+    && pkg.schema_version !== 4
+  ) {
     return '不是有效的 perio-chart 患者导出文件';
   }
   if (!Array.isArray(pkg.patients) || pkg.patients.length === 0) {
@@ -215,7 +220,7 @@ export function validatePatientExportPackage(pkg: unknown): string | null {
         }
         exportIds.add(chart.export_id);
       }
-      if (pkg.schema_version === 3 && isRecord(chart.data)) {
+      if ((pkg.schema_version === 3 || pkg.schema_version === 4) && isRecord(chart.data)) {
         for (const [fdi, tooth] of Object.entries(chart.data)) {
           if (!isRecord(tooth)) continue;
           if ('keratinized_tissue_width' in tooth && tooth.keratinized_tissue_width !== null && tooth.keratinized_tissue_width !== undefined) {
@@ -225,10 +230,26 @@ export function validatePatientExportPackage(pkg: unknown): string | null {
             }
           }
           for (const field of ['suppuration_buccal', 'suppuration_lingual'] as const) {
-            if (field in tooth && tooth[field] !== undefined) {
+            if (field in tooth && tooth[field] !== null && tooth[field] !== undefined) {
               const arr = tooth[field];
               if (!Array.isArray(arr) || arr.length !== 3 || !arr.every((v) => typeof v === 'boolean')) {
-                return `导出文件中牙位 ${fdi} 的溢脓（${field}）须为 3 个布尔值`;
+                return `导出文件中牙位 ${fdi} 的溢脓（${field}）须为 3 个布尔值或 null`;
+              }
+            }
+          }
+          if (pkg.schema_version === 4) {
+            for (const field of ['bleeding_buccal', 'bleeding_lingual'] as const) {
+              if (field in tooth && tooth[field] !== null && tooth[field] !== undefined) {
+                const arr = tooth[field];
+                if (!Array.isArray(arr) || arr.length !== 3 || !arr.every((v) => typeof v === 'boolean')) {
+                  return `导出文件中牙位 ${fdi} 的探诊出血（${field}）须为 3 个布尔值或 null`;
+                }
+              }
+            }
+            if ('plaque' in tooth && tooth.plaque !== null && tooth.plaque !== undefined) {
+              const arr = tooth.plaque;
+              if (!Array.isArray(arr) || arr.length !== 4 || !arr.every((v) => v === null || typeof v === 'boolean')) {
+                return `导出文件中牙位 ${fdi} 的菌斑（plaque）须为 4 个布尔值或 null`;
               }
             }
           }

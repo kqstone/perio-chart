@@ -54,11 +54,27 @@ describe('deriveMerge', () => {
     expect(result.defaultDisplayDate).toBe('2026-11-01');
     expect(result.data['16'].probing_depth_buccal).toEqual([4, 5, 3]);
     expect(result.data['16'].recession_buccal).toEqual([1, -1, 0]);
+    expect(result.data['16'].bleeding_buccal).toEqual([true, false, false]);
+    expect(result.data['16'].bleeding_lingual).toBeNull();
     expect(result.data['26'].probing_depth_buccal).toEqual([3, 3, 3]);
     expect(result.data['26'].bleeding_buccal).toEqual([false, true, false]);
-    // Both charts examined 16, so BOP MB (true vs false) IS a conflict;
-    // only chart b examined 26, so 26 BOP is silently complemented with no conflict.
-    expect(result.conflicts.map((c) => c.key)).toEqual(['16.bop.buccal.0']);
+    // Chart b did NOT examine BOP on 16 (null), so 16 BOP is silently complemented with no conflict.
+    expect(result.conflicts).toEqual([]);
+
+    // When chart b EXPLICITLY examines 16 bleeding_buccal as all-negative, BOP MB IS a conflict.
+    const bExamined = makeChart('b', '2026-12-01', {
+      '16': {
+        probing_depth_buccal: [null, 5, 3],
+        recession_buccal: [null, -1, 0],
+        bleeding_buccal: [false, false, false],
+      },
+      '26': {
+        probing_depth_buccal: [3, 3, 3],
+        bleeding_buccal: [false, true, false],
+      },
+    });
+    const conflictResult = deriveMerge([bExamined, a], 'worst');
+    expect(conflictResult.conflicts.map((c) => c.key)).toEqual(['16.bop.buccal.0']);
   });
 
   it('resolves PD/GM/BOP/PI/MOB/FURC with worst, latest, and earliest strategies', () => {

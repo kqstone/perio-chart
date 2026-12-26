@@ -1870,6 +1870,21 @@ body { background: #f8fafc; }
   transform: rotate(45deg);
 }
 .mc-dot-pi { background: #f59e0b; }
+.mc-unexamined {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  display: inline-block;
+}
+.mc-unexamined-sup {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.mc-unexamined-pi {
+  border-radius: 2px;
+}
 
 .mc-furc-row {
   width: 100%;
