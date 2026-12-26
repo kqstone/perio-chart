@@ -30,15 +30,17 @@ def _default_blank_tooth(tooth_type: str = "natural") -> dict[str, Any]:
         "tooth_type": tooth_type,
         "mobility": None,
         "probing_depth_buccal": [None, None, None],
-        "bleeding_buccal": [False, False, False],
+        "bleeding_buccal": None,
         "recession_buccal": [None, None, None],
         "probing_depth_lingual": [None, None, None],
-        "bleeding_lingual": [False, False, False],
+        "bleeding_lingual": None,
         "recession_lingual": [None, None, None],
         "furcation_buccal": None,
         "furcation_lingual": None,
-        "plaque": [False, False, False, False],
+        "plaque": [None, None, None, None],
         "keratinized_tissue_width": None,
+        "suppuration_buccal": None,
+        "suppuration_lingual": None,
     }
 
 
@@ -61,7 +63,7 @@ def apply_inherited_tooth_types(
 
 
 def validate_chart_data_metrics(data: dict[str, Any]) -> dict[str, Any]:
-    """Validate optional KTW/SUP fields on ToothData entries without rejecting legacy shapes."""
+    """Validate optional KTW/BOP/SUP/PI fields on ToothData entries without rejecting legacy shapes."""
     for fdi, tooth in data.items():
         if not isinstance(tooth, dict):
             continue
@@ -72,7 +74,12 @@ def validate_chart_data_metrics(data: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError(
                         f"牙位 {fdi} 的 keratinized_tissue_width 须为 0-15 整数或 null"
                     )
-        for field in ("suppuration_buccal", "suppuration_lingual"):
+        for field in (
+            "bleeding_buccal",
+            "bleeding_lingual",
+            "suppuration_buccal",
+            "suppuration_lingual",
+        ):
             if field in tooth:
                 val = tooth[field]
                 if val is not None:
@@ -81,7 +88,16 @@ def validate_chart_data_metrics(data: dict[str, Any]) -> dict[str, Any]:
                         or len(val) != 3
                         or not all(isinstance(item, bool) for item in val)
                     ):
-                        raise ValueError(f"牙位 {fdi} 的 {field} 须为长度为 3 的布尔数组")
+                        raise ValueError(f"牙位 {fdi} 的 {field} 须为长度为 3 的布尔数组或 null")
+        if "plaque" in tooth:
+            plq = tooth["plaque"]
+            if plq is not None:
+                if (
+                    not isinstance(plq, list)
+                    or len(plq) != 4
+                    or not all(item is None or isinstance(item, bool) for item in plq)
+                ):
+                    raise ValueError(f"牙位 {fdi} 的 plaque 须为长度为 4 的布尔或 null 数组")
     return data
 
 
@@ -89,13 +105,12 @@ def preserve_optional_metric_fields(
     existing_data: Optional[dict[str, Any]],
     incoming_data: dict[str, Any],
 ) -> dict[str, Any]:
-    """Protect KTW/SUP from being silently wiped by older clients omitting unknown keys.
+    """Protect optional/new metrics from being silently wiped by older clients omitting unknown keys.
 
-    - Missing teeth (`tooth_type == 'missing'`) are NOT preserved (missing clears KTW/SUP).
-    - Explicit `keratinized_tissue_width: null` clears KTW; omitted key keeps existing value.
-    - Explicit `suppuration_*: null` clears SUP back to omitted (unexamined) and drops the null key;
-      omitted key keeps existing array (note: an old client cannot be distinguished from a client
-      that omits SUP intentionally without an explicit null sentinel or client-version header).
+    - Missing teeth (`tooth_type == 'missing'`) are NOT preserved (missing clears KTW/BOP/SUP/PI).
+    - Explicit `null` is preserved as `null` (unified unrecorded/unexamined representation;
+      never popped or deleted).
+    - Omitted key (not present in incoming tooth dict) preserves the existing stored value.
     """
     if not isinstance(existing_data, dict):
         return incoming_data
@@ -110,15 +125,15 @@ def preserve_optional_metric_fields(
         if isinstance(old_tooth, dict) and not is_missing:
             if "keratinized_tissue_width" not in next_tooth and "keratinized_tissue_width" in old_tooth:
                 next_tooth["keratinized_tissue_width"] = old_tooth["keratinized_tissue_width"]
-            for field in ("suppuration_buccal", "suppuration_lingual"):
-                if field in next_tooth and next_tooth[field] is None:
-                    next_tooth.pop(field, None)
-                elif field not in next_tooth and isinstance(old_tooth.get(field), list):
+            for field in (
+                "bleeding_buccal",
+                "bleeding_lingual",
+                "suppuration_buccal",
+                "suppuration_lingual",
+                "plaque",
+            ):
+                if field not in next_tooth and isinstance(old_tooth.get(field), list):
                     next_tooth[field] = list(old_tooth[field])
-        else:
-            for field in ("suppuration_buccal", "suppuration_lingual"):
-                if field in next_tooth and next_tooth[field] is None:
-                    next_tooth.pop(field, None)
         merged[fdi] = next_tooth
     return merged
 
@@ -296,7 +311,7 @@ class ExportedPatient(BaseModel):
 
 class PatientExportPackage(BaseModel):
     format: Literal["perio-chart-patient-export"] = "perio-chart-patient-export"
-    schema_version: Literal[1, 2, 3] = 1
+    schema_version: Literal[1, 2, 3, 4] = 1
     exported_at: Optional[str] = None
     patients: list[ExportedPatient] = Field(min_length=1, max_length=500)
 

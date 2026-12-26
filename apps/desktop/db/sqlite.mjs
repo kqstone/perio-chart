@@ -39,15 +39,17 @@ function defaultBlankTooth(toothType = 'natural') {
     tooth_type: toothType,
     mobility: null,
     probing_depth_buccal: [null, null, null],
-    bleeding_buccal: [false, false, false],
+    bleeding_buccal: null,
     recession_buccal: [null, null, null],
     probing_depth_lingual: [null, null, null],
-    bleeding_lingual: [false, false, false],
+    bleeding_lingual: null,
     recession_lingual: [null, null, null],
     furcation_buccal: null,
     furcation_lingual: null,
-    plaque: [false, false, false, false],
+    plaque: [null, null, null, null],
     keratinized_tissue_width: null,
+    suppuration_buccal: null,
+    suppuration_lingual: null,
   };
 }
 
@@ -1004,7 +1006,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         };
       });
       return {
-        format: 'perio-chart-patient-export', schema_version: 3,
+        format: 'perio-chart-patient-export', schema_version: 4,
         exported_at: nowIso(), patients,
       };
     },
@@ -1012,10 +1014,10 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
     patientsBatchImport(payload) {
       const pkg = payload?.package;
       const strategy = payload?.conflict_strategy || 'skip';
-      // v2/v3 carry merged_views via package-local export_id refs;
+      // v2/v3/v4 carry merged_views via package-local export_id refs;
       // v1 (no merged_views / export_id) imports charts only.
       if (!pkg || pkg.format !== 'perio-chart-patient-export'
-          || ![1, 2, 3].includes(pkg.schema_version)
+          || ![1, 2, 3, 4].includes(pkg.schema_version)
           || !Array.isArray(pkg.patients) || !pkg.patients.length) {
         throw new Error('导入文件格式不正确');
       }

@@ -53,7 +53,7 @@ test('desktop store preserves KTW (null vs 0 vs 15) and SUP (omitted vs all-fals
     assert.equal(loaded.data['26'].keratinized_tissue_width, 2);
 
     const exported = store.patientsBatchExport([p.id]);
-    assert.equal(exported.schema_version, 3);
+    assert.equal(exported.schema_version, 4);
     assert.equal(exported.patients[0].charts[0].data['16'].keratinized_tissue_width, 0);
 
     // Import v3 back under a new record_no
@@ -92,11 +92,11 @@ test('desktop store preserves KTW (null vs 0 vs 15) and SUP (omitted vs all-fals
     });
     assert.equal(store.patientsList('SYN-DSK-V2').total, 1);
 
-    // Reject unknown version 4
+    // Reject unknown version 5
     assert.throws(() => store.patientsBatchImport({
       package: {
         format: 'perio-chart-patient-export',
-        schema_version: 4,
+        schema_version: 5,
         patients: [{ record_no: 'X', name: 'X', charts: [] }],
       },
       conflict_strategy: 'skip',

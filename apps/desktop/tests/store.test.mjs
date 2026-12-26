@@ -337,15 +337,17 @@ test('chartsCreate inherit_tooth_types overlays only valid tooth_type from lates
     tooth_type: 'natural',
     mobility: null,
     probing_depth_buccal: [null, null, null],
-    bleeding_buccal: [false, false, false],
+    bleeding_buccal: null,
     recession_buccal: [null, null, null],
     probing_depth_lingual: [null, null, null],
-    bleeding_lingual: [false, false, false],
+    bleeding_lingual: null,
     recession_lingual: [null, null, null],
     furcation_buccal: null,
     furcation_lingual: null,
-    plaque: [false, false, false, false],
+    plaque: [null, null, null, null],
     keratinized_tissue_width: null,
+    suppuration_buccal: null,
+    suppuration_lingual: null,
   });
   const makeBlankChart = () => Object.fromEntries(allFdi.map((fdi) => [fdi, makeBlankTooth()]));
 
@@ -431,17 +433,17 @@ test('chartsCreate inherit_tooth_types overlays only valid tooth_type from lates
     const tData = inherited.data[fdi];
     assert.deepEqual(tData.probing_depth_buccal, [null, null, null]);
     assert.deepEqual(tData.probing_depth_lingual, [null, null, null]);
-    assert.deepEqual(tData.bleeding_buccal, [false, false, false]);
-    assert.deepEqual(tData.bleeding_lingual, [false, false, false]);
+    assert.equal(tData.bleeding_buccal, null);
+    assert.equal(tData.bleeding_lingual, null);
     assert.deepEqual(tData.recession_buccal, [null, null, null]);
     assert.deepEqual(tData.recession_lingual, [null, null, null]);
-    assert.deepEqual(tData.plaque, [false, false, false, false]);
+    assert.deepEqual(tData.plaque, [null, null, null, null]);
     assert.equal(tData.mobility, null);
     assert.equal(tData.furcation_buccal, null);
     assert.equal(tData.furcation_lingual, null);
     assert.equal(tData.keratinized_tissue_width, null);
-    assert.equal('suppuration_buccal' in tData, false);
-    assert.equal('suppuration_lingual' in tData, false);
+    assert.equal(tData.suppuration_buccal, null);
+    assert.equal(tData.suppuration_lingual, null);
   }
 
   // Without inherit_tooth_types: all teeth remain natural.

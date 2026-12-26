@@ -262,15 +262,17 @@ async def test_create_chart_inherit_tooth_types(client):
             "tooth_type": "natural",
             "mobility": None,
             "probing_depth_buccal": [None, None, None],
-            "bleeding_buccal": [False, False, False],
+            "bleeding_buccal": None,
             "recession_buccal": [None, None, None],
             "probing_depth_lingual": [None, None, None],
-            "bleeding_lingual": [False, False, False],
+            "bleeding_lingual": None,
             "recession_lingual": [None, None, None],
             "furcation_buccal": None,
             "furcation_lingual": None,
-            "plaque": [False, False, False, False],
+            "plaque": [None, None, None, None],
             "keratinized_tissue_width": None,
+            "suppuration_buccal": None,
+            "suppuration_lingual": None,
         }
 
     def blank_chart():
@@ -335,13 +337,15 @@ async def test_create_chart_inherit_tooth_types(client):
     assert "99" not in inherited
     for fdi in ("18", "16", "26"):
         assert inherited[fdi]["probing_depth_buccal"] == [None, None, None]
-        assert inherited[fdi]["bleeding_buccal"] == [False, False, False]
+        assert inherited[fdi]["bleeding_buccal"] is None
+        assert inherited[fdi]["bleeding_lingual"] is None
         assert inherited[fdi]["recession_buccal"] == [None, None, None]
-        assert inherited[fdi]["plaque"] == [False, False, False, False]
+        assert inherited[fdi]["plaque"] == [None, None, None, None]
         assert inherited[fdi]["mobility"] is None
         assert inherited[fdi]["furcation_buccal"] is None
         assert inherited[fdi]["keratinized_tissue_width"] is None
-        assert "suppuration_buccal" not in inherited[fdi]
+        assert inherited[fdi]["suppuration_buccal"] is None
+        assert inherited[fdi]["suppuration_lingual"] is None
 
     # Without inherit_tooth_types: all teeth stay natural.
     res = await client.post(

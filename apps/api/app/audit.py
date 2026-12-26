@@ -79,21 +79,31 @@ def _site_changes(changes: list, fdi: str, side_label: str, metric: str, field: 
             )
 
 
-def _bool_changes(changes: list, fdi: str, side_label: str, metric: str, field: str, a: dict, b: dict):
-    av = _as_list(a.get(field), [False, False, False])
-    bv = _as_list(b.get(field), [False, False, False])
+def _tri_bool_changes(changes: list, fdi: str, side_label: str, metric: str, field: str, a: dict, b: dict):
+    a_has = isinstance(a.get(field), list)
+    b_has = isinstance(b.get(field), list)
+    if not a_has and not b_has:
+        return
+    av = a.get(field) if a_has else []
+    bv = b.get(field) if b_has else []
     for i in range(3):
-        old = bool(av[i]) if i < len(av) else False
-        new = bool(bv[i]) if i < len(bv) else False
+        old = ("有" if (i < len(av) and av[i]) else "无") if a_has else "未查"
+        new = ("有" if (i < len(bv) and bv[i]) else "无") if b_has else "未查"
         if old != new:
             changes.append(
                 {
                     "path": f"teeth.{fdi}.{field}.{i}",
                     "label": f"{fdi}牙 {side_label} {SITE_LABELS[i]}{metric}",
-                    "old": "有" if old else "无",
-                    "new": "有" if new else "无",
+                    "old": old,
+                    "new": new,
                 }
             )
+
+
+def _plaque_site_label(value: Any) -> str:
+    if value is None:
+        return "未查"
+    return "有" if bool(value) else "无"
 
 
 def chart_state(chart: Chart) -> dict:
@@ -196,25 +206,8 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
         for side, side_label in (("buccal", "颊侧"), ("lingual", "舌侧")):
             _site_changes(changes, fdi, side_label, "PD", f"probing_depth_{side}", a, b)
             _site_changes(changes, fdi, side_label, "GM", f"recession_{side}", a, b)
-            _bool_changes(changes, fdi, side_label, "BOP", f"bleeding_{side}", a, b)
-            sup_field = f"suppuration_{side}"
-            a_has_sup = isinstance(a.get(sup_field), list)
-            b_has_sup = isinstance(b.get(sup_field), list)
-            if a_has_sup or b_has_sup:
-                av_sup = a.get(sup_field) if a_has_sup else []
-                bv_sup = b.get(sup_field) if b_has_sup else []
-                for i in range(3):
-                    old_sup = ("有" if (i < len(av_sup) and av_sup[i]) else "无") if a_has_sup else "未查"
-                    new_sup = ("有" if (i < len(bv_sup) and bv_sup[i]) else "无") if b_has_sup else "未查"
-                    if old_sup != new_sup:
-                        changes.append(
-                            {
-                                "path": f"teeth.{fdi}.{sup_field}.{i}",
-                                "label": f"{fdi}牙 {side_label} {SITE_LABELS[i]}SUP",
-                                "old": old_sup,
-                                "new": new_sup,
-                            }
-                        )
+            _tri_bool_changes(changes, fdi, side_label, "BOP", f"bleeding_{side}", a, b)
+            _tri_bool_changes(changes, fdi, side_label, "SUP", f"suppuration_{side}", a, b)
             av = _as_list(a.get(f"furcation_{side}"), [])
             bv = _as_list(b.get(f"furcation_{side}"), [])
             for i in range(max(len(av), len(bv))):
@@ -229,18 +222,18 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
                             "new": new,
                         }
                     )
-        av = _as_list(a.get("plaque"), [False, False, False, False])
-        bv = _as_list(b.get("plaque"), [False, False, False, False])
+        av = _as_list(a.get("plaque"), [None, None, None, None])
+        bv = _as_list(b.get("plaque"), [None, None, None, None])
         for i in range(4):
-            old = bool(av[i]) if i < len(av) else False
-            new = bool(bv[i]) if i < len(bv) else False
+            old = _plaque_site_label(av[i] if i < len(av) else None)
+            new = _plaque_site_label(bv[i] if i < len(bv) else None)
             if old != new:
                 changes.append(
                     {
                         "path": f"teeth.{fdi}.plaque.{i}",
                         "label": f"{fdi}牙 {PLAQUE_LABELS[i]}PI",
-                        "old": "有" if old else "无",
-                        "new": "有" if new else "无",
+                        "old": old,
+                        "new": new,
                     }
                 )
     return changes
