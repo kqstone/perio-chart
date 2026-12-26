@@ -34,7 +34,7 @@ export interface BuildPerioPromptOptions {
 
 /** Build the system prompt instructing the LLM to emit compact PerioChart DSL v2 lines. */
 export function buildPerioLlmSystemPrompt(options?: BuildPerioPromptOptions): string {
-  const enableRandom = options?.enableRandom !== false;
+  const enableRandom = options?.enableRandom === true;
   const constraints: string[] = [];
   if (options?.uiScopeTeeth && options.uiScopeTeeth.length > 0) {
     constraints.push(

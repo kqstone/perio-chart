@@ -677,7 +677,7 @@ describe('relative delta (+= / -=)', () => {
   });
 
   it('prompt teaches relative delta and forbids absolute conversion', () => {
-    const prompt = buildPerioLlmSystemPrompt({ incremental: true });
+    const prompt = buildPerioLlmSystemPrompt({ incremental: true, enableRandom: true });
     expect(prompt).toContain('@OVR PD: 11 ALL -= 1-4~s');
     expect(prompt).toContain('严禁自行猜测原值并换算成绝对值区间');
   });

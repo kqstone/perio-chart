@@ -63,17 +63,22 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
     setDslText(serializeChartToDsl(currentChart));
   };
 
+  const resetAndClose = () => {
+    setDslText('');
+    setMode('incremental');
+    onClose();
+  };
+
   const handleApply = () => {
     if (!preview || !canApply) return;
     onApply(preview.chartData, preview);
-    setDslText('');
-    onClose();
+    resetAndClose();
   };
 
   return (
     <Modal
       open={open}
-      onCancel={onClose}
+      onCancel={resetAndClose}
       title={(
         <Space size={6}>
           <ThunderboltOutlined />
@@ -86,7 +91,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
         <Button key="load" icon={<CopyOutlined />} onClick={handleLoadCurrent}>
           导出当前表为 DSL
         </Button>,
-        <Button key="cancel" onClick={onClose}>
+        <Button key="cancel" onClick={resetAndClose}>
           取消
         </Button>,
         <Button

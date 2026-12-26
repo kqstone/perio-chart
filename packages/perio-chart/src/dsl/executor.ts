@@ -4,7 +4,6 @@ import {
   normalizeBoolTriple,
   normalizePlaque,
   type BoolTriple,
-  type ChartData,
   type PlaqueQuad,
   type ToothData,
 } from '../types';
@@ -69,6 +68,35 @@ function compareBool(actual: boolean, op: DslCompareOp, expected: boolean): bool
   return actual === expected;
 }
 
+function matchNumbers(vals: Array<number | null | undefined>, op: DslCompareOp, expected: number): boolean {
+  const present = vals.filter((v): v is number => v != null);
+  if (present.length === 0) return false;
+  return op === '!='
+    ? present.every((v) => compareNumber(v, op, expected))
+    : present.some((v) => compareNumber(v, op, expected));
+}
+
+function matchBools(vals: Array<boolean | null | undefined>, op: DslCompareOp, expected: boolean): boolean {
+  const present = vals.filter((v): v is boolean => v !== null && v !== undefined);
+  if (present.length === 0) return false;
+  return op === '!='
+    ? present.every((v) => compareBool(v, op, expected))
+    : present.some((v) => compareBool(v, op, expected));
+}
+
+function siteToPlaqueIndex(site: SiteCoord): 0 | 1 | 2 | 3 {
+  if (site.index === 0) return 0; // mesial
+  if (site.index === 2) return 2; // distal
+  return site.side === 'buccal' ? 1 : 3; // buccal mid / lingual mid
+}
+
+function plaqueIndexToSites(plqIdx: 0 | 1 | 2 | 3): SiteCoord[] {
+  if (plqIdx === 0) return [{ side: 'buccal', index: 0 }, { side: 'lingual', index: 0 }];
+  if (plqIdx === 1) return [{ side: 'buccal', index: 1 }];
+  if (plqIdx === 2) return [{ side: 'buccal', index: 2 }, { side: 'lingual', index: 2 }];
+  return [{ side: 'lingual', index: 1 }];
+}
+
 function evalConditionAtSite(
   tooth: ToothData,
   cond: DslWhereCondition,
@@ -79,23 +107,34 @@ function evalConditionAtSite(
       const vals = site
         ? [site.side === 'buccal' ? tooth.probing_depth_buccal[site.index] : tooth.probing_depth_lingual[site.index]]
         : [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual];
-      return vals.some((v) => v != null && compareNumber(v, cond.op, Number(cond.value)));
+      return matchNumbers(vals, cond.op, Number(cond.value));
     }
     case 'GM': {
       const vals = site
         ? [site.side === 'buccal' ? tooth.recession_buccal[site.index] : tooth.recession_lingual[site.index]]
         : [...tooth.recession_buccal, ...tooth.recession_lingual];
-      return vals.some((v) => v != null && compareNumber(v, cond.op, Number(cond.value)));
+      return matchNumbers(vals, cond.op, Number(cond.value));
     }
     case 'KTW':
       return tooth.keratinized_tissue_width != null && compareNumber(tooth.keratinized_tissue_width, cond.op, Number(cond.value));
     case 'MOB':
       return tooth.mobility != null && compareNumber(tooth.mobility, cond.op, Number(cond.value));
     case 'FURC': {
-      const grades = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])].filter(
-        (v): v is number => v != null,
-      );
-      return grades.some((g) => compareNumber(g, cond.op, Number(cond.value)));
+      let grades: Array<number | null | undefined>;
+      if (site) {
+        if (site.side === 'buccal') {
+          grades = tooth.furcation_buccal ?? [];
+        } else if (tooth.furcation_lingual && tooth.furcation_lingual.length === 2) {
+          if (site.index === 0) grades = [tooth.furcation_lingual[0]];
+          else if (site.index === 2) grades = [tooth.furcation_lingual[1]];
+          else grades = [];
+        } else {
+          grades = tooth.furcation_lingual ?? [];
+        }
+      } else {
+        grades = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
+      }
+      return matchNumbers(grades, cond.op, Number(cond.value));
     }
     case 'BOP': {
       if (site) {
@@ -106,7 +145,7 @@ function evalConditionAtSite(
       const all: boolean[] = [];
       if (Array.isArray(tooth.bleeding_buccal)) all.push(...tooth.bleeding_buccal);
       if (Array.isArray(tooth.bleeding_lingual)) all.push(...tooth.bleeding_lingual);
-      return all.length > 0 && all.some((v) => compareBool(v, cond.op, Boolean(cond.value)));
+      return matchBools(all, cond.op, Boolean(cond.value));
     }
     case 'SUP': {
       if (site) {
@@ -117,11 +156,15 @@ function evalConditionAtSite(
       const all: boolean[] = [];
       if (Array.isArray(tooth.suppuration_buccal)) all.push(...tooth.suppuration_buccal);
       if (Array.isArray(tooth.suppuration_lingual)) all.push(...tooth.suppuration_lingual);
-      return all.length > 0 && all.some((v) => compareBool(v, cond.op, Boolean(cond.value)));
+      return matchBools(all, cond.op, Boolean(cond.value));
     }
     case 'PI': {
       const plq = normalizePlaque(tooth.plaque);
-      return plq.some((v) => v !== null && compareBool(v, cond.op, Boolean(cond.value)));
+      if (site) {
+        const v = plq[siteToPlaqueIndex(site)];
+        return v !== null && compareBool(v, cond.op, Boolean(cond.value));
+      }
+      return matchBools(plq, cond.op, Boolean(cond.value));
     }
   }
 }
@@ -129,13 +172,6 @@ function evalConditionAtSite(
 function matchesWhere(tooth: ToothData, where: DslWhereClause | undefined, site?: SiteCoord): boolean {
   if (!where || where.conditions.length === 0) return true;
   return where.conditions.every((cond) => evalConditionAtSite(tooth, cond, site));
-}
-
-function plaqueIndexToSite(plqIdx: 0 | 1 | 2 | 3): SiteCoord {
-  if (plqIdx === 0) return { side: 'buccal', index: 0 };
-  if (plqIdx === 1) return { side: 'buccal', index: 1 };
-  if (plqIdx === 2) return { side: 'buccal', index: 2 };
-  return { side: 'lingual', index: 1 };
 }
 
 /** Resolve and apply periodontal DSL onto a base ChartData with clinical safety gates and patch IR. */
@@ -373,6 +409,10 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   // Track explicitly touched PD/GM sites so defaults/auto-fill never overwrite explicit clears.
   const assignedPdSites = new Set<string>();
   const assignedGmSites = new Set<string>();
+  // Delta sites skipped for lacking a base value must NOT block explicit *_DEFAULT rules,
+  // but should still prevent automatic B/A fill from fabricating values into empty sites.
+  const deltaSkippedPdSites = new Set<string>();
+  const deltaSkippedGmSites = new Set<string>();
 
   const writeDepthSite = (
     tooth: ToothData,
@@ -478,6 +518,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       line?: number;
     }>,
     assigned: Set<string>,
+    deltaSkipped: Set<string>,
   ) => {
     const label = field === 'REC' ? 'GM' : 'PD';
     for (const rule of rules) {
@@ -507,8 +548,12 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           let applied = 0;
           for (const site of rule.sites) {
             if (!matchesWhere(tooth, rule.where, site)) continue;
-            if (applyDeltaSite(tooth, fdi, field, site, rule.value, line)) applied += 1;
-            assigned.add(`${fdi}.${site.side}.${site.index}`);
+            if (applyDeltaSite(tooth, fdi, field, site, rule.value, line)) {
+              applied += 1;
+              assigned.add(`${fdi}.${site.side}.${site.index}`);
+            } else {
+              deltaSkipped.add(`${fdi}.${site.side}.${site.index}`);
+            }
           }
           if (applied === 0 && !rule.where) noteDeltaNoBase(line, fdi, label);
           changed = applied > 0;
@@ -575,7 +620,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
 
   // 2. PD & 3. REC / GM
   if (scopeFieldsSet.has('PD')) {
-    applyDepthRules('PD', program.pdRules, assignedPdSites);
+    applyDepthRules('PD', program.pdRules, assignedPdSites, deltaSkippedPdSites);
   } else if (program.pdRules.length > 0 || program.defaults.pd !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
@@ -586,7 +631,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   }
 
   if (scopeFieldsSet.has('REC')) {
-    applyDepthRules('REC', program.recRules, assignedGmSites);
+    applyDepthRules('REC', program.recRules, assignedGmSites, deltaSkippedGmSites);
   } else if (program.recRules.length > 0 || program.defaults.gm !== null) {
     pushDiagnostic(diagnostics, warnings, {
       code: 'OUT_OF_SCOPE',
@@ -737,7 +782,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
         let changed = false;
         for (const op of ops) {
           for (const idx of op.plaque) {
-            if (!matchesWhere(tooth, rule.where, plaqueIndexToSite(idx))) continue;
+            if (!plaqueIndexToSites(idx).some((s) => matchesWhere(tooth, rule.where, s))) continue;
             if (op.isClear) {
               if (mode === 'keep' && nextPlaque[idx] !== null) {
                 noteKeepSkipped(line, fdi, 'PI');
@@ -1026,7 +1071,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           continue;
         }
         if (rule.isClear) {
-          for (const side of ['buccal', 'lingual'] as const) {
+          const sidesToClear = new Set(rule.sites.map((s) => s.side));
+          for (const side of sidesToClear) {
             const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
             if (mode === 'keep' && Array.isArray(tooth[field])) {
               noteKeepSkipped(line, fdi, 'SUP');
@@ -1041,9 +1087,17 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
           continue;
         }
         if (rule.isAllNegative) {
-          if (!matchesWhere(tooth, rule.where)) continue;
+          const sidesToApply = new Set(rule.sites.map((s) => s.side));
           let changed = false;
-          for (const side of ['buccal', 'lingual'] as const) {
+          for (const side of sidesToApply) {
+            if (
+              rule.where &&
+              ![0, 1, 2].some((idx) =>
+                matchesWhere(tooth, rule.where, { side, index: idx as 0 | 1 | 2 }),
+              )
+            ) {
+              continue;
+            }
             const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
             const existing = normalizeBoolTriple(tooth[field]);
             if (existing && mode === 'keep') {
@@ -1131,16 +1185,6 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       }
     }
     return filled;
-  };
-
-  const furcationHasBlankEntrance = (fdi: number): boolean => {
-    if (isSkipped(fdi, 'FI')) return false;
-    const tooth = chartData[String(fdi)];
-    if (!tooth || !isMolar(fdi)) return false;
-    if (NON_PROBABLE_TYPES.has(tooth.tooth_type) || tooth.tooth_type === 'implant') return false;
-    const buccalBlank = !tooth.furcation_buccal || tooth.furcation_buccal.some((v) => v == null);
-    const lingualBlank = !tooth.furcation_lingual || tooth.furcation_lingual.some((v) => v == null);
-    return buccalBlank || lingualBlank;
   };
 
   const mentionedFieldsByTooth = new Map<number, Set<PerioDslField>>();
@@ -1292,6 +1336,7 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
   const enableAutoFillB =
     options.autoFillMentionedSites ?? hasRandomCapableExt;
 
+  const autoFillPdBlocked = new Set([...assignedPdSites, ...deltaSkippedPdSites]);
   let mentionedSitesFilled = 0;
   if (enableAutoFillB) {
     for (const [fdi, fields] of mentionedFieldsByTooth) {
@@ -1299,9 +1344,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
       let filled = 0;
       if (fields.has('PD') && autoFillPdDefault) {
-        filled += fillEmptyDepthSites(fdi, 'PD', autoFillPdDefault, assignedPdSites);
+        filled += fillEmptyDepthSites(fdi, 'PD', autoFillPdDefault, autoFillPdBlocked);
       }
-      if (fields.has('FI') && furcationHasBlankEntrance(fdi)) filled += 1;
       if (filled > 0) {
         mentionedSitesFilled += filled;
         affectedTeethSet.add(fdi);
@@ -1318,10 +1362,8 @@ export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}
       if (!isToothEmpty(tooth)) continue;
       let filled = 0;
       if (involvedFields.has('PD') && autoFillPdDefault) {
-        filled += fillEmptyDepthSites(fdi, 'PD', autoFillPdDefault, assignedPdSites);
+        filled += fillEmptyDepthSites(fdi, 'PD', autoFillPdDefault, autoFillPdBlocked);
       }
-      if (involvedFields.has('TM') && !isSkipped(fdi, 'TM') && tooth.mobility == null) filled += 1;
-      if (involvedFields.has('FI') && furcationHasBlankEntrance(fdi)) filled += 1;
       if (filled > 0) {
         unmentionedTeethFilled += 1;
         affectedTeethSet.add(fdi);

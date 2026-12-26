@@ -196,6 +196,7 @@ describe('perioRuleDsl', () => {
       currentChart: base,
       autoFillUnmentionedTeeth: true,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: async () => ['PD: 16 PROX = 3-4', 'PD_DEFAULT: 2-4'].join('\n'),
     });
 
@@ -226,6 +227,7 @@ describe('perioRuleDsl', () => {
       currentChart: base,
       autoFillUnmentionedTeeth: true,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: async () => '@OVR PD: 16 PROX = 3-4',
     });
     expect(ovr.result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
@@ -247,6 +249,7 @@ describe('perioRuleDsl', () => {
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: true,
+      enableRandom: true,
       convertFn: async () => 'PD: 16 PROX = 5-8',
     });
     expect(incremental).toBe(false);
@@ -274,14 +277,13 @@ describe('perioRuleDsl', () => {
       expect(v).toBeGreaterThanOrEqual(1);
       expect(v).toBeLessThanOrEqual(3);
     }
-    // TM default is blank, not 0 (A trigger/count unchanged).
+    // TM default is blank, not 0 (no fake auto-fill count).
     expect(res.chartData['36'].mobility).toBeNull();
     expect(res.chartData['36'].furcation_buccal).toBeNull();
 
     const tmOnly = applyPerioRuleDsl('TM: 46 = 1', { seed: 5, autoFillUnmentionedTeeth: true });
     expect(tmOnly.chartData['36'].mobility).toBeNull();
-    // A still triggers and counts unmentioned teeth for TM alone.
-    expect(tmOnly.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
+    expect(tmOnly.summaryLines.some((line) => line.includes('未提及牙'))).toBe(false);
     expect(tmOnly.chartData['36'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
@@ -312,8 +314,8 @@ describe('perioRuleDsl', () => {
     expect(res.chartData['36'].furcation_lingual).toBeNull();
     expect(res.chartData['16'].furcation_lingual).toBeNull();
     expect(res.chartData['11'].furcation_buccal).toBeNull();
-    // A counting unchanged: unmentioned teeth still counted for FI.
-    expect(res.summaryLines.some((line) => line.includes('未提及牙'))).toBe(true);
+    // No fake auto-fill count when FI leaves unmentioned entrances blank.
+    expect(res.summaryLines.some((line) => line.includes('未提及牙'))).toBe(false);
 
     const ml = applyPerioRuleDsl('FI: 16 ML = 2', { seed: 2 });
     expect(ml.chartData['16'].furcation_lingual).toEqual([2, null]);
@@ -343,6 +345,10 @@ describe('perioRuleDsl', () => {
       config = loadLlmConfig();
       expect(config.autoFillUnmentionedTeeth).toBe(false);
       expect(config.autoFillMentionedSites).toBe(true);
+      expect(config.enableRandom).toBe(false);
+      store.set('perio_mobile_llm_config_v1', JSON.stringify({ enableRandom: true }));
+      config = loadLlmConfig();
+      expect(config.enableRandom).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }

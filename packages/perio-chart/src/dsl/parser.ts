@@ -1645,34 +1645,91 @@ export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}
         case 'SUP':
         case 'SUPPURATION': {
           const eqIdx = rhsRaw.indexOf('=');
-          const vPart = (sep === ':' && eqIdx !== -1 ? rhsRaw.slice(eqIdx + 1) : rhsRaw).trim();
-          const vUpper = vPart.toUpperCase();
-          if (isClearToken(vUpper)) {
-            program.supRules.push({ teeth, sites: SITE_MAP.ALL.sites, isClear: true, mode, line });
-          } else if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '0' || vUpper === '-') {
-            program.supRules.push({
-              teeth,
-              sites: SITE_MAP.ALL.sites,
-              isAllNegative: true,
-              ops: [{ sites: SITE_MAP.ALL.sites, plaque: [], value: false }],
-              mode,
-              line,
-            });
-          } else {
-            let ops: FlagOp[] | null = null;
-            let sites: SiteCoord[] = SITE_MAP.ALL.sites;
-            const signed = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, false);
-            if (signed) {
-              ops = signed;
-              sites = signed.flatMap((o) => o.sites);
-            } else if (vPart) {
-              const p = parseSiteSpecInternal(vPart, diagnostics, warnings, line, singleTooth);
+          if (sep === ':' && eqIdx !== -1) {
+            const sPart = rhsRaw.slice(0, eqIdx).trim() || 'ALL';
+            const vPart = rhsRaw.slice(eqIdx + 1).trim();
+            const vUpper = vPart.toUpperCase();
+            if (isClearToken(vUpper)) {
+              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
               if (p.validCount > 0) {
-                sites = p.sites;
-                ops = [{ sites: p.sites, plaque: [], value: true }];
+                program.supRules.push({ teeth, sites: p.sites, isClear: true, mode, line });
+              }
+            } else if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '0' || vUpper === '-') {
+              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
+              if (p.validCount > 0) {
+                program.supRules.push({
+                  teeth,
+                  sites: p.sites,
+                  isAllNegative: true,
+                  ops: [{ sites: p.sites, plaque: [], value: false }],
+                  mode,
+                  line,
+                });
+              }
+            } else if (vUpper === '+' || vUpper === 'POS') {
+              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
+              if (p.validCount > 0) {
+                program.supRules.push({
+                  teeth,
+                  sites: p.sites,
+                  ops: [{ sites: p.sites, plaque: [], value: true }],
+                  mode,
+                  line,
+                });
+              }
+            } else {
+              const signed = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, false);
+              if (signed) {
+                program.supRules.push({
+                  teeth,
+                  sites: signed.flatMap((o) => o.sites),
+                  ops: signed,
+                  mode,
+                  line,
+                });
+              } else if (vPart) {
+                const p = parseSiteSpecInternal(vPart, diagnostics, warnings, line, singleTooth);
+                if (p.validCount > 0) {
+                  program.supRules.push({
+                    teeth,
+                    sites: p.sites,
+                    ops: [{ sites: p.sites, plaque: [], value: true }],
+                    mode,
+                    line,
+                  });
+                }
               }
             }
-            if (ops) program.supRules.push({ teeth, sites, ops, mode, line });
+          } else {
+            const vPart = rhsRaw.trim();
+            const vUpper = vPart.toUpperCase();
+            if (isClearToken(vUpper)) {
+              program.supRules.push({ teeth, sites: SITE_MAP.ALL.sites, isClear: true, mode, line });
+            } else if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '0' || vUpper === '-') {
+              program.supRules.push({
+                teeth,
+                sites: SITE_MAP.ALL.sites,
+                isAllNegative: true,
+                ops: [{ sites: SITE_MAP.ALL.sites, plaque: [], value: false }],
+                mode,
+                line,
+              });
+            } else {
+              let ops: FlagOp[] | null = null;
+              let sites: SiteCoord[] = SITE_MAP.ALL.sites;
+              const signed = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, false);
+              if (signed) {
+                ops = signed;
+                sites = signed.flatMap((o) => o.sites);
+              } else if (vPart) {
+                const p = parseSiteSpecInternal(vPart, diagnostics, warnings, line, singleTooth);
+                if (p.validCount > 0) {
+                  sites = p.sites;
+                  ops = [{ sites: p.sites, plaque: [], value: true }];
+                }
+              }
+              if (ops) program.supRules.push({ teeth, sites, ops, mode, line });
+            }
           }
           break;
         }
@@ -2024,24 +2081,60 @@ export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}
       case 'SUPPURATION': {
         const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
         const eqIdx = body.indexOf('=');
-        const teethPart = eqIdx !== -1 ? body.slice(0, eqIdx).trim() : body.trim().split(/\s+/)[0] ?? '';
-        const valPart = eqIdx !== -1 ? body.slice(eqIdx + 1).trim() : body.trim().slice(teethPart.length).trim();
+        let teethPart: string;
+        let sitePart: string;
+        let valPart: string;
+        if (eqIdx !== -1) {
+          const lhs = body.slice(0, eqIdx).trim();
+          const split = splitTargetAndSites(lhs);
+          teethPart = split.toothSpec;
+          sitePart = split.siteSpec;
+          valPart = body.slice(eqIdx + 1).trim();
+        } else {
+          teethPart = body.trim().split(/\s+/)[0] ?? '';
+          sitePart = '';
+          valPart = body.trim().slice(teethPart.length).trim();
+        }
         const valUpper = valPart.toUpperCase();
         const teeth = parseToothSpecInternal(teethPart, diagnostics, warnings, line);
         const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
         if (teeth.length > 0) {
           if (isClearToken(valUpper)) {
-            program.supRules.push({ teeth, sites: SITE_MAP.ALL.sites, isClear: true, where, mode, line });
+            const p = sitePart
+              ? parseSiteSpecInternal(sitePart, diagnostics, warnings, line, singleTooth)
+              : { sites: SITE_MAP.ALL.sites, validCount: 1 };
+            if (p.validCount > 0) {
+              program.supRules.push({ teeth, sites: p.sites, isClear: true, where, mode, line });
+            }
           } else if (valUpper === 'NONE' || valUpper === 'NEG' || valUpper === '0' || valUpper === '-') {
-            program.supRules.push({
-              teeth,
-              sites: SITE_MAP.ALL.sites,
-              isAllNegative: true,
-              ops: [{ sites: SITE_MAP.ALL.sites, plaque: [], value: false }],
-              where,
-              mode,
-              line,
-            });
+            const p = sitePart
+              ? parseSiteSpecInternal(sitePart, diagnostics, warnings, line, singleTooth)
+              : { sites: SITE_MAP.ALL.sites, validCount: 1 };
+            if (p.validCount > 0) {
+              program.supRules.push({
+                teeth,
+                sites: p.sites,
+                isAllNegative: true,
+                ops: [{ sites: p.sites, plaque: [], value: false }],
+                where,
+                mode,
+                line,
+              });
+            }
+          } else if (valUpper === '+' || valUpper === 'POS') {
+            const p = sitePart
+              ? parseSiteSpecInternal(sitePart, diagnostics, warnings, line, singleTooth)
+              : { sites: SITE_MAP.ALL.sites, validCount: 1 };
+            if (p.validCount > 0) {
+              program.supRules.push({
+                teeth,
+                sites: p.sites,
+                ops: [{ sites: p.sites, plaque: [], value: true }],
+                where,
+                mode,
+                line,
+              });
+            }
           } else {
             const signed = parseSignedFlagTokens(valPart, diagnostics, warnings, line, singleTooth, false);
             if (signed) {

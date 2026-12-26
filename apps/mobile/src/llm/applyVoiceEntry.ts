@@ -78,7 +78,7 @@ export interface GenerateAndApplyOptions {
   autoFillMentionedSites: boolean;
   /** Deterministic clinical PD value used for A/B auto-fill when random extension is off. */
   defaultPdValue?: number;
-  /** Enable `@kqstone/perio-chart/dsl-random` extension (ranges & ~s/~t/~adj). Default true on mobile. */
+  /** Enable `@kqstone/perio-chart/dsl-random` extension (ranges & ~s/~t/~adj). Default false. */
   enableRandom?: boolean;
   /** Explicit override for DSL extensions. */
   extensions?: readonly DslExtension[];
@@ -104,7 +104,7 @@ export async function generateAndApplyEntry(
   options: GenerateAndApplyOptions,
 ): Promise<GenerateAndApplyResult> {
   const mode = resolveEntryMode(options.currentChart, options);
-  const enableRandom = options.enableRandom !== false;
+  const enableRandom = options.enableRandom === true;
   const extensions = options.extensions ?? (enableRandom ? [createRandomDslExtension()] : []);
   const convert = options.convertFn ?? convertTextToPerioDsl;
   const stableSeed = hashStringToSeed(options.inputText);

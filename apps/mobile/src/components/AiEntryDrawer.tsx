@@ -86,7 +86,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const [autoFillMentionedSites, setAutoFillMentionedSites] = useState(
     config.autoFillMentionedSites,
   );
-  const [enableRandom, setEnableRandom] = useState(true);
+  const [enableRandom, setEnableRandom] = useState(config.enableRandom);
   const randomExt = useMemo(() => createRandomDslExtension(), []);
 
   const [loadingLlm, setLoadingLlm] = useState(false);
@@ -96,7 +96,8 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   useEffect(() => {
     setAutoFillUnmentionedTeeth(config.autoFillUnmentionedTeeth);
     setAutoFillMentionedSites(config.autoFillMentionedSites);
-  }, [config.autoFillUnmentionedTeeth, config.autoFillMentionedSites]);
+    setEnableRandom(config.enableRandom);
+  }, [config.autoFillUnmentionedTeeth, config.autoFillMentionedSites, config.enableRandom]);
 
   // Persist immediately so hold-to-talk direct release uses the same choices.
   const handleAutoFillChange = (patch: Partial<LlmConfig>) => {
@@ -105,6 +106,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
     }
     if (patch.autoFillMentionedSites !== undefined) {
       setAutoFillMentionedSites(patch.autoFillMentionedSites);
+    }
+    if (patch.enableRandom !== undefined) {
+      setEnableRandom(patch.enableRandom);
     }
     onSaveConfig({ ...config, ...patch });
   };
@@ -291,7 +295,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
             <Switch
               size="small"
               checked={enableRandom}
-              onChange={setEnableRandom}
+              onChange={(checked) => handleAutoFillChange({ enableRandom: checked })}
             />
           </Flex>
         </Flex>

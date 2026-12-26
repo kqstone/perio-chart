@@ -86,7 +86,7 @@ function serializePlaqueLine(fdi: number, tooth: ToothData): string | null {
  * non-natural tooth types, and upper/lower furcation entrances.
  */
 export function serializeChartToDsl(chartData: ChartData): string {
-  const normalized = buildChartData(chartData);
+  const normalized = buildChartData(chartData, { legacyZeroBlank: false });
   const lines: string[] = [];
 
   for (const fdi of ALL_FDI_TEETH) {

@@ -272,4 +272,135 @@ describe('ChartPatchOp IR, WHERE selector, SEQ shorthand, and lossless full-char
     expect(ktwSup).toContain('KTW: 26 = 15');
     expect(ktwSup).toContain('SUP: 16 = -B,+DL');
   });
+
+  it('supports single-side SUP clear in both standalone and compound forms', () => {
+    const base = createDefaultChartData();
+    base['16'] = {
+      ...createDefaultToothData(),
+      suppuration_buccal: [true, false, false],
+      suppuration_lingual: [false, true, false],
+    };
+
+    const standalone = applyPerioRuleDsl('@OVR SUP: 16 B = _', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(standalone.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(standalone.chartData['16'].suppuration_buccal).toBeNull();
+    expect(standalone.chartData['16'].suppuration_lingual).toEqual([false, true, false]);
+
+    const compound = applyPerioRuleDsl('@OVR 16 SUP:B=_', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(compound.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(compound.chartData['16'].suppuration_buccal).toBeNull();
+    expect(compound.chartData['16'].suppuration_lingual).toEqual([false, true, false]);
+
+    const sideNeg = applyPerioRuleDsl('@OVR 16 SUP:B=NONE', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(sideNeg.chartData['16'].suppuration_buccal).toEqual([false, false, false]);
+    expect(sideNeg.chartData['16'].suppuration_lingual).toEqual([false, true, false]);
+  });
+
+  it('maps lingual sites in WHERE for PI and avoids false some() matches on PI/FURC/!=', () => {
+    const base = createDefaultChartData();
+    base['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [2, 2, 2],
+      probing_depth_lingual: [6, 2, 2], // only lingual mesial is >= 4
+      plaque: [true, false, false, false],
+      bleeding_buccal: [true, false, false],
+      bleeding_lingual: [false, false, false],
+      furcation_buccal: [0],
+      furcation_lingual: [3, 0], // ML=3, DL=0
+    };
+
+    // Lingual mesial PD>=4 should match proximal PI M (index 0), not B/D/L.
+    const piWhere = applyPerioRuleDsl('@OVR PI: 16 WHERE PD>=4 = +', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(piWhere.chartData['16'].plaque).toEqual([true, false, false, false]);
+
+    // Using PD>=5 on an empty plaque tooth should set only M (index 0) via lingual mesial.
+    const emptyPlq = createDefaultChartData();
+    emptyPlq['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [2, 2, 2],
+      probing_depth_lingual: [5, 2, 2],
+    };
+    const piLingual = applyPerioRuleDsl('PI: 16 WHERE PD>=5 = +', {
+      baseChart: emptyPlq,
+      resetScopedFields: false,
+    });
+    expect(piLingual.chartData['16'].plaque).toEqual([true, null, null, null]);
+
+    // Per-site PI==+ must NOT falsely match buccal mid/distal just because M is true.
+    const bopByPi = applyPerioRuleDsl('@OVR BOP: 16 WHERE PI==+ = +', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(bopByPi.chartData['16'].bleeding_buccal).toEqual([true, false, false]);
+    expect(bopByPi.chartData['16'].bleeding_lingual).toEqual([true, false, false]);
+
+    // Per-site FURC>=2 must match only lingual mesial (ML=3), not buccal or DL.
+    const bopByFurc = applyPerioRuleDsl('@OVR BOP: 16 WHERE FURC>=2 = +', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(bopByFurc.chartData['16'].bleeding_buccal).toEqual([true, false, false]);
+    expect(bopByFurc.chartData['16'].bleeding_lingual).toEqual([true, false, false]);
+
+    // Tooth-level != must require all recorded sites to satisfy != (not just some).
+    const mobNeg = applyPerioRuleDsl('MOB: 16 WHERE BOP!=+ = 1', {
+      baseChart: base,
+      resetScopedFields: false,
+    });
+    expect(mobNeg.chartData['16'].mobility).toBeNull();
+  });
+
+  it('preserves explicit zero values in serializeChartToDsl without legacyZeroBlank migration', () => {
+    const allZero = createDefaultChartData();
+    for (const fdi of Object.keys(allZero)) {
+      allZero[fdi] = {
+        ...createDefaultToothData(),
+        probing_depth_buccal: [0, 0, 0],
+        probing_depth_lingual: [0, 0, 0],
+        recession_buccal: [0, 0, 0],
+        recession_lingual: [0, 0, 0],
+      };
+    }
+    const dsl = serializeChartToDsl(allZero);
+    expect(dsl).toContain('PD: 16 = 0,0,0/0,0,0');
+    expect(dsl).toContain('GM: 16 = 0,0,0/0,0,0');
+  });
+
+  it('does not block PD_DEFAULT/GM_DEFAULT when delta has no base value', () => {
+    const res = applyPerioRuleDsl('PD: 16 B += 1\nPD_DEFAULT: 2', {
+      resetScopedFields: false,
+    });
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([2, 2, 2]);
+    expect(res.chartData['16'].probing_depth_lingual).toEqual([2, 2, 2]);
+  });
+
+  it('does not fabricate auto-fill counts or affected teeth for FI/TM when no value is written', () => {
+    const tmRes = applyPerioRuleDsl('TM: 46 = 1', {
+      autoFillUnmentionedTeeth: true,
+      autoFillMentionedSites: true,
+    });
+    expect(tmRes.summaryLines.some((l) => l.includes('未提及牙'))).toBe(false);
+    expect(tmRes.summaryLines.some((l) => l.includes('提及牙未提及位点'))).toBe(false);
+    expect(tmRes.affectedTeeth).toEqual([46]);
+
+    const fiRes = applyPerioRuleDsl('FI: 46 B = 2', {
+      autoFillUnmentionedTeeth: true,
+      autoFillMentionedSites: true,
+    });
+    expect(fiRes.summaryLines.some((l) => l.includes('未提及牙'))).toBe(false);
+    expect(fiRes.summaryLines.some((l) => l.includes('提及牙未提及位点'))).toBe(false);
+    expect(fiRes.affectedTeeth).toEqual([46]);
+  });
 });
