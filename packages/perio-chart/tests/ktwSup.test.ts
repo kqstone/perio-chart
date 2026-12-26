@@ -19,6 +19,7 @@ import {
   createDefaultChartData,
   createDefaultToothData,
   decodeChartQrPayload,
+  DEPTH_PX_PER_MM,
   encodeChartQrPayload,
   hasKtwData,
   hasSupData,
@@ -28,8 +29,10 @@ import {
   mergeKtwValue,
   mergeSupSide,
   normalizeKtw,
+  svgYToPixelY,
 } from '../src';
 import { getArchRowSpecs } from '../src/boardRows';
+import { TOOTH_SVG_SPECS } from '../src/toothSvgPaths';
 
 describe('KTW & SUP core data model', () => {
   it('distinguishes null vs 0 for KTW and undefined vs all-false for SUP', () => {
@@ -218,34 +221,50 @@ describe('KTW & SUP stats, merge rules, and visual severity', () => {
     chart['16'].suppuration_buccal = [true, true, false];
 
     const lines = buildQuadrantDepthLines([11, 12, 13, 14, 16], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
-    // KTW is one value per tooth, so each tooth draws a horizontal
-    // mesial-to-distal segment (site x = center +/- 12 for these teeth)
-    // at KTW mm apical to the gingival margin (blank GM = CEJ), and
-    // adjacent teeth connect segment-end to segment-start in one dashed
-    // polyline (no numeric badges). Upper arch apical is -Y at
-    // 4.2px/mm, so KTW 0/1/2/4 step up by 4.2/4.2/8.4px between teeth.
-    // Tooth 16 unrecorded ends it.
+    // KTW is a single buccal central value per tooth; each tooth builds 3 knots
+    // (screen x = center - 12, center, center + 12 for these teeth) connected by
+    // a smooth PCHIP curve sampled into ktwSegments (no numeric badges). With
+    // all-blank GM (=0), knots sit at d = KTW (0/1/2/4 mm apical to CEJ, upper
+    // arch -Y at 4.2px/mm). Tooth 16 unrecorded ends the segment.
     expect(lines.ktwSegments).toHaveLength(1);
-    expect(lines.ktwSegments[0].map((pt) => pt.x)).toEqual([13, 37, 63, 87, 113, 137, 163, 187]);
-    const ys = lines.ktwSegments[0].map((pt) => pt.y);
-    // Horizontal within each tooth (mesial y === distal y).
-    expect(ys[1]).toBe(ys[0]);
-    expect(ys[3]).toBe(ys[2]);
-    expect(ys[5]).toBe(ys[4]);
-    expect(ys[7]).toBe(ys[6]);
-    // Connector steps between adjacent teeth.
-    expect(ys[2] - ys[1]).toBeCloseTo(-4.2, 5);
-    expect(ys[4] - ys[3]).toBeCloseTo(-4.2, 5);
-    expect(ys[6] - ys[5]).toBeCloseTo(-8.4, 5);
+    const seg = lines.ktwSegments[0];
+    const yAt = (x: number) => seg.find((pt) => pt.x === x)?.y;
+    const knotXs = [13, 25, 37, 63, 75, 87, 113, 125, 137, 163, 175, 187];
+    knotXs.forEach((x) => expect(yAt(x)).toBeDefined());
+    // Smooth sampling inserts interior points between knots.
+    expect(seg.length).toBeGreaterThan(knotXs.length);
+    // Flat within each tooth when GM is uniformly blank (=0).
+    expect(yAt(25)).toBe(yAt(13));
+    expect(yAt(37)).toBe(yAt(13));
+    expect(yAt(75)).toBe(yAt(63));
+    expect(yAt(87)).toBe(yAt(63));
+    expect(yAt(125)).toBe(yAt(113));
+    expect(yAt(137)).toBe(yAt(113));
+    expect(yAt(175)).toBe(yAt(163));
+    expect(yAt(187)).toBe(yAt(163));
+    // Steps between adjacent teeth (segment-end -> segment-start).
+    expect(yAt(63)! - yAt(37)!).toBeCloseTo(-4.2, 5);
+    expect(yAt(113)! - yAt(87)!).toBeCloseTo(-4.2, 5);
+    expect(yAt(163)! - yAt(137)!).toBeCloseTo(-8.4, 5);
+    // Monotone smooth transitions between adjacent teeth (upper arch: Y non-increasing).
+    for (let i = 1; i < seg.length; i++) {
+      expect(seg[i].x).toBeGreaterThan(seg[i - 1].x);
+      expect(seg[i].y).toBeLessThanOrEqual(seg[i - 1].y);
+    }
     // Lingual never draws the KTW line.
     const linLines = buildQuadrantDepthLines([11, 12, 13, 14, 16], chart, 'lingual', 0, false, ALL_PERIO_ITEMS);
     expect(linLines.ktwSegments).toHaveLength(0);
     // Unrecorded tooth breaks the line; an isolated tooth keeps its own
-    // mesial-to-distal horizontal segment.
+    // smooth 3-knot buccal segment.
     chart['13'].keratinized_tissue_width = null;
     const broken = buildQuadrantDepthLines([11, 12, 13, 14], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
-    expect(broken.ktwSegments.map((seg) => seg.map((pt) => pt.x))).toEqual([[13, 37, 63, 87], [163, 187]]);
-    expect(broken.ktwSegments[1][0].y).toBe(broken.ktwSegments[1][1].y);
+    expect(broken.ktwSegments).toHaveLength(2);
+    expect(broken.ktwSegments[0][0].x).toBe(13);
+    expect(broken.ktwSegments[0][broken.ktwSegments[0].length - 1].x).toBe(87);
+    expect(broken.ktwSegments[1][0].x).toBe(163);
+    expect(broken.ktwSegments[1][broken.ktwSegments[1].length - 1].x).toBe(187);
+    const isoY = broken.ktwSegments[1][0].y;
+    broken.ktwSegments[1].forEach((pt) => expect(pt.y).toBe(isoY));
     chart['13'].keratinized_tissue_width = 2;
     // Co-positive BOP + SUP share one center: the yellow diamond overlays
     // the middle of the red BOP circle; SUP-only is flagged as such.
@@ -287,6 +306,233 @@ describe('KTW & SUP stats, merge rules, and visual severity', () => {
 
   it('keeps zh and en i18n keys aligned', () => {
     expect(Object.keys(PERIO_MESSAGES.zh).sort()).toEqual(Object.keys(PERIO_MESSAGES.en).sort());
+  });
+});
+
+describe('KTW smooth curve anchored at central buccal site', () => {
+  const depthToY = (fdi: number, d: number) => {
+    const cejY = TOOTH_SVG_SPECS[fdi].buccal.cejY;
+    const apicalDir = cejY > 55 ? -1 : 1;
+    return Number((svgYToPixelY(fdi, cejY) + apicalDir * d * DEPTH_PX_PER_MM).toFixed(2));
+  };
+
+  const yAtX = (seg: { x: number; y: number }[], x: number) => {
+    const pt = seg.find((p) => p.x === x);
+    expect(pt, `missing knot point at x=${x}`).toBeDefined();
+    return pt!.y;
+  };
+
+  const interpYAtX = (seg: { x: number; y: number }[], x: number) => {
+    for (let i = 0; i < seg.length - 1; i++) {
+      const a = seg[i];
+      const b = seg[i + 1];
+      if (x >= a.x && x <= b.x) {
+        if (b.x === a.x) return a.y;
+        const t = (x - a.x) / (b.x - a.x);
+        return a.y + (b.y - a.y) * t;
+      }
+    }
+    throw new Error(`x=${x} out of segment range`);
+  };
+
+  it('anchors center exactly at GMmid + KTW and converges sides by 0.5 * (GMside - GMmid)', () => {
+    const chart = createDefaultChartData();
+    // Tooth 21 (left quadrant, screen order [0, 1, 2]): gm=[0, 2, 4], ktw=3
+    // dMid = 2 + 3 = 5
+    // dLeft = max(0, 5 + 0.5*(0 - 2)) = 4
+    // dRight = max(4, 5 + 0.5*(4 - 2)) = 6
+    chart['21'].recession_buccal = [0, 2, 4];
+    chart['21'].keratinized_tissue_width = 3;
+    // Tooth 22: gm=[1, 3, 2], ktw=2
+    // dMid = 5, dLeft = max(1, 5 + 0.5*(1 - 3)) = 4, dRight = max(2, 5 + 0.5*(2 - 3)) = 4.5
+    chart['22'].recession_buccal = [1, 3, 2];
+    chart['22'].keratinized_tissue_width = 2;
+
+    const upper = buildQuadrantDepthLines([21, 22], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    expect(upper.ktwSegments).toHaveLength(1);
+    const seg = upper.ktwSegments[0];
+    expect(seg.length).toBeGreaterThan(6);
+    expect(yAtX(seg, 13)).toBe(depthToY(21, 4));
+    expect(yAtX(seg, 25)).toBe(depthToY(21, 5));
+    expect(yAtX(seg, 37)).toBe(depthToY(21, 6));
+    expect(yAtX(seg, 63)).toBe(depthToY(22, 4));
+    expect(yAtX(seg, 75)).toBe(depthToY(22, 5));
+    expect(yAtX(seg, 87)).toBe(depthToY(22, 4.5));
+    // Central anchor is exact (dMid = gmMid + ktw => KTW * 4.2 px apical of GM).
+    expect(yAtX(seg, 25) - yAtX(upper.recSegments[0], 25)).toBeCloseTo(-3 * DEPTH_PX_PER_MM, 1);
+    expect(yAtX(seg, 75) - yAtX(upper.recSegments[0], 75)).toBeCloseTo(-2 * DEPTH_PX_PER_MM, 1);
+
+    // Lower left arch: apical direction is +Y.
+    chart['33'].recession_buccal = [0, 2, 4];
+    chart['33'].keratinized_tissue_width = 3;
+    const lower = buildQuadrantDepthLines([33], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    expect(lower.ktwSegments).toHaveLength(1);
+    const lowerSeg = lower.ktwSegments[0];
+    expect(yAtX(lowerSeg, 13)).toBe(depthToY(33, 4));
+    expect(yAtX(lowerSeg, 25)).toBe(depthToY(33, 5));
+    expect(yAtX(lowerSeg, 37)).toBe(depthToY(33, 6));
+    expect(yAtX(lowerSeg, 37)).toBeGreaterThan(yAtX(lowerSeg, 25));
+    expect(yAtX(lowerSeg, 25)).toBeGreaterThan(yAtX(lowerSeg, 13));
+    expect(yAtX(lowerSeg, 25) - yAtX(lower.recSegments[0], 25)).toBeCloseTo(3 * DEPTH_PX_PER_MM, 1);
+  });
+
+  it('clamps sides to GM when GMside >> GMmid so implied side KTW is 0', () => {
+    const chart = createDefaultChartData();
+    // gm=[8, 0, 10], ktw=2 => dMid=2
+    // Raw formula: 2 + 0.5*(8-0) = 6 < 8 => clamped to 8 (implied KTW=0)
+    // Raw formula: 2 + 0.5*(10-0) = 7 < 10 => clamped to 10 (implied KTW=0)
+    chart['21'].recession_buccal = [8, 0, 10];
+    chart['21'].keratinized_tissue_width = 2;
+
+    const upper = buildQuadrantDepthLines([21], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    expect(upper.ktwSegments).toHaveLength(1);
+    const seg = upper.ktwSegments[0];
+    const rec = upper.recSegments[0];
+    expect(yAtX(seg, 13)).toBe(depthToY(21, 8));
+    expect(yAtX(seg, 25)).toBe(depthToY(21, 2));
+    expect(yAtX(seg, 37)).toBe(depthToY(21, 10));
+    expect(yAtX(seg, 13)).toBe(yAtX(rec, 13));
+    expect(yAtX(seg, 37)).toBe(yAtX(rec, 37));
+    // Every sampled point stays at or apical to GM (upper arch: y <= gmY).
+    seg.forEach((pt) => {
+      expect(pt.y).toBeLessThanOrEqual(interpYAtX(rec, pt.x) + 1e-6);
+    });
+  });
+
+  it('places central anchor on central GM when KTW=0 and never crosses coronal to GM', () => {
+    const chart = createDefaultChartData();
+    // gm=[-1, 2, 5], ktw=0 => dMid=2 (exact on central GM)
+    // d0 = max(-1, 2 + 0.5*(-1 - 2)) = max(-1, 0.5) = 0.5 (apical to GM=-1)
+    // d2 = max(5, 2 + 0.5*(5 - 2)) = max(5, 3.5) = 5 (clamped to GM=5)
+    chart['21'].recession_buccal = [-1, 2, 5];
+    chart['21'].keratinized_tissue_width = 0;
+
+    const upper = buildQuadrantDepthLines([21], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    const seg = upper.ktwSegments[0];
+    const rec = upper.recSegments[0];
+    expect(yAtX(seg, 13)).toBe(depthToY(21, 0.5));
+    expect(yAtX(seg, 25)).toBe(depthToY(21, 2));
+    expect(yAtX(seg, 37)).toBe(depthToY(21, 5));
+    expect(yAtX(seg, 25)).toBe(yAtX(rec, 25));
+    expect(yAtX(seg, 37)).toBe(yAtX(rec, 37));
+    seg.forEach((pt) => {
+      expect(pt.y).toBeLessThanOrEqual(interpYAtX(rec, pt.x) + 1e-6);
+    });
+  });
+
+  it('mirrors right-quadrant site order and entire smooth curve across the midline', () => {
+    const chart = createDefaultChartData();
+    // Asymmetric GM: mesial(0)=1, center(1)=3, distal(2)=5, ktw=2 => dMid=5
+    // Side values: gm=1 -> max(1, 5 + 0.5*(1-3)) = 4; gm=5 -> max(5, 5 + 0.5*(5-3)) = 6
+    chart['11'].recession_buccal = [1, 3, 5];
+    chart['11'].keratinized_tissue_width = 2;
+    chart['21'].recession_buccal = [1, 3, 5];
+    chart['21'].keratinized_tissue_width = 2;
+
+    const upper = buildQuadrantDepthLines([11, 21], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    expect(upper.ktwSegments).toHaveLength(1);
+    const seg = upper.ktwSegments[0];
+    // 11 (right): distal -> center -> mesial => d = 6, 5, 4
+    expect(yAtX(seg, 13)).toBe(depthToY(11, 6));
+    expect(yAtX(seg, 25)).toBe(depthToY(11, 5));
+    expect(yAtX(seg, 37)).toBe(depthToY(11, 4));
+    // 21 (left): mesial -> center -> distal => d = 4, 5, 6
+    expect(yAtX(seg, 63)).toBe(depthToY(21, 4));
+    expect(yAtX(seg, 75)).toBe(depthToY(21, 5));
+    expect(yAtX(seg, 87)).toBe(depthToY(21, 6));
+    // Entire sampled curve is strictly mirrored across midline x = 50.
+    const leftPoints = seg.filter((p) => p.x <= 50).map((p) => p.y);
+    const rightPoints = seg.filter((p) => p.x >= 50).map((p) => p.y).reverse();
+    expect(leftPoints).toEqual(rightPoints);
+
+    // Lower right (43) also mirrors distal -> center -> mesial.
+    // gm=[0, 2, 5], ktw=2 => dMid=4; distal(2)=5 -> max(5, 4+1.5)=5.5; mesial(0)=0 -> max(0, 4-1)=3
+    chart['43'].recession_buccal = [0, 2, 5];
+    chart['43'].keratinized_tissue_width = 2;
+    const lowerRight = buildQuadrantDepthLines([43], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    const lrSeg = lowerRight.ktwSegments[0];
+    expect(yAtX(lrSeg, 13)).toBe(depthToY(43, 5.5));
+    expect(yAtX(lrSeg, 25)).toBe(depthToY(43, 4));
+    expect(yAtX(lrSeg, 37)).toBe(depthToY(43, 3));
+  });
+
+  it('treats blank GM as 0, keeps negative GM un-clamped, and never lets samples cross coronal to GM', () => {
+    const chart = createDefaultChartData();
+    // Partial blank GM: mesial=null (->0), center=2, distal=null (->0), ktw=3
+    // dMid=5, d0=d2=max(0, 5 + 0.5*(0-2))=4
+    chart['21'].recession_buccal = [null, 2, null];
+    chart['21'].keratinized_tissue_width = 3;
+    // Negative GM: gm=[-4, -2, -1], ktw=2
+    // dMid=0 (on CEJ), d0=max(-4, 0-1)=-1 (coronal to CEJ), d2=max(-1, 0+0.5)=0.5
+    chart['22'].recession_buccal = [-4, -2, -1];
+    chart['22'].keratinized_tissue_width = 2;
+    // Stress case: sharp GM peak where clamped side knots could otherwise cause spline overshoot above GM.
+    chart['23'].recession_buccal = [0, 9, 0];
+    chart['23'].keratinized_tissue_width = 0;
+
+    const upper = buildQuadrantDepthLines([21, 22, 23], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    expect(upper.ktwSegments).toHaveLength(1);
+    const seg = upper.ktwSegments[0];
+    const rec = upper.recSegments[0];
+    const cej22 = Number(svgYToPixelY(22, TOOTH_SVG_SPECS[22].buccal.cejY).toFixed(2));
+
+    expect(yAtX(seg, 13)).toBe(depthToY(21, 4));
+    expect(yAtX(seg, 25)).toBe(depthToY(21, 5));
+    expect(yAtX(seg, 37)).toBe(depthToY(21, 4));
+
+    expect(yAtX(seg, 63)).toBe(depthToY(22, -1));
+    expect(yAtX(seg, 75)).toBe(cej22);
+    expect(yAtX(seg, 87)).toBe(depthToY(22, 0.5));
+    expect(yAtX(seg, 63)).toBeGreaterThan(cej22);
+    expect(yAtX(seg, 87)).toBeLessThan(cej22);
+
+    // Every sample across all 3 teeth must stay at or apical to GM (upper: y <= gmY).
+    seg.forEach((pt) => {
+      expect(pt.y).toBeLessThanOrEqual(interpYAtX(rec, pt.x) + 1e-6);
+    });
+
+    // Same invariant on the lower arch (lower: y >= gmY).
+    chart['31'].recession_buccal = [0, 9, 0];
+    chart['31'].keratinized_tissue_width = 0;
+    chart['32'].recession_buccal = [8, 0, 8];
+    chart['32'].keratinized_tissue_width = 1;
+    const lower = buildQuadrantDepthLines([31, 32], chart, 'buccal', 0, false, ALL_PERIO_ITEMS);
+    lower.ktwSegments[0].forEach((pt) => {
+      expect(pt.y).toBeGreaterThanOrEqual(interpYAtX(lower.recSegments[0], pt.x) - 1e-6);
+    });
+  });
+
+  it('breaks at missing, bridge, removable, and unrecorded teeth and stays buccal-only', () => {
+    const chart = createDefaultChartData();
+    chart['21'].keratinized_tissue_width = 2;
+    chart['22'] = { ...createDefaultToothData(), tooth_type: 'missing', keratinized_tissue_width: 3 };
+    chart['23'].keratinized_tissue_width = 2;
+    chart['24'] = { ...createDefaultToothData(), tooth_type: 'bridge', keratinized_tissue_width: 3 };
+    chart['25'].keratinized_tissue_width = 2;
+    chart['26'] = { ...createDefaultToothData(), tooth_type: 'removable', keratinized_tissue_width: 3 };
+    chart['27'].keratinized_tissue_width = 2;
+    chart['28'].keratinized_tissue_width = null;
+
+    const buccal = buildQuadrantDepthLines(
+      [21, 22, 23, 24, 25, 26, 27, 28],
+      chart,
+      'buccal',
+      0,
+      false,
+      ALL_PERIO_ITEMS,
+    );
+    expect(buccal.ktwSegments).toHaveLength(4);
+    buccal.ktwSegments.forEach((seg) => expect(seg.length).toBeGreaterThanOrEqual(3));
+
+    const lingual = buildQuadrantDepthLines(
+      [21, 23, 25, 27],
+      chart,
+      'lingual',
+      0,
+      false,
+      ALL_PERIO_ITEMS,
+    );
+    expect(lingual.ktwSegments).toHaveLength(0);
   });
 });
 
