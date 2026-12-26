@@ -26,9 +26,9 @@ describe('mobile DSL KTW & SUP tokens', () => {
     expect(cleared.chartData['17'].keratinized_tissue_width).toBeNull();
   });
 
-  it('distinguishes unexamined SUP (undefined), examined negative (NONE/0), positive, and CLEAR', () => {
+  it('distinguishes unexamined SUP (null), examined negative (NONE/0), positive, and CLEAR', () => {
     const res = applyPerioRuleDsl(
-      ['SUP: 16 = MB,L_MID', 'SUP: 17 = NONE', 'SUP: 26 = 0'].join('\n'),
+      ['SUP: 16 = MB,L_MID', 'SUP: 17 = NONE', 'SUP: 26 = 0', 'SUP: 12 = MB'].join('\n'),
       { resetScopedFields: false },
     );
     expect(res.chartData['16'].suppuration_buccal).toEqual([true, false, false]);
@@ -37,16 +37,19 @@ describe('mobile DSL KTW & SUP tokens', () => {
     expect(res.chartData['17'].suppuration_lingual).toEqual([false, false, false]);
     expect(res.chartData['26'].suppuration_buccal).toEqual([false, false, false]);
     expect(res.chartData['26'].suppuration_lingual).toEqual([false, false, false]);
-    // Untouched tooth stays undefined (unexamined)
-    expect(res.chartData['11'].suppuration_buccal).toBeUndefined();
-    expect(res.chartData['11'].suppuration_lingual).toBeUndefined();
+    // Single-side SUP on 12 leaves lingual null (unexamined)
+    expect(res.chartData['12'].suppuration_buccal).toEqual([true, false, false]);
+    expect(res.chartData['12'].suppuration_lingual).toBeNull();
+    // Untouched tooth stays null (unexamined)
+    expect(res.chartData['11'].suppuration_buccal).toBeNull();
+    expect(res.chartData['11'].suppuration_lingual).toBeNull();
 
     const cleared = applyPerioRuleDsl('@OVR SUP: 16 = CLEAR', {
       baseChart: res.chartData,
       resetScopedFields: false,
     });
-    expect(cleared.chartData['16'].suppuration_buccal).toBeUndefined();
-    expect(cleared.chartData['16'].suppuration_lingual).toBeUndefined();
+    expect(cleared.chartData['16'].suppuration_buccal).toBeNull();
+    expect(cleared.chartData['16'].suppuration_lingual).toBeNull();
   });
 
   it('preserves KTW/SUP on implants and ignores them on missing teeth', () => {
@@ -64,9 +67,10 @@ describe('mobile DSL KTW & SUP tokens', () => {
     expect(res.chartData['26'].tooth_type).toBe('implant');
     expect(res.chartData['26'].keratinized_tissue_width).toBe(1);
     expect(res.chartData['26'].suppuration_buccal).toEqual([false, true, false]);
+    expect(res.chartData['26'].suppuration_lingual).toBeNull();
     expect(res.chartData['18'].tooth_type).toBe('missing');
     expect(res.chartData['18'].keratinized_tissue_width).toBeNull();
-    expect(res.chartData['18'].suppuration_buccal).toBeUndefined();
+    expect(res.chartData['18'].suppuration_buccal).toBeNull();
   });
 
   it('losslessly roundtrips serializeKtwSupToDsl -> applyPerioRuleDsl', () => {
@@ -83,6 +87,11 @@ describe('mobile DSL KTW & SUP tokens', () => {
       suppuration_buccal: [false, false, false],
       suppuration_lingual: [false, false, false],
     };
+    chart['12'] = {
+      ...createDefaultToothData(),
+      suppuration_buccal: [true, false, false],
+      suppuration_lingual: null,
+    };
     chart['26'] = {
       ...createDefaultToothData(),
       tooth_type: 'implant',
@@ -96,8 +105,9 @@ describe('mobile DSL KTW & SUP tokens', () => {
     const dsl = serializeKtwSupToDsl(chart);
     expect(dsl).toContain('KTW: 16 = 0');
     expect(dsl).toContain('KTW: 17 = 15');
-    expect(dsl).toContain('SUP: 16 = MB,DB');
+    expect(dsl).toContain('SUP: 16 = +MB,+DB,-L');
     expect(dsl).toContain('SUP: 17 = NONE');
+    expect(dsl).toContain('SUP: 12 = MB');
     expect(dsl).not.toContain('SUP: 26');
     expect(dsl).not.toContain('KTW: 18');
 
@@ -111,11 +121,13 @@ describe('mobile DSL KTW & SUP tokens', () => {
     expect(round['17'].keratinized_tissue_width).toBe(15);
     expect(round['17'].suppuration_buccal).toEqual([false, false, false]);
     expect(round['17'].suppuration_lingual).toEqual([false, false, false]);
+    expect(round['12'].suppuration_buccal).toEqual([true, false, false]);
+    expect(round['12'].suppuration_lingual).toBeNull();
     expect(round['26'].tooth_type).toBe('implant');
     expect(round['26'].keratinized_tissue_width).toBe(2);
-    expect(round['26'].suppuration_buccal).toBeUndefined();
+    expect(round['26'].suppuration_buccal).toBeNull();
     expect(round['18'].tooth_type).toBe('missing');
     expect(round['11'].keratinized_tissue_width).toBeNull();
-    expect(round['11'].suppuration_buccal).toBeUndefined();
+    expect(round['11'].suppuration_buccal).toBeNull();
   });
 });

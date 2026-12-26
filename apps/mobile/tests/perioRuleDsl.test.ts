@@ -75,7 +75,7 @@ describe('perioRuleDsl', () => {
     const res = applyPerioRuleDsl(dsl, { seed: 7 });
 
     expect(res.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
-    expect(res.chartData['16'].bleeding_lingual).toEqual([false, false, false]);
+    expect(res.chartData['16'].bleeding_lingual).toBeNull();
     expect(res.chartData['46'].mobility).toBe(1);
     expect(res.chartData['46'].furcation_buccal).toEqual([2]);
 
@@ -345,7 +345,7 @@ describe('perioRuleDsl', () => {
       { seed: 1 },
     );
     expect(fresh.chartData['16'].recession_buccal).toEqual([2, 2, 2]);
-    expect(fresh.chartData['16'].plaque).toEqual([true, true, true, false]);
+    expect(fresh.chartData['16'].plaque).toEqual([true, true, true, null]);
     expect(fresh.chartData['46'].mobility).toBe(1);
     expect(fresh.chartData['46'].furcation_buccal).toEqual([2]);
 
