@@ -22,6 +22,7 @@ import {
   Tooltip,
 } from 'antd';
 import {
+  AppstoreOutlined,
   ArrowLeftOutlined,
   CalendarOutlined,
   CloseOutlined,
@@ -41,6 +42,7 @@ import {
   ScanOutlined,
   SearchOutlined,
   SplitCellsOutlined,
+  SwapOutlined,
   UndoOutlined,
   UploadOutlined,
   UserAddOutlined,
@@ -136,6 +138,7 @@ import {
   type ImportSourceFile,
 } from './importCompat';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
+import EntryOrderFloatPanel from './components/EntryOrderFloat';
 import {
   getLocalTodayDate,
   resolveOpenChartTarget,
@@ -314,10 +317,12 @@ function computeStats(
 export default function App({
   headerExtra,
   preferences = DEFAULT_PREFERENCES,
+  onPreferencesChange,
   onRegisterSyncCallbacks,
 }: {
   headerExtra?: React.ReactNode;
   preferences?: DisplayPreferences;
+  onPreferencesChange?: (prefs: DisplayPreferences) => void;
   onRegisterSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void;
 }) {
   const { message, modal } = AntdApp.useApp();
@@ -451,7 +456,6 @@ export default function App({
   useEffect(() => {
     visibleItemsRef.current = visibleItems;
   }, [visibleItems]);
-  const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
   const [historyController] = useState(
     () =>
       new ChartHistoryController<HistorySnapshot>({
@@ -496,7 +500,44 @@ export default function App({
     undefined
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
-  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
+  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
+  const [floatTopOffset, setFloatTopOffset] = useState<number>(160);
+  const floatActionsRef = useRef<HTMLDivElement | null>(null);
+  const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
+  const floatCardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!floatPanel) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      if (floatActionsRef.current?.contains(target)) return;
+      if (floatActionsTopRef.current?.contains(target)) return;
+      if (floatCardRef.current?.contains(target)) return;
+      // Keep PRA open while interacting with Ant Design portal popups (e.g. Select dropdowns).
+      if (
+        target.closest(
+          '.ant-select-dropdown, .ant-dropdown, .ant-popover, .ant-picker-dropdown, .ant-modal-root'
+        )
+      ) {
+        return;
+      }
+      setFloatPanel(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        const openSelect = document.querySelector(
+          '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'
+        );
+        if (!openSelect) setFloatPanel(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [floatPanel]);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
   const livePanelsOpenRef = useRef(false);
@@ -574,6 +615,29 @@ export default function App({
   }, [activeMergedView, mergedPreviewSources]);
   const isMergedViewActive = Boolean(activeMergedView && activeMergedDerived);
   const effectiveReadOnly = readOnly || isMergedViewActive;
+  useEffect(() => {
+    if (!activeChart || isMergedViewActive) return undefined;
+    const measure = () => {
+      const firstRow = document.querySelector<HTMLElement>('.workspace-card .perio-arch-row');
+      if (!firstRow) return;
+      const top = Math.round(firstRow.getBoundingClientRect().top);
+      if (top >= 80 && top < window.innerHeight - 120) {
+        setFloatTopOffset((prev) => (prev === top ? prev : top));
+      }
+    };
+    const raf = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    const bodyInner = document.querySelector('.patient-body-inner');
+    const ro = typeof ResizeObserver !== 'undefined' && bodyInner
+      ? new ResizeObserver(measure)
+      : null;
+    if (ro && bodyInner) ro.observe(bodyInner);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [activeChart, isMergedViewActive, visibleItems, loadingChart]);
   useEffect(() => {
     if (activeMergedView && activeMergedDerived) {
       activeMergedSheetRef.current = {
@@ -858,7 +922,6 @@ export default function App({
         });
         setCurrentChartData(normalized);
         setVisibleItems(items);
-        setItemsPanelOpen(false);
         setPraInputs(inputs);
         setChartDate(detail.chart_date);
         setFloatPanel(null);
@@ -1092,7 +1155,6 @@ export default function App({
     setVisibleItems(blankItems);
     setSyncData(undefined);
     setFloatPanel(null);
-    setItemsPanelOpen(false);
     qrUndoMetaRef.current = null;
     setQrUndoMeta(null);
     historyClear({
@@ -3875,56 +3937,71 @@ export default function App({
                         invertLingual={preferences.invertLingual}
                         hideToothChart={preferences.hideToothChart}
                         visibleItems={visibleItems}
+                        entryOrder={preferences.entryOrder}
                         savedToken={savedToken}
                         syncChartData={syncData}
                         onDirtyChange={handleWorkspaceDirty}
                         onSave={handleManualSave}
                       />
                     </Card>
-                    {!preferences.hideEntryItemsPanel ? (
-                    <div className="entry-items-float">
-                      {itemsPanelOpen ? (
-                        <div className="entry-items-panel">
-                          <button
-                            type="button"
-                            className="entry-items-title"
-                            onClick={() => setItemsPanelOpen(false)}
-                          >
-                            录入指标<span aria-hidden="true">▴</span>
-                          </button>
-                          <div className="entry-items-list">
-                            {ALL_PERIO_ITEMS.map((item) => (
-                              <Checkbox
-                                key={item}
-                                checked={visibleItems.includes(item)}
-                                disabled={
-                                  readOnly ||
-                                  (visibleItems.length === 1 && visibleItems.includes(item))
-                                }
-                                onChange={(e) => toggleVisibleItem(item, e.target.checked)}
-                              >
-                                {PERIO_ITEM_LABELS[item]}
-                              </Checkbox>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="entry-items-collapsed"
-                          onClick={() => setItemsPanelOpen(true)}
-                        >
-                          ☰ 录入指标 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
-                        </button>
-                      )}
-                    </div>
-                    ) : null}
                     </div>
                   ) : null}
 
                   {activeChart || isMergedViewActive ? (
                     <>
-                      <div className="float-actions">
+                      {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
+                        <div
+                          className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
+                          style={{ top: floatTopOffset }}
+                          ref={floatActionsTopRef}
+                        >
+                          {!readOnly && onPreferencesChange ? (
+                            <Tooltip
+                              placement="left"
+                              title={
+                                preferences.entryOrder.skipFilled
+                                  ? '录入习惯（已开启跳过已填格）'
+                                  : '录入习惯'
+                              }
+                            >
+                              <button
+                                type="button"
+                                className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
+                                aria-label="录入习惯"
+                                aria-expanded={floatPanel === 'order'}
+                                aria-haspopup="dialog"
+                                onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
+                              >
+                                <SwapOutlined />
+                                {preferences.entryOrder.skipFilled ? (
+                                  <span className="float-icon-dot" aria-hidden="true" />
+                                ) : null}
+                              </button>
+                            </Tooltip>
+                          ) : null}
+                          {!preferences.hideEntryItemsPanel ? (
+                            <Tooltip
+                              placement="left"
+                              title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                            >
+                              <button
+                                type="button"
+                                className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
+                                aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
+                                aria-expanded={floatPanel === 'items'}
+                                aria-haspopup="dialog"
+                                onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
+                              >
+                                <AppstoreOutlined />
+                              </button>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <div
+                        className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
+                        ref={floatActionsRef}
+                      >
                         <button
                           type="button"
                           className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
@@ -3950,8 +4027,62 @@ export default function App({
                           PRA
                         </button>
                       </div>
+                      {floatPanel === 'order' && activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
+                        <div
+                          className="float-card entry-order-float-card"
+                          style={{ top: floatTopOffset }}
+                          ref={floatCardRef}
+                          role="dialog"
+                          aria-label="快捷切换录入习惯"
+                        >
+                          <div className="float-card-head">
+                            <strong>录入习惯</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <EntryOrderFloatPanel
+                            value={preferences.entryOrder}
+                            onChange={(entryOrder) =>
+                              onPreferencesChange({ ...preferences, entryOrder })
+                            }
+                            onSelectPreset={() => setFloatPanel(null)}
+                          />
+                        </div>
+                      ) : null}
+                      {floatPanel === 'items' && activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
+                        <div
+                          className="float-card entry-items-float-card"
+                          style={{ top: floatTopOffset }}
+                          ref={floatCardRef}
+                          role="dialog"
+                          aria-label="选择录入指标"
+                        >
+                          <div className="float-card-head">
+                            <strong>录入指标</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <div className="entry-items-grid">
+                            {ALL_PERIO_ITEMS.map((item) => (
+                              <Checkbox
+                                key={item}
+                                checked={visibleItems.includes(item)}
+                                disabled={
+                                  readOnly ||
+                                  (visibleItems.length === 1 && visibleItems.includes(item))
+                                }
+                                onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                              >
+                                {PERIO_ITEM_LABELS[item]}
+                              </Checkbox>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
                       {floatPanel === 'stats' ? (
-                        <div className="float-card stats-float-card">
+                        <div className="float-card stats-float-card" ref={floatCardRef}>
                           <div className="float-card-head">
                             <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
                             <button type="button" onClick={() => setFloatPanel(null)}>
@@ -3962,7 +4093,7 @@ export default function App({
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (
-                        <div className="float-card">
+                        <div className="float-card" ref={floatCardRef}>
                           <div className="float-card-head">
                             <strong>PRA 风险因素参考分层</strong>
                             <PraOverallBadge pra={currentPra} />

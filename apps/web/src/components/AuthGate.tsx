@@ -655,7 +655,8 @@ function DesktopAuthShell({
   children: (
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
-    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void
+    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
+    onPreferencesChange?: (prefs: DisplayPreferences) => void
   ) => React.ReactNode;
 }) {
   const { message, modal } = AntdApp.useApp();
@@ -770,7 +771,8 @@ function DesktopAuthShell({
           />
         </>,
         preferences,
-        registerSyncCallbacks
+        registerSyncCallbacks,
+        onPreferencesChange
       )}
       <DesktopSyncOverlay
         controller={syncController}
@@ -810,7 +812,8 @@ export default function AuthGate({
   children: (
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
-    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void
+    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
+    onPreferencesChange?: (prefs: DisplayPreferences) => void
   ) => React.ReactNode;
 }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
@@ -1133,6 +1136,8 @@ export default function AuthGate({
           }}
         />,
         preferences,
+        undefined,
+        updatePreferences,
       )}
     </>
   );

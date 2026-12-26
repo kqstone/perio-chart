@@ -66,6 +66,42 @@ export {
   normalizeVisibleItems,
 } from './visibleItems';
 export type { PerioItem } from './visibleItems';
+export {
+  DEFAULT_ENTRY_METRIC_ORDER,
+  DEFAULT_ENTRY_ORDER,
+  ENTRY_ORDER_PRESETS,
+  buildEntryRankMap,
+  buildEntrySequence,
+  buildQuadrantRuns,
+  entryCellKey,
+  entryOrderEqual,
+  entryScopeFromEl,
+  findAdjacentEntry,
+  findNextSideEntry,
+  findNextToothEntry,
+  focusAdjacentEntry,
+  getOrderedQuadrantRunsPreview,
+  isEntryDisabled,
+  isEntryFilled,
+  matchEntryOrderPreset,
+  normalizeEntryOrder,
+  normalizeMetricOrder,
+} from './entrySequence';
+export type {
+  EntryCellKeyParts,
+  EntryOrderConfig,
+  EntryOrderPreset,
+  EntryOrderPresetId,
+  EntryQuadrantCode,
+  EntryScope,
+  EntryScreenDir,
+  EntrySide,
+  EntrySideFlow,
+  EntrySiteOrder,
+  EntryToothInternalOrder,
+} from './entrySequence';
+export { EntryOrderProvider, useEntryOrder } from './EntryOrderContext';
+export type { EntryOrderContextValue } from './EntryOrderContext';
 export { computeBopStats, computeKtwStats, computePiStats, computeSupStats } from './stats';
 export type {
   BoolGroupStats,

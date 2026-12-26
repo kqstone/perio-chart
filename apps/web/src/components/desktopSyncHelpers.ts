@@ -1,4 +1,5 @@
 import type { SyncEngineStatus, SyncPreflightSummary } from '../api';
+import { entryOrderEqual, normalizeEntryOrder } from '@kqstone/perio-chart';
 import {
   normalizeDefaultEntryItems,
   type DisplayPreferences,
@@ -348,7 +349,8 @@ export function isValidDisplayPreferences(raw: unknown): raw is DisplayPreferenc
     typeof obj.invertLingual === 'boolean' ||
     typeof obj.hideToothChart === 'boolean' ||
     typeof obj.hideEntryItemsPanel === 'boolean' ||
-    Array.isArray(obj.defaultEntryItems)
+    Array.isArray(obj.defaultEntryItems) ||
+    (obj.entryOrder != null && typeof obj.entryOrder === 'object' && !Array.isArray(obj.entryOrder))
   );
 }
 
@@ -359,6 +361,7 @@ export function normalizeDisplayPreferences(raw: unknown): DisplayPreferences | 
     hideToothChart: raw.hideToothChart === true,
     hideEntryItemsPanel: raw.hideEntryItemsPanel === true,
     defaultEntryItems: normalizeDefaultEntryItems(raw.defaultEntryItems),
+    entryOrder: normalizeEntryOrder(raw.entryOrder),
   };
 }
 
@@ -368,6 +371,7 @@ export function preferencesEqual(a: DisplayPreferences, b: DisplayPreferences): 
     a.hideToothChart === b.hideToothChart &&
     a.hideEntryItemsPanel === b.hideEntryItemsPanel &&
     a.defaultEntryItems.length === b.defaultEntryItems.length &&
-    a.defaultEntryItems.every((item, idx) => item === b.defaultEntryItems[idx])
+    a.defaultEntryItems.every((item, idx) => item === b.defaultEntryItems[idx]) &&
+    entryOrderEqual(a.entryOrder, b.entryOrder)
   );
 }

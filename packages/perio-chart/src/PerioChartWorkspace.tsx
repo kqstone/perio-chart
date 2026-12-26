@@ -13,6 +13,7 @@ import type { ChartData, ToothData, ToothFieldValue } from './types';
 import { CHART_TYPE_LABEL } from './templates/templateTypes';
 import { formatShortDateTime } from './dateFormat';
 import type { PerioItem } from './visibleItems';
+import type { EntryOrderConfig } from './entrySequence';
 import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
 
@@ -61,6 +62,8 @@ export const PerioChartWorkspace: React.FC<{
   hideToothChart?: boolean;
   /** Entry items to show; hidden items render no rows/markers. Defaults to all. */
   visibleItems?: readonly PerioItem[] | null;
+  /** Custom entry progression habit (scope, quadrant order, snake/same, etc.). */
+  entryOrder?: Partial<EntryOrderConfig> | null;
   recognitions?: PerioRecognitionRecord[];
   /** 深链：识别记录加载后自动打开该条（如 ?recognitionId=）。 */
   autoOpenRecognitionId?: string | null;
@@ -86,6 +89,7 @@ export const PerioChartWorkspace: React.FC<{
   invertLingual = false,
   hideToothChart = false,
   visibleItems,
+  entryOrder,
   recognitions = [],
   autoOpenRecognitionId,
   onSave,
@@ -380,6 +384,7 @@ export const PerioChartWorkspace: React.FC<{
         invertLingual={invertLingual}
         hideToothChart={hideToothChart}
         visibleItems={visibleItems}
+        entryOrder={entryOrder}
         locale={locale ?? outer.locale}
         messages={messages}
         uncertainByTooth={uncertainByTooth}
