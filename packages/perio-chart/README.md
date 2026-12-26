@@ -130,6 +130,7 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
   - `normalizePlaque` 不再把空字符串 / 缺省 / 缺位填充为 `false`，改为保留 `null`；`normalizeBoolTriple` / `normalizeBleedingTriple` / `normalizeSuppurationTriple` 返回 `BoolTriple | null`（不再返回 `undefined`）。
   - 新增导出：`BoolSiteValue`、`BoolTriple`、`PlaqueQuad`、`normalizeBoolTriple`、`normalizeBleedingTriple`、`hasToothBopData`、`hasBopData`、`hasToothPiData`、`hasPiData`、`computeBopStats`、`computePiStats`、`mergeBoolSide`、`mergePlaqueQuad` 及相关统计/合并类型。
   - `encodeChartQrPayload` 一律输出 `PC1:` **v4**；`decodeChartQrPayload` 兼容 v1 / v2 / v3 / v4（解 v1–v3 时保留旧版 BOP/PI 布尔数组语义，解 v4 时严格区分 `null` 与 `false`）。
+  - **所有指标单击仅聚焦、不录入**：鼠标单击 `BOP` / `SUP` / `PI` / `MOB` / `FURC` / `PD` / `GM` / `KTW` 均只聚焦格子并关闭触摸键盘，不直接改值；键盘 `Space`/`Enter`/轻点 `Ctrl` 切换布尔格，数字键录入数值/分级，`Backspace`/`Delete` 清空（`BOP`/`SUP` 清空整侧，`PI` 等清空当前位点）。触摸/笔点击仍聚焦并打开触摸键盘。
   - 触摸键盘：`bop` / `sup` 提供「整侧未查」与单侧 `Backspace`/`Delete` 清空；`supNoAndNext` 改为「本侧无溢脓并下一侧」；`pi` 提供按位点「清空（置 `null`）」。
 
 ## 1.0.0 变更（破坏性）
@@ -288,6 +289,7 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
   - `normalizePlaque` preserves `null` for missing/blank entries instead of coercing to `false`; `normalizeBoolTriple` / `normalizeBleedingTriple` / `normalizeSuppurationTriple` return `BoolTriple | null` (not `undefined`).
   - New exports: `BoolSiteValue`, `BoolTriple`, `PlaqueQuad`, `normalizeBoolTriple`, `normalizeBleedingTriple`, `hasToothBopData`, `hasBopData`, `hasToothPiData`, `hasPiData`, `computeBopStats`, `computePiStats`, `mergeBoolSide`, `mergePlaqueQuad`, and related stats/merge types.
   - `encodeChartQrPayload` always emits `PC1:` **v4**; `decodeChartQrPayload` stays compatible with v1 / v2 / v3 / v4 (v1–v3 keep legacy false-filled BOP/PI arrays; v4 roundtrips `null` vs `false` losslessly).
+  - **Single click focuses only across all metrics**: mouse clicks on `BOP` / `SUP` / `PI` / `MOB` / `FURC` / `PD` / `GM` / `KTW` only focus the cell and close the touch keypad without mutating values. Use keyboard (`Space`/`Enter`/tap `Ctrl` for boolean dots, digits for numeric/grade cells, `Backspace`/`Delete` to clear — whole side for `BOP`/`SUP`, single site for `PI`/numeric/grade); touch/pen taps still focus and open the touch keypad.
   - Touch keypad: `bop` / `sup` support resetting a single side to `null` (also via `Backspace`/`Delete`), `supNoAndNext` marks only the current side negative and moves to the next side, and `pi` clears a single site to `null`.
 
 ## Breaking changes in 1.0.0

@@ -128,6 +128,7 @@ function entryScopeFromEl(el: HTMLElement | null | undefined): ParentNode {
 // ─── Memoized sub-components ─────────────────────────────────────────────────
 
 // Unified boolean status dot for BOP (circle), SUP (diamond), and PI (rounded square).
+// Mouse clicks only focus (never mutate). Touch/pen taps open the touch keypad.
 // Tapping Ctrl toggles, but Ctrl as part of a chord (Ctrl+Z undo, Ctrl+digit) must not:
 // toggle only on Ctrl keyup when no other key was pressed while Ctrl was held.
 // Space/Enter also toggle; Backspace/Delete clears (whole side for BOP/SUP, single site for PI).
@@ -157,7 +158,7 @@ const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabI
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else { onToggle(entryScopeFromEl(e.currentTarget)); keypad.close(); }
+        else keypad.close();
       }}
       onKeyDown={e => {
         if (disabled) return;
@@ -614,10 +615,10 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices, 
   </div>
 ));
 
-// Single grade cell: touch/pen tap opens the touch keypad (0/I/II/III/IV/清空);
-// mouse click cycles blank→0→I→II→III→IV→blank.
-// Press 0-4 keys for direct entry. Blank (null) means not recorded;
-// explicit 0 is a recorded grade.
+// Single grade cell: mouse click only focuses (never mutates).
+// Touch/pen tap opens the touch keypad (0/I/II/III/IV/清空).
+// Press 0-4 keys for direct entry; Backspace/Delete clears to blank (null).
+// Blank (null) means not recorded; explicit 0 is a recorded grade.
 const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
   value: number | null;
   onChange: (val: number | null) => void;
@@ -630,9 +631,13 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
     kind: 'furc', label: entryLabel, value, tabIndex,
     commit: (val) => onChange(val as number | null),
   } : undefined;
-  const cycle = () => !disabled && onChange(value == null ? 0 : value >= 4 ? null : value + 1);
   const handleKey = (e: React.KeyboardEvent) => {
     if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      onChange(null);
+      return;
+    }
     const n = parseInt(e.key);
     if (n >= 0 && n <= 4) {
       onChange(n);
@@ -646,7 +651,7 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else { cycle(); keypad.close(); }
+        else keypad.close();
       }}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onKeyDown={handleKey}
@@ -658,8 +663,9 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
   );
 });
 
-// Mobility grade cell: touch/pen tap opens the touch keypad (0/I/II/III/清空);
-// mouse click cycles blank→0→I→II→III→blank.
+// Mobility grade cell: mouse click only focuses (never mutates).
+// Touch/pen tap opens the touch keypad (0/I/II/III/清空).
+// Press 0-3 keys for direct entry; Backspace/Delete clears to blank (null).
 const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
   value: number | null;
   onChange: (val: number | null) => void;
@@ -679,11 +685,16 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
       onClick={(e) => {
         if (disabled) return;
         if (clickIsTouch(e) && keypad.enabled && entry) keypad.activate(entry, e.currentTarget);
-        else { onChange(value == null ? 0 : value >= 3 ? null : value + 1); keypad.close(); }
+        else keypad.close();
       }}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
       onKeyDown={e => {
         if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault();
+          onChange(null);
+          return;
+        }
         const n = parseInt(e.key);
         if (n >= 0 && n <= 3) {
           onChange(n);
