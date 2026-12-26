@@ -1,4 +1,11 @@
-import { normalizeKtw, normalizeSuppurationTriple } from './types';
+import {
+  normalizeBoolTriple,
+  normalizeKtw,
+  normalizePlaque,
+  type BoolSiteValue,
+  type BoolTriple,
+  type PlaqueQuad,
+} from './types';
 
 export const KTW_CONFLICT_REVIEW_DIFF = 2;
 
@@ -40,33 +47,35 @@ export function mergeKtwValue(
   };
 }
 
-export interface SupSideMergeOutcome {
-  value: [boolean, boolean, boolean] | undefined;
+export interface BoolSideMergeOutcome {
+  value: BoolTriple | null;
   conflictIndices: number[];
 }
 
+export type SupSideMergeOutcome = BoolSideMergeOutcome;
+
 /**
- * Merge two SUP 3-site arrays under the "positive wins" rule:
- * - Both undefined -> undefined (stays unexamined).
- * - One undefined -> copy the recorded side.
- * - Both defined -> per-site logical OR (`a || b`), reporting differing indices.
+ * Merge two single-side 3-site boolean arrays (BOP or SUP) under "positive wins":
+ * - Both null/undefined -> null (stays unexamined).
+ * - One null/undefined -> copy the examined side.
+ * - Both examined -> per-site logical OR (`a || b`), reporting differing indices.
  */
-export function mergeSupSide(
+export function mergeBoolSide(
   a?: readonly boolean[] | null,
   b?: readonly boolean[] | null,
-): SupSideMergeOutcome {
-  const na = a == null ? undefined : normalizeSuppurationTriple(a);
-  const nb = b == null ? undefined : normalizeSuppurationTriple(b);
-  if (na === undefined && nb === undefined) {
-    return { value: undefined, conflictIndices: [] };
+): BoolSideMergeOutcome {
+  const na = normalizeBoolTriple(a);
+  const nb = normalizeBoolTriple(b);
+  if (na === null && nb === null) {
+    return { value: null, conflictIndices: [] };
   }
-  if (na === undefined) {
-    return { value: [...nb!] as [boolean, boolean, boolean], conflictIndices: [] };
+  if (na === null) {
+    return { value: [...nb!] as BoolTriple, conflictIndices: [] };
   }
-  if (nb === undefined) {
-    return { value: [...na] as [boolean, boolean, boolean], conflictIndices: [] };
+  if (nb === null) {
+    return { value: [...na] as BoolTriple, conflictIndices: [] };
   }
-  const value: [boolean, boolean, boolean] = [
+  const value: BoolTriple = [
     na[0] || nb[0],
     na[1] || nb[1],
     na[2] || nb[2],
@@ -74,6 +83,44 @@ export function mergeSupSide(
   const conflictIndices: number[] = [];
   for (let i = 0; i < 3; i += 1) {
     if (na[i] !== nb[i]) conflictIndices.push(i);
+  }
+  return { value, conflictIndices };
+}
+
+export const mergeSupSide = mergeBoolSide;
+
+export interface PlaqueMergeOutcome {
+  value: PlaqueQuad;
+  conflictIndices: number[];
+}
+
+/**
+ * Merge two per-site 4-site plaque arrays ([M, B, D, L]) under "positive wins":
+ * - Both null -> null (stays unexamined).
+ * - One null -> take the examined site.
+ * - Both examined -> logical OR, reporting differing indices.
+ */
+export function mergePlaqueQuad(
+  a?: readonly BoolSiteValue[] | null,
+  b?: readonly BoolSiteValue[] | null,
+): PlaqueMergeOutcome {
+  const na = normalizePlaque(a);
+  const nb = normalizePlaque(b);
+  const value: PlaqueQuad = [null, null, null, null];
+  const conflictIndices: number[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const va = na[i];
+    const vb = nb[i];
+    if (va === null && vb === null) {
+      value[i] = null;
+    } else if (va === null) {
+      value[i] = vb;
+    } else if (vb === null) {
+      value[i] = va;
+    } else {
+      value[i] = va || vb;
+      if (va !== vb) conflictIndices.push(i);
+    }
   }
   return { value, conflictIndices };
 }

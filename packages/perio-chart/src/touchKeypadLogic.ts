@@ -25,10 +25,12 @@ export interface EntryTarget {
   value: EntryValue;
   tabIndex?: number;
   commit: (value: EntryValue) => void;
-  /** Optional quick action for SUP cells to mark both BOP+SUP positive. */
+  /** Optional quick action for SUP cells to mark both BOP+SUP positive on the current side. */
   onMarkBopAndSup?: () => void;
-  /** Optional quick action for SUP cells to mark whole tooth negative and jump next tooth. */
+  /** Optional quick action for SUP cells to mark the current side negative and jump to the next side. */
   onNoSupAndNext?: () => void;
+  /** Optional quick action for side-level BOP/SUP cells to reset the current side to unexamined (null). */
+  onClearSide?: () => void;
 }
 
 export interface TouchKeypadContextValue {

@@ -86,8 +86,12 @@ export interface PerioMessages {
   ktwHighHint: string;
   hintKtw: string;
   hintSup: string;
+  hintBop: string;
+  hintPi: string;
+  unexamined: string;
   supUnrecorded: string;
   supNoAndNext: string;
+  clearSide: string;
   markBopSup: string;
   upgradeQrHint: string;
 }
@@ -129,8 +133,12 @@ const ZH: PerioMessages = {
   ktwUnrecorded: '未记录', ktwZeroWarning: '0 mm（无角化组织）',
   ktwHighHint: 'KTW > 10 mm，请核对',
   hintKtw: '点数字 0–15 录入并自动跳下一格；0 mm 与清空分开',
-  hintSup: '点阳性 / 阴性录入并自动跳下一格；未记录与全阴性区分',
-  supUnrecorded: '未查', supNoAndNext: '无溢脓并下一牙',
+  hintSup: '点阳性 / 阴性录入并自动跳下一格；未查与阴性区分，清空整侧置为未查',
+  hintBop: '点阳性 / 阴性录入并自动跳下一格；未查与阴性区分，清空整侧置为未查',
+  hintPi: '点阳性 / 阴性 / 清空按位点录入并自动跳下一格；未查与阴性区分',
+  unexamined: '未查',
+  supUnrecorded: '未查', supNoAndNext: '本侧无溢脓并下一侧',
+  clearSide: '整侧未查',
   markBopSup: '同时标 BOP+SUP',
   upgradeQrHint: '请升级客户端以解码新指标',
 };
@@ -172,8 +180,12 @@ const EN: PerioMessages = {
   ktwUnrecorded: 'Not recorded', ktwZeroWarning: '0 mm (No KT)',
   ktwHighHint: 'KTW > 10 mm, please verify',
   hintKtw: 'Tap 0–15 mm to enter and advance; 0 mm and Clear are separate',
-  hintSup: 'Tap Positive / Negative to enter and advance; unrecorded differs from negative',
-  supUnrecorded: 'N/R', supNoAndNext: 'No SUP & next',
+  hintSup: 'Tap Positive / Negative to advance; unexamined differs from negative, Clear resets the side',
+  hintBop: 'Tap Positive / Negative to advance; unexamined differs from negative, Clear resets the side',
+  hintPi: 'Tap Positive / Negative / Clear per site to advance; unexamined differs from negative',
+  unexamined: 'N/R',
+  supUnrecorded: 'N/R', supNoAndNext: 'Side negative & next',
+  clearSide: 'Clear side',
   markBopSup: 'Mark BOP+SUP',
   upgradeQrHint: 'Please upgrade client to decode new metrics',
 };

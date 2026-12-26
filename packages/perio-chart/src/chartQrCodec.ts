@@ -6,27 +6,35 @@ import {
   UPPER_TEETH_LEFT_TO_RIGHT,
   buildChartData,
   createDefaultToothData,
+  hasToothBopData,
   hasToothKtwData,
+  hasToothPiData,
   hasToothSupData,
   isMolar,
   isUpperMolar,
+  normalizeBoolTriple,
   normalizeKtw,
   normalizePlaque,
   type ChartData,
+  type PlaqueQuad,
   type ToothData,
   type ToothType,
 } from './types';
 
 export const QR_PAYLOAD_PREFIX = 'PC1:';
-// v3: always emitted by the encoder; extends v2 with optional KTW (buccal,
-// 1 bit presence + 4 bits 0..15) and SUP (6-site buccal/lingual presence + bits).
-// Decoder stays compatible with v1 (legacy 0 = blank), v2, and v3.
-const FORMAT_VERSION = 3;
+// v4: always emitted by the encoder; extends v3 with explicit unexamined state
+// for BOP (single-side presence + 3 bits) and PI (per-site 2-bit trits [M,B,D,L]).
+// Decoder stays compatible with v1, v2, v3, and v4.
+const FORMAT_VERSION = 4;
 
 const FLAG_HAS_META = 0x01;
 const FLAG_HAS_KTW = 0x02;
 const FLAG_HAS_SUP = 0x04;
 const FLAG_SUP_ALL_NEGATIVE = 0x08;
+const FLAG_HAS_BOP = 0x10;
+const FLAG_BOP_ALL_NEGATIVE = 0x20;
+const FLAG_HAS_PI = 0x40;
+const FLAG_PI_ALL_NEGATIVE = 0x80;
 
 const TOOTH_TYPES: readonly ToothType[] = [
   'natural',
@@ -75,6 +83,9 @@ export interface DecodedChartQrResult {
     missingTeeth: number;
     pd4PlusSites: number;
     bopSites: number;
+    bopExamined?: boolean;
+    piExamined?: boolean;
+    piPositiveSites?: number;
     ktwRecordedTeeth?: number;
     ktwLt2Teeth?: number;
     supExamined?: boolean;
@@ -213,6 +224,18 @@ function decodeNullableGrade(encoded: number): number | null {
   throw new Error('二维码包含无效的等级值');
 }
 
+function encodePlaqueTrit(value: boolean | null): number {
+  if (value === null) return 0;
+  return value ? 2 : 1;
+}
+
+function decodePlaqueTrit(encoded: number): boolean | null {
+  if (encoded === 0) return null;
+  if (encoded === 1) return false;
+  if (encoded === 2) return true;
+  throw new Error('二维码包含无效的菌斑位点值');
+}
+
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
@@ -291,27 +314,70 @@ function hasAnyFurcation(tooth: ToothData, fdi: number): boolean {
   return buccal != null || lingual0 != null || lingual1 != null;
 }
 
-function hasCoreToothDetails(tooth: ToothData, fdi: number): boolean {
-  const plaque = normalizePlaque(tooth.plaque);
+function hasCoreToothDetailsV4(tooth: ToothData, fdi: number): boolean {
   return (
     tooth.mobility != null ||
     tooth.probing_depth_buccal.some((v) => v != null) ||
     tooth.probing_depth_lingual.some((v) => v != null) ||
     tooth.recession_buccal.some((v) => v != null) ||
     tooth.recession_lingual.some((v) => v != null) ||
-    tooth.bleeding_buccal.some(Boolean) ||
-    tooth.bleeding_lingual.some(Boolean) ||
-    plaque.some(Boolean) ||
     hasAnyFurcation(tooth, fdi)
   );
 }
 
 function hasToothDetails(tooth: ToothData, fdi: number): boolean {
   return (
-    hasCoreToothDetails(tooth, fdi)
+    hasCoreToothDetailsV4(tooth, fdi)
+    || hasToothBopData(tooth)
+    || hasToothPiData(tooth)
     || hasToothKtwData(tooth)
     || hasToothSupData(tooth)
   );
+}
+
+function writeBoolTripleSection(
+  writer: BitWriter,
+  nonMissingTeeth: readonly number[],
+  normalized: ChartData,
+  buccalField: 'bleeding_buccal' | 'suppuration_buccal',
+  lingualField: 'bleeding_lingual' | 'suppuration_lingual',
+): void {
+  for (const fdi of nonMissingTeeth) {
+    const tooth = normalized[String(fdi)];
+    const bArr = normalizeBoolTriple(tooth?.[buccalField]);
+    writer.writeBits(bArr !== null ? 1 : 0, 1);
+    if (bArr !== null) {
+      for (let i = 0; i < 3; i += 1) {
+        writer.writeBits(bArr[i] ? 1 : 0, 1);
+      }
+    }
+    const lArr = normalizeBoolTriple(tooth?.[lingualField]);
+    writer.writeBits(lArr !== null ? 1 : 0, 1);
+    if (lArr !== null) {
+      for (let i = 0; i < 3; i += 1) {
+        writer.writeBits(lArr[i] ? 1 : 0, 1);
+      }
+    }
+  }
+}
+
+function readBoolTripleSection(
+  reader: BitReader,
+  nonMissingTeeth: readonly number[],
+  rawChart: ChartData,
+  buccalField: 'bleeding_buccal' | 'suppuration_buccal',
+  lingualField: 'bleeding_lingual' | 'suppuration_lingual',
+): void {
+  for (const fdi of nonMissingTeeth) {
+    const hasB = reader.readBits(1) === 1;
+    rawChart[String(fdi)][buccalField] = hasB
+      ? [reader.readBits(1) === 1, reader.readBits(1) === 1, reader.readBits(1) === 1]
+      : null;
+    const hasL = reader.readBits(1) === 1;
+    rawChart[String(fdi)][lingualField] = hasL
+      ? [reader.readBits(1) === 1, reader.readBits(1) === 1, reader.readBits(1) === 1]
+      : null;
+  }
 }
 
 export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summary'] {
@@ -319,6 +385,9 @@ export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summ
   let missingTeeth = 0;
   let pd4PlusSites = 0;
   let bopSites = 0;
+  let bopExamined = false;
+  let piExamined = false;
+  let piPositiveSites = 0;
   let ktwRecordedTeeth = 0;
   let ktwLt2Teeth = 0;
   let supExamined = false;
@@ -340,24 +409,37 @@ export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summ
     for (const v of tooth.probing_depth_lingual) {
       if (v != null && v >= 4) pd4PlusSites += 1;
     }
-    for (const b of tooth.bleeding_buccal) {
-      if (b) bopSites += 1;
+    const bopB = normalizeBoolTriple(tooth.bleeding_buccal);
+    if (bopB !== null) {
+      bopExamined = true;
+      for (const b of bopB) if (b) bopSites += 1;
     }
-    for (const b of tooth.bleeding_lingual) {
-      if (b) bopSites += 1;
+    const bopL = normalizeBoolTriple(tooth.bleeding_lingual);
+    if (bopL !== null) {
+      bopExamined = true;
+      for (const b of bopL) if (b) bopSites += 1;
+    }
+    const plq = normalizePlaque(tooth.plaque);
+    for (const p of plq) {
+      if (p !== null) {
+        piExamined = true;
+        if (p) piPositiveSites += 1;
+      }
     }
     const ktw = normalizeKtw(tooth.keratinized_tissue_width);
     if (ktw != null) {
       ktwRecordedTeeth += 1;
       if (ktw < 2) ktwLt2Teeth += 1;
     }
-    if (Array.isArray(tooth.suppuration_buccal)) {
+    const supB = normalizeBoolTriple(tooth.suppuration_buccal);
+    if (supB !== null) {
       supExamined = true;
-      for (const s of tooth.suppuration_buccal) if (s) supPositiveSites += 1;
+      for (const s of supB) if (s) supPositiveSites += 1;
     }
-    if (Array.isArray(tooth.suppuration_lingual)) {
+    const supL = normalizeBoolTriple(tooth.suppuration_lingual);
+    if (supL !== null) {
       supExamined = true;
-      for (const s of tooth.suppuration_lingual) if (s) supPositiveSites += 1;
+      for (const s of supL) if (s) supPositiveSites += 1;
     }
   }
 
@@ -366,6 +448,9 @@ export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summ
     missingTeeth,
     pd4PlusSites,
     bopSites,
+    bopExamined,
+    piExamined,
+    piPositiveSites,
     ktwRecordedTeeth,
     ktwLt2Teeth,
     supExamined,
@@ -373,7 +458,7 @@ export function summarizeChart(chartData: ChartData): DecodedChartQrResult['summ
   };
 }
 
-/** Encode periodontal chart data into a compressed PC1: v3 QR payload string. */
+/** Encode periodontal chart data into a compressed PC1: v4 QR payload string. */
 export async function encodeChartQrPayload({
   chartData,
   meta,
@@ -398,12 +483,35 @@ export async function encodeChartQrPayload({
         && t.suppuration_lingual.every((v) => !v)
       );
     });
+  const hasBopSection = nonMissingTeeth.some((fdi) => hasToothBopData(normalized[String(fdi)]));
+  const bopAllNegative =
+    hasBopSection
+    && nonMissingTeeth.every((fdi) => {
+      const t = normalized[String(fdi)];
+      return (
+        Array.isArray(t?.bleeding_buccal)
+        && Array.isArray(t?.bleeding_lingual)
+        && t.bleeding_buccal.every((v) => !v)
+        && t.bleeding_lingual.every((v) => !v)
+      );
+    });
+  const hasPiSection = nonMissingTeeth.some((fdi) => hasToothPiData(normalized[String(fdi)]));
+  const piAllNegative =
+    hasPiSection
+    && nonMissingTeeth.every((fdi) => {
+      const plq = normalizePlaque(normalized[String(fdi)]?.plaque);
+      return plq.every((v) => v === false);
+    });
 
   let flags = 0;
   if (withMeta) flags |= FLAG_HAS_META;
   if (hasKtwSection) flags |= FLAG_HAS_KTW;
   if (hasSupSection) flags |= FLAG_HAS_SUP;
   if (supAllNegative) flags |= FLAG_SUP_ALL_NEGATIVE;
+  if (hasBopSection) flags |= FLAG_HAS_BOP;
+  if (bopAllNegative) flags |= FLAG_BOP_ALL_NEGATIVE;
+  if (hasPiSection) flags |= FLAG_HAS_PI;
+  if (piAllNegative) flags |= FLAG_PI_ALL_NEGATIVE;
 
   const rawJson = JSON.stringify(
     withMeta
@@ -430,7 +538,7 @@ export async function encodeChartQrPayload({
   for (const fdi of CANONICAL_TEETH) {
     const tooth = normalized[String(fdi)] ?? createDefaultToothData();
     const typeIdx = Math.max(0, TOOTH_TYPES.indexOf(tooth.tooth_type));
-    const details = hasCoreToothDetails(tooth, fdi);
+    const details = hasCoreToothDetailsV4(tooth, fdi);
 
     writer.writeBits(typeIdx, 3);
     writer.writeBits(details ? 1 : 0, 1);
@@ -461,18 +569,6 @@ export async function encodeChartQrPayload({
       }
     }
 
-    for (let i = 0; i < 3; i += 1) {
-      writer.writeBits(tooth.bleeding_buccal[i] ? 1 : 0, 1);
-    }
-    for (let i = 0; i < 3; i += 1) {
-      writer.writeBits(tooth.bleeding_lingual[i] ? 1 : 0, 1);
-    }
-
-    const plaque = normalizePlaque(tooth.plaque);
-    for (let i = 0; i < 4; i += 1) {
-      writer.writeBits(plaque[i] ? 1 : 0, 1);
-    }
-
     if (isMolar(fdi)) {
       const hasFurc = hasAnyFurcation(tooth, fdi);
       writer.writeBits(hasFurc ? 1 : 0, 1);
@@ -486,7 +582,7 @@ export async function encodeChartQrPayload({
     }
   }
 
-  // v3 extension: KTW (presence bitmap + 4-bit value 0..15)
+  // v3+ extension: KTW (presence bitmap + 4-bit value 0..15)
   if (hasKtwSection) {
     for (const fdi of nonMissingTeeth) {
       const ktw = normalizeKtw(normalized[String(fdi)]?.keratinized_tissue_width);
@@ -497,22 +593,25 @@ export async function encodeChartQrPayload({
     }
   }
 
-  // v3 extension: SUP (all-negative compact flag OR per-side presence + 3 bits)
+  // v3+ extension: SUP (all-negative compact flag OR per-side presence + 3 bits)
   if (hasSupSection && !supAllNegative) {
+    writeBoolTripleSection(writer, nonMissingTeeth, normalized, 'suppuration_buccal', 'suppuration_lingual');
+  }
+
+  // v4 extension: BOP (all-negative compact flag OR per-side presence + 3 bits)
+  if (hasBopSection && !bopAllNegative) {
+    writeBoolTripleSection(writer, nonMissingTeeth, normalized, 'bleeding_buccal', 'bleeding_lingual');
+  }
+
+  // v4 extension: PI (all-negative compact flag OR per-tooth presence + 4 × 2-bit trits)
+  if (hasPiSection && !piAllNegative) {
     for (const fdi of nonMissingTeeth) {
-      const tooth = normalized[String(fdi)];
-      const hasB = Array.isArray(tooth?.suppuration_buccal);
-      writer.writeBits(hasB ? 1 : 0, 1);
-      if (hasB && tooth?.suppuration_buccal) {
-        for (let i = 0; i < 3; i += 1) {
-          writer.writeBits(tooth.suppuration_buccal[i] ? 1 : 0, 1);
-        }
-      }
-      const hasL = Array.isArray(tooth?.suppuration_lingual);
-      writer.writeBits(hasL ? 1 : 0, 1);
-      if (hasL && tooth?.suppuration_lingual) {
-        for (let i = 0; i < 3; i += 1) {
-          writer.writeBits(tooth.suppuration_lingual[i] ? 1 : 0, 1);
+      const plq = normalizePlaque(normalized[String(fdi)]?.plaque);
+      const present = plq.some((v) => v !== null);
+      writer.writeBits(present ? 1 : 0, 1);
+      if (present) {
+        for (let i = 0; i < 4; i += 1) {
+          writer.writeBits(encodePlaqueTrit(plq[i]), 2);
         }
       }
     }
@@ -531,7 +630,7 @@ export async function encodeChartQrPayload({
   };
 }
 
-/** Decode a PC1: periodontal chart QR payload string (v1 / v2 / v3) back into ChartData and summary. */
+/** Decode a PC1: periodontal chart QR payload string (v1 / v2 / v3 / v4) back into ChartData and summary. */
 export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedChartQrResult> {
   const trimmed = rawPayload.trim();
   if (!trimmed.startsWith(QR_PAYLOAD_PREFIX)) {
@@ -559,7 +658,7 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
 
   const reader = new BitReader(binary);
   const version = reader.readByte();
-  if (version !== 1 && version !== 2 && version !== FORMAT_VERSION) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== FORMAT_VERSION) {
     throw new Error(`不支持的检查表二维码版本: v${version}（请升级客户端以解码新指标）`);
   }
 
@@ -568,6 +667,10 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
   const hasKtwSection = version >= 3 && (flags & FLAG_HAS_KTW) !== 0;
   const hasSupSection = version >= 3 && (flags & FLAG_HAS_SUP) !== 0;
   const supAllNegative = version >= 3 && (flags & FLAG_SUP_ALL_NEGATIVE) !== 0;
+  const hasBopSection = version >= 4 && (flags & FLAG_HAS_BOP) !== 0;
+  const bopAllNegative = version >= 4 && (flags & FLAG_BOP_ALL_NEGATIVE) !== 0;
+  const hasPiSection = version >= 4 && (flags & FLAG_HAS_PI) !== 0;
+  const piAllNegative = version >= 4 && (flags & FLAG_PI_ALL_NEGATIVE) !== 0;
 
   let meta: ChartQrMeta | undefined;
   if (hasMeta) {
@@ -588,6 +691,13 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
     const details = reader.readBits(1) === 1;
     const tooth = createDefaultToothData();
     tooth.tooth_type = TOOTH_TYPES[typeIdx];
+    // Legacy v1/v2/v3 did not have unexamined BOP/PI states; keep their
+    // boolean false arrays intact so historical negative exams stay examined.
+    if (version <= 3) {
+      tooth.bleeding_buccal = [false, false, false];
+      tooth.bleeding_lingual = [false, false, false];
+      tooth.plaque = [false, false, false, false];
+    }
 
     if (details) {
       tooth.mobility = decodeNullableGrade(reader.readBits(3));
@@ -626,22 +736,24 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
         tooth.recession_lingual = recLingual as typeof tooth.recession_lingual;
       }
 
-      tooth.bleeding_buccal = [
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-      ];
-      tooth.bleeding_lingual = [
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-      ];
-      tooth.plaque = [
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-        reader.readBits(1) === 1,
-      ];
+      if (version <= 3) {
+        tooth.bleeding_buccal = [
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+        ];
+        tooth.bleeding_lingual = [
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+        ];
+        tooth.plaque = [
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+          reader.readBits(1) === 1,
+        ];
+      }
 
       if (isMolar(fdi)) {
         const hasFurc = reader.readBits(1) === 1;
@@ -688,22 +800,36 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
         rawChart[String(fdi)].suppuration_lingual = [false, false, false];
       }
     } else {
+      readBoolTripleSection(reader, nonMissingTeeth, rawChart, 'suppuration_buccal', 'suppuration_lingual');
+    }
+  }
+
+  if (hasBopSection) {
+    if (bopAllNegative) {
       for (const fdi of nonMissingTeeth) {
-        const hasB = reader.readBits(1) === 1;
-        if (hasB) {
-          rawChart[String(fdi)].suppuration_buccal = [
-            reader.readBits(1) === 1,
-            reader.readBits(1) === 1,
-            reader.readBits(1) === 1,
-          ];
-        }
-        const hasL = reader.readBits(1) === 1;
-        if (hasL) {
-          rawChart[String(fdi)].suppuration_lingual = [
-            reader.readBits(1) === 1,
-            reader.readBits(1) === 1,
-            reader.readBits(1) === 1,
-          ];
+        rawChart[String(fdi)].bleeding_buccal = [false, false, false];
+        rawChart[String(fdi)].bleeding_lingual = [false, false, false];
+      }
+    } else {
+      readBoolTripleSection(reader, nonMissingTeeth, rawChart, 'bleeding_buccal', 'bleeding_lingual');
+    }
+  }
+
+  if (hasPiSection) {
+    if (piAllNegative) {
+      for (const fdi of nonMissingTeeth) {
+        rawChart[String(fdi)].plaque = [false, false, false, false];
+      }
+    } else {
+      for (const fdi of nonMissingTeeth) {
+        const present = reader.readBits(1) === 1;
+        if (present) {
+          rawChart[String(fdi)].plaque = [
+            decodePlaqueTrit(reader.readBits(2)),
+            decodePlaqueTrit(reader.readBits(2)),
+            decodePlaqueTrit(reader.readBits(2)),
+            decodePlaqueTrit(reader.readBits(2)),
+          ] as PlaqueQuad;
         }
       }
     }
@@ -713,7 +839,7 @@ export async function decodeChartQrPayload(rawPayload: string): Promise<DecodedC
     throw new Error('二维码末尾存在多余数据');
   }
 
-  // v2/v3 decode blanks explicitly as null and zeros as measured 0, so bypass
+  // v2/v3/v4 decode blanks explicitly as null and zeros as measured 0, so bypass
   // legacy auto-detection (which would migrate a fully-recorded chart's 0s).
   // v1 keeps the existing default behavior unchanged.
   const chartData = buildChartData(rawChart, version >= 2 ? { legacyZeroBlank: false } : undefined);

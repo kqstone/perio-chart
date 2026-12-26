@@ -464,6 +464,18 @@
   background: #fff;
 }
 
+.bleed-dot.unexamined {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.bleed-dot.examined {
+  border-style: solid;
+  border-color: #94a3b8;
+  background: #fff;
+}
+
 .bleed-dot:hover {
   border-color: #f87171;
 }
@@ -471,6 +483,7 @@
 .bleed-dot.active {
   background: #ef4444;
   border-color: #ef4444;
+  border-style: solid;
   box-shadow: 0 1px 3px rgba(239, 68, 68, 0.4);
 }
 
@@ -602,6 +615,18 @@
   background: #fff;
 }
 
+.plaque-dot.unexamined {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.plaque-dot.examined {
+  border-style: solid;
+  border-color: #94a3b8;
+  background: #fff;
+}
+
 .plaque-dot:hover {
   border-color: #fbbf24;
 }
@@ -609,6 +634,7 @@
 .plaque-dot.active {
   background: #f59e0b;
   border-color: #f59e0b;
+  border-style: solid;
   box-shadow: 0 1px 3px rgba(245, 158, 11, 0.4);
 }
 

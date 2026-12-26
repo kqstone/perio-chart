@@ -1,6 +1,8 @@
 import {
   calcAttachedGingiva,
+  normalizeBoolTriple,
   normalizeKtw,
+  normalizePlaque,
   type ChartData,
   type ToothData,
 } from './types';
@@ -26,20 +28,18 @@ export interface KtwStats extends KtwGroupStats {
   implant: KtwGroupStats;
 }
 
-export interface SupGroupStats {
+export interface BoolGroupStats {
   recordedTeeth: number;
   positiveSites: number;
   totalSites: number;
-  /** Percentage 0..100 (1 decimal); null when no SUP sites are recorded (never fake 0%). */
+  /** Percentage 0..100 (1 decimal); null when no sites are examined (never fake 0%). */
   percent: number | null;
 }
 
-export interface SupStats extends SupGroupStats {
-  /** True when at least one eligible tooth has suppuration_buccal or suppuration_lingual recorded. */
+export interface BoolSideStats extends BoolGroupStats {
+  /** True when at least one eligible tooth has at least one side examined. */
   hasData: boolean;
   positiveTeeth: number;
-  /** Sites where both BOP and SUP are positive. */
-  coPositiveSites: number;
   buccalPositiveSites: number;
   buccalTotalSites: number;
   lingualPositiveSites: number;
@@ -48,8 +48,31 @@ export interface SupStats extends SupGroupStats {
   upperTotalSites: number;
   lowerPositiveSites: number;
   lowerTotalSites: number;
-  natural: SupGroupStats;
-  implant: SupGroupStats;
+  natural: BoolGroupStats;
+  implant: BoolGroupStats;
+}
+
+export type SupGroupStats = BoolGroupStats;
+export type BopGroupStats = BoolGroupStats;
+export type BopStats = BoolSideStats;
+
+export interface SupStats extends BoolSideStats {
+  /** Sites where both BOP and SUP are positive. */
+  coPositiveSites: number;
+}
+
+export type PiGroupStats = BoolGroupStats;
+
+export interface PiStats extends BoolGroupStats {
+  /** True when at least one eligible tooth has at least one PI site examined. */
+  hasData: boolean;
+  positiveTeeth: number;
+  buccalPositiveSites: number;
+  buccalTotalSites: number;
+  lingualPositiveSites: number;
+  lingualTotalSites: number;
+  natural: BoolGroupStats;
+  implant: BoolGroupStats;
 }
 
 const isEligible = (tooth?: ToothData): tooth is ToothData =>
@@ -91,11 +114,11 @@ function summarizeKtwGroup(values: readonly number[]): KtwGroupStats {
   };
 }
 
-function summarizeSupGroup(
+function summarizeBoolGroup(
   recordedTeeth: number,
   positiveSites: number,
   totalSites: number,
-): SupGroupStats {
+): BoolGroupStats {
   return {
     recordedTeeth,
     positiveSites,
@@ -146,12 +169,15 @@ export function computeKtwStats(data: ChartData): KtwStats {
   };
 }
 
-/**
- * Pure SUP statistics. Strictly distinguishes unrecorded (`undefined` ->
- * `hasData: false, percent: null`) from examined all-negative
- * (arrays present, all `false` -> `hasData: true, percent: 0`).
- */
-export function computeSupStats(data: ChartData): SupStats {
+function computeSixSiteBoolStats(
+  data: ChartData,
+  buccalField: 'bleeding_buccal' | 'suppuration_buccal',
+  lingualField: 'bleeding_lingual' | 'suppuration_lingual',
+  coCheck?: {
+    buccalField: 'bleeding_buccal' | 'suppuration_buccal';
+    lingualField: 'bleeding_lingual' | 'suppuration_lingual';
+  },
+): SupStats {
   let recordedTeeth = 0;
   let positiveTeeth = 0;
   let positiveSites = 0;
@@ -176,9 +202,12 @@ export function computeSupStats(data: ChartData): SupStats {
 
   for (const [fdi, tooth] of Object.entries(data)) {
     if (!isEligible(tooth)) continue;
-    const hasB = Array.isArray(tooth.suppuration_buccal);
-    const hasL = Array.isArray(tooth.suppuration_lingual);
-    if (!hasB && !hasL) continue;
+    const bArr = normalizeBoolTriple(tooth[buccalField]);
+    const lArr = normalizeBoolTriple(tooth[lingualField]);
+    if (bArr === null && lArr === null) continue;
+
+    const coB = coCheck ? normalizeBoolTriple(tooth[coCheck.buccalField]) : null;
+    const coL = coCheck ? normalizeBoolTriple(tooth[coCheck.lingualField]) : null;
 
     recordedTeeth += 1;
     const isImplant = tooth.tooth_type === 'implant';
@@ -186,36 +215,34 @@ export function computeSupStats(data: ChartData): SupStats {
     let toothPos = 0;
     let toothTotal = 0;
 
-    if (hasB && tooth.suppuration_buccal) {
+    if (bArr !== null) {
       for (let i = 0; i < 3; i += 1) {
-        const sup = Boolean(tooth.suppuration_buccal[i]);
         toothTotal += 1;
         buccalTotalSites += 1;
         if (isUpper) upperTotalSites += 1;
         else lowerTotalSites += 1;
-        if (sup) {
+        if (bArr[i]) {
           toothPos += 1;
           buccalPositiveSites += 1;
           if (isUpper) upperPositiveSites += 1;
           else lowerPositiveSites += 1;
-          if (tooth.bleeding_buccal?.[i]) coPositiveSites += 1;
+          if (coB?.[i]) coPositiveSites += 1;
         }
       }
     }
 
-    if (hasL && tooth.suppuration_lingual) {
+    if (lArr !== null) {
       for (let i = 0; i < 3; i += 1) {
-        const sup = Boolean(tooth.suppuration_lingual[i]);
         toothTotal += 1;
         lingualTotalSites += 1;
         if (isUpper) upperTotalSites += 1;
         else lowerTotalSites += 1;
-        if (sup) {
+        if (lArr[i]) {
           toothPos += 1;
           lingualPositiveSites += 1;
           if (isUpper) upperPositiveSites += 1;
           else lowerPositiveSites += 1;
-          if (tooth.bleeding_lingual?.[i]) coPositiveSites += 1;
+          if (coL?.[i]) coPositiveSites += 1;
         }
       }
     }
@@ -236,7 +263,7 @@ export function computeSupStats(data: ChartData): SupStats {
   }
 
   return {
-    ...summarizeSupGroup(recordedTeeth, positiveSites, totalSites),
+    ...summarizeBoolGroup(recordedTeeth, positiveSites, totalSites),
     hasData: totalSites > 0,
     positiveTeeth,
     coPositiveSites,
@@ -248,7 +275,116 @@ export function computeSupStats(data: ChartData): SupStats {
     upperTotalSites,
     lowerPositiveSites,
     lowerTotalSites,
-    natural: summarizeSupGroup(natRecorded, natPos, natTotal),
-    implant: summarizeSupGroup(impRecorded, impPos, impTotal),
+    natural: summarizeBoolGroup(natRecorded, natPos, natTotal),
+    implant: summarizeBoolGroup(impRecorded, impPos, impTotal),
+  };
+}
+
+/**
+ * Pure BOP statistics. Denominator counts ONLY examined sides
+ * (`bleeding_buccal` / `bleeding_lingual` !== null).
+ */
+export function computeBopStats(data: ChartData): BopStats {
+  const result = computeSixSiteBoolStats(data, 'bleeding_buccal', 'bleeding_lingual');
+  return {
+    recordedTeeth: result.recordedTeeth,
+    positiveSites: result.positiveSites,
+    totalSites: result.totalSites,
+    percent: result.percent,
+    hasData: result.hasData,
+    positiveTeeth: result.positiveTeeth,
+    buccalPositiveSites: result.buccalPositiveSites,
+    buccalTotalSites: result.buccalTotalSites,
+    lingualPositiveSites: result.lingualPositiveSites,
+    lingualTotalSites: result.lingualTotalSites,
+    upperPositiveSites: result.upperPositiveSites,
+    upperTotalSites: result.upperTotalSites,
+    lowerPositiveSites: result.lowerPositiveSites,
+    lowerTotalSites: result.lowerTotalSites,
+    natural: result.natural,
+    implant: result.implant,
+  };
+}
+
+/**
+ * Pure SUP statistics. Strictly distinguishes unexamined (`null` / `undefined` ->
+ * `hasData: false, percent: null`) from examined all-negative
+ * (arrays present, all `false` -> `hasData: true, percent: 0`).
+ */
+export function computeSupStats(data: ChartData): SupStats {
+  return computeSixSiteBoolStats(data, 'suppuration_buccal', 'suppuration_lingual', {
+    buccalField: 'bleeding_buccal',
+    lingualField: 'bleeding_lingual',
+  });
+}
+
+/**
+ * Pure plaque (PI / PCR) statistics over the 4 independent sites [M, B, D, L].
+ * Denominator counts ONLY examined sites (value !== null).
+ */
+export function computePiStats(data: ChartData): PiStats {
+  let recordedTeeth = 0;
+  let positiveTeeth = 0;
+  let positiveSites = 0;
+  let totalSites = 0;
+
+  let buccalPositiveSites = 0;
+  let buccalTotalSites = 0;
+  let lingualPositiveSites = 0;
+  let lingualTotalSites = 0;
+
+  let natRecorded = 0;
+  let natPos = 0;
+  let natTotal = 0;
+  let impRecorded = 0;
+  let impPos = 0;
+  let impTotal = 0;
+
+  for (const tooth of Object.values(data)) {
+    if (!isEligible(tooth)) continue;
+    const plq = normalizePlaque(tooth.plaque);
+    let toothPos = 0;
+    let toothTotal = 0;
+
+    for (let i = 0; i < 4; i += 1) {
+      const v = plq[i];
+      if (v === null) continue;
+      toothTotal += 1;
+      if (i < 3) buccalTotalSites += 1;
+      else lingualTotalSites += 1;
+      if (v) {
+        toothPos += 1;
+        if (i < 3) buccalPositiveSites += 1;
+        else lingualPositiveSites += 1;
+      }
+    }
+
+    if (toothTotal === 0) continue;
+    recordedTeeth += 1;
+    if (toothPos > 0) positiveTeeth += 1;
+    positiveSites += toothPos;
+    totalSites += toothTotal;
+
+    if (tooth.tooth_type === 'implant') {
+      impRecorded += 1;
+      impPos += toothPos;
+      impTotal += toothTotal;
+    } else {
+      natRecorded += 1;
+      natPos += toothPos;
+      natTotal += toothTotal;
+    }
+  }
+
+  return {
+    ...summarizeBoolGroup(recordedTeeth, positiveSites, totalSites),
+    hasData: totalSites > 0,
+    positiveTeeth,
+    buccalPositiveSites,
+    buccalTotalSites,
+    lingualPositiveSites,
+    lingualTotalSites,
+    natural: summarizeBoolGroup(natRecorded, natPos, natTotal),
+    implant: summarizeBoolGroup(impRecorded, impPos, impTotal),
   };
 }

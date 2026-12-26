@@ -121,6 +121,17 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 - Ant Design 自身组件（日期选择、分页等）的语言由宿主的 `ConfigProvider locale` 控制，与本包 `locale` 互不影响，英文界面需两边都设置（如 `antd/locale/en_US`）。
 - 第三种语言暂无内置字典：以 `'en'` 为基底，通过 `messages` 传入全部键的译文即可（键清单见 `PerioMessages` 类型），未传的键回落英文/中文。
 
+## 2.0.0 变更（破坏性）
+
+- **BOP / SUP / PI 未检查态与 `null` 统一**：
+  - 所有未录入 / 未检查状态统一使用 `null`（输入侧仍保留 `?` 兼容老数据，运行态由 `buildChartData` / `normalize*` 统一归一为 `null`，不再 `delete` 属性）。
+  - `ToothData.bleeding_buccal` / `bleeding_lingual` 与 `suppuration_buccal` / `suppuration_lingual` 统一为**单侧牙面级** `BoolTriple | null`（`[boolean, boolean, boolean] | null`）。`null` 为未检查，数组为已检查（全 `false` 为阴性）。编辑一侧不再连带初始化对侧。
+  - `ToothData.plaque` 保持**位点级** 4 位点 `[近中, 颊正中, 远中, 舌正中]`，改为 `PlaqueQuad | null`（每位点 `boolean | null`：`null` 未查 / `false` 阴性 / `true` 阳性）。
+  - `normalizePlaque` 不再把空字符串 / 缺省 / 缺位填充为 `false`，改为保留 `null`；`normalizeBoolTriple` / `normalizeBleedingTriple` / `normalizeSuppurationTriple` 返回 `BoolTriple | null`（不再返回 `undefined`）。
+  - 新增导出：`BoolSiteValue`、`BoolTriple`、`PlaqueQuad`、`normalizeBoolTriple`、`normalizeBleedingTriple`、`hasToothBopData`、`hasBopData`、`hasToothPiData`、`hasPiData`、`computeBopStats`、`computePiStats`、`mergeBoolSide`、`mergePlaqueQuad` 及相关统计/合并类型。
+  - `encodeChartQrPayload` 一律输出 `PC1:` **v4**；`decodeChartQrPayload` 兼容 v1 / v2 / v3 / v4（解 v1–v3 时保留旧版 BOP/PI 布尔数组语义，解 v4 时严格区分 `null` 与 `false`）。
+  - 触摸键盘：`bop` / `sup` 提供「整侧未查」与单侧 `Backspace`/`Delete` 清空；`supNoAndNext` 改为「本侧无溢脓并下一侧」；`pi` 提供按位点「清空（置 `null`）」。
+
 ## 1.0.0 变更（破坏性）
 
 - `PerioItem` 扩展为 `'pd' | 'gm' | 'bop' | 'pi' | 'mob' | 'furc' | 'ktw' | 'sup'`；使用 `Record<PerioItem, T>` 或详尽 `switch` 的 TypeScript 消费方须补齐 `ktw` / `sup`。
@@ -267,6 +278,17 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 - The `Right` / `Left` header row above the chart board has been removed (for full board, single-tooth, and `chartOnly` views). The `right` / `left` message keys remain for compatibility.
 - Ant Design's own components (date pickers, pagination, …) follow the host's `ConfigProvider locale`, independent of this package's `locale`; an English UI needs both (e.g. `antd/locale/en_US`).
 - No built-in third language: start from `'en'` and pass a full translation through `messages` (keys are listed in the `PerioMessages` type); omitted keys fall back to English/Chinese.
+
+## Breaking changes in 2.0.0
+
+- **Unexamined state for BOP / SUP / PI and `null` unification**:
+  - Runtime, default, storage, sync, and export representations now use explicit `null` for unrecorded/unexamined states (optional `?` remains for legacy inputs; `buildChartData` / `normalize*` normalize `undefined` to `null` instead of deleting keys).
+  - `ToothData.bleeding_buccal` / `bleeding_lingual` and `suppuration_buccal` / `suppuration_lingual` are strictly **single-side** `BoolTriple | null` (`[boolean, boolean, boolean] | null`). Editing one side never initializes the opposite side.
+  - `ToothData.plaque` stays **per-site** across 4 sites `[M, B, D, L]` as `PlaqueQuad | null` (each site is `boolean | null`).
+  - `normalizePlaque` preserves `null` for missing/blank entries instead of coercing to `false`; `normalizeBoolTriple` / `normalizeBleedingTriple` / `normalizeSuppurationTriple` return `BoolTriple | null` (not `undefined`).
+  - New exports: `BoolSiteValue`, `BoolTriple`, `PlaqueQuad`, `normalizeBoolTriple`, `normalizeBleedingTriple`, `hasToothBopData`, `hasBopData`, `hasToothPiData`, `hasPiData`, `computeBopStats`, `computePiStats`, `mergeBoolSide`, `mergePlaqueQuad`, and related stats/merge types.
+  - `encodeChartQrPayload` always emits `PC1:` **v4**; `decodeChartQrPayload` stays compatible with v1 / v2 / v3 / v4 (v1–v3 keep legacy false-filled BOP/PI arrays; v4 roundtrips `null` vs `false` losslessly).
+  - Touch keypad: `bop` / `sup` support resetting a single side to `null` (also via `Backspace`/`Delete`), `supNoAndNext` marks only the current side negative and moves to the next side, and `pi` clears a single site to `null`.
 
 ## Breaking changes in 1.0.0
 

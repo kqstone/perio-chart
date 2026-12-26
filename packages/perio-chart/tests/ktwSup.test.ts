@@ -32,11 +32,14 @@ import {
 import { getArchRowSpecs } from '../src/boardRows';
 
 describe('KTW & SUP core data model', () => {
-  it('distinguishes null vs 0 for KTW and undefined vs all-false for SUP', () => {
+  it('distinguishes null vs 0 for KTW and null vs all-false for SUP/BOP and null vs false for PI', () => {
     const empty = createDefaultChartData();
     expect(empty['16'].keratinized_tissue_width).toBeNull();
-    expect(empty['16'].suppuration_buccal).toBeUndefined();
-    expect(empty['16'].suppuration_lingual).toBeUndefined();
+    expect(empty['16'].suppuration_buccal).toBeNull();
+    expect(empty['16'].suppuration_lingual).toBeNull();
+    expect(empty['16'].bleeding_buccal).toBeNull();
+    expect(empty['16'].bleeding_lingual).toBeNull();
+    expect(empty['16'].plaque).toEqual([null, null, null, null]);
     expect(hasKtwData(empty)).toBe(false);
     expect(hasSupData(empty)).toBe(false);
     expect(isBlankTooth(empty['16'])).toBe(true);
@@ -85,8 +88,8 @@ describe('KTW & SUP core data model', () => {
 
     const built = buildChartData(raw, { legacyZeroBlank: false });
     expect(built['16'].keratinized_tissue_width).toBeNull();
-    expect(built['16'].suppuration_buccal).toBeUndefined();
-    expect(built['16'].suppuration_lingual).toBeUndefined();
+    expect(built['16'].suppuration_buccal).toBeNull();
+    expect(built['16'].suppuration_lingual).toBeNull();
 
     expect(built['26'].furcation_buccal).toBeNull();
     expect(built['26'].furcation_lingual).toBeNull();
@@ -197,7 +200,8 @@ describe('KTW & SUP stats, merge rules, and visual severity', () => {
     expect(mergeKtwValue(4, 1)).toEqual({ value: 1, conflict: true, needsReview: true, diff: 3 });
     expect(mergeKtwValue(2, 4)).toEqual({ value: 2, conflict: true, needsReview: true, diff: 2 });
 
-    expect(mergeSupSide(undefined, undefined)).toEqual({ value: undefined, conflictIndices: [] });
+    expect(mergeSupSide(undefined, undefined)).toEqual({ value: null, conflictIndices: [] });
+    expect(mergeSupSide(null, null)).toEqual({ value: null, conflictIndices: [] });
     expect(mergeSupSide(undefined, [false, true, false])).toEqual({
       value: [false, true, false],
       conflictIndices: [],
@@ -290,19 +294,23 @@ describe('KTW & SUP stats, merge rules, and visual severity', () => {
   });
 });
 
-describe('PC1 v3 QR codec', () => {
-  it('always emits version 3 even when chart has no KTW/SUP data', async () => {
+describe('PC1 v4 QR codec (KTW/SUP/BOP/PI)', () => {
+  it('always emits version 4 even when chart has no KTW/SUP/BOP/PI data', async () => {
     const chart = createDefaultChartData();
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(3);
+    expect(decoded.version).toBe(4);
     expect(decoded.chartData['16'].keratinized_tissue_width).toBeNull();
-    expect(decoded.chartData['16'].suppuration_buccal).toBeUndefined();
+    expect(decoded.chartData['16'].suppuration_buccal).toBeNull();
+    expect(decoded.chartData['16'].bleeding_buccal).toBeNull();
+    expect(decoded.chartData['16'].plaque).toEqual([null, null, null, null]);
     expect(decoded.summary.supExamined).toBe(false);
+    expect(decoded.summary.bopExamined).toBe(false);
+    expect(decoded.summary.piExamined).toBe(false);
     expect(decoded.summary.ktwRecordedTeeth).toBe(0);
   });
 
-  it('roundtrips KTW (0, 1, 2, 15, null) and SUP (undefined vs all-false vs positive)', async () => {
+  it('roundtrips KTW (0, 1, 2, 15, null) and SUP (null vs all-false vs positive)', async () => {
     const chart = createDefaultChartData();
     chart['18'] = { ...createDefaultToothData(), tooth_type: 'missing' };
     chart['16'] = {
@@ -331,9 +339,9 @@ describe('PC1 v3 QR codec', () => {
 
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(3);
+    expect(decoded.version).toBe(4);
     expect(decoded.chartData['18'].keratinized_tissue_width).toBeNull();
-    expect(decoded.chartData['18'].suppuration_buccal).toBeUndefined();
+    expect(decoded.chartData['18'].suppuration_buccal).toBeNull();
     expect(decoded.chartData['16'].keratinized_tissue_width).toBe(0);
     expect(decoded.chartData['16'].suppuration_buccal).toEqual([true, false, true]);
     expect(decoded.chartData['16'].suppuration_lingual).toEqual([false, false, false]);
@@ -344,7 +352,7 @@ describe('PC1 v3 QR codec', () => {
     expect(decoded.chartData['26'].suppuration_buccal).toEqual([false, true, false]);
     expect(decoded.chartData['26'].suppuration_lingual).toEqual([true, false, false]);
     expect(decoded.chartData['11'].keratinized_tissue_width).toBe(1);
-    expect(decoded.chartData['11'].suppuration_buccal).toBeUndefined();
+    expect(decoded.chartData['11'].suppuration_buccal).toBeNull();
     expect(decoded.chartData['12'].keratinized_tissue_width).toBeNull();
     expect(decoded.summary.ktwRecordedTeeth).toBe(4);
     expect(decoded.summary.ktwLt2Teeth).toBe(2);
@@ -360,7 +368,7 @@ describe('PC1 v3 QR codec', () => {
     }
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(3);
+    expect(decoded.version).toBe(4);
     expect(decoded.chartData['11'].suppuration_buccal).toEqual([false, false, false]);
     expect(decoded.chartData['11'].suppuration_lingual).toEqual([false, false, false]);
     expect(decoded.summary.supExamined).toBe(true);
@@ -368,7 +376,7 @@ describe('PC1 v3 QR codec', () => {
     expect(encoded.qrCharLength).toBeLessThan(80);
   });
 
-  it('still decodes v2 payloads with KTW=null and SUP=undefined', async () => {
+  it('still decodes v2 payloads with KTW=null, SUP=null, and legacy BOP/PI false arrays', async () => {
     const bytes: number[] = [2, 0];
     let cur = 0;
     let bits = 0;
@@ -394,16 +402,18 @@ describe('PC1 v3 QR codec', () => {
     const decoded = await decodeChartQrPayload(payload);
     expect(decoded.version).toBe(2);
     expect(decoded.chartData['16'].keratinized_tissue_width).toBeNull();
-    expect(decoded.chartData['16'].suppuration_buccal).toBeUndefined();
+    expect(decoded.chartData['16'].suppuration_buccal).toBeNull();
+    expect(decoded.chartData['16'].bleeding_buccal).toEqual([false, false, false]);
+    expect(decoded.chartData['16'].plaque).toEqual([false, false, false, false]);
   });
 
   it('rejects future unknown versions with upgrade message', async () => {
-    const compressed = deflateSync(new Uint8Array([4, 0]), { level: 9 });
+    const compressed = deflateSync(new Uint8Array([5, 0]), { level: 9 });
     const payload = `${QR_PAYLOAD_PREFIX}${Buffer.from(compressed).toString('base64')}`;
     await expect(decodeChartQrPayload(payload)).rejects.toThrow('请升级');
   });
 
-  it('auto-reveals ktw/sup via autoRevealDataItems after decoding v3', async () => {
+  it('auto-reveals ktw/sup via autoRevealDataItems after decoding v4', async () => {
     const chart = createDefaultChartData();
     chart['16'].keratinized_tissue_width = 0;
     expect(autoRevealDataItems(DEFAULT_PERIO_ITEMS, chart)).toContain('ktw');
