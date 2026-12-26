@@ -108,9 +108,11 @@ export function loadMergedCollapsed(
   storage: KeyValueStorage | null = defaultStorage(),
 ): boolean {
   try {
-    return storage?.getItem(mergedCollapsedKey(viewId)) === '1';
+    // No stored value defaults to collapsed; only an explicit '0'
+    // (user expanded it) unfolds the source charts.
+    return storage?.getItem(mergedCollapsedKey(viewId)) !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 

@@ -76,17 +76,18 @@ describe('normalizeMergedViewRecord/List', () => {
 });
 
 describe('collapsed localStorage', () => {
-  it('is keyed by view id and defaults to expanded', () => {
+  it('is keyed by view id and defaults to collapsed', () => {
     const storage = fakeStorage();
-    expect(loadMergedCollapsed('mv1', storage)).toBe(false);
+    expect(loadMergedCollapsed('mv1', storage)).toBe(true);
     saveMergedCollapsed('mv1', true, storage);
     expect(storage.map.get(mergedCollapsedKey('mv1'))).toBe('1');
     expect(loadMergedCollapsed('mv1', storage)).toBe(true);
-    expect(loadMergedCollapsed('mv2', storage)).toBe(false);
+    expect(loadMergedCollapsed('mv2', storage)).toBe(true);
     saveMergedCollapsed('mv1', false, storage);
     expect(loadMergedCollapsed('mv1', storage)).toBe(false);
     clearMergedCollapsed('mv1', storage);
     expect(storage.map.has(mergedCollapsedKey('mv1'))).toBe(false);
+    expect(loadMergedCollapsed('mv1', storage)).toBe(true);
   });
 
   it('mergedViewFromRecord folds collapsed in without touching the record', () => {
