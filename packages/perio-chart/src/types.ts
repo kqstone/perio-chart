@@ -12,6 +12,14 @@ export type BoolSiteValue = boolean | null;
 /** Plaque / PCR 4 sites: [mesial, buccal, distal, lingual]. */
 export type PlaqueQuad = [BoolSiteValue, BoolSiteValue, BoolSiteValue, BoolSiteValue];
 
+export const PD_MIN = 0;
+export const PD_MAX = 19;
+export const GM_MIN = -19;
+export const GM_MAX = 19;
+export const MOB_MIN = 0;
+export const MOB_MAX = 3;
+export const FURC_MIN = 0;
+export const FURC_MAX = 4;
 export const KTW_MIN = 0;
 export const KTW_MAX = 15;
 
