@@ -1963,7 +1963,7 @@ export default function App({
             patientId,
             sourceIds: derived.orderedSources.map((s) => s.id),
             displayDate: derived.defaultDisplayDate,
-            collapsed: false,
+            collapsed: true,
             strategy: 'worst',
             resolutions: {},
           };
@@ -2084,7 +2084,7 @@ export default function App({
         patientId,
         sourceIds: modalSnapshot.sources.map((s) => s.id),
         displayDate: result.displayDate,
-        collapsed: false,
+        collapsed: true,
         strategy: result.strategy,
         resolutions: result.resolutions,
       };
