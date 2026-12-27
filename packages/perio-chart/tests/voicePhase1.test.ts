@@ -700,3 +700,119 @@ describe('KTW third molars + single-digit long gaps (2026-12-27 ruling)', () => 
     expect(e.cursor.fdi).toBe(14);
   });
 });
+
+describe('both dictation styles for every metric (2026-12-27 ruling)', () => {
+  it('PD exception list: named sites with values, omission沿用, no default fill', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('探诊深度右上六颊侧远中六左下五舌侧近中五');
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, 6]);
+    expect(e.chart['35'].probing_depth_lingual).toEqual([5, null, null]);
+    e.feedFinal('颊侧中央四'); // tooth omitted -> still 35, side switches
+    expect(e.chart['35'].probing_depth_buccal).toEqual([null, 4, null]);
+    e.feedFinal('远中七'); // tooth+side omitted -> 35 buccal distal
+    expect(e.chart['35'].probing_depth_buccal).toEqual([null, 4, 7]);
+    e.feedFinal('右上六颊侧远中六中央四'); // same tooth multi-site, side omitted later
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, 4, 6]);
+    e.feedFinal('报完了'); // PD list finish: unreported stays empty, no fill
+    expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.chart['16'].probing_depth_lingual).toEqual([null, null, null]);
+    e.feedFinal('牙龈退缩'); // metric switch also fills nothing for PD
+    expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+
+  it('GM exception list with negatives; anchor sentence stays sequential', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('牙龈退缩左上五颊侧远中负一中央零近中一');
+    expect(e.chart['25'].recession_buccal).toEqual([1, 0, -1]);
+    e.feedFinal('报完了');
+    expect(e.chart['11'].recession_buccal).toEqual([null, null, null]);
+    // Anchor + site word + digit run is sequential route dictation.
+    const e2 = new VoiceSessionEngine(); e2.feedFinal('小周小周');
+    e2.feedFinal('探诊深度现在到左上七颊侧远中四五五');
+    expect(e2.chart['27'].probing_depth_buccal).toEqual([4, 5, 5]); // Q2 buccal walks mesial->distal
+  });
+
+  it('FURC exception list: named molars, unreported stay empty (no default 0)', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('根分叉右上六二度左上七一度');
+    expect(e.chart['16'].furcation_buccal).toEqual([2]);
+    expect(e.chart['27'].furcation_buccal).toEqual([1]);
+    e.feedFinal('右上六舌侧一度'); // side named, no metric word, FURC in progress
+    expect(e.chart['16'].furcation_lingual?.[0]).toBe(1);
+    e.feedFinal('报完了');
+    expect(e.chart['17'].furcation_buccal).toBeNull();
+    expect(e.chart['46'].furcation_buccal).toBeNull();
+  });
+
+  it('KTW targeted list coexists with sequential route, cursor unmoved', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('角化龈宽度左上五四右上七三');
+    expect(e.chart['25'].keratinized_tissue_width).toBe(4);
+    expect(e.chart['17'].keratinized_tissue_width).toBe(3);
+    expect(e.chart['11'].keratinized_tissue_width).toBeNull();
+    // Sequential route still starts at 18 and resumes after targeted entries.
+    e.feedFinal('角化龈宽度从右上八开始');
+    e.feedFinal('二');
+    expect(e.chart['18'].keratinized_tissue_width).toBe(2);
+    expect(e.cursor.fdi).toBe(17);
+    e.feedFinal('左上五六右上六五'); // targeted pair mid-route, no metric word
+    expect(e.chart['25'].keratinized_tissue_width).toBe(6);
+    expect(e.chart['16'].keratinized_tissue_width).toBe(5);
+    expect(e.cursor.fdi).toBe(17); // route cursor untouched
+    e.feedFinal('三'); // sequence resumes at 17
+    expect(e.chart['17'].keratinized_tissue_width).toBe(3);
+    expect(e.cursor.fdi).toBe(16);
+  });
+
+  it('SUP sequential 101 dictation; finish/switch fills nothing', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('溢脓');
+    e.feedFinal('一零一零一零'); // 18 buccal distal->mesial, then 17
+    expect(e.chart['18'].suppuration_buccal).toEqual([true, false, true]);
+    expect(e.chart['17'].suppuration_buccal).toEqual([false, true, false]);
+    e.feedFinal('报完了');
+    expect(e.chart['11'].suppuration_buccal).toBeNull();
+    e.feedFinal('探诊深度');
+    expect(e.chart['11'].suppuration_lingual).toBeNull();
+  });
+
+  it('MOB and FURC sequential per-tooth dictation', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('松动度');
+    e.feedFinal('零零一二'); // 18,17,16,15
+    expect([18, 17, 16, 15].map((f) => e.chart[String(f)].mobility)).toEqual([0, 0, 1, 2]);
+    e.feedFinal('报完了'); // sequential: no default-0 fill
+    expect(e.chart['11'].mobility).toBeNull();
+    const e2 = new VoiceSessionEngine(); e2.feedFinal('小周小周');
+    e2.feedFinal('根分叉');
+    e2.feedFinal('一二三'); // molars only: 18,17,16
+    expect(e2.chart['18'].furcation_buccal).toEqual([1]);
+    expect(e2.chart['17'].furcation_buccal).toEqual([2]);
+    expect(e2.chart['16'].furcation_buccal).toEqual([3]);
+    expect(e2.chart['15'].furcation_buccal).toBeNull();
+  });
+
+  it('mode switch mid-metric both ways: sequence -> list -> sequence', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('三三二'); // 18 sequential
+    expect(e.chart['18'].probing_depth_buccal).toEqual([2, 3, 3]);
+    expect(e.cursor.fdi).toBe(17);
+    e.feedFinal('左下五舌侧近中六'); // switch to list, no metric word
+    expect(e.chart['35'].probing_depth_lingual).toEqual([6, null, null]);
+    expect(e.cursor.fdi).toBe(17); // route position preserved
+    e.feedFinal('四四三'); // back to sequential, resumes at 17
+    expect(e.chart['17'].probing_depth_buccal).toEqual([3, 4, 4]);
+    expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+
+  it('BOP list then PD list finishes BOP defaults first (cross-metric list switch)', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('探诊出血右上七颊侧远中');
+    e.feedFinal('探诊深度左下五舌侧近中六');
+    expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
+    expect(e.chart['17'].bleeding_buccal).toEqual([false, false, true]);
+    expect(e.chart['35'].probing_depth_lingual).toEqual([6, null, null]);
+    expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+});
