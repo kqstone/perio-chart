@@ -8,6 +8,7 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import {
+  ALL_PERIO_ITEMS,
   PerioChartBoard,
   VOICE_ACTIVITY_RMS_THRESHOLD,
   VoicePreviewAligner,
@@ -109,6 +110,7 @@ function MobileWorkspace() {
   const convOn = convState !== 'off';
   const [convStatus, setConvStatus] = useState('待机 · 喊「小周小周」或点按钮开始录入');
   const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
+  const [voiceCursorFdi, setVoiceCursorFdi] = useState<number | null>(null);
   const convEngineRef = useRef<VoiceSessionEngine | null>(null);
   const convOnRef = useRef(false);
   const convStateRef = useRef<'off' | 'standby' | 'active' | 'paused'>('off');
@@ -524,6 +526,7 @@ function MobileWorkspace() {
         // Clone snapshot so PerioChartBoard memo comparators (#106) always detect mutations.
         setChartData(cloneChartSnapshot(engine.chart));
         const cursor = event.cursor;
+        setVoiceCursorFdi(cursor.fdi);
         const stateLabel = {
           ACTIVE: '录入中',
           PAUSED:
@@ -716,6 +719,11 @@ function MobileWorkspace() {
         <PerioChartBoard
           chartData={previewChart ?? chartData}
           hideRowLabels
+          // Voice package records every metric (incl. KTW/SUP); the board
+          // default excludes ktw/sup, so pass all items explicitly. Mobile
+          // has no stored visible-items setting to migrate.
+          visibleItems={IS_VOICE_APP ? ALL_PERIO_ITEMS : undefined}
+          selectedTooth={IS_VOICE_APP ? voiceCursorFdi : undefined}
           onToothChange={handleToothChange}
         />
       </ZoomableBoard>
