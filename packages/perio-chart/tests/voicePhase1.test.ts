@@ -438,3 +438,148 @@ describe('sync-main adaptations (#109 null unexamined, #91 display order, #111 p
     ]);
   });
 });
+
+describe('KTW/SUP dictation (2026-12-27 sample, PDF ground truth)', () => {
+  const ktwOf = (e: VoiceSessionEngine, fdi: number) => e.chart[String(fdi)].keratinized_tissue_width;
+  const supPositives = (e: VoiceSessionEngine) => {
+    const out: string[] = [];
+    for (const [fdi, t] of Object.entries(e.chart)) {
+      for (const [arr, side] of [[t.suppuration_buccal, 'B'], [t.suppuration_lingual, 'L']] as const) {
+        arr?.forEach((b, i) => { if (b) out.push(`${fdi}${side}${i}`); });
+      }
+    }
+    return out.sort();
+  };
+
+  it('normalizes KTW/SUP ASR variants in tooth context only', () => {
+    expect(normalizeVoiceText('从右上期开始')).toBe('从右上七开始');
+    expect(normalizeVoiceText('从右下气开始')).toBe('从右下七开始');
+    expect(normalizeVoiceText('左上午的额侧远中')).toBe('左上五的腭侧远中');
+    expect(normalizeVoiceText('右下午的舌侧近中')).toBe('右下五的舌侧近中');
+    expect(normalizeVoiceText('我直接报一溢脓的喂点吧')).toBe('我直接报溢脓的位点吧');
+    expect(normalizeVoiceText('右下五的颊侧镜中')).toBe('右下五的颊侧近中');
+    expect(normalizeVoiceText('右上四颊远中')).toBe('右上四颊侧远中');
+    expect(normalizeVoiceText('星期')).toBe('星期'); // 期 outside tooth ref survives
+  });
+
+  it('KTW sequential route 17→27, 47→37 matches PDF, with anchor and correction', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上八左上八右下八左下八缺失');
+    e.feedFinal('好现在开始录角化龈宽度');
+    expect(e.cursor).toMatchObject({ metric: 'KTW', fdi: 17 });
+    e.feedFinal('从右上七开始');
+    e.feedFinal('三三二五五五六'); // 17..11
+    e.feedFinal('现在到左上一');
+    expect(e.cursor.fdi).toBe(21);
+    e.feedFinal('七五五五五三三'); // 21..27, 25 first reported 5
+    e.feedFinal('有一个错误左上五应该是四');
+    e.feedFinal('角化龈宽度应该是四'); // repeated correction, same value
+    e.feedFinal('现在到下颌');
+    expect(e.cursor.fdi).toBe(47);
+    e.feedFinal('从右下七开始');
+    e.feedFinal('一一二一一二二'); // 47..41
+    e.feedFinal('到左下一');
+    e.feedFinal('二二一一二一一'); // 31..37
+    const upper = [17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27].map((f) => ktwOf(e, f));
+    const lower = [47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37].map((f) => ktwOf(e, f));
+    expect(upper).toEqual([3, 3, 2, 5, 5, 5, 6, 7, 5, 5, 5, 4, 3, 3]);
+    expect(lower).toEqual([1, 1, 2, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1]);
+    expect(ktwOf(e, 18)).toBeNull();
+    expect(e.feedFinal('左上五角化龈宽度是多少').answer).toContain('4毫米');
+  });
+
+  it('KTW two-digit value stays one tooth, missing teeth skipped on route', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上七缺失');
+    e.feedFinal('角化龈宽度');
+    expect(e.cursor.fdi).toBe(16); // 17 missing -> route starts at 16
+    e.feedFinal('十二三');
+    expect(ktwOf(e, 16)).toBe(12);
+    expect(ktwOf(e, 15)).toBe(3);
+  });
+
+  it('SUP exception list writes only named positives, rest stays null', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上八左上八右下八左下八缺失');
+    e.feedFinal('现在录溢脓也是从右上七开始我直接报溢脓的位点吧');
+    expect(e.cursor.metric).toBe('SUP');
+    for (const s of [
+      '右上七颊侧远中', '右上六颊侧近中', '右上四颊侧远中和颊侧中央',
+      '左上三颊侧远中', '左上四颊侧近中', '左上五颊侧近中', '左上五腭侧远中',
+      '下颌', '右下五颊侧近中', '右下四颊侧中央',
+      '左下五舌侧近中和远中', '右下五舌侧近中',
+    ]) e.feedFinal(s);
+    // PDF: 13 positive sites (site index mesial0/center1/distal2).
+    expect(supPositives(e)).toEqual([
+      '14B1', '14B2', '16B0', '17B2', '23B2', '24B0', '25B0', '25L2',
+      '35L0', '35L2', '44B1', '45B0', '45L0',
+    ]);
+    expect(e.chart['17'].suppuration_buccal).toEqual([false, false, true]);
+    expect(e.chart['17'].suppuration_lingual).toBeNull(); // opposite side unexamined
+    expect(e.chart['11'].suppuration_buccal).toBeNull(); // unreported tooth unexamined
+    expect(e.chart['35'].suppuration_buccal).toBeNull();
+    expect(e.feedFinal('右上七溢脓多少').answer).toContain('颊侧远中阳性');
+    expect(e.feedFinal('左上一溢脓多少').answer).toContain('未检查');
+  });
+
+  it('SUP list survives ASR homophone shapes from the sample transcript', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('现在录溢脓');
+    e.feedFinal('右上7远家'); // 17 颊侧远中
+    e.feedFinal('右上6近价'); // 16 颊侧近中
+    e.feedFinal('左上午颊侧近中'); // 25 颊侧近中
+    e.feedFinal('左上五的额侧远中'); // 25 腭侧远中
+    e.feedFinal('右下五的颊侧镜中'); // 45 颊侧近中
+    e.feedFinal('颊侧中央'); // tooth omitted -> still 45
+    expect(supPositives(e)).toEqual(['16B0', '17B2', '25B0', '25L2', '45B0', '45B1']);
+  });
+
+  it('explicit 其余都是阴性 batches SUP negatives, positives preserved', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上八缺失');
+    e.feedFinal('现在录溢脓');
+    e.feedFinal('右上七颊侧远中');
+    e.feedFinal('其余都是阴性');
+    expect(supPositives(e)).toEqual(['17B2']);
+    expect(e.chart['11'].suppuration_buccal).toEqual([false, false, false]);
+    expect(e.chart['11'].suppuration_lingual).toEqual([false, false, false]);
+    expect(e.chart['18'].suppuration_buccal).toBeNull(); // missing stays null
+  });
+
+  it('site-list shape does not write SUP outside SUP context', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('现在到左上七颊侧');
+    expect(e.chart['27'].suppuration_buccal).toBeNull();
+    expect(e.cursor.metric).toBe('PD');
+  });
+});
+
+describe('KTW/SUP raw-transcript split shapes', () => {
+  it('chitchat and filler words do not fill KTW values', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('角化龈宽度从右上七开始');
+    e.feedFinal('好嘴巴长大一点');
+    e.feedFinal('三');
+    expect(e.chart['17'].keratinized_tissue_width).toBe(3);
+    expect(e.cursor.fdi).toBe(16);
+    e.feedFinal('有一个错误');
+    expect(e.chart['16'].keratinized_tissue_width).toBeNull();
+  });
+  it('quadrant head split across finals: 左上的。| 五应该是4', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('角化龈宽度');
+    e.feedFinal('左上的');
+    e.feedFinal('五应该是4');
+    expect(e.chart['25'].keratinized_tissue_width).toBe(4);
+  });
+  it('quadrant head split: 右下。| 五的颊侧近中 writes 45 not last tooth', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('现在录溢脓');
+    e.feedFinal('左上五颊侧近中');
+    e.feedFinal('右下');
+    e.feedFinal('五的颊侧近中');
+    expect(e.chart['45'].suppuration_buccal).toEqual([true, false, false]);
+    expect(e.chart['25'].suppuration_buccal).toEqual([true, false, false]);
+  });
+});
