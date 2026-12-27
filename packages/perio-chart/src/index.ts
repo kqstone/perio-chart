@@ -215,12 +215,14 @@ export {
   VoiceSessionEngine,
   capPreviewText,
   extractVoiceNumbers,
+  isWakeWord,
   normalizeVoiceText,
   parseToothRef,
   parseVoiceUtterance,
 } from './voice';
 export type {
   VoiceCommitState,
+  VoiceConnectionAction,
   VoiceCursor,
   VoiceDirection,
   VoiceIntent,

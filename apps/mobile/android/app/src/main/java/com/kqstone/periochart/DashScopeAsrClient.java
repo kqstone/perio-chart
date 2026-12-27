@@ -51,6 +51,9 @@ public class DashScopeAsrClient {
     private volatile boolean failed = false;
     private volatile boolean finished = false;
     private volatile boolean finishSent = false;
+    // Set by close() (pause/stop): suppress failure callbacks for a
+    // deliberate disconnect so pausing never surfaces as a cloud error.
+    private volatile boolean closedByUs = false;
     private WebSocket webSocket;
     private OkHttpClient httpClient;
 
@@ -108,7 +111,7 @@ public class DashScopeAsrClient {
 
             @Override
             public void onFailure(WebSocket ws, Throwable t, Response response) {
-                if (finished || finishSent) return;
+                if (finished || finishSent || closedByUs) return;
                 int code = response != null ? response.code() : -1;
                 if (code == 401 || code == 403) {
                     fail("云端语音鉴权失败（HTTP " + code + "），请检查百炼 API Key 或免费额度");
@@ -121,7 +124,7 @@ public class DashScopeAsrClient {
 
             @Override
             public void onClosed(WebSocket ws, int code, String reason) {
-                if (!finished && !failed && !finishSent) {
+                if (!finished && !failed && !finishSent && !closedByUs) {
                     fail("云端语音连接已关闭（" + code + "）");
                 }
             }
@@ -220,6 +223,7 @@ public class DashScopeAsrClient {
     }
 
     public void close() {
+        closedByUs = true;
         try {
             if (webSocket != null) webSocket.close(1000, "done");
         } catch (Exception ignored) {}
@@ -229,7 +233,7 @@ public class DashScopeAsrClient {
     }
 
     private void fail(String message) {
-        if (failed || finished) return;
+        if (failed || finished || closedByUs) return;
         failed = true;
         listener.onError(message);
     }

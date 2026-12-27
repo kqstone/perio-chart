@@ -14,7 +14,11 @@ import type { BoolTriple, ChartData, PlaqueQuad, ToothData, ToothType } from './
 export type VoiceMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP';
 export type VoiceSide = 'buccal' | 'lingual';
 export type VoiceDirection = 'distalToMesial' | 'mesialToDistal';
-export type VoiceSessionState = 'ACTIVE' | 'PAUSED' | 'ENDED';
+export type VoiceSessionState = 'STANDBY' | 'ACTIVE' | 'PAUSED';
+/** Host connection directive derived from a state transition: connect the
+ *  cloud ASR on entering ACTIVE, disconnect it (stop uploading audio, local
+ *  wake-word watch only) on entering PAUSED/STANDBY. */
+export type VoiceConnectionAction = 'connect' | 'disconnect' | 'none';
 export type VoiceCommitState = 'PROVISIONAL' | 'COMMITTED' | 'NEEDS_CONFIRM' | 'ROLLED_BACK';
 
 export interface VoiceCursor {
@@ -72,6 +76,7 @@ export interface VoiceProtocolEvent {
   intents: VoiceIntent[];
   answer?: string;
   state: VoiceSessionState;
+  connectionAction: VoiceConnectionAction;
   cursor: VoiceCursor;
 }
 
@@ -105,6 +110,13 @@ export const VOICE_HOMOPHONES: Record<string, string> = {
   '喂点': '位点', '镜中': '近中', '溢浓': '溢脓', '义脓': '溢脓',
   '角化银': '角化龈', '叫化龈': '角化龈',
 };
+
+/** Full four-char wake word, homophone-tolerant （小洲小洲 etc. via L0
+ *  normalization). A bare 小周 is not enough outside ACTIVE dictation, so
+ *  chitchat mentioning 小周 cannot false-wake from standby/pause. */
+export function isWakeWord(raw: string): boolean {
+  return normalizeVoiceText(raw).includes('小周小周');
+}
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
@@ -779,11 +791,13 @@ interface Tx {
 export class VoiceSessionEngine {
   chart: ChartData;
   cursor: VoiceCursor = { fdi: 18, side: 'buccal', siteIndex: 2, metric: 'PD', direction: 'distalToMesial' };
-  /** Button-press activation: a new session starts ACTIVE, dictation fills
-   *  immediately — no wake word needed （小周小周 stays a harmless confirm /
-   *  resume). 暂停 → PAUSED, 继续 → ACTIVE, 结束 → ENDED; the host calls
-   *  activate() (or builds a fresh engine) on the next button press. */
-  state: VoiceSessionState = 'ACTIVE';
+  /** Two equivalent ways into dictation (user ruling 2026-12-27): host
+   *  button press (activate()) or the wake word 小周小周 heard by the local
+   *  model while STANDBY/PAUSED. STANDBY/PAUSED keep the cloud ASR
+   *  disconnected (audio is not uploaded, no quota burn) and only run local
+   *  wake-word watch; entering ACTIVE signals the host to connect cloud,
+   *  entering PAUSED/STANDBY signals disconnect. 结束 returns to STANDBY. */
+  state: VoiceSessionState = 'STANDBY';
   readonly sessionId: string;
   private utteranceSeq = 0;
   private undoStack: Tx[] = [];
@@ -809,10 +823,13 @@ export class VoiceSessionEngine {
     this.sessionId = sessionId;
   }
 
-  /** Host button press: (re)activate dictation, e.g. after 结束 ended the
-   *  previous session. Cursor/chart are kept; a fresh engine is equivalent
-   *  for a brand-new session. */
+  /** Host button press: enter dictation directly from STANDBY/PAUSED.
+   *  Cursor/chart are kept. The host connects cloud ASR alongside. */
   activate(): void { this.state = 'ACTIVE'; }
+
+  /** Host-side return to standby (button stop): cloud disconnects, local
+   *  wake-word watch may continue. Cursor/chart are kept. */
+  standby(): void { this.state = 'STANDBY'; }
 
   private tooth(fdi: number): ToothData { return this.chart[String(fdi)]; }
   private skippable(fdi: number, metric: VoiceMetric): boolean {
@@ -1004,13 +1021,14 @@ export class VoiceSessionEngine {
 
   private apply(intent: VoiceIntent): string | undefined {
     switch (intent.type) {
-      // 小周小周 is no longer required; saying it is a harmless confirm in
-      // ACTIVE and resumes from PAUSED, but never revives an ENDED session
-      // (only the host button / activate() does).
-      case 'WAKE': if (this.state !== 'ENDED') this.state = 'ACTIVE'; break;
+      // WAKE （小周小周， full four chars — enforced at the feedFinal gate)
+      // enters dictation from STANDBY/PAUSED and is a harmless confirm in
+      // ACTIVE. RESUME （继续） only resumes PAUSED, never wakes STANDBY.
+      // 结束 returns to STANDBY (cloud disconnects, wake watch resumes).
+      case 'WAKE': this.state = 'ACTIVE'; break;
       case 'PAUSE': if (this.state === 'ACTIVE') this.state = 'PAUSED'; break;
-      case 'RESUME': if (this.state !== 'ENDED') this.state = 'ACTIVE'; break;
-      case 'END_SESSION': this.state = 'ENDED'; break;
+      case 'RESUME': if (this.state === 'PAUSED') this.state = 'ACTIVE'; break;
+      case 'END_SESSION': this.state = 'STANDBY'; break;
       case 'SET_CONTEXT': {
         // KTW: buccal single value, route 18→28 then 48→38 (missing skipped,
         // so a bare switch lands on 17 when 18 is missing). Anchor tooth
@@ -1304,7 +1322,7 @@ export class VoiceSessionEngine {
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq + 1,
       revision: 1, commitState: 'PROVISIONAL', kind: 'PARTIAL_INTENT',
-      intents, state: this.state, cursor: clone(this.cursor),
+      intents, state: this.state, connectionAction: 'none', cursor: clone(this.cursor),
     };
   }
 
@@ -1324,20 +1342,36 @@ export class VoiceSessionEngine {
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
-    // Ended gate: after 结束 dictation/chitchat fills nothing, wake word
-    // included — re-activation is the host button (activate()), not voice.
-    if (this.state === 'ENDED') {
+    const prevState: VoiceSessionState = this.state;
+    // Standby/pause gate: cloud is disconnected and only the local model
+    // watches for the wake word, so nothing here may fill the chart.
+    // STANDBY admits only the full wake word 小周小周 (homophone-tolerant);
+    // PAUSED also admits 继续 and 结束. Everything else is chitchat.
+    if (this.state !== 'ACTIVE') {
+      const wake = isWakeWord(text);
+      const admitted = wake
+        || (this.state === 'PAUSED'
+          && intents.some((i) => i.type === 'RESUME' || i.type === 'END_SESSION'));
+      if (!admitted) {
+        return {
+          schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
+          commitState: 'ROLLED_BACK', kind: 'STATE', intents: [{ type: 'IGNORE', reason: 'chitchat' }],
+          state: this.state, connectionAction: 'none', cursor: clone(this.cursor),
+        };
+      }
+      // Apply only the state intents; any dictation riding along in the
+      // same local segment is dropped (it was heard offline, not dictated
+      // into the now-connecting cloud session).
+      for (const intent of intents) {
+        if (intent.type === 'WAKE' || intent.type === 'RESUME' || intent.type === 'END_SESSION') {
+          if (intent.type !== 'WAKE' || wake) this.apply(intent);
+        }
+      }
       return {
         schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
-        commitState: 'ROLLED_BACK', kind: 'STATE', intents: [{ type: 'IGNORE', reason: 'chitchat' }],
-        state: this.state, cursor: clone(this.cursor),
-      };
-    }
-    if (this.state === 'PAUSED' && !intents.some((i) => i.type === 'RESUME' || i.type === 'WAKE' || i.type === 'END_SESSION')) {
-      return {
-        schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
-        commitState: 'ROLLED_BACK', kind: 'STATE', intents: [{ type: 'IGNORE', reason: 'chitchat' }],
-        state: this.state, cursor: clone(this.cursor),
+        commitState: 'COMMITTED', kind: 'STATE', intents, state: this.state,
+        connectionAction: (this.state as VoiceSessionState) === 'ACTIVE' ? 'connect' : 'none',
+        cursor: clone(this.cursor),
       };
     }
     if (isUndoRedo) {
@@ -1365,7 +1399,10 @@ export class VoiceSessionEngine {
     }
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
-      commitState: 'COMMITTED', kind, intents, answer, state: this.state, cursor: clone(this.cursor),
+      commitState: 'COMMITTED', kind, intents, answer, state: this.state,
+      // 暂停/结束 disconnect cloud (stop quota burn, local wake watch only).
+      connectionAction: prevState === 'ACTIVE' && this.state !== 'ACTIVE' ? 'disconnect' : 'none',
+      cursor: clone(this.cursor),
     };
   }
 }

@@ -46,6 +46,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * and passes each segment to SenseVoice in spoken order. Cloud failure is
  * surfaced to the UI and switches to the local path mid-session; it never
  * fails silently.
+ *
+ * Continuous conversation phases (user ruling 2026-12-27): dictation streams
+ * to cloud; standby/pause disconnects cloud entirely (no audio upload, no
+ * quota burn) and only the local SenseVoice model watches for the wake word
+ * 小周小周 (or 继续 while paused). Button press and wake word are equivalent
+ * entries into dictation. One audio thread owns the AudioRecord and switches
+ * sub-loops by phase.
  */
 @CapacitorPlugin(
     name = "SherpaAsr",
@@ -94,6 +101,16 @@ public class SherpaAsrPlugin extends Plugin {
     private volatile boolean continuousMode = false;
     private volatile String activeMode = "local";
     private volatile DashScopeAsrClient cloudClient;
+    // Continuous phase: "dictation" (cloud/local streaming fills the chart)
+    // or "wake" (standby/paused: cloud disconnected, local wake-word watch).
+    private volatile String voicePhase = "dictation";
+    // Bumped on every pause/standby disconnect so a cloud loop that was
+    // suspended knows it even if resume flips the phase back before the
+    // loop notices (pause-then-quick-resume must reconnect, not end).
+    private final AtomicInteger suspendGeneration = new AtomicInteger(0);
+    private static final int CLOUD_ENDED = 0;
+    private static final int CLOUD_FALLBACK = 1;
+    private static final int CLOUD_SUSPENDED = 2;
 
     @Override
     public void load() {
@@ -129,6 +146,9 @@ public class SherpaAsrPlugin extends Plugin {
         ret.put("modelDir", AsrModelDownloader.getModelDir(getContext()).getAbsolutePath());
         ret.put("cloudKeySet", !cloudApiKey().isEmpty());
         ret.put("mode", activeMode);
+        ret.put("voicePhase", voicePhase);
+        // Wake word needs the local model; without it only the button works.
+        ret.put("wakeWatchAvailable", AsrModelDownloader.isModelReady(getContext()));
         call.resolve(ret);
     }
 
@@ -206,6 +226,78 @@ public class SherpaAsrPlugin extends Plugin {
     @PluginMethod
     public void startListening(PluginCall call) {
         continuousMode = Boolean.TRUE.equals(call.getBoolean("continuous", false));
+        voicePhase = "dictation";
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "microphonePermissionCallback");
+            return;
+        }
+        beginListening(call);
+    }
+
+    /**
+     * Standby wake watch: local SenseVoice only, cloud disconnected, audio
+     * never uploaded. Emits wakeDetected when 小周小周 (or 继续） is heard;
+     * the host then calls resumeDictation. Requires the local model.
+     */
+    @PluginMethod
+    public void startWakeListening(PluginCall call) {
+        continuousMode = true;
+        voicePhase = "wake";
+        if (!AsrModelDownloader.isModelReady(getContext())) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("wakeWatchAvailable", false);
+            call.resolve(ret);
+            return;
+        }
+        if (isListening.get()) {
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            ret.put("wakeWatchAvailable", true);
+            call.resolve(ret);
+            return;
+        }
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            // Never prompt for the mic just to standby-watch; button entry
+            // will request permission. Host shows wake as unavailable.
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("wakeWatchAvailable", true);
+            call.resolve(ret);
+            return;
+        }
+        beginListening(call);
+    }
+
+    /**
+     * Pause dictation: close the cloud WebSocket immediately (stop quota
+     * burn) and switch the audio loop to local wake watch. Without the
+     * local model the loop ends instead; resume then restarts listening.
+     */
+    @PluginMethod
+    public void pauseDictation(PluginCall call) {
+        voicePhase = "wake";
+        suspendGeneration.incrementAndGet();
+        DashScopeAsrClient client = cloudClient;
+        if (client != null) client.close();
+        JSObject ret = new JSObject();
+        ret.put("paused", true);
+        ret.put("cloudDisconnected", true);
+        ret.put("wakeWatchAvailable", AsrModelDownloader.isModelReady(getContext()));
+        call.resolve(ret);
+    }
+
+    /** Resume dictation from standby/pause: reconnect cloud (or local). */
+    @PluginMethod
+    public void resumeDictation(PluginCall call) {
+        continuousMode = true;
+        voicePhase = "dictation";
+        if (isListening.get()) {
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            call.resolve(ret);
+            return;
+        }
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             requestPermissionForAlias("microphone", call, "microphonePermissionCallback");
             return;
@@ -231,8 +323,16 @@ public class SherpaAsrPlugin extends Plugin {
             return;
         }
         final String apiKey = cloudApiKey();
-        final boolean useCloud = !apiKey.isEmpty();
-        if (!useCloud && !AsrModelDownloader.isModelReady(getContext())) {
+        final boolean wakeOnly = continuousMode && "wake".equals(voicePhase);
+        final boolean useCloud = !wakeOnly && !apiKey.isEmpty();
+        if (wakeOnly && !AsrModelDownloader.isModelReady(getContext())) {
+            JSObject ret = new JSObject();
+            ret.put("started", false);
+            ret.put("wakeWatchAvailable", false);
+            call.resolve(ret);
+            return;
+        }
+        if (!useCloud && !wakeOnly && !AsrModelDownloader.isModelReady(getContext())) {
             call.reject("尚未填写百炼 API Key，请先在设置中填写（或下载离线语音模型）");
             return;
         }
@@ -278,20 +378,22 @@ public class SherpaAsrPlugin extends Plugin {
                     activeMode = useCloud ? "cloud" : "local";
                     isListening.set(true);
                     emitState(true, false);
-                    emitMode(activeMode, useCloud ? "云端识别（百炼）" : "本地识别（离线模型）");
+                    if (!wakeOnly) {
+                        emitMode(activeMode, useCloud ? "云端识别（百炼）" : "本地识别（离线模型）");
+                    }
                     activeRecord.startRecording();
                     audioThread = new Thread(() -> {
-                        if (useCloud) {
-                            boolean fellBack = runCloudLoop(activeRecord, apiKey);
-                            if (fellBack && isListening.get()) {
-                                // Cloud failed mid-session: keep the same AudioRecord
-                                // and seq counter, continue on the local SenseVoice path.
-                                runAsrLoop(activeRecord, cloudSeq.get());
+                        if (continuousMode) {
+                            runContinuousLoop(activeRecord, apiKey);
+                        } else if (useCloud) {
+                            int result = runCloudLoop(activeRecord, apiKey);
+                            if (result == CLOUD_FALLBACK && isListening.get()) {
+                                runAsrLoop(activeRecord, cloudSeq.get(), true);
                                 return;
                             }
                             finishRecord(activeRecord, reachedMaxDuration.get());
                         } else {
-                            runAsrLoop(activeRecord, 1);
+                            runAsrLoop(activeRecord, 1, true);
                         }
                     }, "SherpaAsrLoop");
                     audioThread.start();
@@ -466,7 +568,13 @@ public class SherpaAsrPlugin extends Plugin {
         notifyListeners("volumeLevel", ev);
     }
 
-    private void runAsrLoop(AudioRecord record, int startSeq) {
+    /**
+     * Local SenseVoice loop. Continuous dictation exits (without finishing
+     * the record) when the phase switches to wake watch, so the dispatcher
+     * can take over the same AudioRecord; a segment in flight at pause is
+     * dropped, never filled.
+     */
+    private void runAsrLoop(AudioRecord record, int startSeq, boolean finishAtEnd) {
         long startMs = System.currentTimeMillis();
         long lastVolumeEmitMs = 0L;
         boolean timedOut = false;
@@ -483,12 +591,13 @@ public class SherpaAsrPlugin extends Plugin {
         int segLen = 0;
         boolean inSpeech = false;
         int silenceChunks = 0;
-        int segmentSeq = startSeq;
+        // Segment seq comes from the shared cloudSeq counter so cloud,
+        // local fallback and reconnects stay monotonic in one session.
 
         try {
             short[] shortBuf = new short[SAMPLE_RATE / 20]; // 50ms chunks
 
-            while (isListening.get()) {
+            while (isListening.get() && (!continuousMode || "dictation".equals(voicePhase))) {
                 long elapsedMs = System.currentTimeMillis() - startMs;
                 if (!continuousMode && (elapsedMs >= MAX_DICTATION_MS || pcmLen >= pcmCache.length)) {
                     timedOut = true;
@@ -557,7 +666,7 @@ public class SherpaAsrPlugin extends Plugin {
                         silenceChunks++;
                     }
                     if (silenceChunks >= VAD_SILENCE_CHUNKS_TO_END || segLen >= segCache.length) {
-                        emitSegmentAsync(segCache, segLen, segmentSeq++);
+                        emitSegmentAsync(segCache, segLen, cloudSeq.getAndIncrement());
                         segLen = 0;
                         inSpeech = false;
                         silenceChunks = 0;
@@ -568,8 +677,9 @@ public class SherpaAsrPlugin extends Plugin {
             }
 
             if (continuousMode) {
-                if (inSpeech && segLen >= MIN_SEGMENT_SAMPLES) {
-                    emitSegmentAsync(segCache, segLen, segmentSeq);
+                // Flush only on a real stop, not on pause/standby switch.
+                if (!isListening.get() && inSpeech && segLen >= MIN_SEGMENT_SAMPLES) {
+                    emitSegmentAsync(segCache, segLen, cloudSeq.getAndIncrement());
                 }
             } else {
                 String text = runOfflinePass(pcmCache, pcmLen);
@@ -586,7 +696,7 @@ public class SherpaAsrPlugin extends Plugin {
             err.put("message", "离线识别异常: " + e.getMessage());
             notifyListeners("asrError", err);
         } finally {
-            finishRecord(record, timedOut);
+            if (finishAtEnd) finishRecord(record, timedOut);
         }
     }
 
@@ -609,13 +719,158 @@ public class SherpaAsrPlugin extends Plugin {
         notifyListeners("modeChange", ev);
     }
 
+
     /**
-     * Cloud streaming loop. Returns true when the cloud path failed while the
-     * user is still dictating and the caller should fall back to local SenseVoice
-     * on the same AudioRecord; false when the session ended normally (record
-     * still owned by caller, to be released via finishRecord).
+     * Continuous conversation dispatcher: owns the AudioRecord and switches
+     * between dictation (cloud, local fallback on failure) and wake watch
+     * (local only, cloud disconnected) as voicePhase changes.
      */
-    private boolean runCloudLoop(AudioRecord record, String apiKey) {
+    private void runContinuousLoop(AudioRecord record, String apiKey) {
+        boolean cloudFailedOnce = false;
+        try {
+            while (isListening.get()) {
+                if ("wake".equals(voicePhase)) {
+                    if (!AsrModelDownloader.isModelReady(getContext())) {
+                        // No local model: cannot wake-watch. End the loop;
+                        // resumeDictation/startListening restarts on button.
+                        break;
+                    }
+                    runWakeLoop(record);
+                    // A fresh dictation entry retries cloud even if an
+                    // earlier entry fell back to local.
+                    cloudFailedOnce = false;
+                    continue;
+                }
+                if (!apiKey.isEmpty() && !cloudFailedOnce) {
+                    emitMode("cloud", "云端识别（百炼）");
+                    int result = runCloudLoop(record, apiKey);
+                    if (result == CLOUD_SUSPENDED) continue;
+                    if (result == CLOUD_FALLBACK) {
+                        cloudFailedOnce = true;
+                        if (isListening.get() && "dictation".equals(voicePhase)) {
+                            runAsrLoop(record, cloudSeq.get(), false);
+                        }
+                        continue;
+                    }
+                    break; // ended / stopped / unrecoverable failure
+                }
+                runAsrLoop(record, cloudSeq.get(), false);
+            }
+        } finally {
+            finishRecord(record, reachedMaxDuration.get());
+        }
+    }
+
+    /**
+     * Standby/pause wake watch: RMS-endpointed segments through the local
+     * SenseVoice model only. Nothing is uploaded and no segmentResult is
+     * emitted — only wakeDetected for the full wake word 小周小周
+     * (homophone-tolerant) or 继续. The host then resumes dictation, which
+     * reconnects cloud. Detection runs on the ordered segment executor;
+     * queued segments are re-checked against the phase before emitting so
+     * a resume cannot double-fire.
+     */
+    private void runWakeLoop(AudioRecord record) {
+        short[] segCache = new short[MAX_SEGMENT_SAMPLES];
+        short[] preRoll = new short[VAD_PRE_ROLL_SAMPLES];
+        int preRollLen = 0;
+        int preRollWrite = 0;
+        int segLen = 0;
+        boolean inSpeech = false;
+        int silenceChunks = 0;
+        short[] shortBuf = new short[SAMPLE_RATE / 20]; // 50ms chunks
+        try {
+            while (isListening.get() && "wake".equals(voicePhase)) {
+                int read = record.read(shortBuf, 0, shortBuf.length);
+                if (read <= 0) continue;
+                double rms = computeRms(shortBuf, read);
+                if (!inSpeech) {
+                    if (rms >= VAD_SPEECH_RMS) {
+                        inSpeech = true;
+                        silenceChunks = 0;
+                        segLen = 0;
+                        if (preRollLen > 0) {
+                            int startIdx = (preRollWrite - preRollLen + preRoll.length) % preRoll.length;
+                            int first = Math.min(preRollLen, preRoll.length - startIdx);
+                            System.arraycopy(preRoll, startIdx, segCache, 0, first);
+                            int second = preRollLen - first;
+                            if (second > 0) {
+                                System.arraycopy(preRoll, 0, segCache, first, second);
+                            }
+                            segLen = preRollLen;
+                            preRollLen = 0;
+                            preRollWrite = 0;
+                        }
+                        int room = Math.min(read, segCache.length - segLen);
+                        if (room > 0) {
+                            System.arraycopy(shortBuf, 0, segCache, segLen, room);
+                            segLen += room;
+                        }
+                    } else {
+                        for (int i = 0; i < read; i++) {
+                            preRoll[preRollWrite] = shortBuf[i];
+                            preRollWrite = (preRollWrite + 1) % preRoll.length;
+                            if (preRollLen < preRoll.length) preRollLen++;
+                        }
+                    }
+                } else {
+                    int room = Math.min(read, segCache.length - segLen);
+                    if (room > 0) {
+                        System.arraycopy(shortBuf, 0, segCache, segLen, room);
+                        segLen += room;
+                    }
+                    if (rms >= VAD_SPEECH_RMS) {
+                        silenceChunks = 0;
+                    } else {
+                        silenceChunks++;
+                    }
+                    if (silenceChunks >= VAD_SILENCE_CHUNKS_TO_END || segLen >= segCache.length) {
+                        if (segLen >= MIN_SEGMENT_SAMPLES) {
+                            short[] copy = new short[segLen];
+                            System.arraycopy(segCache, 0, copy, 0, segLen);
+                            segmentExecutor.execute(() -> detectWake(copy));
+                        }
+                        segLen = 0;
+                        inSpeech = false;
+                        silenceChunks = 0;
+                        preRollLen = 0;
+                        preRollWrite = 0;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "wake loop error", e);
+        }
+    }
+
+    private void detectWake(short[] pcm) {
+        if (!isListening.get() || !"wake".equals(voicePhase)) return;
+        String text = runOfflinePass(pcm, pcm.length);
+        if (text.isEmpty()) return;
+        // Homophone-tolerant full four-char match controls false wakes:
+        // 小洲/小州/小粥 all fold to 小周 before matching 小周小周.
+        String folded = text.replaceAll("[\\s，。,.、；;：:！!？?]", "")
+            .replace('洲', '周').replace('州', '周').replace('粥', '周');
+        String kind = null;
+        if (folded.contains("小周小周")) kind = "wake";
+        else if (folded.contains("继续")) kind = "resume";
+        if (kind == null) return;
+        if (!isListening.get() || !"wake".equals(voicePhase)) return;
+        JSObject ev = new JSObject();
+        ev.put("kind", kind);
+        ev.put("text", text);
+        notifyListeners("wakeDetected", ev);
+    }
+
+    /**
+     * Cloud streaming loop. Returns CLOUD_FALLBACK when the cloud path failed
+     * while the user is still dictating (caller continues on local
+     * SenseVoice), CLOUD_SUSPENDED when pause/standby disconnected cloud on
+     * purpose (no error, no quota burn, wake watch takes over), and
+     * CLOUD_ENDED when the session stopped or failed unrecoverably. The
+     * record stays owned by the caller.
+     */
+    private int runCloudLoop(AudioRecord record, String apiKey) {
         final CountDownLatch finishedLatch = new CountDownLatch(1);
         final String[] errorRef = new String[1];
         DashScopeAsrClient client = new DashScopeAsrClient(new DashScopeAsrClient.Listener() {
@@ -650,13 +905,15 @@ public class SherpaAsrPlugin extends Plugin {
             @Override public void onFinished() { finishedLatch.countDown(); }
         });
         cloudClient = client;
+        final int generation = suspendGeneration.get();
         client.start(apiKey);
         long startMs = System.currentTimeMillis();
         long lastVolumeEmitMs = 0L;
         byte[] byteBuf = new byte[SAMPLE_RATE / 10 * 2];
         boolean startTimedOut = false;
         try {
-            while (isListening.get()) {
+            while (isListening.get() && (!continuousMode
+                    || ("dictation".equals(voicePhase) && suspendGeneration.get() == generation))) {
                 long elapsedMs = System.currentTimeMillis() - startMs;
                 if (!continuousMode && elapsedMs >= MAX_DICTATION_MS) {
                     reachedMaxDuration.set(true);
@@ -683,6 +940,15 @@ public class SherpaAsrPlugin extends Plugin {
         }
 
         boolean userStopped = !isListening.get();
+        boolean suspended = continuousMode && isListening.get()
+            && (!"dictation".equals(voicePhase) || suspendGeneration.get() != generation);
+        if (suspended) {
+            // Pause/standby: disconnect immediately, no finish-task flush,
+            // no error surface. Wake watch owns the record next.
+            client.close();
+            cloudClient = null;
+            return CLOUD_SUSPENDED;
+        }
         if (!client.isFailed() && !startTimedOut) {
             // Normal stop (or 60s cap): flush the task and collect the tail.
             client.finish();
@@ -701,7 +967,7 @@ public class SherpaAsrPlugin extends Plugin {
                     notifyListeners("finalResult", fin);
                 }
             }
-            return false;
+            return CLOUD_ENDED;
         }
 
         // Failure path: surface it, then fall back to local if still dictating.
@@ -714,14 +980,14 @@ public class SherpaAsrPlugin extends Plugin {
             JSObject err = new JSObject();
             err.put("message", reason);
             notifyListeners("asrError", err);
-            return false;
+            return CLOUD_ENDED;
         }
         if (!AsrModelDownloader.isModelReady(getContext())) {
             JSObject err = new JSObject();
             err.put("message", reason + "；本地离线模型未下载，无法回退，请在设置中下载");
             notifyListeners("asrError", err);
             isListening.set(false);
-            return false;
+            return CLOUD_ENDED;
         }
         emitMode("local", reason + "，已回退本地识别");
         try {
@@ -731,9 +997,9 @@ public class SherpaAsrPlugin extends Plugin {
             err.put("message", reason + "；本地识别启动失败: " + e.getMessage());
             notifyListeners("asrError", err);
             isListening.set(false);
-            return false;
+            return CLOUD_ENDED;
         }
-        return true;
+        return CLOUD_FALLBACK;
     }
 
     private String stopInternal(boolean joinThread) {
@@ -762,6 +1028,7 @@ public class SherpaAsrPlugin extends Plugin {
         JSObject ev = new JSObject();
         ev.put("listening", listening);
         ev.put("mode", activeMode);
+        ev.put("voicePhase", voicePhase);
         if (timedOut) {
             ev.put("timedOut", true);
         }

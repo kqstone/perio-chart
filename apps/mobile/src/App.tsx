@@ -89,15 +89,24 @@ function MobileWorkspace() {
     modelDir: '',
     cloudKeySet: false,
     mode: 'local',
+    voicePhase: 'dictation',
+    wakeWatchAvailable: false,
   });
   const [asrMode, setAsrMode] = useState<'cloud' | 'local'>('local');
 
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
-  const [convOn, setConvOn] = useState(false);
-  const [convStatus, setConvStatus] = useState('点语音对话开始录入');
+  // Conversation state: standby/paused = cloud disconnected, local model
+  // watches for 小周小周/继续； active = cloud dictation. Button and wake
+  // word are equivalent entries into active.
+  const [convState, setConvState] = useState<'off' | 'standby' | 'active' | 'paused'>('off');
+  const convOn = convState !== 'off';
+  const [convStatus, setConvStatus] = useState('待机 · 喊「小周小周」或点按钮开始录入');
   const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
   const convEngineRef = useRef<VoiceSessionEngine | null>(null);
   const convOnRef = useRef(false);
+  const convStateRef = useRef<'off' | 'standby' | 'active' | 'paused'>('off');
+  const chartDataRef = useRef(chartData);
+  chartDataRef.current = chartData;
   const alignerRef = useRef(new VoicePreviewAligner());
   const fallbackSeqRef = useRef(0);
   const [partialText, setPartialText] = useState('');
@@ -136,15 +145,58 @@ function MobileWorkspace() {
     saveStoredChart(chartData);
   }, [chartData]);
 
-  const stopConversation = useCallback(async () => {
-    setConvOn(false);
+  const standbyStatus = useCallback(
+    () =>
+      asrStatus.wakeWatchAvailable
+        ? '待机 · 喊「小周小周」或点按钮开始录入'
+        : '本地模型未下载，唤醒词不可用，点按钮开始录入',
+    [asrStatus.wakeWatchAvailable],
+  );
+
+  /** Back to standby: cloud disconnects, local wake watch continues. */
+  const toStandby = useCallback(async () => {
+    convEngineRef.current?.standby();
+    setConvState('standby');
     setPreviewChart(null);
-    setConvStatus('点语音对话开始录入');
-    await SherpaAsr.stopListening().catch(() => undefined);
-  }, []);
+    setConvStatus(standbyStatus());
+    await SherpaAsr.pauseDictation().catch(() => undefined);
+  }, [standbyStatus]);
+
   useEffect(() => {
     convOnRef.current = convOn;
-  }, [convOn]);
+    convStateRef.current = convState;
+  }, [convOn, convState]);
+
+  // Standby wake watch on entry (voice package only): local model hears
+  // 小周小周, cloud stays disconnected until then. Never prompts for the
+  // mic just to standby-watch; without permission/model the button is the
+  // only entry and the status line says so.
+  useEffect(() => {
+    if (!IS_VOICE_APP || convStateRef.current !== 'off') return;
+    if (!asrStatus.nativeSupported) return;
+    if (!asrStatus.wakeWatchAvailable || !asrStatus.hasMicPermission) {
+      setConvStatus(standbyStatus());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const res = await SherpaAsr.startWakeListening().catch(() => null);
+      if (cancelled || !res?.started || convStateRef.current !== 'off') return;
+      if (!convEngineRef.current) {
+        convEngineRef.current = new VoiceSessionEngine(chartDataRef.current);
+      }
+      setConvState('standby');
+      setConvStatus('待机 · 喊「小周小周」或点按钮开始录入');
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    asrStatus.nativeSupported,
+    asrStatus.wakeWatchAvailable,
+    asrStatus.hasMicPermission,
+    standbyStatus,
+  ]);
 
   // Smooth elapsed timer and quiet/silence hint while holding to talk.
   useEffect(() => {
@@ -225,11 +277,10 @@ function MobileWorkspace() {
     setAiOpen(true);
   }, []);
 
-  const toggleConversation = async () => {
-    if (convOn) {
-      await stopConversation();
-      return;
-    }
+  /** Enter dictation (button press or wake word — equivalent entries).
+   *  From standby a fresh engine starts on the current chart; from pause
+   *  the engine/cursor are kept. Native reconnects cloud ASR. */
+  const enterDictation = useCallback(async () => {
     if (!asrStatus.nativeSupported) {
       message.warning('语音对话仅支持 Android APK');
       return;
@@ -242,17 +293,31 @@ function MobileWorkspace() {
     if (!asrStatus.cloudKeySet) {
       message.info('未填百炼 API Key，本次使用本地离线识别');
     }
-    convEngineRef.current = new VoiceSessionEngine(chartData);
-    alignerRef.current.reset();
-    fallbackSeqRef.current = 0;
-    setConvOn(true);
-    setConvStatus('录入中 · 直接报数，说「暂停」可暂停');
+    if (convStateRef.current !== 'paused' || !convEngineRef.current) {
+      convEngineRef.current = new VoiceSessionEngine(chartDataRef.current);
+      alignerRef.current.reset();
+      fallbackSeqRef.current = 0;
+    }
+    convEngineRef.current.activate();
+    setConvState('active');
+    setConvStatus('录入中 · 直接报数，说「暂停」可暂停（暂停即断开云端）');
     try {
-      await SherpaAsr.startListening({ continuous: true });
+      await SherpaAsr.resumeDictation();
     } catch (err) {
-      setConvOn(false);
+      setConvState('standby');
+      setConvStatus(standbyStatus());
       message.error(err instanceof Error ? err.message : '启动语音对话失败');
     }
+  }, [asrStatus.cloudKeySet, asrStatus.modelReady, asrStatus.nativeSupported, message, standbyStatus]);
+
+  const toggleConversation = async () => {
+    if (convStateRef.current === 'active') {
+      // Button while dictating = end session back to standby wake watch
+      // (cloud disconnects; 小周小周 or the button re-enters).
+      await toStandby();
+      return;
+    }
+    await enterDictation();
   };
 
   const canRecordNative =
@@ -387,7 +452,7 @@ function MobileWorkspace() {
       SherpaAsr.addListener('partialResult', (ev) => {
         if (voiceSessionRef.current?.recording) setPartialText(ev.text);
         const engine = convEngineRef.current;
-        if (convOnRef.current && engine && ev.text.trim()) {
+        if (convStateRef.current === 'active' && engine && ev.text.trim()) {
           // 边报边填, capped to stable prefix so token bursts never jump past one tooth.
           const seq = ev.seq ?? fallbackSeqRef.current + 1;
           if (alignerRef.current.feedPartial(seq, ev.text)) {
@@ -415,12 +480,17 @@ function MobileWorkspace() {
         const cursor = event.cursor;
         const stateLabel = {
           ACTIVE: '录入中',
-          PAUSED: '已暂停（说「继续」恢复）',
-          ENDED: '已结束',
+          PAUSED: '已暂停（云端已断开，说「继续」或「小周小周」恢复）',
+          STANDBY: '待机 · 喊「小周小周」或点按钮开始录入',
         }[event.state];
+        setConvState(
+          event.state === 'ACTIVE' ? 'active' : event.state === 'PAUSED' ? 'paused' : 'standby',
+        );
         setConvStatus(
           event.answer ??
-            `${stateLabel} · ${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`,
+            (event.state === 'ACTIVE'
+              ? `${stateLabel} · ${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`
+              : stateLabel),
         );
         const speak =
           event.answer ?? (event.intents.some((i) => i.type === 'WAKE') ? '在' : undefined);
@@ -428,7 +498,34 @@ function MobileWorkspace() {
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(new SpeechSynthesisUtterance(speak));
         }
-        if (event.state === 'ENDED') void stopConversation();
+        // 暂停/结束：disconnect cloud immediately (stop quota burn) and
+        // switch native audio to local wake watch.
+        if (event.connectionAction === 'disconnect') {
+          void SherpaAsr.pauseDictation()
+            .then((res) => {
+              if (!res.wakeWatchAvailable) {
+                setConvStatus('已暂停（云端已断开；本地模型未下载，只能点按钮恢复）');
+              }
+            })
+            .catch(() => undefined);
+        }
+      }),
+      SherpaAsr.addListener('wakeDetected', (ev) => {
+        // Local model heard 小周小周 (standby/paused) or 继续 (paused):
+        // equivalent to pressing the button — reconnect cloud, dictate.
+        const state = convStateRef.current;
+        if (state === 'standby' && ev.kind === 'wake') {
+          void enterDictation();
+        } else if (state === 'paused') {
+          convEngineRef.current?.feedFinal(ev.kind === 'wake' ? '小周小周' : '继续');
+          void enterDictation();
+        }
+        if ((state === 'standby' && ev.kind === 'wake') || state === 'paused') {
+          if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance('在'));
+          }
+        }
       }),
       SherpaAsr.addListener('finalResult', (ev) => {
         const session = voiceSessionRef.current;
@@ -463,7 +560,7 @@ function MobileWorkspace() {
         void p.then((h) => h.remove());
       });
     };
-  }, [message, stopConversation]);
+  }, [message, enterDictation]);
 
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (voicePhase !== 'idle') return;
@@ -585,7 +682,9 @@ function MobileWorkspace() {
 
       {IS_VOICE_APP && (
         <div className={`mobile-conv-bar${convOn ? ' on' : ''}`}>
-          {convOn ? `${asrMode === 'cloud' ? '云端' : '本地'} · ${convStatus}` : convStatus}
+          {convState === 'active'
+            ? `${asrMode === 'cloud' ? '云端' : '本地'} · ${convStatus}`
+            : convStatus}
         </div>
       )}
 
@@ -612,13 +711,13 @@ function MobileWorkspace() {
             <>
               <button
                 type="button"
-                className={`mobile-fab mobile-fab-voice${convOn ? ' holding' : ''}`}
+                className={`mobile-fab mobile-fab-voice${convState === 'active' ? ' holding' : ''}`}
                 aria-label="语音对话"
                 onClick={() => void toggleConversation()}
               >
                 <AudioOutlined />
               </button>
-              <span>{convOn ? '结束对话' : '语音对话'}</span>
+              <span>{convState === 'active' ? '结束录入' : '开始录入'}</span>
             </>
           ) : (
             <>

@@ -115,9 +115,13 @@ describe('voice session engine', () => {
     const ev = e.feedFinal('右上八颊侧探诊深度多少');
     expect(ev.answer).toContain('3');
   });
-  it('button-press activation: new session dictates without wake word', () => {
-    // New ruling: 点按钮即激活 — no 小周小周 needed before dictation.
+  it('button-press activation: host activate() dictates without wake word', () => {
+    // Ruling 2026-12-27: 点按钮或喊小周小周都可进录音. A fresh engine is
+    // STANDBY (cloud disconnected, local wake watch); the host button
+    // calls activate().
     const e = new VoiceSessionEngine();
+    expect(e.state).toBe('STANDBY');
+    e.activate();
     expect(e.state).toBe('ACTIVE');
     e.feedFinal('右上颊侧探诊深度');
     e.feedFinal('三四五');
@@ -128,29 +132,57 @@ describe('voice session engine', () => {
     e.feedFinal('二二二');
     expect(e.chart['17'].probing_depth_buccal).toEqual([2, 2, 2]);
   });
-  it('pause blocks, 继续 resumes, 结束 gates until host re-activates', () => {
+  it('pause disconnects, 继续/小周小周 reconnects, 结束 returns to standby', () => {
     const e = new VoiceSessionEngine();
+    e.activate();
     e.feedFinal('右上颊侧探诊深度');
     e.feedFinal('三三三');
-    e.feedFinal('暂停');
+    const pauseEv = e.feedFinal('暂停');
     expect(e.state).toBe('PAUSED');
+    // Host must disconnect cloud on pause (stop quota burn).
+    expect(pauseEv.connectionAction).toBe('disconnect');
     e.feedFinal('九九九');
     expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
+    const resumeEv = e.feedFinal('继续');
+    expect(e.state).toBe('ACTIVE');
+    expect(resumeEv.connectionAction).toBe('connect');
+    e.feedFinal('四四四');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([4, 4, 4]);
+    const endEv = e.feedFinal('结束');
+    expect(e.state).toBe('STANDBY');
+    expect(endEv.connectionAction).toBe('disconnect');
+    e.feedFinal('五五五'); // standby dictation fills nothing
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+    // Wake word re-enters dictation from standby (local model heard it).
+    const wakeEv = e.feedFinal('小周小周');
+    expect(e.state).toBe('ACTIVE');
+    expect(wakeEv.connectionAction).toBe('connect');
+    e.feedFinal('五五五');
+    expect(e.chart['16'].probing_depth_buccal).toEqual([5, 5, 5]);
+  });
+
+  it('standby gate: only full wake word enters, 继续/小周 alone do not', () => {
+    const e = new VoiceSessionEngine();
+    expect(e.state).toBe('STANDBY');
     e.feedFinal('继续');
+    expect(e.state).toBe('STANDBY');
+    e.feedFinal('小周'); // bare 小周 is not the four-char wake word
+    expect(e.state).toBe('STANDBY');
+    e.feedFinal('三三三');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
+    // Homophone wake word from the local model still wakes.
+    const ev = e.feedFinal('小洲小洲');
+    expect(e.state).toBe('ACTIVE');
+    expect(ev.connectionAction).toBe('connect');
+    e.feedFinal('三三三');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
+    // Pause, then wake word (not just 继续） also resumes, cursor kept.
+    e.feedFinal('暂停');
+    expect(e.state).toBe('PAUSED');
+    e.feedFinal('小周小周');
     expect(e.state).toBe('ACTIVE');
     e.feedFinal('四四四');
     expect(e.chart['17'].probing_depth_buccal).toEqual([4, 4, 4]);
-    e.feedFinal('结束');
-    expect(e.state).toBe('ENDED');
-    e.feedFinal('五五五');
-    e.feedFinal('小周小周'); // wake word does not revive an ended session
-    e.feedFinal('五五五');
-    expect(e.state).toBe('ENDED');
-    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
-    e.activate(); // host button press again
-    expect(e.state).toBe('ACTIVE');
-    e.feedFinal('五五五');
-    expect(e.chart['16'].probing_depth_buccal).toEqual([5, 5, 5]);
   });
   it('partial does not commit', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
@@ -165,10 +197,9 @@ describe('voice session engine', () => {
     expect(e.chart['11'].recession_buccal).toEqual([0, 0, 0]);
   });
 
-  it('no wake gate: fills immediately, preview fills provisionally', () => {
-    // Updated for button-press activation (was: wake gate blocks fills
-    // before 小周小周). Dictation now fills from the first utterance.
+  it('after button activation fills immediately, preview provisionally', () => {
     const e = new VoiceSessionEngine();
+    e.activate();
     e.feedFinal('三三三');
     expect(e.chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
     const pv = e.previewPartial('三四');
@@ -190,6 +221,7 @@ describe('voice sample-recording regressions (2026-12-22)', () => {
   });
   it('range context + lower lingual distal walk + in-utterance correction', () => {
     const e = new VoiceSessionEngine();
+    e.activate(); // dictation already entered via button/wake word
     e.feedFinal('小周，我们记录左下1到7的舌侧位点，还是从7的远中往一这样记录');
     expect(e.cursor).toMatchObject({ fdi: 37, side: 'lingual', direction: 'distalToMesial' });
     e.feedFinal('453');
@@ -666,7 +698,7 @@ describe('exception lists: no implicit default, explicit 其他位点阴性 only
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('溢脓右上七颊侧远中');
     e.feedFinal('结束');
-    expect(e.state).toBe('ENDED');
+    expect(e.state).toBe('STANDBY');
     expect(e.chart['17'].suppuration_buccal).toEqual([false, false, true]);
     expect(e.chart['11'].suppuration_lingual).toBeNull();
     expect(e.chart['17'].suppuration_lingual).toBeNull();
