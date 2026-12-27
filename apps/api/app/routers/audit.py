@@ -3,9 +3,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from account_kit.deps import get_current_user, require_admin
+from account_kit.deps import require_admin
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import delete, or_, select, text
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import (
@@ -17,7 +17,9 @@ from app.audit import (
     summarize,
 )
 from app.db import get_db
+from app.db_compat import disable_audit_triggers, enable_audit_triggers
 from app.models import AuditEvent, ChartSnapshot
+from app.role_guard import require_workbench_user
 from app.routers.common import get_owned_chart, get_owned_patient
 from app.schemas import AuditEventPayload, AuditPurgePayload
 
@@ -40,7 +42,7 @@ async def _timeline(db: AsyncSession, user, *, patient_id=None, chart_id=None, l
 async def patient_audit(
     patient_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_patient(db, user.id, patient_id)
@@ -54,7 +56,7 @@ async def patient_audit(
 async def chart_audit(
     chart_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_chart(db, user.id, chart_id)
@@ -69,7 +71,7 @@ async def record_client_event(
     chart_id: uuid.UUID,
     payload: AuditEventPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Export/print markers: best-effort, never block the client action."""
@@ -161,10 +163,7 @@ async def admin_audit_purge(
     audit_cutoff = now - timedelta(days=payload.audit_days)
     risk_cutoff = now - timedelta(days=payload.risk_days)
     snapshot_cutoff = now - timedelta(days=payload.snapshot_days)
-    await db.execute(text("ALTER TABLE audit_events DISABLE TRIGGER trg_audit_events_append_only"))
-    await db.execute(
-        text("ALTER TABLE chart_snapshots DISABLE TRIGGER trg_chart_snapshots_append_only")
-    )
+    await disable_audit_triggers(db)
     try:
         res = await db.execute(
             delete(AuditEvent).where(
@@ -185,12 +184,7 @@ async def admin_audit_purge(
         )
         purged_snapshots = res.rowcount or 0
     finally:
-        await db.execute(
-            text("ALTER TABLE audit_events ENABLE TRIGGER trg_audit_events_append_only")
-        )
-        await db.execute(
-            text("ALTER TABLE chart_snapshots ENABLE TRIGGER trg_chart_snapshots_append_only")
-        )
+        await enable_audit_triggers(db)
     await record_event(
         db,
         owner_id=admin.id,

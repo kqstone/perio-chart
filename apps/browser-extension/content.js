@@ -61,27 +61,58 @@
     var rows = document.querySelectorAll('.patient-info .info-column');
     for (var i = 0; i < rows.length; i += 1) {
       var row = rows[i];
-      var text = (row.textContent || '').replace(/\s+/g, ' ').trim();
+      // Labels are padded with fullwidth spaces for alignment
+      // (姓　　名： / 卡　　号：), so strip ALL whitespace before
+      // matching the label, or 姓名/卡号 never match and the panel
+      // is judged a different patient forever.
+      var compact = (row.textContent || '').replace(/[\s\u3000]+/g, '');
+      var labelEl = row.querySelector('.info-column-left');
+      var label = labelEl
+        ? (labelEl.textContent || '').replace(/[\s\u3000*：:]+/g, '')
+        : '';
+      var rightEl = row.querySelector('.info-column-right');
       var input = row.querySelector('input, textarea, select');
       var value = input && input.value ? String(input.value).trim() : '';
-      if (!value) {
-        value = text.replace(/^(姓名|卡号|身份证号|联系电话|余额|下次预约时间)[:：]?/, '').trim();
+      if (!value && rightEl) {
+        value = (rightEl.textContent || '').replace(/\s+/g, ' ').trim();
       }
-      if (/身份证/.test(text)) {
+      if (!value) {
+        value = compact
+          .replace(/^\*?(姓名|卡号|身份证号|联系电话|余额|下次预约时间?)[:：]?/, '')
+          .trim();
+      }
+      if (label === '身份证号' || /^身份证/.test(compact)) {
         var match = value.match(/\d{17}[\dXx]|\d{15}/);
         result.idCard = match ? match[0].toUpperCase() : '';
-      } else if (/卡号/.test(text)) {
+      } else if (label === '卡号' || /卡号/.test(label)) {
         result.card = value;
-      } else if (/姓名/.test(text)) {
+      } else if (label === '姓名' || /姓名/.test(label)) {
         result.name = value;
       }
     }
     return result;
   }
 
+  function normalizeCardNo(value) {
+    return String(value || '').replace(/[\s\-]/g, '').toUpperCase();
+  }
+
   function leftPanelMatches(card, left) {
-    if (card.icCardNo && left.card) return left.card === card.icCardNo;
-    if (card.patientName && left.name) return left.name === card.patientName;
+    var cardNo = normalizeCardNo(card.icCardNo);
+    var leftCardNo = normalizeCardNo(left.card);
+    if (cardNo && leftCardNo && cardNo === leftCardNo) return true;
+    // The left card number is an el-select whose input value may be a
+    // display label rather than the raw card number; fall back to an
+    // exact name match when the card numbers do not conflict as plain
+    // digit strings (guards against taking another patient's ID).
+    if (card.patientName && left.name && left.name === card.patientName) {
+      var bothDigits = /^\d+$/.test(cardNo) && /^\d+$/.test(leftCardNo);
+      if (!bothDigits) return true;
+      // Same number modulo leading zeros / prefix-suffix display.
+      var stripZeros = function (s) { return s.replace(/^0+/, '') || '0'; };
+      if (stripZeros(cardNo) === stripZeros(leftCardNo)) return true;
+      if (cardNo.indexOf(leftCardNo) !== -1 || leftCardNo.indexOf(cardNo) !== -1) return true;
+    }
     return false;
   }
 
@@ -103,7 +134,7 @@
         window.clearInterval(timer);
         card.idCard = panel.idCard;
         openDesktop(card);
-      } else if (tries >= 16) {
+      } else if (tries >= 50) { // up to 5s: intranet panel fill can be slow
         window.clearInterval(timer);
         openDesktop(card); // no ID card readable; desktop prompts by hand
       }

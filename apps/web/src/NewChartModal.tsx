@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Modal, Radio, Select } from 'antd';
 import type { ChartSummary } from './api';
+import { getLocalTodayDate } from './chartGuards';
 
 interface NewChartModalProps {
   open: boolean;
@@ -8,7 +9,11 @@ interface NewChartModalProps {
   existingCharts: ChartSummary[];
   submitting: boolean;
   onCancel: () => void;
-  onSubmit: (values: { chart_date: string; copy_from_chart_id?: string }) => void;
+  onSubmit: (values: {
+    chart_date: string;
+    copy_from_chart_id?: string;
+    inherit_tooth_types: boolean;
+  }) => void;
 }
 
 export const NewChartModal: React.FC<NewChartModalProps> = ({
@@ -19,13 +24,13 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
   onCancel,
   onSubmit,
 }) => {
-  const [chartDate, setChartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [chartDate, setChartDate] = useState(() => getLocalTodayDate());
   const [mode, setMode] = useState<'blank' | 'copy'>('blank');
   const [sourceChartId, setSourceChartId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) return;
-    setChartDate(new Date().toISOString().slice(0, 10));
+    setChartDate(getLocalTodayDate());
     if (existingCharts.length > 0) {
       setMode('copy');
       setSourceChartId(existingCharts[0].id);
@@ -37,9 +42,11 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
 
   const handleOk = () => {
     if (!chartDate) return;
+    const hasExisting = existingCharts.length > 0;
     onSubmit({
       chart_date: chartDate,
       copy_from_chart_id: mode === 'copy' ? sourceChartId : undefined,
+      inherit_tooth_types: mode === 'blank' && hasExisting,
     });
   };
 
@@ -70,7 +77,11 @@ export const NewChartModal: React.FC<NewChartModalProps> = ({
             onChange={(e) => setMode(e.target.value)}
             style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
           >
-            <Radio value="blank">新建空白检查表</Radio>
+            <Radio value="blank">
+              {existingCharts.length > 0
+                ? '新建检查表（仅带入最近一次牙齿类型）'
+                : '新建空白检查表'}
+            </Radio>
             <Radio value="copy" disabled={existingCharts.length === 0}>
               基于历史检查复制（保留缺失牙/种植体/基线数据）
             </Radio>

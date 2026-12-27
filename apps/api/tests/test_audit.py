@@ -10,6 +10,28 @@ from sqlalchemy import select, text, update
 from app.audit import diff_chart_states
 from tests.conftest import auth, login
 
+
+async def _snapshot_reasons(chart_id: str) -> list:
+    import uuid as _uuid
+
+    from sqlalchemy import select as _select
+
+    from app.db import async_session_maker as _maker
+    from app.models import ChartSnapshot as _Snap
+
+    async with _maker() as db:
+        return list(
+            (
+                await db.execute(
+                    _select(_Snap.reason).where(
+                        _Snap.chart_id == _uuid.UUID(chart_id)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
 ADMIN_PW = "AdminPass1!"
 
 
@@ -43,7 +65,15 @@ def test_diff_chart_states_labels():
 
 
 async def _make(client, record_no="AUD-1"):
-    headers = auth(await login(client, "admin", ADMIN_PW))
+    # Admins cannot use the workbench; create a normal doctor once.
+    admin = auth(await login(client, "admin", ADMIN_PW))
+    await client.post(
+        "/api/admin/users",
+        json={"username": "auditdoc", "email": "auditdoc@example.com",
+              "password": "DocPass1!"},
+        headers=admin,
+    )
+    headers = auth(await login(client, "auditdoc", "DocPass1!"))
     res = await client.post(
         "/api/patients",
         json={"name": "审计测试", "record_no": record_no, "gender": "female", "birth_date": "1990-01-01"},
@@ -112,24 +142,12 @@ async def test_patient_update_delete_and_snapshots(client):
 
     from app.db import async_session_maker as async_session
 
-    async with async_session() as db:
-        reasons = (
-            await db.execute(
-                text("SELECT reason FROM chart_snapshots WHERE chart_id = :cid"),
-                {"cid": chart["id"]},
-            )
-        ).scalars().all()
+    reasons = await _snapshot_reasons(chart['id'])
     assert "create" in reasons
 
     res = await client.delete(f"/api/charts/{chart['id']}", headers=headers)
     assert res.status_code == 200
-    async with async_session() as db:
-        reasons = (
-            await db.execute(
-                text("SELECT reason FROM chart_snapshots WHERE chart_id = :cid"),
-                {"cid": chart["id"]},
-            )
-        ).scalars().all()
+    reasons = await _snapshot_reasons(chart['id'])
     assert "pre_delete" in reasons
     res = await client.get(f"/api/patients/{patient['id']}/audit", headers=headers)
     assert any(e["action"] == "chart.delete" for e in res.json()["items"])
@@ -174,13 +192,7 @@ async def test_takeover_force_overwrite_and_export(client):
     assert len(takeover) == 1
     assert takeover[0]["entity_type"] == "lock"
     assert takeover[0]["chart_id"] is None
-    async with async_session() as db:
-        reasons = (
-            await db.execute(
-                text("SELECT reason FROM chart_snapshots WHERE chart_id = :cid"),
-                {"cid": cid},
-            )
-        ).scalars().all()
+    reasons = await _snapshot_reasons(cid)
     assert "pre_overwrite" in reasons
 
 
@@ -228,6 +240,7 @@ async def test_owner_isolation_and_append_only(client, mail_codes):
 @pytest.mark.asyncio
 async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
     headers, patient, chart = await _make(client, "AUD-ADMIN")
+    admin_headers = auth(await login(client, "admin", ADMIN_PW))
     # Non-admin is rejected.
     email = "audit-admin-other@example.com"
     await client.post("/api/v1/auth/send-code", json={"email": email, "purpose": "register"})
@@ -243,7 +256,7 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
     assert (await client.post("/api/admin/audit/purge", json={}, headers=other)).status_code == 403
 
     # Admin list: env fields present, action filter works.
-    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=admin_headers)
     assert res.status_code == 200, res.text
     items = res.json()["items"]
     assert items and all(e["action"] == "patient.create" for e in items)
@@ -253,7 +266,7 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
     cursor = {}
     for _ in range(10):
         res = await client.get(
-            "/api/admin/audit", params={"actor": "admin", "limit": 1, **cursor}, headers=headers
+            "/api/admin/audit", params={"actor": "auditdoc", "limit": 1, **cursor}, headers=admin_headers
         )
         assert res.status_code == 200, res.text
         body = res.json()
@@ -263,7 +276,7 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
         cursor = body["next_cursor"]
     assert len(seen) >= 2 and len(seen) == len(set(seen))
     # Risk-only filter returns only risk actions.
-    res = await client.get("/api/admin/audit", params={"risk_only": True}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"risk_only": True}, headers=admin_headers)
     assert all(e["action"] in ("lock.takeover", "chart.force_overwrite",
                                "chart.delete", "patient.delete") for e in res.json()["items"])
 
@@ -281,16 +294,42 @@ async def test_admin_audit_filters_pagination_and_purge(client, mail_codes):
             action="chart.update", summary="old",
         ))
         await db.commit()
-    res = await client.post("/api/admin/audit/purge", json={}, headers=headers)
+    res = await client.post("/api/admin/audit/purge", json={}, headers=admin_headers)
     assert res.status_code == 200, res.text
     assert res.json()["purged_events"] >= 1
-    res = await client.get("/api/admin/audit", params={"action": "audit.purge"}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"action": "audit.purge"}, headers=admin_headers)
     assert res.status_code == 200 and res.json()["items"], "purge itself is audited"
     # Recent events survive; append-only trigger is back on.
-    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=headers)
+    res = await client.get("/api/admin/audit", params={"action": "patient.create"}, headers=admin_headers)
     assert res.json()["items"]
     async with async_session() as db:
         with pytest.raises(Exception):
             async with db.begin_nested():
                 await db.execute(text("DELETE FROM audit_events"))
         await db.rollback()
+
+
+def test_diff_chart_states_tolerates_legacy_payload_shapes():
+    # Phase 8 E2E: imported/legacy chart payloads (scalar values under
+    # non-FDI keys, non-list site fields) must not crash audit diffing,
+    # which previously 500'd the whole sync push batch.
+    before = {
+        "chart_date": "2026-12-20",
+        "data": {"marker": "v1", "teeth": {"11": {}}, "16": _tooth([5, 4, 3])},
+        "bone_loss_percent": None, "smoking": "", "systemic": "",
+    }
+    after = {
+        "chart_date": "2026-12-20",
+        "data": {
+            "marker": "v2",
+            "teeth": {"11": {}},
+            "16": _tooth([5, 4, 2]),
+            "17": "scalar-tooth",
+            "18": {"probing_depth_buccal": "oops", "plaque": "x", "furcation_buccal": 3},
+        },
+        "bone_loss_percent": None, "smoking": "", "systemic": "",
+    }
+    changes = diff_chart_states(before, after)
+    assert any(c["label"].endswith("PD") for c in changes)
+    # Non-dict data payloads diff as empty instead of raising.
+    assert diff_chart_states({"data": "x"}, {"data": [1, 2]}) == []

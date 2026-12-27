@@ -4,6 +4,15 @@
  * keep separate settings. Defaults: normal lingual display, tooth chart
  * shown on the entry page.
  */
+import {
+  DEFAULT_ENTRY_ORDER,
+  DEFAULT_PERIO_ITEMS,
+  normalizeEntryOrder,
+  normalizeVisibleItems,
+  type EntryOrderConfig,
+  type PerioItem,
+} from '@kqstone/perio-chart';
+
 export interface DisplayPreferences {
   /** Legacy inverted lingual tooth chart + mirrored lingual entry rows. */
   invertLingual: boolean;
@@ -11,13 +20,23 @@ export interface DisplayPreferences {
   hideToothChart: boolean;
   /** Hide the entry-items selector float; saved visibleItems still apply. */
   hideEntryItemsPanel: boolean;
+  /** Indicators preselected on every newly created chart. */
+  defaultEntryItems: PerioItem[];
+  /** Custom entry progression habit (scope, quadrant order, flow, metric order). */
+  entryOrder: EntryOrderConfig;
 }
 
 export const DEFAULT_PREFERENCES: DisplayPreferences = {
   invertLingual: false,
   hideToothChart: false,
   hideEntryItemsPanel: false,
+  defaultEntryItems: [...DEFAULT_PERIO_ITEMS],
+  entryOrder: normalizeEntryOrder(DEFAULT_ENTRY_ORDER),
 };
+
+export function normalizeDefaultEntryItems(items?: readonly string[] | null): PerioItem[] {
+  return normalizeVisibleItems(items);
+}
 
 const keyFor = (userId: string) => `perio_display_prefs:${userId}`;
 
@@ -31,6 +50,8 @@ export function loadPreferences(userId: string | null | undefined): DisplayPrefe
       invertLingual: parsed.invertLingual === true,
       hideToothChart: parsed.hideToothChart === true,
       hideEntryItemsPanel: parsed.hideEntryItemsPanel === true,
+      defaultEntryItems: normalizeDefaultEntryItems(parsed.defaultEntryItems),
+      entryOrder: normalizeEntryOrder(parsed.entryOrder),
     };
   } catch {
     return DEFAULT_PREFERENCES;

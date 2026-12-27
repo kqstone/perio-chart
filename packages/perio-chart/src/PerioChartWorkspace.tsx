@@ -13,6 +13,8 @@ import type { ChartData, ToothData, ToothFieldValue } from './types';
 import { CHART_TYPE_LABEL } from './templates/templateTypes';
 import { formatShortDateTime } from './dateFormat';
 import type { PerioItem } from './visibleItems';
+import type { EntryOrderConfig } from './entrySequence';
+import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
 
 const { Text } = Typography;
@@ -60,6 +62,8 @@ export const PerioChartWorkspace: React.FC<{
   hideToothChart?: boolean;
   /** Entry items to show; hidden items render no rows/markers. Defaults to all. */
   visibleItems?: readonly PerioItem[] | null;
+  /** Custom entry progression habit (scope, quadrant order, snake/same, etc.). */
+  entryOrder?: Partial<EntryOrderConfig> | null;
   recognitions?: PerioRecognitionRecord[];
   /** 深链：识别记录加载后自动打开该条（如 ?recognitionId=）。 */
   autoOpenRecognitionId?: string | null;
@@ -74,6 +78,8 @@ export const PerioChartWorkspace: React.FC<{
   syncChartData?: { data: ChartData; token: number };
   savedToken?: number;
   renderSource?: (preview: PerioSourcePreview) => ReactNode;
+  locale?: PerioLocale;
+  messages?: Partial<PerioMessages>;
 }> = ({
   initialChartData,
   compact,
@@ -83,6 +89,7 @@ export const PerioChartWorkspace: React.FC<{
   invertLingual = false,
   hideToothChart = false,
   visibleItems,
+  entryOrder,
   recognitions = [],
   autoOpenRecognitionId,
   onSave,
@@ -92,7 +99,11 @@ export const PerioChartWorkspace: React.FC<{
   syncChartData,
   savedToken = 0,
   renderSource,
+  locale,
+  messages,
 }) => {
+  const outer = usePerioI18n();
+  const m = locale || messages ? resolvePerioMessages(locale ?? outer.locale, messages) : outer.messages;
   const { message } = App.useApp();
   const [chartData, setChartData] = useState<ChartData>(initialChartData);
   const [isDirty, setIsDirty] = useState(false);
@@ -159,9 +170,9 @@ export const PerioChartWorkspace: React.FC<{
     if (warningText.length) {
       message.warning(warningText[0]);
     } else {
-      message.success('已填入识别结果，请核对黄色格后保存。不会自动保存。');
+      message.success(m.recognitionApplied);
     }
-  }, [closeRecognition, message, onMarkApplied, previewChart, previewConfidence, recognizePreview]);
+  }, [closeRecognition, m, message, onMarkApplied, previewChart, previewConfidence, recognizePreview]);
 
   const handlePreviewToothChange = useCallback((
     fdi: number,
@@ -173,12 +184,15 @@ export const PerioChartWorkspace: React.FC<{
       if (!prev) {
         return prev;
       }
+      const nextTooth = { ...prev[String(fdi)] };
+      if (value === undefined) {
+        delete nextTooth[field];
+      } else {
+        (nextTooth as Record<string, unknown>)[field] = value;
+      }
       return {
         ...prev,
-        [String(fdi)]: {
-          ...prev[String(fdi)],
-          [field]: value,
-        },
+        [String(fdi)]: nextTooth,
       };
     });
     setPreviewConfidence((prev) => {
@@ -200,22 +214,28 @@ export const PerioChartWorkspace: React.FC<{
     const prefix = `${fdi}.${field}`;
     setChartData((prev) => {
       const toothKey = String(fdi);
+      const nextTooth = { ...prev[toothKey] };
+      if (value === undefined) {
+        delete nextTooth[field];
+      } else {
+        (nextTooth as Record<string, unknown>)[field] = value;
+      }
       return {
         ...prev,
-        [toothKey]: {
-          ...prev[toothKey],
-          [field]: value,
-        },
+        [toothKey]: nextTooth,
       };
     });
     setCellConfidence((prev) => {
-      const next = { ...prev };
-      Object.keys(next).forEach((key) => {
+      let next: Record<string, number> | null = null;
+      for (const key of Object.keys(prev)) {
         if (key === prefix || key.startsWith(`${prefix}.`)) {
+          if (!next) {
+            next = { ...prev };
+          }
           delete next[key];
         }
-      });
-      return next;
+      }
+      return next ?? prev;
     });
     setIsDirty(true);
   }, []);
@@ -251,9 +271,9 @@ export const PerioChartWorkspace: React.FC<{
     try {
       await onSave(chartData);
       setIsDirty(false);
-      message.success('牙周检查表已保存');
+      message.success(m.saved);
     } catch {
-      message.error('保存失败，请重试');
+      message.error(m.saveFailedRetry);
     } finally {
       setSaving(false);
     }
@@ -266,12 +286,13 @@ export const PerioChartWorkspace: React.FC<{
   const showHeaderActions = (!hideRecognize && Boolean(onRecognize)) || (!hideSave && Boolean(onSave));
 
   return (
+    <PerioI18nProvider locale={locale ?? outer.locale} messages={messages}>
     <div className="perio-chart">
       {showHeaderActions ? (
       <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Space>
           {isDirty ? (
-            <div style={{ fontSize: 11, color: '#fa8c16' }}>未保存</div>
+            <div style={{ fontSize: 11, color: '#fa8c16' }}>{m.unsaved}</div>
           ) : null}
           {hideRecognize || !onRecognize ? null : (
             <>
@@ -297,7 +318,7 @@ export const PerioChartWorkspace: React.FC<{
                   void onRecognize(file)
                     .then((result) => {
                       if (!result.is_periodontal_chart) {
-                        message.warning(result.warnings[0] || '未识别为牙周检查表，请换 Florida / 印刷表照片或 PDF');
+                        message.warning(result.warnings[0] || m.notRecognized);
                         return;
                       }
                       openRecognition(result, {
@@ -308,7 +329,7 @@ export const PerioChartWorkspace: React.FC<{
                       });
                     })
                     .catch((error: { response?: { data?: { detail?: string } }; message?: string }) => {
-                      message.error(error.response?.data?.detail || error.message || '识别失败，请重试');
+                      message.error(error.response?.data?.detail || error.message || m.recognitionFailedRetry);
                     })
                     .finally(() => setRecognizing(false));
                 }}
@@ -318,7 +339,7 @@ export const PerioChartWorkspace: React.FC<{
                 loading={recognizing}
                 onClick={() => fileInputRef.current?.click()}
               >
-                从图片识别
+                {m.recognizeFromImage}
               </Button>
             </>
           )}
@@ -329,7 +350,7 @@ export const PerioChartWorkspace: React.FC<{
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存
+              {m.save}
             </Button>
           )}
         </Space>
@@ -338,7 +359,7 @@ export const PerioChartWorkspace: React.FC<{
 
       {recognitions.length > 0 ? (
         <div className="perio-history">
-          <Text type="secondary">识别记录</Text>
+          <Text type="secondary">{m.recognitionRecords}</Text>
           {recognitions.map((row) => (
             <Button
               key={row.id}
@@ -347,10 +368,10 @@ export const PerioChartWorkspace: React.FC<{
               ghost={row.status === 'applied'}
               onClick={() => openRecognition(row, { fileId: row.source_file_id })}
             >
-              {row.created_at ? formatShortDateTime(row.created_at) : '记录'}
+              {row.created_at ? formatShortDateTime(row.created_at, m.record) : m.record}
               {' · '}
-              {CHART_TYPE_LABEL[row.chart_type || ''] || row.chart_type || '表'}
-              {row.status === 'applied' ? ' · 已采用' : ''}
+              {CHART_TYPE_LABEL[row.chart_type || ''] || row.chart_type || m.chart}
+              {row.status === 'applied' ? m.applied : ''}
             </Button>
           ))}
         </div>
@@ -363,22 +384,25 @@ export const PerioChartWorkspace: React.FC<{
         invertLingual={invertLingual}
         hideToothChart={hideToothChart}
         visibleItems={visibleItems}
+        entryOrder={entryOrder}
+        locale={locale ?? outer.locale}
+        messages={messages}
         uncertainByTooth={uncertainByTooth}
         onToothChange={handleToothChange}
       />
 
       <Modal
         open={Boolean(recognizePreview && previewChart)}
-        title="核对识别结果"
+        title={m.reviewRecognition}
         width={1280}
         onCancel={closeRecognition}
         footer={[
-          <Button key="cancel" onClick={closeRecognition}>取消</Button>,
+          <Button key="cancel" onClick={closeRecognition}>{m.cancel}</Button>,
           chartHasMeaningfulData(chartData) ? (
-            <Button key="empty" onClick={() => applyRecognition('empty')}>只填空白</Button>
+            <Button key="empty" onClick={() => applyRecognition('empty')}>{m.fillEmptyOnly}</Button>
           ) : null,
           <Button key="overwrite" type="primary" onClick={() => applyRecognition('overwrite')}>
-            {chartHasMeaningfulData(chartData) ? '覆盖全部' : '填入编辑器'}
+            {chartHasMeaningfulData(chartData) ? m.overwriteAll : m.fillEditor}
           </Button>,
         ]}
       >
@@ -386,7 +410,7 @@ export const PerioChartWorkspace: React.FC<{
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          title="辅助录入，不会自动保存。左侧对照原图，黄格为低置信，请核对后再点保存。"
+          title={m.recognitionAssistTitle}
         />
         {previewChart ? (
           <PerioRecognizeCompare
@@ -400,10 +424,12 @@ export const PerioChartWorkspace: React.FC<{
             compact={compact}
             invertLingual={invertLingual}
             visibleItems={visibleItems}
+            locale={locale ?? outer.locale}
+            messages={messages}
             warnings={recognizePreview?.warnings}
             footer={(
               <Text type="secondary">
-                识别路径 {recognizePreview?.usage?.path || 'vision'} · {recognizePreview?.usage?.calls ?? 0} 次模型调用
+                {recognizePreview?.usage?.path || 'vision'} · {recognizePreview?.usage?.calls ?? 0} {m.modelCalls}
                 {recognizePreview?.chart_type ? ` · ${CHART_TYPE_LABEL[recognizePreview.chart_type] || recognizePreview.chart_type}` : ''}
               </Text>
             )}
@@ -411,5 +437,6 @@ export const PerioChartWorkspace: React.FC<{
         ) : null}
       </Modal>
     </div>
+    </PerioI18nProvider>
   );
 };

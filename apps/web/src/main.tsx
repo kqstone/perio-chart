@@ -1,3 +1,4 @@
+import './polyfills';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App as AntdApp, ConfigProvider } from 'antd';
@@ -11,7 +12,16 @@ import './workbench.css';
 const tree = (
   <ConfigProvider locale={zhCN} theme={{ token: { colorPrimary: '#0d9488', borderRadius: 8 } }}>
     <AntdApp>
-      <AuthGate>{(headerExtra, preferences) => <App headerExtra={headerExtra} preferences={preferences} />}</AuthGate>
+      <AuthGate>
+        {(headerExtra, preferences, registerSyncCallbacks, onPreferencesChange) => (
+          <App
+            headerExtra={headerExtra}
+            preferences={preferences}
+            onPreferencesChange={onPreferencesChange}
+            onRegisterSyncCallbacks={registerSyncCallbacks}
+          />
+        )}
+      </AuthGate>
     </AntdApp>
   </ConfigProvider>
 );

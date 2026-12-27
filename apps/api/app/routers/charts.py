@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from account_kit.deps import get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,10 +18,24 @@ from app.audit import (
 )
 from app.db import get_db
 from app.edit_lock import assert_lock_holder
+from app.merged_views import lock_patient_row, views_using_chart
 from app.models import Chart
+from app.role_guard import require_workbench_user
 from app.routers.common import get_owned_chart, get_owned_patient, latest_chart, touch
-from app.schemas import ChartCreatePayload, ChartUpdatePayload, DeletePayload
+from app.schemas import (
+    ChartCreatePayload,
+    ChartUpdatePayload,
+    DeletePayload,
+    apply_inherited_tooth_types,
+    preserve_optional_metric_fields,
+)
 from app.serializers import chart_detail
+from app.sync_changelog import (
+    append_changelog,
+    chart_fields,
+    diff_chart_fields,
+    serialize_value,
+)
 
 router = APIRouter(tags=["charts"])
 
@@ -32,7 +45,7 @@ async def create_chart(
     patient_id: uuid.UUID,
     payload: ChartCreatePayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -43,6 +56,8 @@ async def create_chart(
         if source.patient_id == patient_id:
             data = source.data or {}
     latest = await latest_chart(db, user.id, patient_id)
+    if payload.copy_from_chart_id is None and payload.inherit_tooth_types and latest is not None:
+        data = apply_inherited_tooth_types(data, latest.data)
     fields = payload.model_fields_set
     chart = Chart(
         owner_id=user.id,
@@ -68,7 +83,17 @@ async def create_chart(
     )
     db.add(chart)
     await db.flush()
-    await touch(db, patient, bump_version=False)
+    chart.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="chart",
+        entity_id=chart.id,
+        op="upsert",
+        entity_version=int(chart.version or 1),
+        changed_fields=chart_fields(chart, include_updated_at=True),
+        actor_user_id=user.id,
+    )
+    patient.updated_at = datetime.now(timezone.utc)
     async with safe_audit(db):
         snap = await save_snapshot(db, chart=chart, user=user, reason="create")
         await record_event(
@@ -88,7 +113,7 @@ async def create_chart(
 @router.get("/api/charts/{chart_id}")
 async def get_chart(
     chart_id: uuid.UUID,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     chart = await get_owned_chart(db, user.id, chart_id)
@@ -101,7 +126,7 @@ async def update_chart(
     chart_id: uuid.UUID,
     payload: ChartUpdatePayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     chart = await get_owned_chart(db, user.id, chart_id)
@@ -121,12 +146,13 @@ async def update_chart(
             },
         )
     before = chart_state(chart)
+    before_sync = chart_fields(chart)
     base_version = int(chart.version or 1)
     fields = payload.model_fields_set
     if "chart_date" in fields and payload.chart_date is not None:
         chart.chart_date = payload.chart_date
     if "data" in fields and payload.data is not None:
-        chart.data = payload.data
+        chart.data = preserve_optional_metric_fields(chart.data, payload.data)
     if "bone_loss_percent" in fields:
         chart.bone_loss_percent = payload.bone_loss_percent
     if "smoking" in fields and payload.smoking is not None:
@@ -135,8 +161,21 @@ async def update_chart(
         chart.systemic = payload.systemic
     if "visible_items" in fields:
         chart.visible_items = payload.visible_items
-    await touch(db, chart)
-    await touch(db, patient, bump_version=False)
+    changed_sync = diff_chart_fields(before_sync, chart_fields(chart))
+    if changed_sync:
+        await touch(db, chart)
+        changed_sync["updated_at"] = serialize_value(chart.updated_at)
+        chart.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="chart",
+            entity_id=chart.id,
+            op="upsert",
+            entity_version=int(chart.version or 1),
+            changed_fields=changed_sync,
+            actor_user_id=user.id,
+        )
+        patient.updated_at = datetime.now(timezone.utc)
     after = chart_state(chart)
     async with safe_audit(db):
         if payload.force_overwrite:
@@ -171,7 +210,7 @@ async def delete_chart(
     chart_id: uuid.UUID,
     request: Request,
     payload: DeletePayload | None = None,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     chart = await get_owned_chart(db, user.id, chart_id)
@@ -179,13 +218,39 @@ async def delete_chart(
     await assert_lock_holder(
         db, chart.patient_id, payload.lock_holder_id if payload else None
     )
+    # A source chart of an active merged view cannot be deleted online;
+    # release/delete the merged view first. (Offline sync deletes win
+    # instead and demote the view to a conflict copy.) Lock the patient
+    # row so a concurrent merged-view create cannot slip in between.
+    await lock_patient_row(db, user.id, chart.patient_id)
+    blocking = await views_using_chart(db, user.id, chart.patient_id, chart_id)
+    if blocking:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "CHART_IN_MERGED_VIEW",
+                "message": "该检查表是合并视图的源检查表，请先解除或删除合并视图",
+                "merged_view_ids": [str(v.id) for v in blocking],
+            },
+        )
     snap = None
     async with safe_audit(db):
         await flush_chart_buffers(db, chart_id, user=user, request=request)
         snap = await save_snapshot(db, chart=chart, user=user, reason="pre_delete")
-    chart.deleted_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    chart.deleted_at = now
     await touch(db, chart)
-    await touch(db, patient, bump_version=False)
+    chart.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="chart",
+        entity_id=chart.id,
+        op="delete",
+        entity_version=int(chart.version or 1),
+        changed_fields=None,
+        actor_user_id=user.id,
+    )
+    patient.updated_at = now
     async with safe_audit(db):
         await record_event(
             db, owner_id=user.id, user=user, entity_type="chart",

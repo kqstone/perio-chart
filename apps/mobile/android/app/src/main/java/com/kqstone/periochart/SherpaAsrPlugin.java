@@ -1,9 +1,9 @@
 package com.kqstone.periochart;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.annotation.SuppressLint;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
@@ -19,39 +19,33 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
-import com.k2fsa.sherpa.onnx.EndpointConfig;
-import com.k2fsa.sherpa.onnx.EndpointRule;
 import com.k2fsa.sherpa.onnx.FeatureConfig;
-import com.k2fsa.sherpa.onnx.OnlineModelConfig;
-import com.k2fsa.sherpa.onnx.OnlineRecognizer;
-import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
-import com.k2fsa.sherpa.onnx.OnlineRecognizerResult;
-import com.k2fsa.sherpa.onnx.OnlineStream;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineStream;
-import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Capacitor plugin providing Chinese ASR for push-to-dictate dental charting.
+ * Capacitor plugin providing Chinese ASR for dental charting.
  *
  * Primary path (when the user has entered a Bailian API key in settings):
- * Alibaba Cloud Paraformer-realtime-v2 streaming over WebSocket, partials and
- * sentence-end finals mapped onto the same events/seq semantics as local.
- * Fallback path: offline Sherpa-ONNX streaming Zipformer preview plus a
- * SenseVoice second pass. Cloud failure is surfaced to the UI and switches
- * to the local path mid-session; it never fails silently.
+ * Alibaba Cloud Paraformer-realtime-v2 streaming over WebSocket, emitting
+ * partialResult / segmentResult (continuous mode) or finalResult (hold-to-talk)
+ * with monotonic seq numbers.
+ * Fallback path: single-model offline Sherpa-ONNX SenseVoice (no legacy
+ * Zipformer streaming model). Hold-to-talk runs one offline pass on release;
+ * continuous fallback segments speech via lightweight RMS energy endpointing
+ * and passes each segment to SenseVoice in spoken order. Cloud failure is
+ * surfaced to the UI and switches to the local path mid-session; it never
+ * fails silently.
  */
 @CapacitorPlugin(
     name = "SherpaAsr",
@@ -63,38 +57,59 @@ public class SherpaAsrPlugin extends Plugin {
     private static final String TAG = "SherpaAsrPlugin";
     private static final int SAMPLE_RATE = 16000;
     private static final long MAX_DICTATION_MS = 60_000L;
+    // Hard cap: 60s @ 16kHz mono 16-bit PCM (~1.92MB) to prevent OOM.
+    private static final int MAX_PCM_SAMPLES = (int) ((MAX_DICTATION_MS / 1000L) * SAMPLE_RATE);
+    private static final long VOLUME_EMIT_INTERVAL_MS = 100L;
+    // Local SenseVoice continuous-mode RMS endpointing parameters.
+    private static final int MAX_SEGMENT_SAMPLES = 30 * SAMPLE_RATE;
+    private static final int MIN_SEGMENT_SAMPLES = SAMPLE_RATE / 4;
+    private static final double VAD_SPEECH_RMS = 0.015;
+    private static final int VAD_SILENCE_CHUNKS_TO_END = 16; // 16 * 50ms = 800ms
+    private static final int VAD_PRE_ROLL_SAMPLES = SAMPLE_RATE / 4; // 250ms pre-roll
 
-    private final ExecutorService executor = Executors.newCachedThreadPool();
-    // Ordered queue for continuous-mode segment re-recognition (must not block
-    // the audio loop, segments must emit in spoken order).
-    private final ExecutorService segmentExecutor = Executors.newSingleThreadExecutor();
-    private final AtomicBoolean isDownloading = new AtomicBoolean(false);
-    private final AtomicBoolean isListening = new AtomicBoolean(false);
-
-    // Dental dictation hotwords (contextual biasing, modified_beam_search only).
-    private static final String[] HOTWORDS = {
-        "左上", "右上", "左下", "右下", "上颌", "下颌", "牙周袋", "探诊", "探诊深度",
-        "邻面", "颊侧", "舌侧", "近中", "远中", "出血", "菌斑", "松动", "根分叉",
-        "退缩", "缺失", "余牙", "毫米", "牙龈", "附着丧失", "深度", "种植", "牙冠",
-        "小周小周", "腭侧", "阳性", "阴性", "撤销", "暂停", "继续", "结束录入"
-    };
-
-    private OnlineRecognizer recognizer;
-    private OfflineRecognizer offlineRecognizer;
-    private AudioRecord audioRecord;
-    private Thread audioThread;
-    private volatile String latestFullTranscript = "";
-    // Continuous conversation mode: endpoint segments are emitted as they
-    // finish, no 60s cap, no offline second pass over the whole session.
-    private volatile boolean continuousMode = false;
     // Cloud (Bailian) state. The API key lives in on-device SharedPreferences
     // only (entered in settings), never in the APK, repo or logs.
     private static final String PREFS_NAME = "perio_voice_cloud";
     private static final String PREF_CLOUD_API_KEY = "dashscope_api_key";
-    private volatile String activeMode = "local";
-    private volatile DashScopeAsrClient cloudClient;
+
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+    // Ordered queue for continuous-mode segment recognition (must not block
+    // the audio loop, segments must emit in spoken order).
+    private final ExecutorService segmentExecutor = Executors.newSingleThreadExecutor();
+    private final Object recognizerLock = new Object();
+    private final Object sessionLock = new Object();
+    private final AtomicBoolean isDownloading = new AtomicBoolean(false);
+    private final AtomicBoolean isListening = new AtomicBoolean(false);
+    private final AtomicBoolean reachedMaxDuration = new AtomicBoolean(false);
+    private final AtomicBoolean legacyCleanupInFlight = new AtomicBoolean(false);
+    private final AtomicInteger sessionSeq = new AtomicInteger(0);
     private final AtomicInteger cloudSeq = new AtomicInteger(1);
     private final StringBuilder cloudCommitted = new StringBuilder();
+
+    private OfflineRecognizer recognizer;
+    private Thread audioThread;
+    private volatile String latestTranscript = "";
+    // Continuous conversation mode: endpoint segments are emitted as they
+    // finish, with no 60s cap.
+    private volatile boolean continuousMode = false;
+    private volatile String activeMode = "local";
+    private volatile DashScopeAsrClient cloudClient;
+
+    @Override
+    public void load() {
+        scheduleLegacyCleanup();
+    }
+
+    private void scheduleLegacyCleanup() {
+        if (!legacyCleanupInFlight.compareAndSet(false, true)) return;
+        executor.execute(() -> {
+            try {
+                AsrModelDownloader.cleanupLegacyStreamingArtifacts(getContext());
+            } finally {
+                legacyCleanupInFlight.set(false);
+            }
+        });
+    }
 
     private String cloudApiKey() {
         SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -104,10 +119,10 @@ public class SherpaAsrPlugin extends Plugin {
 
     @PluginMethod
     public void getStatus(PluginCall call) {
+        scheduleLegacyCleanup();
         JSObject ret = new JSObject();
         ret.put("nativeSupported", true);
         ret.put("modelReady", AsrModelDownloader.isModelReady(getContext()));
-        ret.put("offlineModelReady", AsrModelDownloader.isOfflineModelReady(getContext()));
         ret.put("downloading", isDownloading.get());
         ret.put("listening", isListening.get());
         ret.put("hasMicPermission", getPermissionState("microphone") == PermissionState.GRANTED);
@@ -163,13 +178,12 @@ public class SherpaAsrPlugin extends Plugin {
         });
     }
 
-    /** Preload recognizers so the first dictation does not lose its opening syllables. */
+    /** Preload SenseVoice so release transcription / local fallback responds without cold-start delay. */
     @PluginMethod
     public void warmUp(PluginCall call) {
         executor.execute(() -> {
             try {
                 if (AsrModelDownloader.isModelReady(getContext())) ensureRecognizer();
-                // Offline model loads lazily at dictation start to limit idle memory.
             } catch (Exception e) {
                 Log.w(TAG, "warmUp failed", e);
             }
@@ -181,9 +195,8 @@ public class SherpaAsrPlugin extends Plugin {
 
     @PluginMethod
     public void deleteModel(PluginCall call) {
-        stopInternal(false);
+        stopInternal(true);
         releaseRecognizer();
-        releaseOfflineRecognizer();
         AsrModelDownloader.deleteModel(getContext());
         JSObject ret = new JSObject();
         ret.put("deleted", true);
@@ -205,7 +218,7 @@ public class SherpaAsrPlugin extends Plugin {
         if (getPermissionState("microphone") == PermissionState.GRANTED) {
             beginListening(call);
         } else {
-            call.reject("需要麦克风权限才能进行离线语音录入");
+            call.reject("需要麦克风权限才能进行语音录入");
         }
     }
 
@@ -224,16 +237,17 @@ public class SherpaAsrPlugin extends Plugin {
             return;
         }
 
+        final int seq = sessionSeq.incrementAndGet();
         executor.execute(() -> {
+            AudioRecord record = null;
             try {
-                if (!useCloud) ensureRecognizer();
                 int minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
                 );
                 int bufSize = Math.max(minBuf, (SAMPLE_RATE / 5) * 2);
-                AudioRecord record = new AudioRecord(
+                record = new AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
@@ -246,50 +260,65 @@ public class SherpaAsrPlugin extends Plugin {
                     return;
                 }
 
-                audioRecord = record;
-                attachAudioEffects(record);
-                latestFullTranscript = "";
-                synchronized (cloudCommitted) { cloudCommitted.setLength(0); }
-                cloudSeq.set(1);
-                activeMode = useCloud ? "cloud" : "local";
-                isListening.set(true);
-                emitState(true);
-                emitMode(activeMode, useCloud ? "云端识别（百炼）" : "本地识别（离线模型）");
-                record.startRecording();
-
-                audioThread = new Thread(() -> {
-                    if (useCloud) {
-                        boolean fellBack = runCloudLoop(record, apiKey);
-                        if (fellBack && isListening.get()) {
-                            // Cloud failed mid-session: keep the same AudioRecord
-                            // and seq counter, continue on the local path.
-                            runAsrLoop(record, cloudSeq.get());
-                            return;
-                        }
-                        finishRecord(record);
-                    } else {
-                        runAsrLoop(record, 1);
+                // Abort cleanly if stopListening arrived while AudioRecord was initializing.
+                final AudioRecord activeRecord = record;
+                synchronized (sessionLock) {
+                    if (sessionSeq.get() != seq) {
+                        activeRecord.release();
+                        JSObject ret = new JSObject();
+                        ret.put("started", false);
+                        call.resolve(ret);
+                        return;
                     }
-                }, "SherpaAsrLoop");
-                audioThread.start();
-                if (!useCloud) {
-                    // Load the offline second-pass model while the user is speaking.
-                    executor.execute(() -> {
-                        try {
-                            if (AsrModelDownloader.isOfflineModelReady(getContext())) ensureOfflineRecognizer();
-                        } catch (Exception e) {
-                            Log.w(TAG, "offline recognizer preload failed", e);
+                    attachAudioEffects(activeRecord);
+                    latestTranscript = "";
+                    synchronized (cloudCommitted) { cloudCommitted.setLength(0); }
+                    cloudSeq.set(1);
+                    reachedMaxDuration.set(false);
+                    activeMode = useCloud ? "cloud" : "local";
+                    isListening.set(true);
+                    emitState(true, false);
+                    emitMode(activeMode, useCloud ? "云端识别（百炼）" : "本地识别（离线模型）");
+                    activeRecord.startRecording();
+                    audioThread = new Thread(() -> {
+                        if (useCloud) {
+                            boolean fellBack = runCloudLoop(activeRecord, apiKey);
+                            if (fellBack && isListening.get()) {
+                                // Cloud failed mid-session: keep the same AudioRecord
+                                // and seq counter, continue on the local SenseVoice path.
+                                runAsrLoop(activeRecord, cloudSeq.get());
+                                return;
+                            }
+                            finishRecord(activeRecord, reachedMaxDuration.get());
+                        } else {
+                            runAsrLoop(activeRecord, 1);
                         }
-                    });
+                    }, "SherpaAsrLoop");
+                    audioThread.start();
                 }
+
+                // Preload SenseVoice in parallel while the user is speaking so local
+                // mode or cloud-failure fallback responds without cold-start delay.
+                executor.execute(() -> {
+                    try {
+                        if (AsrModelDownloader.isModelReady(getContext())) ensureRecognizer();
+                    } catch (Exception e) {
+                        Log.w(TAG, "SenseVoice preload failed", e);
+                    }
+                });
 
                 JSObject ret = new JSObject();
                 ret.put("started", true);
                 call.resolve(ret);
             } catch (Exception e) {
                 Log.e(TAG, "Failed to start listening", e);
+                if (record != null) {
+                    try {
+                        record.release();
+                    } catch (Exception ignored) {}
+                }
                 isListening.set(false);
-                emitState(false);
+                emitState(false, false);
                 call.reject("启动语音识别失败: " + e.getMessage());
             }
         });
@@ -301,158 +330,84 @@ public class SherpaAsrPlugin extends Plugin {
             String text = stopInternal(true);
             JSObject ret = new JSObject();
             ret.put("text", text);
+            ret.put("timedOut", reachedMaxDuration.get());
             call.resolve(ret);
         });
     }
 
-    private synchronized void ensureRecognizer() {
-        if (recognizer != null) return;
-        // Degrade gracefully: hotwords must never take dictation down entirely.
-        try {
-            recognizer = createRecognizer(true);
-        } catch (Exception e) {
-            Log.w(TAG, "recognizer with hotwords failed, retrying without", e);
-            try {
-                recognizer = createRecognizer(false);
-            } catch (Exception e2) {
-                Log.w(TAG, "beam search recognizer failed, falling back to greedy", e2);
-                recognizer = createRecognizerGreedy();
-            }
+    private void ensureRecognizer() {
+        synchronized (recognizerLock) {
+            if (recognizer != null) return;
+            File dir = AsrModelDownloader.getModelDir(getContext());
+
+            OfflineSenseVoiceModelConfig senseVoice = new OfflineSenseVoiceModelConfig();
+            senseVoice.setModel(new File(dir, AsrModelDownloader.MODEL_FILENAME).getAbsolutePath());
+            senseVoice.setLanguage("zh");
+            senseVoice.setUseInverseTextNormalization(true);
+
+            OfflineModelConfig modelConfig = new OfflineModelConfig();
+            modelConfig.setSenseVoice(senseVoice);
+            modelConfig.setTokens(new File(dir, AsrModelDownloader.TOKENS_FILENAME).getAbsolutePath());
+            modelConfig.setNumThreads(4);
+            modelConfig.setDebug(false);
+            modelConfig.setProvider("cpu");
+
+            FeatureConfig featConfig = new FeatureConfig();
+            featConfig.setSampleRate(SAMPLE_RATE);
+            featConfig.setFeatureDim(80);
+
+            OfflineRecognizerConfig config = new OfflineRecognizerConfig();
+            config.setFeatConfig(featConfig);
+            config.setModelConfig(modelConfig);
+            config.setDecodingMethod("greedy_search");
+
+            recognizer = new OfflineRecognizer(null, config);
         }
     }
 
-    private OnlineRecognizer createRecognizer(boolean useHotwords) {
-        return buildRecognizer("modified_beam_search", useHotwords);
-    }
-
-    private OnlineRecognizer createRecognizerGreedy() {
-        return buildRecognizer("greedy_search", false);
-    }
-
-    private OnlineRecognizer buildRecognizer(String decodingMethod, boolean useHotwords) {
-        File dir = AsrModelDownloader.getModelDir(getContext());
-
-        OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
-        transducer.setEncoder(new File(dir, AsrModelDownloader.ASR_ENCODER_FILENAME).getAbsolutePath());
-        transducer.setDecoder(new File(dir, AsrModelDownloader.ASR_DECODER_FILENAME).getAbsolutePath());
-        transducer.setJoiner(new File(dir, AsrModelDownloader.ASR_JOINER_FILENAME).getAbsolutePath());
-
-        OnlineModelConfig modelConfig = new OnlineModelConfig();
-        modelConfig.setTransducer(transducer);
-        modelConfig.setTokens(new File(dir, AsrModelDownloader.ASR_TOKENS_FILENAME).getAbsolutePath());
-        modelConfig.setNumThreads(2);
-        modelConfig.setDebug(false);
-        modelConfig.setProvider("cpu");
-        modelConfig.setModelType("zipformer");
-        // Hotwords are all Chinese characters present as single tokens. cjkchar+bpe would
-        // additionally require bpe.model via setBpeVocab; without it native creation fails.
-        modelConfig.setModelingUnit("cjkchar");
-
-        FeatureConfig featConfig = new FeatureConfig();
-        featConfig.setSampleRate(SAMPLE_RATE);
-        featConfig.setFeatureDim(80);
-
-        EndpointConfig endpointConfig = new EndpointConfig(
-            new EndpointRule(false, 2.4f, 0.0f),
-            new EndpointRule(true, 2.2f, 0.0f),
-            new EndpointRule(false, 0.0f, 45.0f)
-        );
-
-        OnlineRecognizerConfig config = new OnlineRecognizerConfig();
-        config.setFeatConfig(featConfig);
-        config.setModelConfig(modelConfig);
-        config.setEndpointConfig(endpointConfig);
-        config.setEnableEndpoint(true);
-        config.setDecodingMethod(decodingMethod);
-        config.setMaxActivePaths(4);
-        if (useHotwords) {
-            String hotwordsPath = writeHotwordsFile();
-            if (hotwordsPath != null) {
-                config.setHotwordsFile(hotwordsPath);
-                config.setHotwordsScore(2.0f);
-            }
-        }
-
-        return new OnlineRecognizer(null, config);
-    }
-
-    private String writeHotwordsFile() {
-        try {
-            File file = new File(getContext().getFilesDir(), "perio-hotwords.txt");
-            StringBuilder sb = new StringBuilder();
-            for (String word : HOTWORDS) {
-                // cjkchar modeling unit: Chinese characters separated by spaces.
-                for (int i = 0; i < word.length(); i++) {
-                    if (i > 0) sb.append(' ');
-                    sb.append(word.charAt(i));
-                }
-                sb.append('\n');
-            }
-            try (FileOutputStream out = new FileOutputStream(file)) {
-                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
-            }
-            return file.getAbsolutePath();
-        } catch (Exception e) {
-            Log.w(TAG, "writeHotwordsFile failed", e);
-            return null;
-        }
-    }
-
-    private synchronized void ensureOfflineRecognizer() {
-        if (offlineRecognizer != null) return;
-        File dir = AsrModelDownloader.getOfflineModelDir(getContext());
-
-        OfflineSenseVoiceModelConfig senseVoice = new OfflineSenseVoiceModelConfig();
-        senseVoice.setModel(new File(dir, AsrModelDownloader.OFFLINE_MODEL_FILENAME).getAbsolutePath());
-        senseVoice.setLanguage("zh");
-        senseVoice.setUseInverseTextNormalization(true);
-
-        OfflineModelConfig modelConfig = new OfflineModelConfig();
-        modelConfig.setSenseVoice(senseVoice);
-        modelConfig.setTokens(new File(dir, AsrModelDownloader.OFFLINE_TOKENS_FILENAME).getAbsolutePath());
-        modelConfig.setNumThreads(4);
-        modelConfig.setDebug(false);
-        modelConfig.setProvider("cpu");
-
-        FeatureConfig featConfig = new FeatureConfig();
-        featConfig.setSampleRate(SAMPLE_RATE);
-        featConfig.setFeatureDim(80);
-
-        OfflineRecognizerConfig config = new OfflineRecognizerConfig();
-        config.setFeatConfig(featConfig);
-        config.setModelConfig(modelConfig);
-        config.setDecodingMethod("greedy_search");
-
-        offlineRecognizer = new OfflineRecognizer(null, config);
-    }
-
-    /** Second pass over the whole utterance; returns "" when unavailable or empty. */
+    /** Single offline SenseVoice pass over a recorded utterance or segment. */
     private String runOfflinePass(short[] pcm, int pcmLen) {
-        if (pcmLen < SAMPLE_RATE / 2) return "";
-        if (!AsrModelDownloader.isOfflineModelReady(getContext())) return "";
-        OfflineStream stream = null;
-        try {
-            ensureOfflineRecognizer();
-            int pad = SAMPLE_RATE / 4;
-            float[] floats = new float[pad + pcmLen + pad];
-            for (int i = 0; i < pcmLen; i++) {
-                floats[pad + i] = pcm[i] / 32768.0f;
-            }
-            stream = offlineRecognizer.createStream();
-            stream.acceptWaveform(floats, SAMPLE_RATE);
-            offlineRecognizer.decode(stream);
-            String text = offlineRecognizer.getResult(stream).getText();
-            return text != null ? text.trim() : "";
-        } catch (Exception e) {
-            Log.w(TAG, "offline second pass failed, keeping streaming text", e);
-            return "";
-        } finally {
-            if (stream != null) {
-                try {
-                    stream.release();
-                } catch (Exception ignored) {}
+        if (pcmLen < MIN_SEGMENT_SAMPLES) return "";
+        if (!AsrModelDownloader.isModelReady(getContext())) return "";
+        synchronized (recognizerLock) {
+            OfflineStream stream = null;
+            try {
+                ensureRecognizer();
+                int pad = SAMPLE_RATE / 4;
+                float[] floats = new float[pad + pcmLen + pad];
+                for (int i = 0; i < pcmLen; i++) {
+                    floats[pad + i] = pcm[i] / 32768.0f;
+                }
+                stream = recognizer.createStream();
+                stream.acceptWaveform(floats, SAMPLE_RATE);
+                recognizer.decode(stream);
+                String text = recognizer.getResult(stream).getText();
+                return text != null ? text.trim() : "";
+            } catch (Exception e) {
+                Log.w(TAG, "SenseVoice recognition failed", e);
+                return "";
+            } finally {
+                if (stream != null) {
+                    try {
+                        stream.release();
+                    } catch (Exception ignored) {}
+                }
             }
         }
+    }
+
+    private void emitSegmentAsync(short[] segCache, int segLen, int seq) {
+        if (segLen < MIN_SEGMENT_SAMPLES) return;
+        short[] copy = new short[segLen];
+        System.arraycopy(segCache, 0, copy, 0, segLen);
+        segmentExecutor.execute(() -> {
+            String clean = runOfflinePass(copy, copy.length);
+            if (clean.isEmpty()) return;
+            JSObject seg = new JSObject();
+            seg.put("text", clean);
+            seg.put("seq", seq);
+            notifyListeners("segmentResult", seg);
+        });
     }
 
     private void attachAudioEffects(AudioRecord record) {
@@ -475,128 +430,153 @@ public class SherpaAsrPlugin extends Plugin {
         }
     }
 
-    private void emitSegmentAsync(short[] segCache, int segLen, String streamingText, int seq) {
-        short[] copy = new short[segLen];
-        System.arraycopy(segCache, 0, copy, 0, segLen);
-        segmentExecutor.execute(() -> {
-            String clean = runOfflinePass(copy, copy.length);
-            JSObject seg = new JSObject();
-            seg.put("text", clean.isEmpty() ? streamingText : clean);
-            seg.put("seq", seq);
-            notifyListeners("segmentResult", seg);
-        });
+    private double computeRms(short[] buf, int count) {
+        if (count <= 0) return 0.0;
+        double sumSq = 0.0;
+        for (int i = 0; i < count; i++) {
+            double s = buf[i] / 32768.0;
+            sumSq += s * s;
+        }
+        return Math.sqrt(sumSq / count);
+    }
+
+    private double computePcm16LeRms(byte[] buf, int byteCount) {
+        int samples = byteCount / 2;
+        if (samples <= 0) return 0.0;
+        double sumSq = 0.0;
+        for (int i = 0; i < samples; i++) {
+            int lo = buf[i * 2] & 0xFF;
+            int hi = buf[i * 2 + 1];
+            short sample = (short) ((hi << 8) | lo);
+            double s = sample / 32768.0;
+            sumSq += s * s;
+        }
+        return Math.sqrt(sumSq / samples);
+    }
+
+    private void emitVolumeRms(double rms, long elapsedMs) {
+        // Map roughly -50 dBFS .. -10 dBFS to 0 .. 1 for a responsive mic meter.
+        double db = rms > 1e-6 ? 20.0 * Math.log10(rms) : -100.0;
+        double level = Math.max(0.0, Math.min(1.0, (db + 50.0) / 40.0));
+
+        JSObject ev = new JSObject();
+        ev.put("rms", rms);
+        ev.put("level", level);
+        ev.put("elapsedMs", elapsedMs);
+        notifyListeners("volumeLevel", ev);
     }
 
     private void runAsrLoop(AudioRecord record, int startSeq) {
-        OnlineStream stream = null;
-        StringBuilder committed = new StringBuilder();
-        String lastSegment = "";
-        String lastEmitted = "";
         long startMs = System.currentTimeMillis();
+        long lastVolumeEmitMs = 0L;
+        boolean timedOut = false;
 
-        short[] pcmCache = new short[(int) (MAX_DICTATION_MS / 1000) * SAMPLE_RATE];
+        short[] pcmCache = continuousMode ? new short[0] : new short[MAX_PCM_SAMPLES];
         int pcmLen = 0;
-        // Continuous mode: buffer each endpoint segment's PCM so SenseVoice can
-        // re-recognize it. Raw streaming zipformer output duplicates tokens
-        // badly on digit dictation (三四三 -> 三三四四三三); the offline pass
-        // is clean, same as hold-to-talk release.
-        short[] segCache = new short[45 * SAMPLE_RATE];
+
+        // Continuous local fallback: single-model SenseVoice with lightweight RMS VAD
+        // segmentation (no legacy Zipformer streaming model).
+        short[] segCache = continuousMode ? new short[MAX_SEGMENT_SAMPLES] : new short[0];
+        short[] preRoll = continuousMode ? new short[VAD_PRE_ROLL_SAMPLES] : new short[0];
+        int preRollLen = 0;
+        int preRollWrite = 0;
         int segLen = 0;
-        // Monotonic segment sequence: partials and their segment final share
-        // a seq so the UI can align previews and commit idempotently.
+        boolean inSpeech = false;
+        int silenceChunks = 0;
         int segmentSeq = startSeq;
+
         try {
-            stream = recognizer.createStream("");
-            short[] shortBuf = new short[SAMPLE_RATE / 10];
+            short[] shortBuf = new short[SAMPLE_RATE / 20]; // 50ms chunks
 
             while (isListening.get()) {
-                if (!continuousMode && System.currentTimeMillis() - startMs >= MAX_DICTATION_MS) {
+                long elapsedMs = System.currentTimeMillis() - startMs;
+                if (!continuousMode && (elapsedMs >= MAX_DICTATION_MS || pcmLen >= pcmCache.length)) {
+                    timedOut = true;
+                    reachedMaxDuration.set(true);
                     isListening.set(false);
                     break;
                 }
                 int read = record.read(shortBuf, 0, shortBuf.length);
                 if (read <= 0) continue;
-                int cacheRoom = continuousMode ? 0 : Math.min(read, pcmCache.length - pcmLen);
-                if (cacheRoom > 0) {
-                    System.arraycopy(shortBuf, 0, pcmCache, pcmLen, cacheRoom);
-                    pcmLen += cacheRoom;
+
+                double rms = computeRms(shortBuf, read);
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastVolumeEmitMs >= VOLUME_EMIT_INTERVAL_MS) {
+                    lastVolumeEmitMs = nowMs;
+                    emitVolumeRms(rms, nowMs - startMs);
                 }
-                if (continuousMode) {
-                    int segRoom = Math.min(read, segCache.length - segLen);
-                    if (segRoom > 0) {
-                        System.arraycopy(shortBuf, 0, segCache, segLen, segRoom);
-                        segLen += segRoom;
+
+                if (!continuousMode) {
+                    int cacheRoom = Math.min(read, pcmCache.length - pcmLen);
+                    if (cacheRoom > 0) {
+                        System.arraycopy(shortBuf, 0, pcmCache, pcmLen, cacheRoom);
+                        pcmLen += cacheRoom;
                     }
+                    continue;
                 }
 
-                float[] floats = new float[read];
-                for (int i = 0; i < read; i++) {
-                    floats[i] = shortBuf[i] / 32768.0f;
-                }
-
-                stream.acceptWaveform(floats, SAMPLE_RATE);
-                while (recognizer.isReady(stream)) {
-                    recognizer.decode(stream);
-                }
-
-                OnlineRecognizerResult res = recognizer.getResult(stream);
-                String currentSegment = res != null && res.getText() != null ? res.getText().trim() : "";
-
-                if (recognizer.isEndpoint(stream)) {
-                    if (!currentSegment.isEmpty()) {
-                        if (continuousMode) {
-                            emitSegmentAsync(segCache, segLen, currentSegment, segmentSeq);
-                        } else {
-                            if (committed.length() > 0) committed.append("，");
-                            committed.append(currentSegment);
+                if (!inSpeech) {
+                    if (rms >= VAD_SPEECH_RMS) {
+                        inSpeech = true;
+                        silenceChunks = 0;
+                        segLen = 0;
+                        // Copy ring-buffered pre-roll so initial consonants are not clipped.
+                        if (preRollLen > 0) {
+                            int startIdx = (preRollWrite - preRollLen + preRoll.length) % preRoll.length;
+                            int first = Math.min(preRollLen, preRoll.length - startIdx);
+                            System.arraycopy(preRoll, startIdx, segCache, 0, first);
+                            int second = preRollLen - first;
+                            if (second > 0) {
+                                System.arraycopy(preRoll, 0, segCache, first, second);
+                            }
+                            segLen = preRollLen;
+                            preRollLen = 0;
+                            preRollWrite = 0;
+                        }
+                        int room = Math.min(read, segCache.length - segLen);
+                        if (room > 0) {
+                            System.arraycopy(shortBuf, 0, segCache, segLen, room);
+                            segLen += room;
+                        }
+                    } else {
+                        for (int i = 0; i < read; i++) {
+                            preRoll[preRollWrite] = shortBuf[i];
+                            preRollWrite = (preRollWrite + 1) % preRoll.length;
+                            if (preRollLen < preRoll.length) preRollLen++;
                         }
                     }
-                    recognizer.reset(stream);
-                    lastSegment = "";
-                    segLen = 0;
-                    segmentSeq++;
                 } else {
-                    lastSegment = currentSegment;
-                }
-
-                String combined = continuousMode ? lastSegment : combineSegments(committed, lastSegment);
-                latestFullTranscript = combined;
-                if (!combined.equals(lastEmitted)) {
-                    lastEmitted = combined;
-                    JSObject ev = new JSObject();
-                    ev.put("text", combined);
-                    ev.put("seq", segmentSeq);
-                    notifyListeners("partialResult", ev);
+                    int room = Math.min(read, segCache.length - segLen);
+                    if (room > 0) {
+                        System.arraycopy(shortBuf, 0, segCache, segLen, room);
+                        segLen += room;
+                    }
+                    if (rms >= VAD_SPEECH_RMS) {
+                        silenceChunks = 0;
+                    } else {
+                        silenceChunks++;
+                    }
+                    if (silenceChunks >= VAD_SILENCE_CHUNKS_TO_END || segLen >= segCache.length) {
+                        emitSegmentAsync(segCache, segLen, segmentSeq++);
+                        segLen = 0;
+                        inSpeech = false;
+                        silenceChunks = 0;
+                        preRollLen = 0;
+                        preRollWrite = 0;
+                    }
                 }
             }
 
-            if (stream != null) {
-                // Tail silence so the streaming model can flush the last syllables.
-                stream.acceptWaveform(new float[(int) (SAMPLE_RATE * 0.6f)], SAMPLE_RATE);
-                while (recognizer.isReady(stream)) {
-                    recognizer.decode(stream);
-                }
-                stream.inputFinished();
-                while (recognizer.isReady(stream)) {
-                    recognizer.decode(stream);
-                }
-                OnlineRecognizerResult finalRes = recognizer.getResult(stream);
-                String tail = finalRes != null && finalRes.getText() != null ? finalRes.getText().trim() : "";
-                latestFullTranscript = combineSegments(committed, tail);
-            }
             if (continuousMode) {
-                String tailText = latestFullTranscript.trim();
-                if (!tailText.isEmpty()) {
-                    emitSegmentAsync(segCache, segLen, tailText, segmentSeq);
+                if (inSpeech && segLen >= MIN_SEGMENT_SAMPLES) {
+                    emitSegmentAsync(segCache, segLen, segmentSeq);
                 }
             } else {
-                String offlineText = runOfflinePass(pcmCache, pcmLen);
-                if (!offlineText.isEmpty()) {
-                    latestFullTranscript = offlineText;
-                }
-                if (!latestFullTranscript.trim().isEmpty()) {
+                String text = runOfflinePass(pcmCache, pcmLen);
+                latestTranscript = text;
+                if (!text.isEmpty()) {
                     JSObject fin = new JSObject();
-                    fin.put("text", latestFullTranscript.trim());
+                    fin.put("text", text);
                     notifyListeners("finalResult", fin);
                 }
             }
@@ -606,29 +586,19 @@ public class SherpaAsrPlugin extends Plugin {
             err.put("message", "离线识别异常: " + e.getMessage());
             notifyListeners("asrError", err);
         } finally {
-            if (stream != null) {
-                try {
-                    stream.release();
-                } catch (Exception ignored) {}
-            }
-            try {
-                record.stop();
-            } catch (Exception ignored) {}
-            try {
-                record.release();
-            } catch (Exception ignored) {}
-            audioRecord = null;
-            isListening.set(false);
-            emitState(false);
+            finishRecord(record, timedOut);
         }
     }
 
-    private void finishRecord(AudioRecord record) {
-        try { record.stop(); } catch (Exception ignored) {}
-        try { record.release(); } catch (Exception ignored) {}
-        audioRecord = null;
+    private void finishRecord(AudioRecord record, boolean timedOut) {
+        try {
+            record.stop();
+        } catch (Exception ignored) {}
+        try {
+            record.release();
+        } catch (Exception ignored) {}
         isListening.set(false);
-        emitState(false);
+        emitState(false, timedOut);
     }
 
     private void emitMode(String mode, String message) {
@@ -641,8 +611,8 @@ public class SherpaAsrPlugin extends Plugin {
 
     /**
      * Cloud streaming loop. Returns true when the cloud path failed while the
-     * user is still dictating and the caller should fall back to local ASR on
-     * the same AudioRecord; false when the session ended normally (record
+     * user is still dictating and the caller should fall back to local SenseVoice
+     * on the same AudioRecord; false when the session ended normally (record
      * still owned by caller, to be released via finishRecord).
      */
     private boolean runCloudLoop(AudioRecord record, String apiKey) {
@@ -656,14 +626,16 @@ public class SherpaAsrPlugin extends Plugin {
                 ev.put("seq", cloudSeq.get());
                 notifyListeners("partialResult", ev);
                 synchronized (cloudCommitted) {
-                    latestFullTranscript = cloudCommitted.length() == 0
+                    latestTranscript = cloudCommitted.length() == 0
                         ? text : cloudCommitted + text;
                 }
             }
             @Override public void onSegment(String text) {
                 int seq = cloudSeq.getAndIncrement();
-                synchronized (cloudCommitted) { cloudCommitted.append(text); }
-                latestFullTranscript = cloudCommitted.toString();
+                synchronized (cloudCommitted) {
+                    cloudCommitted.append(text);
+                    latestTranscript = cloudCommitted.toString();
+                }
                 if (continuousMode) {
                     JSObject seg = new JSObject();
                     seg.put("text", text);
@@ -680,22 +652,29 @@ public class SherpaAsrPlugin extends Plugin {
         cloudClient = client;
         client.start(apiKey);
         long startMs = System.currentTimeMillis();
+        long lastVolumeEmitMs = 0L;
         byte[] byteBuf = new byte[SAMPLE_RATE / 10 * 2];
         boolean startTimedOut = false;
         try {
             while (isListening.get()) {
-                if (!continuousMode && System.currentTimeMillis() - startMs >= MAX_DICTATION_MS) {
+                long elapsedMs = System.currentTimeMillis() - startMs;
+                if (!continuousMode && elapsedMs >= MAX_DICTATION_MS) {
+                    reachedMaxDuration.set(true);
                     isListening.set(false);
                     break;
                 }
                 if (client.isFailed()) break;
-                if (!client.isStarted()
-                    && System.currentTimeMillis() - startMs > 10_000L) {
+                if (!client.isStarted() && elapsedMs > 10_000L) {
                     startTimedOut = true;
                     break;
                 }
                 int read = record.read(byteBuf, 0, byteBuf.length);
                 if (read <= 0) continue;
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastVolumeEmitMs >= VOLUME_EMIT_INTERVAL_MS) {
+                    lastVolumeEmitMs = nowMs;
+                    emitVolumeRms(computePcm16LeRms(byteBuf, read), nowMs - startMs);
+                }
                 if (!client.sendPcm(byteBuf, read)) break;
             }
         } catch (Exception e) {
@@ -715,7 +694,7 @@ public class SherpaAsrPlugin extends Plugin {
             client.close();
             cloudClient = null;
             if (!continuousMode) {
-                String text = latestFullTranscript != null ? latestFullTranscript.trim() : "";
+                String text = latestTranscript != null ? latestTranscript.trim() : "";
                 if (!text.isEmpty()) {
                     JSObject fin = new JSObject();
                     fin.put("text", text);
@@ -758,8 +737,12 @@ public class SherpaAsrPlugin extends Plugin {
     }
 
     private String stopInternal(boolean joinThread) {
-        isListening.set(false);
-        Thread t = audioThread;
+        Thread t;
+        synchronized (sessionLock) {
+            sessionSeq.incrementAndGet();
+            isListening.set(false);
+            t = audioThread;
+        }
         if (joinThread && t != null && t.isAlive()) {
             try {
                 t.join(30000);
@@ -767,38 +750,32 @@ public class SherpaAsrPlugin extends Plugin {
                 Thread.currentThread().interrupt();
             }
         }
-        audioThread = null;
-        return latestFullTranscript != null ? latestFullTranscript.trim() : "";
+        synchronized (sessionLock) {
+            if (audioThread == t) {
+                audioThread = null;
+            }
+        }
+        return latestTranscript != null ? latestTranscript.trim() : "";
     }
 
-    private String combineSegments(StringBuilder committed, String currentSegment) {
-        if (committed.length() == 0) return currentSegment;
-        if (currentSegment.isEmpty()) return committed.toString();
-        return committed + "，" + currentSegment;
-    }
-
-    private void emitState(boolean listening) {
+    private void emitState(boolean listening, boolean timedOut) {
         JSObject ev = new JSObject();
         ev.put("listening", listening);
         ev.put("mode", activeMode);
+        if (timedOut) {
+            ev.put("timedOut", true);
+        }
         notifyListeners("stateChange", ev);
     }
 
-    private synchronized void releaseOfflineRecognizer() {
-        if (offlineRecognizer != null) {
-            try {
-                offlineRecognizer.release();
-            } catch (Exception ignored) {}
-            offlineRecognizer = null;
-        }
-    }
-
-    private synchronized void releaseRecognizer() {
-        if (recognizer != null) {
-            try {
-                recognizer.release();
-            } catch (Exception ignored) {}
-            recognizer = null;
+    private void releaseRecognizer() {
+        synchronized (recognizerLock) {
+            if (recognizer != null) {
+                try {
+                    recognizer.release();
+                } catch (Exception ignored) {}
+                recognizer = null;
+            }
         }
     }
 
@@ -807,7 +784,7 @@ public class SherpaAsrPlugin extends Plugin {
         if (cloudClient != null) cloudClient.close();
         stopInternal(false);
         releaseRecognizer();
-        releaseOfflineRecognizer();
+        segmentExecutor.shutdownNow();
         executor.shutdownNow();
         super.handleOnDestroy();
     }

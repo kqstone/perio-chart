@@ -176,9 +176,9 @@ describe('measured zero vs blank', () => {
     const html = renderToString(
       createElement(PerioChartBoard, { chartData: chart, onToothChange: () => undefined }),
     );
-    expect(html).toContain('value="0"');
-    expect(html).toContain('value="-3"');
-    expect(html).toContain('value=""');
+    expect(html).toContain('>0</div>');
+    expect(html).toContain('>-3</div>');
+    expect(html).toContain('></div>');
   });
 
   it('draws depth lines for an all-zero recorded side, not for blank', () => {
@@ -207,7 +207,7 @@ describe('measured zero vs blank', () => {
     };
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
-    expect(decoded.version).toBe(2);
+    expect(decoded.version).toBe(4);
     expect(decoded.chartData['16'].probing_depth_buccal).toEqual([0, 3, null]);
     expect(decoded.chartData['16'].recession_buccal).toEqual([0, -3, null]);
     expect(decoded.chartData['16'].recession_lingual).toEqual([-19, -13, 20]);

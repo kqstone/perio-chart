@@ -12,6 +12,8 @@ interface QrExportModalProps {
   chartDate: string;
   notes: string;
   chartData: ChartData;
+  /** Merged-view export: one-way snapshot of the derived result only. */
+  mergedSnapshot?: boolean;
 }
 
 export const QrExportModal: React.FC<QrExportModalProps> = ({
@@ -21,6 +23,7 @@ export const QrExportModal: React.FC<QrExportModalProps> = ({
   chartDate,
   notes,
   chartData,
+  mergedSnapshot = false,
 }) => {
   const [includeMeta, setIncludeMeta] = useState(true);
   const [encodeState, setEncodeState] = useState<{
@@ -74,7 +77,22 @@ export const QrExportModal: React.FC<QrExportModalProps> = ({
   const handleCopyPayload = async () => {
     if (!encoded) return;
     try {
-      await navigator.clipboard.writeText(encoded.payload);
+      // navigator.clipboard needs a secure context; the standalone
+      // intranet install serves plain HTTP on a LAN IP, where it is
+      // undefined. Fall back to the legacy textarea copy there.
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(encoded.payload);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = encoded.payload;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!ok) throw new Error('copy failed');
+      }
       message.success('已复制二维码编码文本');
     } catch {
       message.error('复制失败，请检查剪贴板权限');
@@ -101,7 +119,7 @@ export const QrExportModal: React.FC<QrExportModalProps> = ({
 
   return (
     <Modal
-      title="导出检查表二维码"
+      title={mergedSnapshot ? '导出合并结果二维码（单向快照）' : '导出检查表二维码'}
       open={open}
       onCancel={onClose}
       destroyOnHidden
@@ -124,6 +142,14 @@ export const QrExportModal: React.FC<QrExportModalProps> = ({
       }
     >
       <Flex vertical gap={14} align="center">
+        {mergedSnapshot ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ width: '100%' }}
+            title="单向快照：仅含合并后的单份结果，不含源记录与合并关系，不支持扫码回导为合并视图；扫码仅可作为独立普通检查导入。"
+          />
+        ) : null}
         <Flex
           align="center"
           justify="space-between"

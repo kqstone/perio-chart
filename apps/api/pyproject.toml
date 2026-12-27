@@ -1,11 +1,12 @@
 [project]
 name = "perio-chart-api"
 version = "0.1.0"
-description = "Perio Chart FastAPI backend (account-kit + PostgreSQL)"
+description = "Perio Chart FastAPI backend (account-kit + PostgreSQL/SQLite)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "account-kit[captcha]==0.8.2",
+    "aiosqlite>=0.20",
     "alembic>=1.14",
     "asyncpg>=0.30",
     "fastapi>=0.115",

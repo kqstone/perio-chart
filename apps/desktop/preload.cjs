@@ -1,7 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  printPreview: () => ipcRenderer.invoke('print-preview'),
+  printPreview: (meta) => ipcRenderer.invoke('print-preview', meta),
+  onPrintCompleted: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('perio:print-completed', listener);
+    return () => ipcRenderer.removeListener('perio:print-completed', listener);
+  },
 });
 
 // Business API over IPC to the main-process SQLite store. Only named
@@ -32,9 +37,47 @@ contextBridge.exposeInMainWorld('perioApi', {
   chartsGet: (id) => ipcRenderer.invoke('perio:chartsGet', id),
   chartsUpdate: (id, payload) => ipcRenderer.invoke('perio:chartsUpdate', id, payload),
   chartsDelete: (id) => ipcRenderer.invoke('perio:chartsDelete', id),
+  mergedViewsList: (patientId) => ipcRenderer.invoke('perio:mergedViewsList', patientId),
+  mergedViewsGet: (id) => ipcRenderer.invoke('perio:mergedViewsGet', id),
+  mergedViewsCreate: (patientId, payload) =>
+    ipcRenderer.invoke('perio:mergedViewsCreate', patientId, payload),
+  mergedViewsUpdate: (id, payload) => ipcRenderer.invoke('perio:mergedViewsUpdate', id, payload),
+  mergedViewsDelete: (id, payload) => ipcRenderer.invoke('perio:mergedViewsDelete', id, payload),
   auditPatient: (id, limit) => ipcRenderer.invoke('perio:auditPatient', id, limit),
   auditChart: (id, limit) => ipcRenderer.invoke('perio:auditChart', id, limit),
   auditRecord: (id, action) => ipcRenderer.invoke('perio:auditRecord', id, action),
+  syncStatus: () => ipcRenderer.invoke('perio:syncStatus'),
+  syncLogin: (intent) => ipcRenderer.invoke('perio:syncLogin', intent),
+  syncCancelLogin: () => ipcRenderer.invoke('perio:syncCancelLogin'),
+  syncLogout: () => ipcRenderer.invoke('perio:syncLogout'),
+  syncGetServerUrl: () => ipcRenderer.invoke('perio:syncGetServerUrl'),
+  syncSetServerUrl: (url) => ipcRenderer.invoke('perio:syncSetServerUrl', url),
+  syncDiscardRebind: () => ipcRenderer.invoke('perio:syncDiscardRebind'),
+  syncGetSetting: (key) => ipcRenderer.invoke('perio:syncGetSetting', key),
+  syncSetSetting: (key, value) => ipcRenderer.invoke('perio:syncSetSetting', key, value),
+  syncNow: () => ipcRenderer.invoke('perio:syncNow'),
+  syncEngineStatus: () => ipcRenderer.invoke('perio:syncEngineStatus'),
+  syncConflicts: (options) => ipcRenderer.invoke('perio:syncConflicts', options),
+  syncMarkConflictRead: (id) => ipcRenderer.invoke('perio:syncMarkConflictRead', id),
+  syncRetryFailed: (id) => ipcRenderer.invoke('perio:syncRetryFailed', id),
+  syncDiscardFailed: (id) => ipcRenderer.invoke('perio:syncDiscardFailed', id),
+  syncPreflight: () => ipcRenderer.invoke('perio:syncPreflight'),
+  syncPreparePreflightReset: () => ipcRenderer.invoke('perio:syncPreparePreflightReset'),
+  syncResolvePreflight: (choice, options) =>
+    ipcRenderer.invoke('perio:syncResolvePreflight', choice, options),
+  syncPrepareRebind: () => ipcRenderer.invoke('perio:syncPrepareRebind'),
+  syncConfirmRebind: (token, confirmText) =>
+    ipcRenderer.invoke('perio:syncConfirmRebind', token, confirmText),
+  onSyncStatus: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('perio:sync-status', listener);
+    return () => ipcRenderer.removeListener('perio:sync-status', listener);
+  },
+  onSyncDataChanged: (callback) => {
+    const listener = (_event, info) => callback(info);
+    ipcRenderer.on('perio:sync-data-changed', listener);
+    return () => ipcRenderer.removeListener('perio:sync-data-changed', listener);
+  },
   // Hospital-queue deep link: live events while running, plus the
   // pending request from a cold start / pre-login click.
   consumePendingOpen: () => ipcRenderer.invoke('perio:consumePendingOpen'),

@@ -1,10 +1,12 @@
 // periochart:// deep-link parsing for the hospital queue browser
 // extension. Kept Electron-free so tests can drive it directly.
 //
-// Only one action exists: periochart://open?card=..&name=..&phone=..
-// &sex=..&remark=..&visit=..&idCard=..  Anything else (other hosts/actions,
-// oversized or malformed values) is rejected, so a stray web page
-// invoking the protocol cannot stuff arbitrary data into the app.
+// Only two actions exist:
+//   - periochart://open?card=..&name=..&phone=..&sex=..&remark=..&visit=..&idCard=..
+//   - periochart://focus  (focuses the desktop window only; all query params ignored)
+// Anything else (other hosts/actions including callback/code/state/token,
+// oversized or malformed values) is rejected, so a stray web page invoking
+// the protocol cannot stuff arbitrary data or OAuth credentials into the app.
 
 const MAX = { card: 64, name: 128, phone: 32, remark: 200, visit: 32, idCard: 18 };
 // Card numbers are alphanumeric with a few separators; anything else
@@ -37,9 +39,10 @@ function clean(value, max) {
 }
 
 /**
- * Parse a periochart:// URL into an open-patient request, or null when
- * the URL is not a valid open request. A request needs at least a card
- * number or a name.
+ * Parse a periochart:// URL into an action object (`{ action: 'focus' }` for
+ * `periochart://focus`, ignoring all query parameters, or an open-patient
+ * request for `periochart://open`), or null when invalid/unsupported.
+ * OAuth callback URLs (`periochart://callback?...`) always return null.
  */
 export function parseProtocolUrl(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -52,6 +55,9 @@ export function parseProtocolUrl(raw) {
   if (url.protocol !== 'periochart:') return null;
   // periochart://open?... -> hostname 'open'; periochart:open?... -> pathname.
   const action = (url.hostname || url.pathname.replace(/^\//, '')).toLowerCase();
+  if (action === 'focus') {
+    return { action: 'focus' };
+  }
   if (action !== 'open') return null;
 
   const card = clean(url.searchParams.get('card'), MAX.card);

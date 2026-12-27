@@ -75,7 +75,7 @@ describe('perioRuleDsl', () => {
     const res = applyPerioRuleDsl(dsl, { seed: 7 });
 
     expect(res.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
-    expect(res.chartData['16'].bleeding_lingual).toEqual([false, false, false]);
+    expect(res.chartData['16'].bleeding_lingual).toBeNull();
     expect(res.chartData['46'].mobility).toBe(1);
     expect(res.chartData['46'].furcation_buccal).toEqual([2]);
 
@@ -160,7 +160,7 @@ describe('perioRuleDsl', () => {
     expect(isChartEmpty(missingOnly)).toBe(false);
   });
 
-  it('incremental entry on a non-empty chart only changes mentioned teeth/indices', async () => {
+  it('incremental entry defaults to @KEEP (only fills blanks) unless @OVR is specified', async () => {
     const base = createDefaultChartData();
     base['16'] = {
       ...createDefaultToothData(),
@@ -177,7 +177,7 @@ describe('perioRuleDsl', () => {
     };
 
     const { result, incremental, pdDefaultStripped } = await generateAndApplyEntry({
-      inputText: '右上6邻面改成3到4毫米',
+      inputText: '右上6邻面3到4毫米',
       config: {} as never,
       currentChart: base,
       autoFillUnmentionedTeeth: true,
@@ -189,10 +189,12 @@ describe('perioRuleDsl', () => {
     // PD_DEFAULT was not explicitly dictated, so it must not overwrite others.
     expect(pdDefaultStripped).toBe(true);
     expect(result.chartData['36']).toEqual(base['36']);
-    // Mentioned sites updated, unmentioned indices on the same tooth kept.
-    expect(result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
-    expect(result.chartData['16'].probing_depth_buccal[0]).toBeLessThanOrEqual(4);
-    expect(result.chartData['16'].probing_depth_buccal[1]).toBe(5);
+    // Existing buccal proximal sites kept under default @KEEP; empty lingual proximal filled!
+    expect(result.chartData['16'].probing_depth_buccal).toEqual([6, 5, 6]);
+    expect(result.chartData['16'].probing_depth_lingual[0]).toBeGreaterThanOrEqual(3);
+    expect(result.chartData['16'].probing_depth_lingual[0]).toBeLessThanOrEqual(4);
+    expect(result.chartData['16'].probing_depth_lingual[2]).toBeGreaterThanOrEqual(3);
+    expect(result.chartData['16'].probing_depth_lingual[2]).toBeLessThanOrEqual(4);
     // B still applies incrementally: empty lingual mid site filled 1-3.
     expect(result.chartData['16'].probing_depth_lingual[1]).toBeGreaterThanOrEqual(1);
     expect(result.chartData['16'].probing_depth_lingual[1]).toBeLessThanOrEqual(3);
@@ -201,6 +203,20 @@ describe('perioRuleDsl', () => {
     expect(result.chartData['16'].mobility).toBe(2);
     // A is forced off incrementally even though it was requested on.
     expect(result.chartData['11'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(result.diagnostics?.some((d) => d.code === 'KEEP_SKIPPED')).toBe(true);
+
+    // With explicit @OVR, existing values are overwritten.
+    const ovr = await generateAndApplyEntry({
+      inputText: '右上6邻面改成3到4毫米',
+      config: {} as never,
+      currentChart: base,
+      autoFillUnmentionedTeeth: true,
+      autoFillMentionedSites: true,
+      convertFn: async () => '@OVR PD: 16 PROX = 3-4',
+    });
+    expect(ovr.result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
+    expect(ovr.result.chartData['16'].probing_depth_buccal[0]).toBeLessThanOrEqual(4);
+    expect(ovr.result.chartData['16'].probing_depth_buccal[1]).toBe(5);
   });
 
   it('keeps PD_DEFAULT in incremental entry only when remaining teeth are dictated', () => {
@@ -329,7 +345,7 @@ describe('perioRuleDsl', () => {
       { seed: 1 },
     );
     expect(fresh.chartData['16'].recession_buccal).toEqual([2, 2, 2]);
-    expect(fresh.chartData['16'].plaque).toEqual([true, true, true, false]);
+    expect(fresh.chartData['16'].plaque).toEqual([true, true, true, null]);
     expect(fresh.chartData['46'].mobility).toBe(1);
     expect(fresh.chartData['46'].furcation_buccal).toEqual([2]);
 
@@ -343,7 +359,7 @@ describe('perioRuleDsl', () => {
     expect(legacy.chartData['46'].furcation_buccal).toEqual([2]);
 
     const prompt = buildPerioLlmSystemPrompt({ uiScopeFields: ['REC', 'PLQ', 'TM', 'FI'] });
-    expect(prompt).toContain('SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,TYPE>');
+    expect(prompt).toContain('SCOPE_FIELDS: <ALL | PD,GM,BOP,PI,MOB,FURC,KTW,SUP,TYPE>');
     expect(prompt).toContain('GM,PI,MOB,FURC');
     expect(prompt).toContain('MOB: 46 = 1');
     expect(prompt).not.toContain('REC: <');

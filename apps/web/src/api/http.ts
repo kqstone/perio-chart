@@ -22,6 +22,16 @@ import type {
   SsoFinishResult,
   SsoStatus,
 } from './index';
+import type {
+  MergedViewCreatePayload,
+  MergedViewDeletePayload,
+  MergedViewRecord,
+  MergedViewUpdatePayload,
+} from '../mergeCharts';
+import {
+  normalizeMergedViewList,
+  normalizeMergedViewRecord,
+} from '../mergedViewPersistence';
 
 const TOKEN_KEY = 'perio_access_token';
 
@@ -185,6 +195,87 @@ export function deleteChart(
   );
 }
 
+// ---- merged views ---------------------------------------------------------
+// Contract (camelCase fields): GET/POST /patients/{id}/merged-views,
+// PATCH/DELETE /merged-views/{id}. The current backend instead speaks
+// snake_case payloads and nests PATCH/DELETE under the patient, so
+// writes carry both key spellings and PATCH/DELETE fall back to the
+// nested route on 404/405; responses are normalized either way. Drop
+// the aliases/fallback once the contract is unified.
+
+function mergedViewWirePayload(
+  payload: MergedViewCreatePayload | MergedViewUpdatePayload | MergedViewDeletePayload
+): Record<string, unknown> {
+  const p = payload as Record<string, unknown>;
+  const wire: Record<string, unknown> = { ...p };
+  if (p.sourceIds !== undefined) wire.source_ids = p.sourceIds;
+  if (p.displayDate !== undefined) wire.display_date = p.displayDate;
+  if (p.expectedVersion !== undefined) wire.expected_version = p.expectedVersion;
+  if (p.lockHolderId !== undefined) wire.lock_holder_id = p.lockHolderId;
+  return wire;
+}
+
+async function mergedViewWrite<T>(
+  id: string,
+  patientId: string | undefined,
+  method: 'PATCH' | 'DELETE',
+  payload: MergedViewUpdatePayload | MergedViewDeletePayload
+): Promise<T> {
+  const init = jsonInit(method, mergedViewWirePayload(payload));
+  try {
+    return await requestJson<T>(`/api/merged-views/${encodeURIComponent(id)}`, init);
+  } catch (err) {
+    if (
+      patientId &&
+      err instanceof ApiError &&
+      (err.status === 404 || err.status === 405)
+    ) {
+      return requestJson<T>(
+        `/api/patients/${encodeURIComponent(patientId)}/merged-views/${encodeURIComponent(id)}`,
+        init
+      );
+    }
+    throw err;
+  }
+}
+
+export async function fetchMergedViews(patientId: string): Promise<MergedViewRecord[]> {
+  const body = await requestJson<unknown>(
+    `/api/patients/${encodeURIComponent(patientId)}/merged-views`
+  );
+  return normalizeMergedViewList(body);
+}
+
+export async function createMergedView(
+  patientId: string,
+  payload: MergedViewCreatePayload
+): Promise<MergedViewRecord> {
+  const body = await requestJson<unknown>(
+    `/api/patients/${encodeURIComponent(patientId)}/merged-views`,
+    jsonInit('POST', mergedViewWirePayload(payload))
+  );
+  const record = normalizeMergedViewRecord(body);
+  if (!record) throw new Error('创建合并视图失败：服务端未返回合并视图');
+  return record;
+}
+
+export async function updateMergedView(
+  id: string,
+  payload: MergedViewUpdatePayload
+): Promise<MergedViewRecord> {
+  const body = await mergedViewWrite<unknown>(id, payload.patientId, 'PATCH', payload);
+  const record = normalizeMergedViewRecord(body);
+  if (!record) throw new Error('更新合并视图失败：服务端未返回合并视图');
+  return record;
+}
+
+export function deleteMergedView(
+  id: string,
+  payload?: MergedViewDeletePayload
+): Promise<{ deleted: boolean }> {
+  return mergedViewWrite<{ deleted: boolean }>(id, payload?.patientId, 'DELETE', payload ?? {});
+}
+
 export function fetchPatientAudit(id: string): Promise<{ items: AuditEventItem[] }> {
   return requestJson(`/api/patients/${id}/audit`);
 }
@@ -200,10 +291,14 @@ export function recordChartAuditEvent(
   return requestJson(`/api/charts/${id}/audit-events`, jsonInit('POST', { action }));
 }
 
-export function acquirePatientLock(id: string, holderId: string): Promise<PatientLockState> {
+export function acquirePatientLock(
+  id: string,
+  holderId: string,
+  force = false
+): Promise<PatientLockState> {
   return requestJson<PatientLockState>(
     `/api/patients/${id}/lock`,
-    jsonInit('POST', { holder_id: holderId })
+    jsonInit('POST', { holder_id: holderId, force })
   );
 }
 
@@ -462,5 +557,36 @@ export function consumePendingHospitalOpen(): Promise<null> {
 }
 
 export function onHospitalOpenPatient(): () => void {
+  return () => {};
+}
+
+// Desktop sync is Electron-only; web never renders or calls these.
+function desktopSyncOnly(): Promise<never> {
+  return Promise.reject(new Error('桌面同步仅在桌面客户端可用'));
+}
+export const syncStatus = desktopSyncOnly;
+export const syncLogin = desktopSyncOnly;
+export const syncCancelLogin = desktopSyncOnly;
+export const syncLogout = desktopSyncOnly;
+export const syncGetServerUrl = desktopSyncOnly;
+export const syncSetServerUrl = desktopSyncOnly;
+export const syncDiscardRebind = desktopSyncOnly;
+export const syncGetSetting = (): Promise<null> => Promise.resolve(null);
+export const syncSetSetting = (): Promise<null> => Promise.resolve(null);
+export const syncNow = desktopSyncOnly;
+export const syncEngineStatus = desktopSyncOnly;
+export const syncConflicts = (): Promise<never[]> => Promise.resolve([]);
+export const syncMarkConflictRead = desktopSyncOnly;
+export const syncRetryFailed = desktopSyncOnly;
+export const syncDiscardFailed = desktopSyncOnly;
+export const syncPreflight = (): Promise<null> => Promise.resolve(null);
+export const syncPreparePreflightReset = desktopSyncOnly;
+export const syncResolvePreflight = desktopSyncOnly;
+export const syncPrepareRebind = desktopSyncOnly;
+export const syncConfirmRebind = desktopSyncOnly;
+export function onSyncStatus(): () => void {
+  return () => {};
+}
+export function onSyncDataChanged(): () => void {
   return () => {};
 }

@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Alert,
   App as AntdApp,
+  Badge,
   Button,
   Card,
   Checkbox,
@@ -20,33 +22,42 @@ import {
   Tooltip,
 } from 'antd';
 import {
+  AppstoreOutlined,
   ArrowLeftOutlined,
   CalendarOutlined,
   CloseOutlined,
+  DiffOutlined,
   DownloadOutlined,
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
   HistoryOutlined,
+  MergeCellsOutlined,
   PlusOutlined,
   PrinterOutlined,
   QrcodeOutlined,
   RedoOutlined,
+  RightOutlined,
   SaveOutlined,
   ScanOutlined,
   SearchOutlined,
+  SplitCellsOutlined,
+  SwapOutlined,
   UndoOutlined,
   UploadOutlined,
   UserAddOutlined,
 } from '@ant-design/icons';
 import {
   ALL_PERIO_ITEMS,
+  ChartHistoryController,
+  DEFAULT_PERIO_ITEMS,
   PERIO_ITEM_LABELS,
   PerioChartWorkspace,
+  autoRevealDataItems,
   buildChartData,
   createDefaultChartData,
+  isDefaultVisibleItems,
   normalizeVisibleItems,
-  useChartHistory,
   type ChartData,
   type DecodedChartQrResult,
   type PerioItem,
@@ -56,15 +67,18 @@ import {
   acquirePatientLock,
   consumePendingHospitalOpen,
   onHospitalOpenPatient,
+  createMergedView,
   createPatient,
   createPatientChart,
   deleteChart,
+  deleteMergedView,
   deletePatient,
   deletePatientsBatch,
   exportPatients,
   importPatients,
   fetchChart,
   fetchChartAudit,
+  fetchMergedViews,
   fetchPatient,
   fetchPatientAudit,
   fetchPatientsPage,
@@ -76,17 +90,21 @@ import {
   recordChartAuditEvent,
   releasePatientLockBeacon,
   updateChart,
+  updateMergedView,
   updatePatient,
   type AuditEventItem,
   type ChartDetail,
   type ChartUpdatePayload,
   type PatientDetail,
   type PatientPayload,
-  type PatientExportPackage,
   type PatientImportConflictStrategy,
   type PatientSummary,
   type HospitalOpenRequest,
+  type SyncConflictItem,
+  type SyncDataChangedInfo,
 } from './api';
+import type { DesktopSyncCallbacks } from './components/AuthGate';
+import { formatChartConflictLabel } from './components/desktopSyncHelpers';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
@@ -94,14 +112,44 @@ import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
+import { MergeConflictModal } from './components/MergeConflictModal';
 import { PraDetail, PraOverallBadge } from './components/PraPanel';
+import { CurrentStatsPanel, MetricsChangeTab, type StatsRow } from './components/StatsTrends';
+import {
+  buildDisplayChartList,
+  createMergedViewId,
+  deriveMerge,
+  getMergedSourceIdSet,
+  type MergeSourceChart,
+  type MergeStrategy,
+  type MergedView,
+} from './mergeCharts';
+import {
+  MERGED_SCAN_BLOCKED_MESSAGE,
+  canApplyScanToCurrent,
+  clearMergedCollapsed,
+  mergedViewFromRecord,
+  saveMergedCollapsed,
+} from './mergedViewPersistence';
+import {
+  planImportBatch,
+  type DetectedImportFormat,
+  type ImportBatchPlan,
+  type ImportSourceFile,
+} from './importCompat';
 import { DEFAULT_PREFERENCES, type DisplayPreferences } from './preferences';
+import EntryOrderFloatPanel from './components/EntryOrderFloat';
+import {
+  getLocalTodayDate,
+  resolveOpenChartTarget,
+  resolveQrNewChartDate,
+  type OpenPatientMode,
+} from './chartGuards';
 import {
   SMOKING_LABELS,
   SYSTEMIC_LABELS,
   computeExamStats,
   computePra,
-  type ExamStats,
   type PraInputs,
   type SmokingStatus,
   type SystemicFactor,
@@ -111,10 +159,7 @@ const PAGE_SIZE = 20;
 type View = 'home' | 'patient';
 type PatientTab = 'basic' | 'chart' | 'stats';
 
-interface ChartStats extends ExamStats {
-  chartId: string;
-  chartDate: string;
-}
+type ChartStats = StatsRow;
 
 interface ChartSnapshot {
   data: ChartData;
@@ -125,11 +170,42 @@ interface ChartSnapshot {
   visibleItems: PerioItem[];
 }
 
-/** Undo snapshot: chart data + PRA inputs (chart date is not undoable). */
+/** Undo snapshot: chart data + chartDate + PRA inputs + visibleItems (atomic). */
 interface HistorySnapshot {
   data: ChartData;
+  chartDate: string;
   pra: PraInputs;
   visibleItems: PerioItem[];
+}
+
+function sameChartValue(a: unknown, b: unknown): boolean {
+  if (a === b || Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameChartValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  let definedA = 0;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i];
+    if (objA[key] === undefined) continue;
+    definedA += 1;
+    if (!sameChartValue(objA[key], objB[key])) return false;
+  }
+  const keysB = Object.keys(objB);
+  let definedB = 0;
+  for (let i = 0; i < keysB.length; i += 1) {
+    if (objB[keysB[i]] !== undefined) definedB += 1;
+  }
+  return definedA === definedB;
 }
 
 /**
@@ -147,11 +223,11 @@ function chartDiffKey(prev: ChartData, next: ChartData): string | undefined {
     for (const field of fields) {
       const av = a?.[field];
       const bv = b?.[field];
-      if (JSON.stringify(av) === JSON.stringify(bv)) continue;
+      if (sameChartValue(av, bv)) continue;
       if (Array.isArray(av) && Array.isArray(bv)) {
-        const idx = av.findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(bv[i]));
+        const idx = av.findIndex((v, i) => !sameChartValue(v, bv[i]));
         const multi = av.some(
-          (v, i) => i !== idx && JSON.stringify(v) !== JSON.stringify(bv[i])
+          (v, i) => i !== idx && !sameChartValue(v, bv[i])
         );
         changed.push(multi ? `${toothKey}.${field}` : `${toothKey}.${field}.${idx}`);
       } else {
@@ -161,6 +237,49 @@ function chartDiffKey(prev: ChartData, next: ChartData): string | undefined {
     }
   }
   return changed.length === 1 ? changed[0] : undefined;
+}
+
+interface PrintPreviewMeta {
+  chartIds: string[];
+  mode: 'single' | 'all';
+}
+
+interface PrintSheetItem {
+  chartDate: string;
+  data: ChartData;
+  pra: PraInputs;
+  visibleItems: PerioItem[];
+  mergedSources?: string[];
+}
+
+interface PrintCompletedEvent {
+  chartIds: string[];
+  mode: 'single' | 'all';
+  printedAt: number;
+}
+
+interface ElectronPrintAPI {
+  printPreview?: (meta?: PrintPreviewMeta) => Promise<unknown>;
+  onPrintCompleted?: (callback: (payload: PrintCompletedEvent) => void) => () => void;
+}
+
+function getElectronPrintAPI(): ElectronPrintAPI | undefined {
+  return (window as Window & { electronAPI?: ElectronPrintAPI }).electronAPI;
+}
+
+/**
+ * Wait until React commits and paints the print sheet DOM and webfonts are
+ * loaded before capturing printToPDF or calling window.print().
+ */
+async function waitForPrintReady(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve());
+    });
+  });
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => undefined);
+  }
 }
 
 function lockHolderId(): string {
@@ -176,77 +295,41 @@ function lockHolderId(): string {
   return id;
 }
 
-function computeStats(chartId: string, chartDate: string, data: ChartData): ChartStats {
-  return { chartId, chartDate, ...computeExamStats(data) };
-}
-
-function TrendChart({
-  title,
-  color,
-  points,
-  format,
-}: {
-  title: string;
-  color: string;
-  points: { label: string; value: number }[];
-  format: (v: number) => string;
-}) {
-  const width = 640;
-  const height = 180;
-  const padX = 56;
-  const padTop = 30;
-  const padBottom = 34;
-  const max = Math.max(...points.map((p) => p.value), 1);
-  const coords = points.map((p, i) => {
-    const x =
-      points.length === 1
-        ? width / 2
-        : padX + (i * (width - padX * 2)) / (points.length - 1);
-    const y = padTop + (1 - p.value / max) * (height - padTop - padBottom);
-    return { ...p, x, y };
-  });
-  return (
-    <Card size="small" title={title} className="trend-card">
-      {points.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无检查数据" />
-      ) : (
-        <svg viewBox={`0 0 ${width} ${height}`} className="trend-svg" role="img" aria-label={title}>
-          <line x1={24} y1={height - padBottom} x2={width - 24} y2={height - padBottom} stroke="#e2e8f0" />
-          {coords.length > 1 ? (
-            <polyline
-              points={coords.map((c) => `${c.x},${c.y}`).join(' ')}
-              fill="none"
-              stroke={color}
-              strokeWidth={3}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ) : null}
-          {coords.map((c) => (
-            <g key={c.label}>
-              <circle cx={c.x} cy={c.y} r={5} fill={color} />
-              <text x={c.x} y={c.y - 12} textAnchor="middle" fontSize={14} fontWeight={700} fill="#0f172a">
-                {format(c.value)}
-              </text>
-              <text x={c.x} y={height - 10} textAnchor="middle" fontSize={12} fill="#94a3b8">
-                {c.label}
-              </text>
-            </g>
-          ))}
-        </svg>
-      )}
-    </Card>
-  );
+function computeStats(
+  chartId: string,
+  chartDate: string,
+  data: ChartData,
+  praInputs: PraInputs,
+  birthDate: string,
+  visibleItems: PerioItem[] | null
+): ChartStats {
+  const stats = computeExamStats(data);
+  return {
+    chartId,
+    chartDate,
+    data,
+    ...stats,
+    pra: computePra(stats, praInputs, birthDate, chartDate, visibleItems),
+    praInputs,
+  };
 }
 
 export default function App({
   headerExtra,
   preferences = DEFAULT_PREFERENCES,
+  onPreferencesChange,
+  onRegisterSyncCallbacks,
 }: {
   headerExtra?: React.ReactNode;
   preferences?: DisplayPreferences;
+  onPreferencesChange?: (prefs: DisplayPreferences) => void;
+  onRegisterSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void;
 }) {
   const { message, modal } = AntdApp.useApp();
+  const defaultEntryItemsForNewChart = useCallback(
+    (data?: ChartData) => autoRevealDataItems(preferences.defaultEntryItems, data),
+    [preferences.defaultEntryItems]
+  );
 
   const [view, setView] = useState<View>('home');
   const [tab, setTab] = useState<PatientTab>('basic');
@@ -260,10 +343,10 @@ export default function App({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedPatientIds, setSelectedPatientIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
-  const [importState, setImportState] = useState<{
-    pkg: PatientExportPackage;
-    fileName: string;
-    strategy: PatientImportConflictStrategy;
+  const [importState, setImportState] = useState<{ plan: ImportBatchPlan } | null>(null);
+  const [importConflict, setImportConflict] = useState<{
+    conflicts: Array<{ record_no: string; name: string }>;
+    strategy: 'overwrite' | 'rename';
   } | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const listSeqRef = useRef(0);
@@ -301,6 +384,10 @@ export default function App({
 
   const [activeChart, setActiveChart] = useState<ChartDetail | null>(null);
   const [chartDate, setChartDate] = useState('');
+  const chartDateRef = useRef('');
+  useEffect(() => {
+    chartDateRef.current = chartDate;
+  }, [chartDate]);
   const [loadingChart, setLoadingChart] = useState(false);
   const [savedToken, setSavedToken] = useState(0);
   const [workspaceToken, setWorkspaceToken] = useState(0);
@@ -309,14 +396,49 @@ export default function App({
   const [newChartModalOpen, setNewChartModalOpen] = useState(false);
   const [submittingChart, setSubmittingChart] = useState(false);
   const [exportQrOpen, setExportQrOpen] = useState(false);
+  const [exportQrMerged, setExportQrMerged] = useState(false);
   const [exportQrData, setExportQrData] = useState<ChartData>(() => createDefaultChartData());
-  const [printData, setPrintData] = useState<ChartData | null>(null);
-  const [printSheets, setPrintSheets] = useState<Array<{
-    chartDate: string;
-    data: ChartData;
-    pra: PraInputs;
-    visibleItems: PerioItem[];
-  }> | null>(null);
+  const [printMounted, setPrintMounted] = useState(false);
+  const [printSheets, setPrintSheets] = useState<PrintSheetItem[] | null>(null);
+  const printSheetsRef = useRef<PrintSheetItem[] | null>(null);
+  const printSeqRef = useRef(0);
+  const activeMergedSheetRef = useRef<PrintSheetItem | null>(null);
+  // Desktop print audit is recorded only after the main process confirms
+  // printing succeeded (cancel/failure never writes an audit event).
+  useEffect(() => {
+    const onPrintCompleted = getElectronPrintAPI()?.onPrintCompleted;
+    if (!onPrintCompleted) return undefined;
+    return onPrintCompleted((payload) => {
+      const ids = Array.isArray(payload?.chartIds) ? payload.chartIds : [];
+      ids.forEach((id) => {
+        if (typeof id === 'string' && id) {
+          void recordChartAuditEvent(id, 'print').catch(() => undefined);
+        }
+      });
+    });
+  }, []);
+  // Persisted merged-view rules, cached per patient and loaded from the
+  // backend/desktop store on entering a patient. Only `collapsed` is
+  // local (localStorage); the merged chart itself is always derived.
+  const [mergedViewsByPatient, setMergedViewsByPatient] = useState<Record<string, MergedView[]>>({});
+  const mergedViewsByPatientRef = useRef<Record<string, MergedView[]>>({});
+  const mergedLoadSeqRef = useRef<Record<string, number>>({});
+  const mergedMutationQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const [chartSelectMode, setChartSelectMode] = useState(false);
+  const [selectedChartIds, setSelectedChartIds] = useState<string[]>([]);
+  const [activeMergedViewId, setActiveMergedViewId] = useState<string | null>(null);
+  const [mergedPreviewSources, setMergedPreviewSources] = useState<Record<string, MergeSourceChart>>({});
+  const [loadingMerge, setLoadingMerge] = useState(false);
+  const [mergeModalState, setMergeModalState] = useState<{
+    editingViewId: string | null;
+    sources: MergeSourceChart[];
+    displayDate: string;
+    strategy: MergeStrategy;
+    resolutions: Record<string, string>;
+  } | null>(null);
+  const chartLongPressTimerRef = useRef<number | null>(null);
+  const chartLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const chartLongPressTriggeredRef = useRef<string | null>(null);
   const [currentChartData, setCurrentChartData] = useState<ChartData>(() =>
     createDefaultChartData()
   );
@@ -329,25 +451,99 @@ export default function App({
   useEffect(() => {
     praInputsRef.current = praInputs;
   }, [praInputs]);
-  const [visibleItems, setVisibleItems] = useState<PerioItem[]>([...ALL_PERIO_ITEMS]);
+  const [visibleItems, setVisibleItems] = useState<PerioItem[]>([...DEFAULT_PERIO_ITEMS]);
   const visibleItemsRef = useRef(visibleItems);
   useEffect(() => {
     visibleItemsRef.current = visibleItems;
   }, [visibleItems]);
-  const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
-  const history = useChartHistory<HistorySnapshot>({
-    data: createDefaultChartData(),
-    pra: { boneLossPercent: null, smoking: '', systemic: '' },
-    visibleItems: [...ALL_PERIO_ITEMS],
-  });
+  const [historyController] = useState(
+    () =>
+      new ChartHistoryController<HistorySnapshot>({
+        data: createDefaultChartData(),
+        chartDate: '',
+        pra: { boneLossPercent: null, smoking: '', systemic: '' },
+        visibleItems: [...DEFAULT_PERIO_ITEMS],
+      })
+  );
+  const [qrUndoMeta, setQrUndoMeta] = useState<{ depth: number; time: string } | null>(null);
+  const qrUndoMetaRef = useRef<{ depth: number; time: string } | null>(null);
+  useEffect(() => {
+    qrUndoMetaRef.current = qrUndoMeta;
+  }, [qrUndoMeta]);
+  // Subscribe only to toolbar-visible flags so continuous cell typing does not
+  // re-render the entire 4k-line App shell on every keystroke.
+  const historyFlags = useSyncExternalStore(
+    historyController.subscribe,
+    () => {
+      const s = historyController.getState();
+      const meta = qrUndoMetaRef.current;
+      const isQrUndo = meta !== null && s.undoDepth === meta.depth;
+      return `${s.canUndo ? 1 : 0}${s.canRedo ? 1 : 0}${isQrUndo ? 1 : 0}`;
+    },
+    () => '000'
+  );
+  const canUndo = historyFlags[0] === '1';
+  const canRedo = historyFlags[1] === '1';
+  const isQrUndoActive = historyFlags[2] === '1';
+  const historyPush = useCallback(
+    (next: HistorySnapshot, opts?: Parameters<typeof historyController.push>[1]) =>
+      historyController.push(next, opts),
+    [historyController]
+  );
+  const historyUndo = useCallback(() => historyController.undo(), [historyController]);
+  const historyRedo = useCallback(() => historyController.redo(), [historyController]);
+  const historyClear = useCallback(
+    (next?: HistorySnapshot) => historyController.clear(next),
+    [historyController]
+  );
   const [syncData, setSyncData] = useState<{ data: ChartData; token: number } | undefined>(
     undefined
   );
-  const { push: historyPush, undo: historyUndo, redo: historyRedo, clear: historyClear } = history;
-  const pendingSyncDataRef = useRef<string | null>(null);
-  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | null>(null);
+  const pendingSyncDataRef = useRef<ChartData | null>(null);
+  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
+  const [floatTopOffset, setFloatTopOffset] = useState<number>(160);
+  const floatActionsRef = useRef<HTMLDivElement | null>(null);
+  const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
+  const floatCardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!floatPanel) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      if (floatActionsRef.current?.contains(target)) return;
+      if (floatActionsTopRef.current?.contains(target)) return;
+      if (floatCardRef.current?.contains(target)) return;
+      // Keep PRA open while interacting with Ant Design portal popups (e.g. Select dropdowns).
+      if (
+        target.closest(
+          '.ant-select-dropdown, .ant-dropdown, .ant-popover, .ant-picker-dropdown, .ant-modal-root'
+        )
+      ) {
+        return;
+      }
+      setFloatPanel(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        const openSelect = document.querySelector(
+          '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'
+        );
+        if (!openSelect) setFloatPanel(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [floatPanel]);
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
+  const livePanelsOpenRef = useRef(false);
+  useEffect(() => {
+    livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || printMounted;
+  }, [floatPanel, printMounted, scanQrOpen]);
 
   const [patientAudit, setPatientAudit] = useState<AuditEventItem[]>([]);
   const [loadingPatientAudit, setLoadingPatientAudit] = useState(false);
@@ -359,8 +555,208 @@ export default function App({
   const [statsRows, setStatsRows] = useState<ChartStats[]>([]);
   const [loadingStats, setLoadingStats] = useState(false);
   const statsKeyRef = useRef('');
+  const [remoteUpdateNotice, setRemoteUpdateNotice] = useState<string | null>(null);
+  const activePatientRef = useRef<PatientDetail | null>(null);
+  const activeChartRef = useRef<ChartDetail | null>(null);
+  const viewRef = useRef<View>('home');
+  const searchQueryRef = useRef('');
+  useEffect(() => {
+    activePatientRef.current = activePatient;
+  }, [activePatient]);
+  useEffect(() => {
+    activeChartRef.current = activeChart;
+  }, [activeChart]);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
+  const activeMergedViewIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeMergedViewIdRef.current = activeMergedViewId;
+  }, [activeMergedViewId]);
+  useEffect(() => {
+    mergedViewsByPatientRef.current = mergedViewsByPatient;
+  }, [mergedViewsByPatient]);
 
   const readOnly = lockMode === 'readonly';
+
+  const activeMergedViews = useMemo(
+    () => (activePatient ? mergedViewsByPatient[activePatient.id] ?? [] : []),
+    [activePatient, mergedViewsByPatient],
+  );
+  const mergedSourceIdSet = useMemo(
+    () => getMergedSourceIdSet(activeMergedViews),
+    [activeMergedViews],
+  );
+  const displayChartList = useMemo(
+    () => (activePatient ? buildDisplayChartList(activePatient.charts, activeMergedViews) : []),
+    [activePatient, activeMergedViews],
+  );
+  const eligibleCharts = useMemo(
+    () => (activePatient ? activePatient.charts.filter((c) => !mergedSourceIdSet.has(c.id)) : []),
+    [activePatient, mergedSourceIdSet],
+  );
+  const activeMergedView = useMemo(
+    () =>
+      activeMergedViewId
+        ? activeMergedViews.find((v) => v.id === activeMergedViewId) ?? null
+        : null,
+    [activeMergedViewId, activeMergedViews],
+  );
+  const activeMergedDerived = useMemo(() => {
+    if (!activeMergedView) return null;
+    const sources = activeMergedView.sourceIds
+      .map((id) => mergedPreviewSources[id])
+      .filter((s): s is MergeSourceChart => Boolean(s));
+    if (sources.length < 2) return null;
+    return deriveMerge(sources, activeMergedView.strategy, activeMergedView.resolutions);
+  }, [activeMergedView, mergedPreviewSources]);
+  const isMergedViewActive = Boolean(activeMergedView && activeMergedDerived);
+  const effectiveReadOnly = readOnly || isMergedViewActive;
+  useEffect(() => {
+    if (!activeChart || isMergedViewActive) return undefined;
+    const measure = () => {
+      const firstRow = document.querySelector<HTMLElement>('.workspace-card .perio-arch-row');
+      if (!firstRow) return;
+      const top = Math.round(firstRow.getBoundingClientRect().top);
+      if (top >= 80 && top < window.innerHeight - 120) {
+        setFloatTopOffset((prev) => (prev === top ? prev : top));
+      }
+    };
+    const raf = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    const bodyInner = document.querySelector('.patient-body-inner');
+    const ro = typeof ResizeObserver !== 'undefined' && bodyInner
+      ? new ResizeObserver(measure)
+      : null;
+    if (ro && bodyInner) ro.observe(bodyInner);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [activeChart, isMergedViewActive, visibleItems, loadingChart]);
+  useEffect(() => {
+    if (activeMergedView && activeMergedDerived) {
+      activeMergedSheetRef.current = {
+        chartDate: activeMergedView.displayDate,
+        data: activeMergedDerived.data,
+        pra: activeMergedDerived.praInputs,
+        visibleItems: normalizeVisibleItems(activeMergedDerived.visibleItems),
+        mergedSources: activeMergedDerived.orderedSources.map((s) => s.chart_date),
+      };
+    } else {
+      activeMergedSheetRef.current = null;
+    }
+  }, [activeMergedView, activeMergedDerived]);
+
+  const mergedViewsSig = useMemo(
+    () =>
+      activeMergedViews
+        .map((v) => `${v.id}:${v.displayDate}:${v.strategy}:${v.sourceIds.join(',')}:${JSON.stringify(v.resolutions)}`)
+        .join('|'),
+    [activeMergedViews],
+  );
+
+  /**
+   * Load persisted merged views for a patient into the cache. Failure is
+   * surfaced but never blocks opening the patient; the cache keeps its
+   * previous value (empty on first entry) and creating a merge will
+   * still be checked server-side. Returns the loaded views, or null on
+   * failure / when a newer load superseded this one.
+   */
+  const loadMergedViewsForPatient = useCallback(
+    async (patientId: string): Promise<MergedView[] | null> => {
+      const seq = (mergedLoadSeqRef.current[patientId] ?? 0) + 1;
+      mergedLoadSeqRef.current[patientId] = seq;
+      try {
+        const records = await fetchMergedViews(patientId);
+        if (mergedLoadSeqRef.current[patientId] !== seq) return null;
+        const views = records.map((r) => mergedViewFromRecord(r));
+        setMergedViewsByPatient((prev) => ({ ...prev, [patientId]: views }));
+        if (
+          activePatientRef.current?.id === patientId &&
+          activeMergedViewIdRef.current &&
+          !views.some((v) => v.id === activeMergedViewIdRef.current)
+        ) {
+          setActiveMergedViewId(null);
+        }
+        return views;
+      } catch (err) {
+        if (mergedLoadSeqRef.current[patientId] === seq) {
+          message.error(
+            err instanceof Error ? `加载合并视图失败：${err.message}` : '加载合并视图失败',
+          );
+        }
+        return null;
+      }
+    },
+    [message],
+  );
+
+  /** Serialize mutations per merged view so expectedVersion stays fresh. */
+  const enqueueMergedMutation = useCallback(
+    (key: string, task: () => Promise<void>): Promise<void> => {
+      const prev = mergedMutationQueueRef.current.get(key) ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(task);
+      mergedMutationQueueRef.current.set(key, next);
+      void next.finally(() => {
+        if (mergedMutationQueueRef.current.get(key) === next) {
+          mergedMutationQueueRef.current.delete(key);
+        }
+      });
+      return next;
+    },
+    [],
+  );
+
+  const mergedLockHolderId = useCallback(
+    () => (isDesktopApp ? undefined : lockHolderId()),
+    [],
+  );
+
+  /** Replace one cached view (matched by id) for a patient. */
+  const replaceCachedMergedView = useCallback(
+    (patientId: string, viewId: string, next: MergedView) => {
+      setMergedViewsByPatient((prev) => ({
+        ...prev,
+        [patientId]: (prev[patientId] ?? []).map((v) => (v.id === viewId ? next : v)),
+      }));
+    },
+    [],
+  );
+
+  const loadMergeSourceDetails = useCallback(
+    async (ids: readonly string[]): Promise<MergeSourceChart[]> => {
+      const details = await Promise.all(ids.map((id) => fetchChart(id)));
+      const sources: MergeSourceChart[] = details.map((d) => ({
+        id: d.id,
+        chart_date: d.chart_date,
+        created_at: d.created_at,
+        updated_at: d.updated_at,
+        data:
+          !activeMergedViewId && d.id === activeChartRef.current?.id
+            ? latestChartDataRef.current
+            : buildChartData(d.data),
+        bone_loss_percent: d.bone_loss_percent,
+        smoking: d.smoking ?? '',
+        systemic: d.systemic ?? '',
+        visible_items:
+          !activeMergedViewId && d.id === activeChartRef.current?.id
+            ? visibleItemsRef.current
+            : d.visible_items,
+      }));
+      setMergedPreviewSources((prev) => {
+        const next = { ...prev };
+        for (const s of sources) next[s.id] = s;
+        return next;
+      });
+      return sources;
+    },
+    [activeMergedViewId],
+  );
 
   const loadFirstPage = useCallback(
     async (query: string) => {
@@ -471,6 +867,25 @@ export default function App({
     }
   }, []);
 
+  // Another session force-took-over (or otherwise now holds) the lease:
+  // flip this session to read-only and tell the user explicitly, once.
+  const flipToReadOnlyAfterTakeover = useCallback(
+    (patientId: string) => {
+      if (lockRef.current?.patientId !== patientId || lockRef.current.mode !== 'editor') {
+        return;
+      }
+      lockRef.current = { patientId, mode: 'readonly' };
+      setLockMode('readonly');
+      modal.warning({
+        title: '编辑已被其他设备接管',
+        content:
+          '该患者已由其他设备强制接管编辑，当前设备已转为只读。如有未保存的修改，将无法继续保存；重新加载可查看最新内容。',
+        okText: '知道了',
+      });
+    },
+    [modal]
+  );
+
   const loadChartDetail = useCallback(
     async (chartId: string) => {
       setLoadingChart(true);
@@ -482,7 +897,7 @@ export default function App({
           smoking: detail.smoking ?? '',
           systemic: detail.systemic ?? '',
         };
-        const items = normalizeVisibleItems(detail.visible_items);
+        const items = autoRevealDataItems(detail.visible_items, normalized);
         snapshotRef.current = {
           data: normalized,
           boneLossPercent: inputs.boneLossPercent,
@@ -493,14 +908,39 @@ export default function App({
         };
         versionRef.current = detail.version ?? 1;
         latestChartDataRef.current = normalized;
-        historyClear({ data: normalized, pra: inputs, visibleItems: items });
+        chartDateRef.current = detail.chart_date;
+        praInputsRef.current = inputs;
+        visibleItemsRef.current = items;
+        pendingSyncDataRef.current = null;
+        qrUndoMetaRef.current = null;
+        setQrUndoMeta(null);
+        historyClear({
+          data: normalized,
+          chartDate: detail.chart_date,
+          pra: inputs,
+          visibleItems: items,
+        });
         setCurrentChartData(normalized);
         setVisibleItems(items);
-        setItemsPanelOpen(false);
         setPraInputs(inputs);
         setChartDate(detail.chart_date);
         setFloatPanel(null);
         setActiveChart({ ...detail, data: normalized });
+        setRemoteUpdateNotice(null);
+        setMergedPreviewSources((prev) => ({
+          ...prev,
+          [detail.id]: {
+            id: detail.id,
+            chart_date: detail.chart_date,
+            created_at: detail.created_at,
+            updated_at: detail.updated_at,
+            data: normalized,
+            bone_loss_percent: inputs.boneLossPercent,
+            smoking: inputs.smoking,
+            systemic: inputs.systemic,
+            visible_items: detail.visible_items,
+          },
+        }));
         return { ...detail, data: normalized };
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载牙周检查表失败');
@@ -517,7 +957,7 @@ export default function App({
     getSnapshot: () => snapshotRef.current,
     buildDiff: (baseline, current) => {
       const diff: ChartUpdatePayload = {};
-      if (JSON.stringify(baseline.data) !== JSON.stringify(current.data)) {
+      if (!sameChartValue(baseline.data, current.data)) {
         diff.data = current.data;
       }
       if (baseline.boneLossPercent !== current.boneLossPercent) {
@@ -526,11 +966,10 @@ export default function App({
       if (baseline.smoking !== current.smoking) diff.smoking = current.smoking;
       if (baseline.systemic !== current.systemic) diff.systemic = current.systemic;
       if (baseline.chartDate !== current.chartDate) diff.chart_date = current.chartDate;
-      if (JSON.stringify(baseline.visibleItems) !== JSON.stringify(current.visibleItems)) {
-        diff.visible_items =
-          current.visibleItems.length === ALL_PERIO_ITEMS.length
-            ? null
-            : current.visibleItems;
+      if (!sameChartValue(baseline.visibleItems, current.visibleItems)) {
+        diff.visible_items = isDefaultVisibleItems(current.visibleItems)
+          ? null
+          : current.visibleItems;
       }
       return Object.keys(diff).length > 0 ? diff : null;
     },
@@ -567,6 +1006,26 @@ export default function App({
       );
       setSavedToken((t) => t + 1);
       statsKeyRef.current = '';
+      setRemoteUpdateNotice(null);
+      setMergedPreviewSources((prev) => {
+        const existing = prev[chartId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [chartId]: {
+            ...existing,
+            chart_date: updated.chart_date,
+            updated_at: updated.updated_at,
+            data: latestChartDataRef.current,
+            bone_loss_percent: praInputsRef.current.boneLossPercent,
+            smoking: praInputsRef.current.smoking,
+            systemic: praInputsRef.current.systemic,
+            visible_items: isDefaultVisibleItems(visibleItemsRef.current)
+              ? null
+              : visibleItemsRef.current,
+          },
+        };
+      });
       return {};
     },
   });
@@ -579,9 +1038,9 @@ export default function App({
 
   // Feed every draft change into the auto-saver.
   useEffect(() => {
-    if (!activeChart || readOnly) return;
+    if (!activeChart || readOnly || activeMergedViewId) return;
     snapshotRef.current = {
-      data: currentChartData,
+      data: latestChartDataRef.current,
       boneLossPercent: praInputs.boneLossPercent,
       smoking: praInputs.smoking,
       systemic: praInputs.systemic,
@@ -590,7 +1049,7 @@ export default function App({
     };
     autoSave.update();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeChart?.id, chartDate, currentChartData, praInputs, readOnly, visibleItems]);
+  }, [activeChart?.id, activeMergedViewId, chartDate, praInputs, readOnly, visibleItems]);
 
   // Heartbeat while holding the edit lock. A 409 only means our lease is
   // gone (expired while the tab was backgrounded/asleep, or taken over);
@@ -622,9 +1081,7 @@ export default function App({
             (err.code === 'PATIENT_LOCKED' || err.status === 409) &&
             stillEditing()
           ) {
-            lockRef.current = { patientId, mode: 'readonly' };
-            setLockMode('readonly');
-            message.warning('该患者正在被其他设备编辑，当前为只读');
+            flipToReadOnlyAfterTakeover(patientId);
           }
           // Network/other errors: keep editing, next heartbeat retries.
         }
@@ -634,7 +1091,7 @@ export default function App({
         if (lockRenewRef.current?.promise === promise) lockRenewRef.current = null;
       });
     };
-    const timer = window.setInterval(renew, 30000);
+    const timer = window.setInterval(renew, 10000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') renew();
     };
@@ -647,7 +1104,23 @@ export default function App({
       window.removeEventListener('focus', renew);
       window.removeEventListener('online', renew);
     };
-  }, [activePatient, lockMode, message]);
+  }, [activePatient, flipToReadOnlyAfterTakeover, lockMode]);
+
+  // A save refused with PATIENT_LOCKED means another session took over
+  // between heartbeats: flip to read-only right away instead of showing
+  // the version-conflict force-overwrite path.
+  useEffect(() => {
+    if (isDesktopApp || lockMode !== 'editor' || !activePatient) return;
+    const err = autoSave.error;
+    if (err instanceof ApiError && err.code === 'PATIENT_LOCKED') {
+      flipToReadOnlyAfterTakeover(activePatient.id);
+    }
+  }, [activePatient, autoSave.error, flipToReadOnlyAfterTakeover, lockMode]);
+
+  const autoSaveRef = useRef(autoSave);
+  useEffect(() => {
+    autoSaveRef.current = autoSave;
+  });
 
   // Warn on close with unsaved changes; release the lock best-effort.
   useEffect(() => {
@@ -665,13 +1138,56 @@ export default function App({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const clearActiveChartState = useCallback(() => {
+    const blankData = createDefaultChartData();
+    const blankPra: PraInputs = { boneLossPercent: null, smoking: '', systemic: '' };
+    const blankItems: PerioItem[] = [...DEFAULT_PERIO_ITEMS];
+    snapshotRef.current = null;
+    latestChartDataRef.current = blankData;
+    chartDateRef.current = '';
+    praInputsRef.current = blankPra;
+    visibleItemsRef.current = blankItems;
+    pendingSyncDataRef.current = null;
+    setActiveChart(null);
+    setChartDate('');
+    setCurrentChartData(blankData);
+    setPraInputs(blankPra);
+    setVisibleItems(blankItems);
+    setSyncData(undefined);
+    setFloatPanel(null);
+    qrUndoMetaRef.current = null;
+    setQrUndoMeta(null);
+    historyClear({
+      data: blankData,
+      chartDate: '',
+      pra: blankPra,
+      visibleItems: blankItems,
+    });
+  }, [historyClear]);
+
   const openPatient = useCallback(
-    async (patientId: string, preferredChartId?: string, targetTab: PatientTab = 'chart') => {
+    async (
+      patientId: string,
+      preferredChartId?: string,
+      targetTab: PatientTab = 'chart',
+      entryMode?: OpenPatientMode,
+    ) => {
       try {
         if (lockRef.current && lockRef.current.patientId !== patientId) {
           await releaseCurrentLock();
         }
         const detail = await fetchPatient(patientId);
+        const switchingPatient = activePatientRef.current?.id !== patientId;
+        if (switchingPatient) {
+          setChartSelectMode(false);
+          setSelectedChartIds([]);
+          setActiveMergedViewId(null);
+          setMergeModalState(null);
+          clearActiveChartState();
+        }
+        // Load persisted merged views before showing the patient so the
+        // date list never flashes source charts as unmerged.
+        await loadMergedViewsForPatient(patientId);
         setActivePatient(detail);
         await acquireLock(patientId);
         setDraft({
@@ -685,11 +1201,13 @@ export default function App({
         setView('patient');
         setTab(targetTab);
         statsKeyRef.current = '';
-        if (detail.charts.length > 0) {
-          const targetId =
-            preferredChartId && detail.charts.some((c) => c.id === preferredChartId)
-              ? preferredChartId
-              : detail.charts[0].id;
+        const mode: OpenPatientMode = entryMode ?? (preferredChartId ? 'explicit' : 'enter');
+        const currentChartId = !switchingPatient ? activeChartRef.current?.id ?? null : null;
+        const targetId = resolveOpenChartTarget(mode, detail.charts, {
+          preferredChartId,
+          currentChartId: preferredChartId ?? currentChartId,
+        });
+        if (targetId) {
           const loaded = await loadChartDetail(targetId);
           if (detail.charts[0].id === targetId) {
             setLatestChart(loaded);
@@ -698,15 +1216,27 @@ export default function App({
             setLatestChart({ ...latest, data: buildChartData(latest.data) });
           }
         } else {
-          setActiveChart(null);
-          setLatestChart(null);
-          setChartDate('');
+          clearActiveChartState();
+          if (detail.charts.length > 0) {
+            const latest = await fetchChart(detail.charts[0].id);
+            setLatestChart({ ...latest, data: buildChartData(latest.data) });
+          } else {
+            setLatestChart(null);
+          }
         }
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载患者信息失败');
       }
     },
-    [acquireLock, loadChartDetail, message, releaseCurrentLock]
+    [
+      acquireLock,
+      clearActiveChartState,
+      loadChartDetail,
+      loadMergedViewsForPatient,
+      message,
+      releaseCurrentLock,
+      setMergeModalState,
+    ]
   );
 
   /** Flush pending auto-save before leaving; block on failure. */
@@ -732,6 +1262,192 @@ export default function App({
     [modal]
   );
 
+  // Register desktop sync data-change and conflict-navigation handlers.
+  // Never runs on web (onRegisterSyncCallbacks is undefined when !isDesktopApp).
+  useEffect(() => {
+    if (!isDesktopApp || !onRegisterSyncCallbacks) return;
+
+    const handleDataChanged = (info: SyncDataChangedInfo) => {
+      void loadFirstPage(searchQueryRef.current);
+
+      if (info?.source === 'rebind' || info?.source === 'preflight_reset') {
+        setActivePatient(null);
+        setActiveChart(null);
+        setLatestChart(null);
+        setChartDate('');
+        setMergedViewsByPatient({});
+        setActiveMergedViewId(null);
+        setMergeModalState(null);
+        setRemoteUpdateNotice(null);
+        setView('home');
+        return;
+      }
+
+      const currentPatient = activePatientRef.current;
+      if (viewRef.current !== 'patient' || !currentPatient) return;
+
+      void (async () => {
+        try {
+          const fresh = await fetchPatient(currentPatient.id);
+          // User navigated away while fetching.
+          if (activePatientRef.current?.id !== currentPatient.id) return;
+
+          const currentChart = activeChartRef.current;
+          const patientChanged =
+            fresh.version !== currentPatient.version ||
+            fresh.updated_at !== currentPatient.updated_at;
+          const prevChartSig = currentPatient.charts
+            .map((c) => `${c.id}:${c.version}:${c.updated_at}`)
+            .join('|');
+          const nextChartSig = fresh.charts
+            .map((c) => `${c.id}:${c.version}:${c.updated_at}`)
+            .join('|');
+          const chartsChanged = prevChartSig !== nextChartSig;
+          // Merged views can change on another device without touching
+          // the patient row or any chart; always refresh them too.
+          const prevMergedSig = (mergedViewsByPatientRef.current[currentPatient.id] ?? [])
+            .map((v) => `${v.id}:${v.version ?? ''}:${v.displayDate}:${v.strategy}:${v.sourceIds.join(',')}`)
+            .join('|');
+          const freshMerged = await loadMergedViewsForPatient(currentPatient.id);
+          if (activePatientRef.current?.id !== currentPatient.id) return;
+          const mergedChanged =
+            freshMerged !== null &&
+            freshMerged
+              .map((v) => `${v.id}:${v.version ?? ''}:${v.displayDate}:${v.strategy}:${v.sourceIds.join(',')}`)
+              .join('|') !== prevMergedSig;
+          if (!patientChanged && !chartsChanged) {
+            if (mergedChanged) {
+              statsKeyRef.current = '';
+              message.info('合并视图有更新，已刷新');
+            }
+            return;
+          }
+
+          if (autoSaveRef.current.hasUnsavedChanges()) {
+            // Keep active draft & chart untouched while editing; update sidebar list
+            // so newly saved conflict copies appear right away.
+            setActivePatient((prev) =>
+              prev && prev.id === fresh.id ? { ...prev, charts: fresh.charts } : prev
+            );
+            setRemoteUpdateNotice(
+              '服务器有更新，当前正在编辑检查表，已保留本地未保存修改；请保存或切换后再刷新。'
+            );
+            return;
+          }
+
+          setActivePatient(fresh);
+          if (patientChanged) {
+            setDraft({
+              name: fresh.name,
+              record_no: fresh.record_no,
+              gender: fresh.gender,
+              birth_date: fresh.birth_date,
+              phone: fresh.phone || '',
+              id_card: fresh.id_card || '',
+            });
+          }
+
+          const freshCurrentChart = currentChart
+            ? fresh.charts.find((c) => c.id === currentChart.id)
+            : undefined;
+          if (
+            currentChart &&
+            freshCurrentChart &&
+            (freshCurrentChart.version !== currentChart.version ||
+              freshCurrentChart.updated_at !== currentChart.updated_at)
+          ) {
+            await loadChartDetail(currentChart.id);
+          } else if (currentChart && !freshCurrentChart) {
+            clearActiveChartState();
+          }
+          if (fresh.charts.length > 0) {
+            const latestSummary = fresh.charts[0];
+            const latestDetail = await fetchChart(latestSummary.id).catch(() => null);
+            if (latestDetail && activePatientRef.current?.id === fresh.id) {
+              setLatestChart({ ...latestDetail, data: buildChartData(latestDetail.data) });
+            }
+          } else {
+            setLatestChart(null);
+          }
+          setRemoteUpdateNotice(null);
+          message.info('服务器有更新，已刷新当前患者数据');
+        } catch {
+          if (activePatientRef.current?.id !== currentPatient.id) return;
+          if (autoSaveRef.current.hasUnsavedChanges()) {
+            setRemoteUpdateNotice('当前患者可能已被远端删除，请先备份或保存本地修改。');
+            return;
+          }
+          message.warning('当前患者已被远端删除，已返回患者列表');
+          setActivePatient(null);
+          setActiveChart(null);
+          setLatestChart(null);
+          setRemoteUpdateNotice(null);
+          setView('home');
+        }
+      })();
+    };
+
+    const handleNavigateConflict = async (
+      conflict: SyncConflictItem,
+      target: 'original' | 'copy'
+    ) => {
+      if (conflict.entity_type === 'app_setting') {
+        message.info('该冲突属于显示偏好设置，已采用最新设置');
+        return;
+      }
+      if (conflict.entity_type === 'patient') {
+        const patientId = conflict.patient_id || conflict.entity_id;
+        if (!patientId) {
+          message.warning('未找到对应患者记录');
+          return;
+        }
+        try {
+          await fetchPatient(patientId);
+        } catch {
+          message.warning('未找到对应患者记录（可能已被删除）');
+          return;
+        }
+        await guardLeave(() => openPatient(patientId, undefined, 'basic', 'enter'));
+        return;
+      }
+
+      const patientId = conflict.patient_id;
+      const targetChartId = target === 'copy' ? conflict.copy_entity_id : conflict.entity_id;
+      if (!patientId || !targetChartId) {
+        message.warning(
+          target === 'copy' ? '未找到对应的冲突副本' : '未找到对应的原检查表'
+        );
+        return;
+      }
+      try {
+        const detail = await fetchPatient(patientId);
+        if (!detail.charts.some((c) => c.id === targetChartId)) {
+          message.warning(
+            target === 'copy'
+              ? '未找到对应的冲突副本（可能已被删除）'
+              : '未找到对应的原检查表（可能已被删除）'
+          );
+          return;
+        }
+      } catch {
+        message.warning('未找到所属患者（可能已被删除）');
+        return;
+      }
+      await guardLeave(async () => {
+        await openPatient(patientId, targetChartId, 'chart', 'explicit');
+        // Land on the conflict chart itself, not a merged overlay.
+        setActiveMergedViewId(null);
+      });
+    };
+
+    onRegisterSyncCallbacks({
+      onDataChanged: handleDataChanged,
+      onNavigateConflict: handleNavigateConflict,
+    });
+    return () => {
+      onRegisterSyncCallbacks(null);
+    };
+  }, [clearActiveChartState, guardLeave, loadChartDetail, loadFirstPage, loadMergedViewsForPatient, message, onRegisterSyncCallbacks, openPatient]);
 
   // Hospital-queue deep link (desktop only): look the card number up as
   // record_no; open the patient on an exact match, otherwise pop the
@@ -746,7 +1462,7 @@ export default function App({
             const page = await fetchPatientsPage(request.card, 20, 0);
             const hit = page.items.find((item) => item.record_no === request.card);
             if (hit) {
-              await openPatient(hit.id);
+              await openPatient(hit.id, undefined, 'chart', 'enter');
               return;
             }
           } catch (err) {
@@ -798,14 +1514,15 @@ export default function App({
     if (patientModal.mode === 'create') {
       const created = await createPatient(values);
       const chart = await createPatientChart(created.id, {
-        chart_date: new Date().toISOString().slice(0, 10),
+        chart_date: getLocalTodayDate(),
         data: createDefaultChartData(),
+        visible_items: defaultEntryItemsForNewChart(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       setPatientModal({ open: false, mode: 'create' });
       message.success(`患者已保存，病历号 ${created.record_no}`);
       void loadFirstPage(searchQuery);
-      await openPatient(created.id, chart.id, 'chart');
+      await openPatient(created.id, chart.id, 'chart', 'explicit');
     } else if (activePatient) {
       let updated;
       try {
@@ -903,7 +1620,7 @@ export default function App({
       return;
     }
     if (selectionMode) togglePatientSelected(id);
-    else void guardLeave(() => openPatient(id));
+    else void guardLeave(() => openPatient(id, undefined, 'chart', 'enter'));
   };
 
   const handleRowContextMenu = (id: string, e: React.MouseEvent) => {
@@ -927,7 +1644,15 @@ export default function App({
       a.download = `perio-patients-${stamp}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      message.success(`已导出 ${pkg.patients.length} 位患者`);
+      const mergedCount = pkg.patients.reduce(
+        (sum, p) => sum + (p.merged_views?.length ?? 0),
+        0,
+      );
+      message.success(
+        mergedCount > 0
+          ? `已导出 ${pkg.patients.length} 位患者（含 ${mergedCount} 个合并视图）`
+          : `已导出 ${pkg.patients.length} 位患者`,
+      );
     } catch (err) {
       message.error(err instanceof Error ? err.message : '批量导出失败');
     } finally {
@@ -935,28 +1660,37 @@ export default function App({
     }
   };
 
-  const handleImportFile = async (file: File) => {
-    try {
-      const pkg = JSON.parse(await file.text()) as PatientExportPackage;
-      if (
-        pkg.format !== 'perio-chart-patient-export' ||
-        pkg.schema_version !== 1 ||
-        !Array.isArray(pkg.patients) ||
-        pkg.patients.length === 0
-      ) {
-        throw new Error('不是有效的 perio-chart 患者导出文件');
-      }
-      setImportState({ pkg, fileName: file.name, strategy: 'skip' });
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '读取导入文件失败');
-    }
+  const handleImportFiles = async (fileList: FileList | File[]) => {
+    const selected = Array.from(fileList);
+    if (selected.length === 0) return;
+    const sources: ImportSourceFile[] = await Promise.all(
+      selected.map(async (file) => {
+        try {
+          return { name: file.name, text: await file.text() };
+        } catch (err) {
+          return {
+            name: file.name,
+            text: '',
+            readError: err instanceof Error ? err.message : '读取失败',
+          };
+        }
+      }),
+    );
+    const plan = planImportBatch(sources);
+    setImportState({ plan });
   };
 
-  const handleBatchImport = async () => {
-    if (!importState) return;
+  const executeImport = async (strategy: PatientImportConflictStrategy) => {
+    if (!importState?.plan.package) return;
+    const skippedFilesCount = importState.plan.failedFiles.length;
     setBatchBusy(true);
     try {
-      const result = await importPatients(importState.pkg, importState.strategy, isDesktopApp ? undefined : lockHolderId());
+      const result = await importPatients(
+        importState.plan.package,
+        strategy,
+        isDesktopApp ? undefined : lockHolderId(),
+      );
+      setImportConflict(null);
       setImportState(null);
       void loadFirstPage(searchQuery);
       modal.info({
@@ -967,6 +1701,11 @@ export default function App({
               新导入 {result.imported} 位，覆盖 {result.overwritten} 位，改号导入{' '}
               {result.renamed} 位，跳过 {result.skipped} 位，共 {result.charts} 张检查表。
             </p>
+            {skippedFilesCount > 0 ? (
+              <p style={{ color: '#cf1322', marginBottom: 8 }}>
+                另有 {skippedFilesCount} 个文件解析失败，未纳入本次导入。
+              </p>
+            ) : null}
             {result.details.filter((d) => d.status !== 'imported').length ? (
               <ul style={{ paddingLeft: 18, marginBottom: 0 }}>
                 {result.details
@@ -987,6 +1726,31 @@ export default function App({
     } finally {
       setBatchBusy(false);
     }
+  };
+
+  const handleBatchImport = async () => {
+    if (!importState?.plan.package) return;
+    setBatchBusy(true);
+    try {
+      const conflicts: Array<{ record_no: string; name: string }> = [];
+      for (const patient of importState.plan.package.patients) {
+        if (!patient.record_no) continue;
+        const page = await fetchPatientsPage(patient.record_no, 20, 0);
+        if (page.items.some((item) => item.record_no === patient.record_no)) {
+          conflicts.push({ record_no: patient.record_no, name: patient.name });
+        }
+      }
+      if (conflicts.length > 0) {
+        setImportConflict({ conflicts, strategy: 'rename' });
+        return;
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '检查病历号失败');
+      return;
+    } finally {
+      setBatchBusy(false);
+    }
+    await executeImport('skip');
   };
 
   const handleBatchDelete = () => {
@@ -1033,49 +1797,649 @@ export default function App({
     });
   };
 
-  const handlePrintAll = async () => {
-    if (!activePatient || activePatient.charts.length === 0) return;
+  const exitChartSelectMode = useCallback(() => {
+    setChartSelectMode(false);
+    setSelectedChartIds([]);
+  }, []);
+
+  const toggleChartSelected = useCallback(
+    (chartId: string) => {
+      if (mergedSourceIdSet.has(chartId)) return;
+      setSelectedChartIds((prev) =>
+        prev.includes(chartId) ? prev.filter((id) => id !== chartId) : [...prev, chartId],
+      );
+    },
+    [mergedSourceIdSet],
+  );
+
+  const enterChartSelectMode = useCallback(
+    (chartId: string) => {
+      if (mergedSourceIdSet.has(chartId)) return;
+      setChartSelectMode(true);
+      setSelectedChartIds((prev) => (prev.includes(chartId) ? prev : [...prev, chartId]));
+    },
+    [mergedSourceIdSet],
+  );
+
+  const cancelChartLongPress = useCallback(() => {
+    if (chartLongPressTimerRef.current !== null) {
+      window.clearTimeout(chartLongPressTimerRef.current);
+      chartLongPressTimerRef.current = null;
+    }
+    chartLongPressStartRef.current = null;
+  }, []);
+
+  const handleChartPointerDown = (chartId: string, e: React.PointerEvent) => {
+    if (chartSelectMode || e.button !== 0 || mergedSourceIdSet.has(chartId)) return;
+    cancelChartLongPress();
+    chartLongPressStartRef.current = { x: e.clientX, y: e.clientY };
+    chartLongPressTimerRef.current = window.setTimeout(() => {
+      chartLongPressTimerRef.current = null;
+      chartLongPressTriggeredRef.current = chartId;
+      window.setTimeout(() => {
+        if (chartLongPressTriggeredRef.current === chartId) {
+          chartLongPressTriggeredRef.current = null;
+        }
+      }, 1000);
+      enterChartSelectMode(chartId);
+    }, 500);
+  };
+
+  const handleChartPointerMove = (e: React.PointerEvent) => {
+    const start = chartLongPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancelChartLongPress();
+  };
+
+  const handleChartRowClick = (chartId: string) => {
+    if (chartLongPressTriggeredRef.current === chartId) {
+      chartLongPressTriggeredRef.current = null;
+      return;
+    }
+    if (chartSelectMode) {
+      if (!mergedSourceIdSet.has(chartId)) toggleChartSelected(chartId);
+      return;
+    }
+    if (!activeMergedViewId && chartId === activeChart?.id) return;
+    void guardLeave(async () => {
+      setActiveMergedViewId(null);
+      await loadChartDetail(chartId);
+    });
+  };
+
+  const handleChartContextMenu = (chartId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    cancelChartLongPress();
+    if (!mergedSourceIdSet.has(chartId)) enterChartSelectMode(chartId);
+  };
+
+  useEffect(() => {
+    if (!chartSelectMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') exitChartSelectMode();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chartSelectMode, exitChartSelectMode]);
+
+  const openMergedView = useCallback(
+    async (view: MergedView) => {
+      setLoadingMerge(true);
+      try {
+        await loadMergeSourceDetails(view.sourceIds);
+        setActiveMergedViewId(view.id);
+        setFloatPanel(null);
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '加载合并视图失败');
+      } finally {
+        setLoadingMerge(false);
+      }
+    },
+    [loadMergeSourceDetails, message],
+  );
+
+  // ---- merged-view persistence (optimistic + rollback on failure) -------
+  // Optimistic temp views carry a `merged-temp-` id until the server
+  // record replaces them; adjust/date/unmerge wait for that swap.
+  const isTempMergedView = (view: MergedView) => view.id.startsWith('merged-temp-');
+  const makeTempMergedViewId = () => `merged-temp-${createMergedViewId()}`;
+
+  const getCachedMergedView = (patientId: string, viewId: string) =>
+    (mergedViewsByPatientRef.current[patientId] ?? []).find((v) => v.id === viewId);
+
+  const persistCreatedMergedView = (
+    patientId: string,
+    tempView: MergedView,
+    onFailure?: () => void,
+  ) => {
+    void enqueueMergedMutation(tempView.id, async () => {
+      try {
+        const record = await createMergedView(patientId, {
+          sourceIds: tempView.sourceIds,
+          displayDate: tempView.displayDate,
+          strategy: tempView.strategy,
+          resolutions: tempView.resolutions,
+          lockHolderId: mergedLockHolderId(),
+        });
+        const current = getCachedMergedView(patientId, tempView.id);
+        const collapsed = current?.collapsed ?? tempView.collapsed;
+        if (collapsed) saveMergedCollapsed(record.id, true);
+        clearMergedCollapsed(tempView.id);
+        replaceCachedMergedView(patientId, tempView.id, {
+          ...mergedViewFromRecord(record),
+          collapsed,
+        });
+        if (activeMergedViewIdRef.current === tempView.id) {
+          setActiveMergedViewId(record.id);
+        }
+        statsKeyRef.current = '';
+      } catch (err) {
+        // Roll back the optimistic view; sources become selectable again.
+        setMergedViewsByPatient((prev) => ({
+          ...prev,
+          [patientId]: (prev[patientId] ?? []).filter((v) => v.id !== tempView.id),
+        }));
+        clearMergedCollapsed(tempView.id);
+        if (activeMergedViewIdRef.current === tempView.id) {
+          setActiveMergedViewId(null);
+        }
+        statsKeyRef.current = '';
+        message.error(
+          err instanceof Error
+            ? `合并保存失败，已回滚：${err.message}`
+            : '合并保存失败，已回滚',
+        );
+        onFailure?.();
+      }
+    });
+  };
+
+  const persistMergedViewUpdate = (
+    patientId: string,
+    viewId: string,
+    patch: { displayDate?: string; strategy?: MergeStrategy; resolutions?: Record<string, string> },
+    rollback: () => void,
+    failureLabel: string,
+    onFailure?: () => void,
+  ) => {
+    void enqueueMergedMutation(viewId, async () => {
+      try {
+        const current = getCachedMergedView(patientId, viewId);
+        const record = await updateMergedView(viewId, {
+          ...patch,
+          expectedVersion: current?.version,
+          lockHolderId: mergedLockHolderId(),
+          patientId,
+        });
+        const latest = getCachedMergedView(patientId, viewId);
+        if (latest) {
+          // Take id/version/sourceIds from the server, keep any newer
+          // optimistic UI fields (a queued follow-up PATCH persists them).
+          replaceCachedMergedView(patientId, viewId, {
+            ...mergedViewFromRecord(record),
+            collapsed: latest.collapsed,
+            displayDate: latest.displayDate,
+            strategy: latest.strategy,
+            resolutions: latest.resolutions,
+          });
+        }
+        statsKeyRef.current = '';
+      } catch (err) {
+        rollback();
+        statsKeyRef.current = '';
+        message.error(
+          err instanceof Error
+            ? `${failureLabel}，已回滚：${err.message}`
+            : `${failureLabel}，已回滚`,
+        );
+        onFailure?.();
+      }
+    });
+  };
+
+  const guardMergedMutation = (view?: MergedView): boolean => {
+    if (readOnly) {
+      message.warning('该患者正在被其他设备编辑，当前为只读，不能修改合并视图');
+      return false;
+    }
+    if (view && isTempMergedView(view)) {
+      message.info('合并正在保存，请稍候');
+      return false;
+    }
+    return true;
+  };
+
+  const handleStartMergeSelected = async () => {
+    if (!activePatient || selectedChartIds.length < 2) return;
+    if (!guardMergedMutation()) return;
+    const patientId = activePatient.id;
+    const selectedIds = [...selectedChartIds];
+    await guardLeave(async () => {
+      setLoadingMerge(true);
+      try {
+        const sources = await loadMergeSourceDetails(selectedIds);
+        const derived = deriveMerge(sources, 'worst', {});
+        if (derived.conflicts.length === 0) {
+          const newView: MergedView = {
+            id: makeTempMergedViewId(),
+            patientId,
+            sourceIds: derived.orderedSources.map((s) => s.id),
+            displayDate: derived.defaultDisplayDate,
+            collapsed: true,
+            strategy: 'worst',
+            resolutions: {},
+          };
+          setMergedViewsByPatient((prev) => ({
+            ...prev,
+            [patientId]: [...(prev[patientId] ?? []), newView],
+          }));
+          exitChartSelectMode();
+          setActiveMergedViewId(newView.id);
+          setFloatPanel(null);
+          statsKeyRef.current = '';
+          message.success(`无冲突，已直接合并 ${sources.length} 次检查`);
+          persistCreatedMergedView(patientId, newView, () => {
+            if (activePatientRef.current?.id === patientId) {
+              setChartSelectMode(true);
+              setSelectedChartIds(newView.sourceIds);
+            }
+          });
+          return;
+        }
+        setMergeModalState({
+          editingViewId: null,
+          sources: derived.orderedSources,
+          displayDate: derived.defaultDisplayDate,
+          strategy: 'worst',
+          resolutions: {},
+        });
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '准备合并失败');
+      } finally {
+        setLoadingMerge(false);
+      }
+    });
+  };
+
+  const handleEditMergedView = async (view: MergedView) => {
+    if (!guardMergedMutation(view)) return;
+    setLoadingMerge(true);
     try {
-      if (!readOnly && autoSave.hasUnsavedChanges()) {
+      const sources = await loadMergeSourceDetails(view.sourceIds);
+      const derived = deriveMerge(sources, view.strategy, view.resolutions);
+      setMergeModalState({
+        editingViewId: view.id,
+        sources: derived.orderedSources,
+        displayDate: view.displayDate,
+        strategy: view.strategy,
+        resolutions: view.resolutions,
+      });
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '加载源检查失败');
+    } finally {
+      setLoadingMerge(false);
+    }
+  };
+
+  const handleConfirmMergeModal = (result: {
+    displayDate: string;
+    strategy: MergeStrategy;
+    resolutions: Record<string, string>;
+  }) => {
+    if (!activePatient || !mergeModalState) return;
+    if (!guardMergedMutation()) return;
+    const patientId = activePatient.id;
+    const modalSnapshot = mergeModalState;
+    if (modalSnapshot.editingViewId) {
+      const editId = modalSnapshot.editingViewId;
+      const previous = getCachedMergedView(patientId, editId);
+      if (!previous || !guardMergedMutation(previous)) return;
+      setMergedViewsByPatient((prev) => ({
+        ...prev,
+        [patientId]: (prev[patientId] ?? []).map((v) =>
+          v.id === editId
+            ? {
+                ...v,
+                displayDate: result.displayDate,
+                strategy: result.strategy,
+                resolutions: result.resolutions,
+              }
+            : v,
+        ),
+      }));
+      setActiveMergedViewId(editId);
+      message.success('已更新合并设置');
+      persistMergedViewUpdate(
+        patientId,
+        editId,
+        {
+          displayDate: result.displayDate,
+          strategy: result.strategy,
+          resolutions: result.resolutions,
+        },
+        () => {
+          // Roll back only if nothing newer replaced the optimistic edit.
+          const current = getCachedMergedView(patientId, editId);
+          if (
+            current &&
+            current.displayDate === result.displayDate &&
+            current.strategy === result.strategy &&
+            JSON.stringify(current.resolutions) === JSON.stringify(result.resolutions)
+          ) {
+            replaceCachedMergedView(patientId, editId, {
+              ...previous,
+              collapsed: current.collapsed,
+            });
+          }
+        },
+        '合并设置保存失败',
+        () => {
+          // Reopen with the user's choices intact so they can retry.
+          if (activePatientRef.current?.id === patientId) {
+            setMergeModalState(modalSnapshot);
+          }
+        },
+      );
+    } else {
+      const newView: MergedView = {
+        id: makeTempMergedViewId(),
+        patientId,
+        sourceIds: modalSnapshot.sources.map((s) => s.id),
+        displayDate: result.displayDate,
+        collapsed: true,
+        strategy: result.strategy,
+        resolutions: result.resolutions,
+      };
+      setMergedViewsByPatient((prev) => ({
+        ...prev,
+        [patientId]: [...(prev[patientId] ?? []), newView],
+      }));
+      exitChartSelectMode();
+      setActiveMergedViewId(newView.id);
+      setFloatPanel(null);
+      message.success(`已合并 ${newView.sourceIds.length} 次检查`);
+      persistCreatedMergedView(patientId, newView, () => {
+        if (activePatientRef.current?.id === patientId) {
+          setChartSelectMode(true);
+          setSelectedChartIds(newView.sourceIds);
+          setMergeModalState(modalSnapshot);
+        }
+      });
+    }
+    statsKeyRef.current = '';
+    setMergeModalState(null);
+  };
+
+  const handleToggleMergeCollapsed = (viewId: string) => {
+    if (!activePatient) return;
+    const current = getCachedMergedView(activePatient.id, viewId);
+    if (!current) return;
+    const nextCollapsed = !current.collapsed;
+    // Fold state is local-only: localStorage by view id, never the API.
+    saveMergedCollapsed(viewId, nextCollapsed);
+    setMergedViewsByPatient((prev) => ({
+      ...prev,
+      [activePatient.id]: (prev[activePatient.id] ?? []).map((v) =>
+        v.id === viewId ? { ...v, collapsed: nextCollapsed } : v,
+      ),
+    }));
+  };
+
+  const handleMergedDisplayDateChange = (view: MergedView, nextDisplayDate: string) => {
+    if (!activePatient) return;
+    const patientId = activePatient.id;
+    const viewId = view.id;
+    const previous = view;
+    if (previous.displayDate === nextDisplayDate) return;
+    if (!guardMergedMutation(previous)) return;
+    setMergedViewsByPatient((prev) => ({
+      ...prev,
+      [patientId]: (prev[patientId] ?? []).map((v) =>
+        v.id === viewId ? { ...v, displayDate: nextDisplayDate } : v,
+      ),
+    }));
+    persistMergedViewUpdate(
+      patientId,
+      viewId,
+      { displayDate: nextDisplayDate },
+      () => {
+        const current = getCachedMergedView(patientId, viewId);
+        if (current && current.displayDate === nextDisplayDate) {
+          replaceCachedMergedView(patientId, viewId, {
+            ...current,
+            displayDate: previous.displayDate,
+          });
+        }
+      },
+      '合并日期保存失败',
+    );
+  };
+
+  const handleUnmergeView = (view: MergedView) => {
+    if (!activePatient) return;
+    if (!guardMergedMutation(view)) return;
+    const patientId = activePatient.id;
+    const list = mergedViewsByPatientRef.current[patientId] ?? [];
+    const index = list.findIndex((v) => v.id === view.id);
+    const wasActive = activeMergedViewId === view.id;
+    setMergedViewsByPatient((prev) => ({
+      ...prev,
+      [patientId]: (prev[patientId] ?? []).filter((v) => v.id !== view.id),
+    }));
+    statsKeyRef.current = '';
+    if (wasActive) {
+      setActiveMergedViewId(null);
+      const fallbackId = view.sourceIds.find((id) =>
+        activePatient.charts.some((c) => c.id === id),
+      );
+      if (fallbackId) void loadChartDetail(fallbackId);
+    }
+    message.success('已取消合并，源检查已恢复');
+    void enqueueMergedMutation(view.id, async () => {
+      try {
+        await deleteMergedView(view.id, {
+          expectedVersion: view.version,
+          lockHolderId: mergedLockHolderId(),
+          patientId,
+        });
+        clearMergedCollapsed(view.id);
+      } catch (err) {
+        // Roll back: restore the view at its old position (and as the
+        // active view, unless the user has moved on meanwhile).
+        setMergedViewsByPatient((prev) => {
+          const current = prev[patientId] ?? [];
+          if (current.some((v) => v.id === view.id)) return prev;
+          const next = [...current];
+          next.splice(Math.min(Math.max(index, 0), next.length), 0, view);
+          return { ...prev, [patientId]: next };
+        });
+        if (
+          wasActive &&
+          activePatientRef.current?.id === patientId &&
+          !activeMergedViewIdRef.current
+        ) {
+          setActiveMergedViewId(view.id);
+        }
+        statsKeyRef.current = '';
+        message.error(
+          err instanceof Error
+            ? `取消合并失败，已恢复合并视图：${err.message}`
+            : '取消合并失败，已恢复合并视图',
+        );
+      }
+    });
+  };
+
+  const buildCurrentPrintSheet = useCallback((): PrintSheetItem | null => {
+    if (!activePatientRef.current) return null;
+    if (activeMergedViewIdRef.current && activeMergedSheetRef.current) {
+      return activeMergedSheetRef.current;
+    }
+    if (!activeChartRef.current) return null;
+    return {
+      chartDate: chartDateRef.current,
+      data: latestChartDataRef.current,
+      pra: praInputsRef.current,
+      visibleItems: normalizeVisibleItems(visibleItemsRef.current),
+    };
+  }, []);
+
+  // Lazy-mount PrintSheet only while printing (avoid keeping a second full
+  // PerioChartBoard mounted in the DOM during charting). Supports Ctrl+P via
+  // beforeprint/afterprint as well as toolbar Print buttons through the same
+  // printSheets pipeline.
+  useEffect(() => {
+    const onBeforePrint = () => {
+      flushSync(() => {
+        if (!printSheetsRef.current) {
+          const sheet = buildCurrentPrintSheet();
+          if (sheet) {
+            const nextSheets = [sheet];
+            printSheetsRef.current = nextSheets;
+            setPrintSheets(nextSheets);
+          }
+        }
+        setPrintMounted(true);
+      });
+    };
+    const onAfterPrint = () => {
+      printSheetsRef.current = null;
+      setPrintMounted(false);
+      setPrintSheets(null);
+    };
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, [buildCurrentPrintSheet]);
+
+  const runPrintSheets = useCallback(
+    async (
+      sheets: PrintSheetItem[],
+      meta: PrintPreviewMeta,
+      errorFallback: string,
+    ): Promise<void> => {
+      const seq = ++printSeqRef.current;
+      printSheetsRef.current = sheets;
+      setPrintSheets(sheets);
+      setPrintMounted(true);
+      const electronPrint = getElectronPrintAPI()?.printPreview;
+      if (electronPrint) {
+        try {
+          await waitForPrintReady();
+          await electronPrint(meta);
+        } catch (err) {
+          message.error(err instanceof Error ? err.message : errorFallback);
+        } finally {
+          if (printSeqRef.current === seq) {
+            printSheetsRef.current = null;
+            setPrintMounted(false);
+            setPrintSheets(null);
+          }
+        }
+      } else {
+        meta.chartIds.forEach((id) => {
+          void recordChartAuditEvent(id, 'print').catch(() => undefined);
+        });
+        await waitForPrintReady();
+        window.print();
+      }
+    },
+    [message],
+  );
+
+  const handlePrintSingle = useCallback(() => {
+    const sheet = buildCurrentPrintSheet();
+    if (!sheet) return;
+    const chartIds =
+      !activeMergedViewIdRef.current && activeChartRef.current
+        ? [activeChartRef.current.id]
+        : [];
+    void runPrintSheets(
+      [sheet],
+      { chartIds, mode: 'single' },
+      '打开打印预览失败',
+    );
+  }, [buildCurrentPrintSheet, runPrintSheets]);
+
+  const handlePrintAll = async () => {
+    if (!activePatient || displayChartList.length === 0) return;
+    try {
+      if (!readOnly && !activeMergedViewId && autoSave.hasUnsavedChanges()) {
         const ok = await autoSave.flushNow();
         if (!ok) {
           message.error('当前检查表保存失败，未开始打印全部');
           return;
         }
       }
-      const details = await Promise.all(activePatient.charts.map((c) => fetchChart(c.id)));
-      const sheets = details
-        .map((d) => ({
-          chartDate: d.chart_date,
-          data: d.id === activeChart?.id ? latestChartDataRef.current : buildChartData(d.data),
-          pra: {
-            boneLossPercent: d.bone_loss_percent,
-            smoking: d.smoking ?? '',
-            systemic: d.systemic ?? '',
-          } as PraInputs,
-          visibleItems:
-            d.id === activeChart?.id
-              ? visibleItemsRef.current
-              : normalizeVisibleItems(d.visible_items),
-        }))
-        .sort((a, b) => a.chartDate.localeCompare(b.chartDate));
-      setPrintSheets(sheets);
-      details.forEach((d) => {
-        void recordChartAuditEvent(d.id, 'print').catch(() => undefined);
-      });
-      window.setTimeout(() => {
-        const electronPrint = (
-          window as Window & { electronAPI?: { printPreview?: () => Promise<void> } }
-        ).electronAPI?.printPreview;
-        if (electronPrint) {
-          electronPrint().catch((err) => {
-            message.error(err instanceof Error ? err.message : '打开打印预览失败');
+      const neededIds = new Set<string>();
+      for (const entry of displayChartList) {
+        if (entry.kind === 'single') neededIds.add(entry.chart.id);
+        else entry.view.sourceIds.forEach((id) => neededIds.add(id));
+      }
+      const details = await Promise.all([...neededIds].map((id) => fetchChart(id)));
+      const detailMap = new Map<string, MergeSourceChart>();
+      for (const d of details) {
+        const isLiveActive = !activeMergedViewId && d.id === activeChart?.id;
+        detailMap.set(d.id, {
+          id: d.id,
+          chart_date: d.chart_date,
+          created_at: d.created_at,
+          updated_at: d.updated_at,
+          data: isLiveActive ? latestChartDataRef.current : buildChartData(d.data),
+          bone_loss_percent: d.bone_loss_percent,
+          smoking: d.smoking ?? '',
+          systemic: d.systemic ?? '',
+          visible_items: isLiveActive
+            ? visibleItemsRef.current
+            : normalizeVisibleItems(d.visible_items),
+        });
+      }
+
+      const sheets: PrintSheetItem[] = [];
+
+      for (const entry of displayChartList) {
+        if (entry.kind === 'single') {
+          const s = detailMap.get(entry.chart.id);
+          if (!s) continue;
+          sheets.push({
+            chartDate: s.chart_date,
+            data: s.data,
+            pra: {
+              boneLossPercent: s.bone_loss_percent,
+              smoking: s.smoking,
+              systemic: s.systemic,
+            },
+            visibleItems: normalizeVisibleItems(s.visible_items),
           });
         } else {
-          window.print();
+          const sources = entry.view.sourceIds
+            .map((id) => detailMap.get(id))
+            .filter((s): s is MergeSourceChart => Boolean(s));
+          if (sources.length < 2) continue;
+          const derived = deriveMerge(sources, entry.view.strategy, entry.view.resolutions);
+          sheets.push({
+            chartDate: entry.view.displayDate,
+            data: derived.data,
+            pra: derived.praInputs,
+            visibleItems: normalizeVisibleItems(derived.visibleItems),
+            mergedSources: derived.orderedSources.map((s) => s.chart_date),
+          });
         }
-      }, 80);
+      }
+
+      sheets.sort((a, b) => a.chartDate.localeCompare(b.chartDate));
+      await runPrintSheets(
+        sheets,
+        { chartIds: details.map((d) => d.id), mode: 'all' },
+        '打印全部失败',
+      );
     } catch (err) {
+      printSheetsRef.current = null;
+      setPrintMounted(false);
+      setPrintSheets(null);
       message.error(err instanceof Error ? err.message : '打印全部失败');
     }
   };
@@ -1087,6 +2451,12 @@ export default function App({
       lockRef.current = null;
       setLockMode(null);
       message.success('已删除患者档案');
+      setMergedViewsByPatient((prev) => {
+        const next = { ...prev };
+        delete next[activePatient.id];
+        return next;
+      });
+      setActiveMergedViewId(null);
       setActivePatient(null);
       setActiveChart(null);
       setView('home');
@@ -1115,14 +2485,16 @@ export default function App({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleManualSave, readOnly]);
 
-  // Undo/redo: apply the snapshot through the normal edit channel so the
-  // auto-saver persists it like any other change.
+  // Undo/redo: apply the snapshot atomically through the normal edit channel
+  // so workspace, chartDate, PRA, visibleItems, stats and auto-save stay aligned.
   const applyHistorySnapshot = useCallback((snap: HistorySnapshot) => {
-    pendingSyncDataRef.current = JSON.stringify(snap.data);
+    pendingSyncDataRef.current = snap.data;
     latestChartDataRef.current = snap.data;
+    chartDateRef.current = snap.chartDate;
     praInputsRef.current = snap.pra;
     visibleItemsRef.current = snap.visibleItems;
     setCurrentChartData(snap.data);
+    setChartDate(snap.chartDate);
     setPraInputs(snap.pra);
     setVisibleItems(snap.visibleItems);
     setSyncData((prev) => ({ data: snap.data, token: (prev?.token ?? 0) + 1 }));
@@ -1134,20 +2506,37 @@ export default function App({
     (_dirty: boolean, data: ChartData) => {
       const pending = pendingSyncDataRef.current;
       if (pending !== null) {
-        if (JSON.stringify(data) !== pending) return; // stale pre-sync echo
+        if (!sameChartValue(data, pending)) return; // stale pre-sync echo
         pendingSyncDataRef.current = null;
       }
       latestChartDataRef.current = data;
-      setCurrentChartData(data);
+      if (livePanelsOpenRef.current) {
+        setCurrentChartData(data);
+      }
+      if (!readOnly && !activeMergedViewIdRef.current && activeChartRef.current) {
+        snapshotRef.current = {
+          data,
+          boneLossPercent: praInputsRef.current.boneLossPercent,
+          smoking: praInputsRef.current.smoking,
+          systemic: praInputsRef.current.systemic,
+          chartDate: chartDateRef.current,
+          visibleItems: visibleItemsRef.current,
+        };
+        autoSaveRef.current.update();
+      }
       if (!readOnly) {
         historyPush(
-          { data, pra: praInputsRef.current, visibleItems: visibleItemsRef.current },
-          { coalesceKey: chartDiffKey(history.controller.presentSnapshot.data, data) }
+          {
+            data,
+            chartDate: chartDateRef.current,
+            pra: praInputsRef.current,
+            visibleItems: visibleItemsRef.current,
+          },
+          { coalesceKey: chartDiffKey(historyController.presentSnapshot.data, data) }
         );
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [historyPush, readOnly]
+    [historyController, historyPush, readOnly]
   );
 
   const updatePraInputs = useCallback(
@@ -1155,7 +2544,12 @@ export default function App({
       praInputsRef.current = next;
       setPraInputs(next);
       historyPush(
-        { data: latestChartDataRef.current, pra: next, visibleItems: visibleItemsRef.current },
+        {
+          data: latestChartDataRef.current,
+          chartDate: chartDateRef.current,
+          pra: next,
+          visibleItems: visibleItemsRef.current,
+        },
         { coalesceKey }
       );
     },
@@ -1173,7 +2567,12 @@ export default function App({
       visibleItemsRef.current = next;
       setVisibleItems(next);
       historyPush(
-        { data: latestChartDataRef.current, pra: praInputsRef.current, visibleItems: next },
+        {
+          data: latestChartDataRef.current,
+          chartDate: chartDateRef.current,
+          pra: praInputsRef.current,
+          visibleItems: next,
+        },
         { coalesceKey: 'visibleItems' }
       );
     },
@@ -1219,19 +2618,30 @@ export default function App({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeChart, handleRedo, handleUndo, readOnly]);
 
-  const handleTakeover = async () => {
+  const handleTakeover = () => {
     if (!activePatient) return;
-    try {
-      await acquirePatientLock(activePatient.id, lockHolderId());
-      lockRef.current = { patientId: activePatient.id, mode: 'editor' };
-      setLockMode('editor');
-      await openPatient(activePatient.id, activeChart?.id, tab);
-      message.success('已接管编辑');
-    } catch (err) {
-      message.warning(
-        err instanceof Error ? err.message : '仍被其他设备编辑，请稍后再试'
-      );
-    }
+    const patientId = activePatient.id;
+    modal.confirm({
+      title: '强制接管编辑？',
+      content:
+        '该患者正在被其他设备编辑。强制接管后，其他设备将转为只读并收到提示，其未保存的修改可能无法保存。确定接管吗？',
+      okText: '强制接管',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await acquirePatientLock(patientId, lockHolderId(), true);
+          lockRef.current = { patientId, mode: 'editor' };
+          setLockMode('editor');
+          await openPatient(patientId, activeChart?.id, tab, 'refresh');
+          message.success('已强制接管编辑，其他设备已转为只读');
+        } catch (err) {
+          message.warning(
+            err instanceof Error ? err.message : '接管失败，请稍后再试'
+          );
+        }
+      },
+    });
   };
 
   const handleConflictReload = async () => {
@@ -1250,7 +2660,11 @@ export default function App({
     if (ok) message.success('已覆盖保存');
   };
 
-  const handleCreateChart = async (values: { chart_date: string; copy_from_chart_id?: string }) => {
+  const handleCreateChart = async (values: {
+    chart_date: string;
+    copy_from_chart_id?: string;
+    inherit_tooth_types?: boolean;
+  }) => {
     if (!activePatient) return;
     setSubmittingChart(true);
     try {
@@ -1258,12 +2672,17 @@ export default function App({
         chart_date: values.chart_date,
         data: values.copy_from_chart_id ? undefined : createDefaultChartData(),
         copy_from_chart_id: values.copy_from_chart_id,
+        inherit_tooth_types: values.inherit_tooth_types,
+        visible_items: defaultEntryItemsForNewChart(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
       message.success('已新建牙周检查表');
       setNewChartModalOpen(false);
       void loadFirstPage(searchQuery);
-      await openPatient(activePatient.id, created.id, 'chart');
+      await openPatient(activePatient.id, created.id, 'chart', 'explicit');
+      // Same-patient reopen keeps the merged overlay; the new chart is
+      // the focus now.
+      setActiveMergedViewId(null);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '新建检查表失败');
     } finally {
@@ -1273,23 +2692,41 @@ export default function App({
 
   const handleDeleteChart = async (chartId: string) => {
     if (!activePatient) return;
+    // Source charts of a merged view cannot be deleted (the backend
+    // also enforces this with 409); unmerge first.
+    if (mergedSourceIdSet.has(chartId)) {
+      message.warning('该检查已合并，请先取消合并再删除');
+      return;
+    }
     try {
       await deleteChart(chartId, isDesktopApp ? undefined : lockHolderId());
+      setSelectedChartIds((prev) => prev.filter((id) => id !== chartId));
       message.success('已删除该次检查记录');
       void loadFirstPage(searchQuery);
-      await openPatient(activePatient.id, undefined, 'chart');
+      await openPatient(activePatient.id, undefined, 'chart', 'delete');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '删除检查表失败');
     }
   };
 
   const handleDateChange = (nextDate: string) => {
-    if (nextDate) setChartDate(nextDate);
+    if (!nextDate || readOnly) return;
+    chartDateRef.current = nextDate;
+    setChartDate(nextDate);
+    historyPush(
+      {
+        data: latestChartDataRef.current,
+        chartDate: nextDate,
+        pra: praInputsRef.current,
+        visibleItems: visibleItemsRef.current,
+      },
+      { coalesceKey: 'chartDate' }
+    );
   };
 
   const handleImportQrAsNew = useCallback(
     async (decoded: DecodedChartQrResult) => {
-      const importedDate = decoded.meta?.chart_date?.trim() || new Date().toISOString().slice(0, 10);
+      const importedDate = resolveQrNewChartDate(decoded.meta?.chart_date, getLocalTodayDate());
       const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
       try {
         let targetPatientId = activePatient?.id;
@@ -1308,41 +2745,115 @@ export default function App({
         const createdChart = await createPatientChart(targetPatientId, {
           chart_date: importedDate,
           data: normalizedData,
+          visible_items: defaultEntryItemsForNewChart(normalizedData),
           audit_source: 'qr_scan',
           lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
         });
         void loadFirstPage(searchQuery);
-        await openPatient(targetPatientId, createdChart.id, 'chart');
-        message.success('已从二维码新建牙周检查记录');
+        await openPatient(targetPatientId, createdChart.id, 'chart', 'explicit');
+        // Scan import always lands on a new independent chart, never
+        // inside a merged view (even if one was active when scanning).
+        setActiveMergedViewId(null);
+        message.success(`已新建检查记录（${importedDate}）并导入二维码数据`);
       } catch (err) {
         message.error(err instanceof Error ? err.message : '二维码导入新建记录失败');
         throw err;
       }
     },
-    [activePatient, loadFirstPage, message, openPatient, searchQuery]
+    [activePatient, defaultEntryItemsForNewChart, loadFirstPage, message, openPatient, searchQuery]
   );
 
   const handleApplyQrToCurrent = useCallback(
     (decoded: DecodedChartQrResult) => {
-      if (!activeChart) return;
-      const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
-      if (decoded.hasMeta && decoded.meta?.chart_date) {
-        setChartDate(decoded.meta.chart_date);
+      // Hard guard at the write entry, whatever opened the scanner and
+      // whatever the user switched to while it was open: a merged view
+      // is read-only and never receives scan imports.
+      if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
+        message.error(MERGED_SCAN_BLOCKED_MESSAGE);
+        return;
       }
+      if (!activeChart || readOnly) return;
+      const normalizedData = buildChartData(decoded.chartData, { legacyZeroBlank: false });
+      const nextItems = autoRevealDataItems(visibleItemsRef.current, normalizedData);
+      // Overwrite preserves the target chart's own chartDate; chartDate is still
+      // recorded in the atomic undo snapshot to prevent date/data tearing.
+      const preservedDate = chartDateRef.current;
+      visibleItemsRef.current = nextItems;
+      setVisibleItems(nextItems);
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
-      // Batch import is a single undo step.
-      historyPush(
-        { data: normalizedData, pra: praInputsRef.current, visibleItems: visibleItemsRef.current },
+      // Batch import is a single atomic undo step.
+      const pushed = historyPush(
+        {
+          data: normalizedData,
+          chartDate: preservedDate,
+          pra: praInputsRef.current,
+          visibleItems: nextItems,
+        },
         { transaction: true }
       );
+      const timeText = new Date().toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      if (pushed) {
+        const nextMeta = { depth: historyController.getState().undoDepth, time: timeText };
+        qrUndoMetaRef.current = nextMeta;
+        setQrUndoMeta(nextMeta);
+      }
       auditSourceRef.current = 'qr_scan';
-      pendingSyncDataRef.current = JSON.stringify(normalizedData);
+      pendingSyncDataRef.current = normalizedData;
       latestChartDataRef.current = normalizedData;
       setCurrentChartData(normalizedData);
       setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
-      message.success('已将二维码数据填入当前检查表，将自动保存');
+      const toastKey = `qr-apply-${Date.now()}`;
+      message.open({
+        key: toastKey,
+        type: 'success',
+        duration: 5,
+        content: (
+          <Space size={8}>
+            <span>
+              已导入 {decoded.summary.recordedTeeth} 颗牙位数据（保留目标日期 {preservedDate}）
+            </span>
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto' }}
+              onClick={() => {
+                message.destroy(toastKey);
+                handleUndo();
+                const redoKey = `qr-redo-${Date.now()}`;
+                message.open({
+                  key: redoKey,
+                  type: 'info',
+                  duration: 5,
+                  content: (
+                    <Space size={8}>
+                      <span>已撤销本次扫码录入，已恢复导入前状态</span>
+                      <Button
+                        type="link"
+                        size="small"
+                        style={{ padding: 0, height: 'auto' }}
+                        onClick={() => {
+                          message.destroy(redoKey);
+                          handleRedo();
+                        }}
+                      >
+                        重做
+                      </Button>
+                    </Space>
+                  ),
+                });
+              }}
+            >
+              撤销
+            </Button>
+          </Space>
+        ),
+      });
     },
-    [activeChart, historyPush, message]
+    [activeChart, handleRedo, handleUndo, historyController, historyPush, message, readOnly]
   );
 
   // Patient audit timeline (basic tab).
@@ -1381,10 +2892,10 @@ export default function App({
     }
   };
 
-  // Stats tab: aggregate every chart of the saved patient.
+  // Stats tab: aggregate top-level items (merged views replace their source charts).
   useEffect(() => {
     if (view !== 'patient' || tab !== 'stats' || !activePatient) return;
-    const key = `${activePatient.id}:${activePatient.charts.map((c) => c.id).join(',')}:${savedToken}`;
+    const key = `${activePatient.id}:${activePatient.charts.map((c) => c.id).join(',')}:${savedToken}:${mergedViewsSig}`;
     if (statsKeyRef.current === key) return;
     statsKeyRef.current = key;
     let cancelled = false;
@@ -1392,9 +2903,60 @@ export default function App({
     Promise.all(activePatient.charts.map((c) => fetchChart(c.id)))
       .then((details) => {
         if (cancelled) return;
-        const rows = details
-          .map((d) => computeStats(d.id, d.chart_date, buildChartData(d.data)))
-          .sort((a, b) => a.chartDate.localeCompare(b.chartDate));
+        const sourceMap = new Map<string, MergeSourceChart>();
+        for (const d of details) {
+          sourceMap.set(d.id, {
+            id: d.id,
+            chart_date: d.chart_date,
+            created_at: d.created_at,
+            updated_at: d.updated_at,
+            data: buildChartData(d.data),
+            bone_loss_percent: d.bone_loss_percent,
+            smoking: d.smoking ?? '',
+            systemic: d.systemic ?? '',
+            visible_items: d.visible_items,
+          });
+        }
+        const entries = buildDisplayChartList(activePatient.charts, activeMergedViews);
+        const rows: ChartStats[] = [];
+        for (const entry of entries) {
+          if (entry.kind === 'single') {
+            const s = sourceMap.get(entry.chart.id);
+            if (!s) continue;
+            rows.push(
+              computeStats(
+                s.id,
+                s.chart_date,
+                s.data,
+                {
+                  boneLossPercent: s.bone_loss_percent,
+                  smoking: s.smoking,
+                  systemic: s.systemic,
+                },
+                activePatient.birth_date,
+                s.visible_items,
+              ),
+            );
+          } else {
+            const sources = entry.view.sourceIds
+              .map((id) => sourceMap.get(id))
+              .filter((s): s is MergeSourceChart => Boolean(s));
+            if (sources.length < 2) continue;
+            const derived = deriveMerge(sources, entry.view.strategy, entry.view.resolutions);
+            rows.push({
+              ...computeStats(
+                entry.view.id,
+                entry.view.displayDate,
+                derived.data,
+                derived.praInputs,
+                activePatient.birth_date,
+                derived.visibleItems,
+              ),
+              mergedSources: derived.orderedSources.map((s) => s.chart_date),
+            });
+          }
+        }
+        rows.sort((a, b) => a.chartDate.localeCompare(b.chartDate));
         setStatsRows(rows);
       })
       .catch((err) => {
@@ -1408,7 +2970,7 @@ export default function App({
     return () => {
       cancelled = true;
     };
-  }, [activePatient, message, savedToken, tab, view]);
+  }, [activeMergedViews, activePatient, mergedViewsSig, message, savedToken, tab, view]);
 
   const ageText = formatAge(draft.birth_date);
   const summaryMeta = [
@@ -1418,35 +2980,46 @@ export default function App({
     .filter(Boolean)
     .join(' · ');
   const tabsLocked = !activePatient;
-  const latestStats = statsRows[statsRows.length - 1];
-  const prevStats = statsRows[statsRows.length - 2];
-  const delta = (cur?: number, prev?: number, unit = '') => {
-    if (cur == null || prev == null) return null;
-    const diff = cur - prev;
-    if (diff === 0) return <span className="stat-delta flat">较上次持平</span>;
-    return (
-      <span className={`stat-delta ${diff < 0 ? 'down' : 'up'}`}>
-        较上次 {diff < 0 ? '↓' : '↑'} {Math.abs(diff)}
-        {unit}
-      </span>
-    );
-  };
-
-  const currentStats = computeExamStats(currentChartData);
-  const currentPra = computePra(currentStats, praInputs, draft.birth_date, chartDate, visibleItems);
-  const latestPra = latestChart
-    ? computePra(
-        computeExamStats(latestChart.data),
-        {
-          boneLossPercent: latestChart.bone_loss_percent,
-          smoking: latestChart.smoking ?? '',
-          systemic: latestChart.systemic ?? '',
-        },
+  const effectiveChartData =
+    isMergedViewActive && activeMergedDerived ? activeMergedDerived.data : currentChartData;
+  const effectiveChartDate =
+    isMergedViewActive && activeMergedView ? activeMergedView.displayDate : chartDate;
+  const effectivePraInputs =
+    isMergedViewActive && activeMergedDerived ? activeMergedDerived.praInputs : praInputs;
+  const effectiveVisibleItems =
+    isMergedViewActive && activeMergedDerived ? activeMergedDerived.visibleItems : visibleItems;
+  const currentStats = useMemo(
+    () => computeExamStats(effectiveChartData),
+    [effectiveChartData],
+  );
+  const currentPra = useMemo(
+    () =>
+      computePra(
+        currentStats,
+        effectivePraInputs,
         draft.birth_date,
-        latestChart.chart_date,
-        latestChart.visible_items
-      )
-    : null;
+        effectiveChartDate,
+        effectiveVisibleItems,
+      ),
+    [currentStats, effectivePraInputs, draft.birth_date, effectiveChartDate, effectiveVisibleItems],
+  );
+  const latestPra = useMemo(
+    () =>
+      latestChart
+        ? computePra(
+            computeExamStats(latestChart.data),
+            {
+              boneLossPercent: latestChart.bone_loss_percent,
+              smoking: latestChart.smoking ?? '',
+              systemic: latestChart.systemic ?? '',
+            },
+            draft.birth_date,
+            latestChart.chart_date,
+            latestChart.visible_items
+          )
+        : null,
+    [latestChart, draft.birth_date],
+  );
 
   return (
     <>
@@ -1523,12 +3096,13 @@ export default function App({
                 <input
                   ref={importFileRef}
                   type="file"
-                  accept=".json,application/json"
+                  accept=".json,.txt,application/json,text/plain"
+                  multiple
                   hidden
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
+                    const files = e.target.files ? Array.from(e.target.files) : [];
                     e.target.value = '';
-                    if (file) void handleImportFile(file);
+                    if (files.length > 0) void handleImportFiles(files);
                   }}
                 />
               </div>
@@ -1681,9 +3255,9 @@ export default function App({
                     {
                       key: 'stats',
                       label: tabsLocked ? (
-                        <Tooltip title="先保存患者信息">指标统计与变化</Tooltip>
+                        <Tooltip title="先保存患者信息">指标变化</Tooltip>
                       ) : (
-                        '指标统计与变化'
+                        '指标变化'
                       ),
                       disabled: tabsLocked,
                     },
@@ -1694,6 +3268,32 @@ export default function App({
 
             <div className={`patient-body${tab === 'chart' && activePatient ? ' is-chart' : ''}`}>
               <div className="patient-body-inner">
+            {remoteUpdateNotice ? (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 12 }}
+                title={remoteUpdateNotice}
+                action={
+                  <Space size="small">
+                    {activePatient ? (
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setRemoteUpdateNotice(null);
+                          void openPatient(activePatient.id, activeChart?.id, tab, 'refresh');
+                        }}
+                      >
+                        重新加载
+                      </Button>
+                    ) : null}
+                    <Button size="small" type="text" onClick={() => setRemoteUpdateNotice(null)}>
+                      知道了
+                    </Button>
+                  </Space>
+                }
+              />
+            ) : null}
             {readOnly && activePatient ? (
               <Alert
                 type="warning"
@@ -1701,8 +3301,8 @@ export default function App({
                 style={{ marginBottom: 12 }}
                 title="该患者正在被其他设备编辑，当前为只读"
                 action={
-                  <Button size="small" onClick={() => void handleTakeover()}>
-                    接管编辑
+                  <Button size="small" danger onClick={handleTakeover}>
+                    强制接管编辑
                   </Button>
                 }
               />
@@ -1830,112 +3430,338 @@ export default function App({
                 <aside className="date-list">
                   <div className="date-list-head">
                     <h4>检查日期</h4>
-                    <button
-                      type="button"
-                      className="date-item new"
-                      disabled={readOnly}
-                      onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
-                    >
-                      <PlusOutlined /> 新建检查
-                    </button>
-                  </div>
-                  <div className="date-list-scroll">
-                    {activePatient.charts.map((chart, index) => (
-                      <div
-                        key={chart.id}
-                        className={`date-item${chart.id === activeChart?.id ? ' on' : ''}`}
-                      >
+                    {chartSelectMode ? (
+                      <div className="date-select-bar">
                         <button
                           type="button"
-                          className="date-item-main"
-                          onClick={() => {
-                            if (chart.id === activeChart?.id) return;
-                            void guardLeave(async () => { await loadChartDetail(chart.id); });
-                          }}
+                          className="date-select-link"
+                          onClick={exitChartSelectMode}
                         >
-                          <span className="date-item-text">{chart.chart_date}</span>
-                          {index === 0 ? <span className="date-latest-dot" title="最新" /> : null}
+                          取消
                         </button>
-                        <Popconfirm
-                          title="确定删除本次检查记录吗？"
-                          okText="确定"
-                          okButtonProps={{ danger: true }}
-                          cancelText="取消"
-                          onConfirm={() => void handleDeleteChart(chart.id)}
+                        <button
+                          type="button"
+                          className="date-select-link"
+                          onClick={() =>
+                            setSelectedChartIds(eligibleCharts.map((c) => c.id))
+                          }
                         >
-                          <button
-                            type="button"
-                            className="date-del-btn"
-                            disabled={readOnly}
-                            aria-label={`删除 ${chart.chart_date} 检查记录`}
-                            title="删除本次检查"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <DeleteOutlined />
-                          </button>
-                        </Popconfirm>
+                          全选
+                        </button>
                       </div>
-                    ))}
+                    ) : (
+                      <button
+                        type="button"
+                        className="date-item new"
+                        disabled={readOnly}
+                        onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
+                      >
+                        <PlusOutlined /> 新建检查
+                      </button>
+                    )}
                   </div>
-                  <Button
-                    block
-                    icon={<PrinterOutlined />}
-                    disabled={activePatient.charts.length === 0}
-                    onClick={() => void handlePrintAll()}
-                  >
-                    打印全部（{activePatient.charts.length} 张）
-                  </Button>
+                  <div className="date-list-scroll">
+                    {(() => {
+                      const latestChartId = activePatient.charts[0]?.id;
+                      const renderSourceOrSingleRow = (
+                        chart: (typeof activePatient.charts)[number],
+                        isSourceChild: boolean,
+                      ) => {
+                        const isSelected = chartSelectMode && selectedChartIds.includes(chart.id);
+                        const isIneligible = chartSelectMode && isSourceChild;
+                        const isActive = !activeMergedViewId && chart.id === activeChart?.id;
+                        return (
+                          <div
+                            key={chart.id}
+                            className={`date-item${isActive && !chartSelectMode ? ' on' : ''}${isSourceChild ? ' is-source-child' : ''}${isSelected ? ' selected-merge' : ''}${isIneligible ? ' is-ineligible' : ''}`}
+                            onPointerDown={(e) => {
+                              if (!isSourceChild) handleChartPointerDown(chart.id, e);
+                            }}
+                            onPointerMove={handleChartPointerMove}
+                            onPointerUp={cancelChartLongPress}
+                            onPointerCancel={cancelChartLongPress}
+                            onPointerLeave={cancelChartLongPress}
+                            onContextMenu={(e) => {
+                              if (!isSourceChild) handleChartContextMenu(chart.id, e);
+                              else e.preventDefault();
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className="date-item-main"
+                              onClick={() => handleChartRowClick(chart.id)}
+                            >
+                              <span className="date-item-text">{chart.chart_date}</span>
+                              {chart.conflict_of_id ? (
+                                <Tag
+                                  color="orange"
+                                  className="date-conflict-tag"
+                                  title={formatChartConflictLabel(chart.created_at)}
+                                >
+                                  冲突副本
+                                </Tag>
+                              ) : null}
+                              {chart.id === latestChartId ? (
+                                <span className="date-latest-dot" title="最新" />
+                              ) : null}
+                            </button>
+                            {!chartSelectMode ? (
+                              <Popconfirm
+                                title="确定删除本次检查记录吗？"
+                                okText="确定"
+                                okButtonProps={{ danger: true }}
+                                cancelText="取消"
+                                onConfirm={() => void handleDeleteChart(chart.id)}
+                              >
+                                <button
+                                  type="button"
+                                  className="date-del-btn"
+                                  disabled={readOnly}
+                                  aria-label={`删除 ${chart.chart_date} 检查记录`}
+                                  title="删除本次检查"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <DeleteOutlined />
+                                </button>
+                              </Popconfirm>
+                            ) : null}
+                          </div>
+                        );
+                      };
+
+                      return displayChartList.map((entry) => {
+                        if (entry.kind === 'single') {
+                          return renderSourceOrSingleRow(entry.chart, false);
+                        }
+                        const { view, sources } = entry;
+                        const isActiveMerged = activeMergedViewId === view.id;
+                        return (
+                          <div key={view.id} className="date-merged-group">
+                            <div
+                              className={`date-item is-merged${isActiveMerged && !chartSelectMode ? ' on' : ''}${chartSelectMode ? ' is-ineligible' : ''}`}
+                              onContextMenu={(e) => e.preventDefault()}
+                            >
+                              <button
+                                type="button"
+                                className="date-item-main"
+                                onClick={() => {
+                                  if (chartSelectMode) return;
+                                  void guardLeave(async () => {
+                                    await openMergedView(view);
+                                  });
+                                }}
+                              >
+                                <span className="date-item-text">{view.displayDate}</span>
+                              </button>
+                              <div className="date-merged-actions">
+                                <button
+                                  type="button"
+                                  className="date-icon-btn"
+                                  disabled={chartSelectMode}
+                                  aria-label={view.collapsed ? '展开源检查' : '折叠源检查'}
+                                  title={view.collapsed ? '展开源检查' : '折叠源检查'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (chartSelectMode) return;
+                                    handleToggleMergeCollapsed(view.id);
+                                  }}
+                                >
+                                  {view.collapsed ? <RightOutlined /> : <DownOutlined />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="date-icon-btn is-unmerge"
+                                  disabled={chartSelectMode || readOnly || isTempMergedView(view)}
+                                  aria-label="取消合并"
+                                  title="取消合并（恢复源检查）"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (chartSelectMode) return;
+                                    handleUnmergeView(view);
+                                  }}
+                                >
+                                  <SplitCellsOutlined />
+                                </button>
+                              </div>
+                            </div>
+                            {!view.collapsed
+                              ? sources.map((s) => renderSourceOrSingleRow(s, true))
+                              : null}
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                  {chartSelectMode ? (
+                    <Button
+                      block
+                      type="primary"
+                      icon={<MergeCellsOutlined />}
+                      loading={loadingMerge}
+                      disabled={selectedChartIds.length < 2 || readOnly}
+                      onClick={() => void handleStartMergeSelected()}
+                    >
+                      合并所选（{selectedChartIds.length}）
+                    </Button>
+                  ) : (
+                    <Button
+                      block
+                      icon={<PrinterOutlined />}
+                      disabled={displayChartList.length === 0}
+                      onClick={() => void handlePrintAll()}
+                    >
+                      打印全部（{displayChartList.length} 张）
+                    </Button>
+                  )}
+                  {chartSelectMode ? (
+                    <p className="date-select-hint">
+                      单击切换选中；Esc 取消。已合并项不可再嵌套合并。
+                    </p>
+                  ) : null}
                 </aside>
 
                 <section className="chart-main">
                   <div className="chart-toolbar">
-                    {activeChart ? (
+                    {isMergedViewActive && activeMergedView && activeMergedDerived ? (
+                      (() => {
+                        const uniqueSourceDates = Array.from(
+                          new Set(activeMergedDerived.orderedSources.map((s) => s.chart_date)),
+                        );
+                        const mergedDateOptions = uniqueSourceDates.includes(
+                          activeMergedView.displayDate,
+                        )
+                          ? uniqueSourceDates
+                          : [activeMergedView.displayDate, ...uniqueSourceDates];
+                        const totalConflicts = activeMergedDerived.conflicts.length;
+                        const pendingConflicts = activeMergedDerived.conflicts.filter(
+                          (c) => !c.resolved,
+                        ).length;
+                        return (
+                          <>
+                            <span className="toolbar-label">
+                              <CalendarOutlined /> 合并日期
+                            </span>
+                            <Select
+                              value={activeMergedView.displayDate}
+                              style={{ width: 150 }}
+                              disabled={readOnly || isTempMergedView(activeMergedView)}
+                              aria-label="合并日期"
+                              options={mergedDateOptions.map((d) => ({ value: d, label: d }))}
+                              // Event handler only; ref reads inside are
+                              // not render-time (react-hooks/refs false positive).
+                              // eslint-disable-next-line react-hooks/refs
+                              onChange={(nextDate) => handleMergedDisplayDateChange(activeMergedView, nextDate)}
+                            />
+                            {totalConflicts > 0 ? (
+                              <Badge count={pendingConflicts} size="small">
+                                <Tooltip
+                                  title={
+                                    pendingConflicts > 0
+                                      ? `调整合并（待处理 ${pendingConflicts} 处冲突）`
+                                      : '调整合并'
+                                  }
+                                >
+                                  <Button
+                                    icon={<DiffOutlined />}
+                                    disabled={readOnly || isTempMergedView(activeMergedView)}
+                                    aria-label="调整合并"
+                                    onClick={() => void handleEditMergedView(activeMergedView)}
+                                  />
+                                </Tooltip>
+                              </Badge>
+                            ) : null}
+                            <Tooltip title="取消合并">
+                              <Button
+                                icon={<SplitCellsOutlined />}
+                                disabled={readOnly || isTempMergedView(activeMergedView)}
+                                aria-label="取消合并"
+                                onClick={() => handleUnmergeView(activeMergedView)}
+                              />
+                            </Tooltip>
+                          </>
+                        );
+                      })()
+                    ) : (
                       <>
-                        <span className="toolbar-label">
-                          <CalendarOutlined /> 检查日期
-                        </span>
-                        <Input
-                          type="date"
-                          value={chartDate}
-                          disabled={readOnly}
-                          onChange={(e) => handleDateChange(e.target.value)}
-                          style={{ width: 150 }}
-                        />
+                        {activeChart ? (
+                          <>
+                            <span className="toolbar-label">
+                              <CalendarOutlined /> 检查日期
+                            </span>
+                            <Input
+                              type="date"
+                              value={chartDate}
+                              disabled={readOnly}
+                              onChange={(e) => handleDateChange(e.target.value)}
+                              style={{ width: 150 }}
+                            />
+                            {activeChart.conflict_of_id ? (
+                              <Tag color="orange" className="toolbar-conflict-tag">
+                                {formatChartConflictLabel(activeChart.created_at)}
+                              </Tag>
+                            ) : null}
+                          </>
+                        ) : null}
+                        <Tooltip
+                          title={
+                            activeMergedViewId
+                              ? MERGED_SCAN_BLOCKED_MESSAGE
+                              : !activeChart
+                                ? '扫码新建检查记录'
+                                : '扫码导入'
+                          }
+                        >
+                          <Button
+                            icon={<ScanOutlined />}
+                            aria-label="扫码导入"
+                            disabled={effectiveReadOnly || Boolean(activeMergedViewId)}
+                            onClick={() => {
+                              if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
+                                message.error(MERGED_SCAN_BLOCKED_MESSAGE);
+                                return;
+                              }
+                              setCurrentChartData(latestChartDataRef.current);
+                              setScanQrOpen(true);
+                            }}
+                          />
+                        </Tooltip>
+                        <Tooltip
+                          title={
+                            !activeChart
+                              ? '请先选择或新建检查表'
+                              : qrUndoMeta && isQrUndoActive
+                                ? `撤销：扫码录入（${qrUndoMeta.time}）`
+                                : '撤销'
+                          }
+                        >
+                          <Button
+                            icon={<UndoOutlined />}
+                            disabled={!activeChart || effectiveReadOnly || !canUndo}
+                            onClick={handleUndo}
+                            aria-label="撤销"
+                          />
+                        </Tooltip>
+                        <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
+                          <Button
+                            icon={<RedoOutlined />}
+                            disabled={!activeChart || effectiveReadOnly || !canRedo}
+                            onClick={handleRedo}
+                            aria-label="重做"
+                          />
+                        </Tooltip>
+                        <Tooltip title={!activeChart ? '请先选择或新建检查表' : undefined}>
+                          <Button
+                            icon={<HistoryOutlined />}
+                            disabled={!activeChart || isMergedViewActive}
+                            onClick={() => void openChartAudit()}
+                          >
+                            历史
+                          </Button>
+                        </Tooltip>
                       </>
-                    ) : null}
-                    <Tooltip title="扫码导入">
-                      <Button
-                        icon={<ScanOutlined />}
-                        aria-label="扫码导入"
-                        disabled={readOnly}
-                        onClick={() => setScanQrOpen(true)}
-                      />
-                    </Tooltip>
-                    <Tooltip title="撤销">
-                      <Button
-                        icon={<UndoOutlined />}
-                        disabled={!activeChart || readOnly || !history.canUndo}
-                        onClick={handleUndo}
-                        aria-label="撤销"
-                      />
-                    </Tooltip>
-                    <Tooltip title="重做">
-                      <Button
-                        icon={<RedoOutlined />}
-                        disabled={!activeChart || readOnly || !history.canRedo}
-                        onClick={handleRedo}
-                        aria-label="重做"
-                      />
-                    </Tooltip>
-                    <Button
-                      icon={<HistoryOutlined />}
-                      disabled={!activeChart}
-                      onClick={() => void openChartAudit()}
-                    >
-                      历史
-                    </Button>
+                    )}
                     <span className="toolbar-spacer" />
-                    {readOnly ? (
+                    {isMergedViewActive ? null : readOnly ? (
                       <span className="autosave-status">只读</span>
                     ) : autoSave.status === 'dirty' ? (
                       <span className="dirty-dot">● 未保存</span>
@@ -1958,74 +3784,63 @@ export default function App({
                         自动保存
                       </span>
                     ) : null}
-                    <Dropdown
-                      disabled={!activeChart}
-                      menu={{
-                        items: [
-                          { key: 'qr', icon: <QrcodeOutlined />, label: '导出二维码' },
-                        ],
-                        onClick: ({ key }) => {
-                          if (key === 'qr') {
-                            setExportQrData(latestChartDataRef.current);
-                            setExportQrOpen(true);
-                            if (activeChart) {
-                              void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
-                                () => undefined
+                    <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
+                      <Dropdown
+                        disabled={!activeChart && !isMergedViewActive}
+                        menu={{
+                          items: [
+                            {
+                              key: 'qr',
+                              icon: <QrcodeOutlined />,
+                              label: isMergedViewActive
+                                ? '导出合并结果二维码（单向快照，不含源记录）'
+                                : '导出二维码',
+                            },
+                          ],
+                          onClick: ({ key }) => {
+                            if (key === 'qr') {
+                              setExportQrData(
+                                isMergedViewActive && activeMergedDerived
+                                  ? activeMergedDerived.data
+                                  : latestChartDataRef.current,
                               );
+                              setExportQrMerged(isMergedViewActive);
+                              setExportQrOpen(true);
+                              if (!isMergedViewActive && activeChart) {
+                                void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
+                                  () => undefined
+                                );
+                              }
                             }
-                          }
-                        },
-                      }}
-                    >
-                      <Button>
-                        导出 <DownOutlined />
-                      </Button>
-                    </Dropdown>
-                    <Tooltip title="打印">
+                          },
+                        }}
+                      >
+                        <Button>
+                          导出 <DownOutlined />
+                        </Button>
+                      </Dropdown>
+                    </Tooltip>
+                    <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : '打印'}>
                       <Button
                         icon={<PrinterOutlined />}
                         aria-label="打印"
-                        disabled={!activeChart}
-                        onClick={() => {
-                          if (activeChart) {
-                            void recordChartAuditEvent(activeChart.id, 'print').catch(
-                              () => undefined
-                            );
-                          }
-                          setPrintSheets(null);
-                          setPrintData(latestChartDataRef.current);
-                          window.setTimeout(() => {
-                            const electronPrint = (
-                              window as Window & {
-                                electronAPI?: { printPreview?: () => Promise<void> };
-                              }
-                            ).electronAPI?.printPreview;
-                            if (electronPrint) {
-                              electronPrint().catch((err) => {
-                                message.error(
-                                  err instanceof Error ? err.message : '打开打印预览失败'
-                                );
-                              });
-                            } else {
-                              window.print();
-                            }
-                          }, 50);
-                        }}
+                        disabled={!activeChart && !isMergedViewActive}
+                        onClick={handlePrintSingle}
                       />
                     </Tooltip>
-                    <Tooltip title="保存">
+                    <Tooltip title={!activeChart ? '请先选择或新建检查表' : '保存'}>
                       <Button
                         type="primary"
                         icon={<SaveOutlined />}
                         aria-label="保存"
-                        disabled={!activeChart || readOnly}
+                        disabled={!activeChart || effectiveReadOnly}
                         loading={autoSave.status === 'saving'}
                         onClick={() => void handleManualSave()}
                       />
                     </Tooltip>
                   </div>
 
-                  {autoSave.status === 'conflict' && activeChart ? (
+                  {autoSave.status === 'conflict' && activeChart && !readOnly ? (
                     <Alert
                       type="error"
                       showIcon
@@ -2047,20 +3862,70 @@ export default function App({
                       }
                     />
                   ) : null}
-                  {!activeChart ? (
-                    <Card>
-                      <Empty description="该患者暂无牙周检查表">
-                        <Button
-                          type="primary"
-                          icon={<PlusOutlined />}
-                          disabled={readOnly}
-                          onClick={() => setNewChartModalOpen(true)}
-                        >
-                          立即新建检查表
-                        </Button>
+                  {!activeChart && !isMergedViewActive ? (
+                    <Card className="chart-empty-card">
+                      <Empty
+                        description={
+                          <div className="chart-empty-copy">
+                            <strong>
+                              {activePatient.charts.length === 0
+                                ? '暂无检查表'
+                                : '请选择或新建牙周检查表'}
+                            </strong>
+                            <p>
+                              {activePatient.charts.length === 0
+                                ? `「${activePatient.name}」还没有牙周检查记录，可新建空白检查表或通过扫码直接新建。`
+                                : `已进入「${activePatient.name}」档案；为避免误改历史记录，未自动打开最近一次检查。`}
+                            </p>
+                          </div>
+                        }
+                      >
+                        <Space wrap style={{ justifyContent: 'center' }}>
+                          <Button
+                            type="primary"
+                            icon={<PlusOutlined />}
+                            disabled={readOnly}
+                            onClick={() => setNewChartModalOpen(true)}
+                          >
+                            新建今日检查
+                          </Button>
+                          {activePatient.charts.length > 0 ? (
+                            <Button
+                              onClick={() => void loadChartDetail(activePatient.charts[0].id)}
+                            >
+                              打开最近记录（{activePatient.charts[0].chart_date}）
+                            </Button>
+                          ) : null}
+                          <Button
+                            icon={<ScanOutlined />}
+                            disabled={readOnly}
+                            onClick={() => {
+                              setCurrentChartData(latestChartDataRef.current);
+                              setScanQrOpen(true);
+                            }}
+                          >
+                            扫码新建
+                          </Button>
+                        </Space>
                       </Empty>
                     </Card>
-                  ) : (
+                  ) : isMergedViewActive && activeMergedView && activeMergedDerived ? (
+                    <div className="chart-board-wrap">
+                      <Card size="small" loading={loadingMerge} className="workspace-card">
+                        <PerioChartWorkspace
+                          key={`merged-${activeMergedView.id}-${mergedViewsSig}`}
+                          initialChartData={activeMergedDerived.data}
+                          hideRecognize
+                          hideSave
+                          readOnly
+                          invertLingual={preferences.invertLingual}
+                          hideToothChart={preferences.hideToothChart}
+                          visibleItems={activeMergedDerived.visibleItems}
+                          onSave={async () => undefined}
+                        />
+                      </Card>
+                    </div>
+                  ) : activeChart ? (
                     <div className="chart-board-wrap">
                     <Card size="small" loading={loadingChart} className="workspace-card">
                       <PerioChartWorkspace
@@ -2072,26 +3937,134 @@ export default function App({
                         invertLingual={preferences.invertLingual}
                         hideToothChart={preferences.hideToothChart}
                         visibleItems={visibleItems}
+                        entryOrder={preferences.entryOrder}
                         savedToken={savedToken}
                         syncChartData={syncData}
                         onDirtyChange={handleWorkspaceDirty}
-                        onSave={async () => {
-                          await handleManualSave();
-                        }}
+                        onSave={handleManualSave}
                       />
                     </Card>
-                    {!preferences.hideEntryItemsPanel ? (
-                    <div className="entry-items-float">
-                      {itemsPanelOpen ? (
-                        <div className="entry-items-panel">
-                          <button
-                            type="button"
-                            className="entry-items-title"
-                            onClick={() => setItemsPanelOpen(false)}
-                          >
-                            录入项目<span aria-hidden="true">▴</span>
-                          </button>
-                          <div className="entry-items-list">
+                    </div>
+                  ) : null}
+
+                  {activeChart || isMergedViewActive ? (
+                    <>
+                      {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
+                        <div
+                          className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
+                          style={{ top: floatTopOffset }}
+                          ref={floatActionsTopRef}
+                        >
+                          {!readOnly && onPreferencesChange ? (
+                            <Tooltip
+                              placement="left"
+                              title={
+                                preferences.entryOrder.skipFilled
+                                  ? '录入习惯（已开启跳过已填格）'
+                                  : '录入习惯'
+                              }
+                            >
+                              <button
+                                type="button"
+                                className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
+                                aria-label="录入习惯"
+                                aria-expanded={floatPanel === 'order'}
+                                aria-haspopup="dialog"
+                                onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
+                              >
+                                <SwapOutlined />
+                                {preferences.entryOrder.skipFilled ? (
+                                  <span className="float-icon-dot" aria-hidden="true" />
+                                ) : null}
+                              </button>
+                            </Tooltip>
+                          ) : null}
+                          {!preferences.hideEntryItemsPanel ? (
+                            <Tooltip
+                              placement="left"
+                              title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                            >
+                              <button
+                                type="button"
+                                className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
+                                aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
+                                aria-expanded={floatPanel === 'items'}
+                                aria-haspopup="dialog"
+                                onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
+                              >
+                                <AppstoreOutlined />
+                              </button>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <div
+                        className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
+                        ref={floatActionsRef}
+                      >
+                        <button
+                          type="button"
+                          className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
+                          onClick={() =>
+                            setFloatPanel((v) => {
+                              if (v !== 'stats') setCurrentChartData(latestChartDataRef.current);
+                              return v === 'stats' ? null : 'stats';
+                            })
+                          }
+                        >
+                          统计
+                        </button>
+                        <button
+                          type="button"
+                          className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
+                          onClick={() =>
+                            setFloatPanel((v) => {
+                              if (v !== 'pra') setCurrentChartData(latestChartDataRef.current);
+                              return v === 'pra' ? null : 'pra';
+                            })
+                          }
+                        >
+                          PRA
+                        </button>
+                      </div>
+                      {floatPanel === 'order' && activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
+                        <div
+                          className="float-card entry-order-float-card"
+                          style={{ top: floatTopOffset }}
+                          ref={floatCardRef}
+                          role="dialog"
+                          aria-label="快捷切换录入习惯"
+                        >
+                          <div className="float-card-head">
+                            <strong>录入习惯</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <EntryOrderFloatPanel
+                            value={preferences.entryOrder}
+                            onChange={(entryOrder) =>
+                              onPreferencesChange({ ...preferences, entryOrder })
+                            }
+                            onSelectPreset={() => setFloatPanel(null)}
+                          />
+                        </div>
+                      ) : null}
+                      {floatPanel === 'items' && activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
+                        <div
+                          className="float-card entry-items-float-card"
+                          style={{ top: floatTopOffset }}
+                          ref={floatCardRef}
+                          role="dialog"
+                          aria-label="选择录入指标"
+                        >
+                          <div className="float-card-head">
+                            <strong>录入指标</strong>
+                            <button type="button" onClick={() => setFloatPanel(null)}>
+                              ✕
+                            </button>
+                          </div>
+                          <div className="entry-items-grid">
                             {ALL_PERIO_ITEMS.map((item) => (
                               <Checkbox
                                 key={item}
@@ -2107,78 +4080,20 @@ export default function App({
                             ))}
                           </div>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="entry-items-collapsed"
-                          onClick={() => setItemsPanelOpen(true)}
-                        >
-                          ☰ 录入项目 {visibleItems.length}/{ALL_PERIO_ITEMS.length} ▾
-                        </button>
-                      )}
-                    </div>
-                    ) : null}
-                    </div>
-                  )}
-
-                  {activeChart ? (
-                    <>
-                      <div className="float-actions">
-                        <button
-                          type="button"
-                          className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
-                          onClick={() =>
-                            setFloatPanel((v) => (v === 'stats' ? null : 'stats'))
-                          }
-                        >
-                          统计
-                        </button>
-                        <button
-                          type="button"
-                          className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
-                          onClick={() => setFloatPanel((v) => (v === 'pra' ? null : 'pra'))}
-                        >
-                          PRA
-                        </button>
-                      </div>
+                      ) : null}
                       {floatPanel === 'stats' ? (
-                        <div className="float-card">
+                        <div className="float-card stats-float-card" ref={floatCardRef}>
                           <div className="float-card-head">
-                            <strong>当次检查统计</strong>
+                            <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
                             <button type="button" onClick={() => setFloatPanel(null)}>
                               ✕
                             </button>
                           </div>
-                          <div className="stats-grid">
-                            <div>在位牙<b>{currentStats.probableTeeth}</b></div>
-                            {visibleItems.includes('bop') ? (
-                              <div>BOP<b>{currentStats.bopPercent}%</b></div>
-                            ) : null}
-                            {visibleItems.includes('pd') ? (
-                              <>
-                                <div>PD 均值<b>{currentStats.pdMean}mm</b></div>
-                                <div>PD≥4 位点<b>{currentStats.pd4Plus}</b></div>
-                                <div>PD≥5 位点<b>{currentStats.pd5Plus}</b></div>
-                                <div>PD≥6 位点<b>{currentStats.pd6Plus}</b></div>
-                              </>
-                            ) : null}
-                            {visibleItems.includes('pi') ? (
-                              <div>菌斑 PCR<b>{currentStats.plaquePercent}%</b></div>
-                            ) : null}
-                            {visibleItems.includes('gm') ? (
-                              <div>GM 最大<b>{currentStats.recMax}mm</b></div>
-                            ) : null}
-                            {visibleItems.includes('mob') ? (
-                              <div>松动≥I<b>{currentStats.mobilityTeeth} 颗</b></div>
-                            ) : null}
-                            {visibleItems.includes('furc') ? (
-                              <div>根分叉≥I<b>{currentStats.furcationTeeth} 颗</b></div>
-                            ) : null}
-                          </div>
+                          <CurrentStatsPanel stats={currentStats} visibleItems={effectiveVisibleItems} />
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (
-                        <div className="float-card">
+                        <div className="float-card" ref={floatCardRef}>
                           <div className="float-card-head">
                             <strong>PRA 风险因素参考分层</strong>
                             <PraOverallBadge pra={currentPra} />
@@ -2192,11 +4107,11 @@ export default function App({
                               <Input
                                 size="small"
                                 type="number"
-                                disabled={readOnly}
+                                disabled={effectiveReadOnly}
                                 min={0}
                                 max={100}
                                 suffix="%"
-                                value={praInputs.boneLossPercent ?? ''}
+                                value={effectivePraInputs.boneLossPercent ?? ''}
                                 onChange={(e) =>
                                   updatePraInputs(
                                     {
@@ -2213,8 +4128,8 @@ export default function App({
                               <span>吸烟</span>
                               <Select<SmokingStatus>
                                 size="small"
-                                disabled={readOnly}
-                                value={praInputs.smoking}
+                                disabled={effectiveReadOnly}
+                                value={effectivePraInputs.smoking}
                                 onChange={(smoking) =>
                                   updatePraInputs({ ...praInputsRef.current, smoking }, 'pra.smoking')
                                 }
@@ -2230,8 +4145,8 @@ export default function App({
                               <span>全身因素</span>
                               <Select<SystemicFactor>
                                 size="small"
-                                disabled={readOnly}
-                                value={praInputs.systemic}
+                                disabled={effectiveReadOnly}
+                                value={effectivePraInputs.systemic}
                                 onChange={(systemic) =>
                                   updatePraInputs(
                                     { ...praInputsRef.current, systemic },
@@ -2257,96 +4172,7 @@ export default function App({
 
             {tab === 'stats' && activePatient ? (
               <Spin spinning={loadingStats}>
-                {statsRows.length === 0 && !loadingStats ? (
-                  <Card>
-                    <Empty description="暂无检查记录，先在检查表页新建检查" />
-                  </Card>
-                ) : (
-                  <>
-                    <div className="stat-cards">
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">BOP 出血位点</p>
-                        <p className="stat-v">{latestStats?.bopPercent ?? '—'}%</p>
-                        {delta(latestStats?.bopPercent, prevStats?.bopPercent, '%')}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">PD ≥ 4mm 位点</p>
-                        <p className="stat-v">{latestStats?.pd4Plus ?? '—'}</p>
-                        {delta(latestStats?.pd4Plus, prevStats?.pd4Plus)}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">PD ≥ 6mm 位点</p>
-                        <p className="stat-v">{latestStats?.pd6Plus ?? '—'}</p>
-                        {delta(latestStats?.pd6Plus, prevStats?.pd6Plus)}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">菌斑 PCR</p>
-                        <p className="stat-v">{latestStats?.plaquePercent ?? '—'}%</p>
-                        {delta(latestStats?.plaquePercent, prevStats?.plaquePercent, '%')}
-                      </Card>
-                      <Card size="small" className="stat-card">
-                        <p className="stat-k">检查次数</p>
-                        <p className="stat-v">{statsRows.length}</p>
-                        <span className="stat-delta flat">
-                          {statsRows[0]?.chartDate.slice(0, 7)} 至{' '}
-                          {latestStats?.chartDate.slice(0, 7)}
-                        </span>
-                      </Card>
-                    </div>
-                    <div className="trend-grid">
-                      <TrendChart
-                        title="BOP 出血位点占比"
-                        color="#0d9488"
-                        format={(v) => `${v}%`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.bopPercent }))}
-                      />
-                      <TrendChart
-                        title="PD ≥ 4mm 位点数"
-                        color="#2563eb"
-                        format={(v) => `${v}`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.pd4Plus }))}
-                      />
-                      <TrendChart
-                        title="PD ≥ 6mm 位点数"
-                        color="#dc2626"
-                        format={(v) => `${v}`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.pd6Plus }))}
-                      />
-                      <TrendChart
-                        title="菌斑 PCR"
-                        color="#d97706"
-                        format={(v) => `${v}%`}
-                        points={statsRows.map((r) => ({ label: r.chartDate, value: r.plaquePercent }))}
-                      />
-                    </div>
-                    <Card size="small" title="历次检查对比">
-                      <table className="stats-table">
-                        <thead>
-                          <tr>
-                            <th>检查日期</th>
-                            <th>BOP</th>
-                            <th>PD ≥ 4mm</th>
-                            <th>PD ≥ 6mm</th>
-                            <th>菌斑 PCR</th>
-                            <th>缺失牙</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {[...statsRows].reverse().map((r) => (
-                            <tr key={r.chartId}>
-                              <td>{r.chartDate}</td>
-                              <td>{r.bopPercent}%</td>
-                              <td>{r.pd4Plus}</td>
-                              <td>{r.pd6Plus}</td>
-                              <td>{r.plaquePercent}%</td>
-                              <td>{r.missingTeeth}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </Card>
-                  </>
-                )}
+                <MetricsChangeTab key={activePatient.id} rows={statsRows} invertLingual={preferences.invertLingual} />
               </Spin>
             ) : null}
               </div>
@@ -2359,32 +4185,184 @@ export default function App({
       <Modal
         open={importState !== null}
         title="批量导入患者"
+        width={680}
         okText="开始导入"
         cancelText="取消"
         confirmLoading={batchBusy}
+        okButtonProps={{ disabled: !importState?.plan.package }}
         onCancel={() => setImportState(null)}
         onOk={() => void handleBatchImport()}
       >
-        {importState ? (
+        {importState ? (() => {
+          const { plan } = importState;
+          const { summary } = plan;
+          const formatLabel = (fmt: DetectedImportFormat) => {
+            if (fmt === 'perio-chart-v1') return { text: '自有 v1', color: 'blue' };
+            if (fmt === 'perio-chart-v2') return { text: '自有 v2', color: 'geekblue' };
+            if (fmt === 'perio-chart-v3') return { text: '自有 v3', color: 'blue' };
+            if (fmt === 'periochart.flat.v3') return { text: 'flat.v3', color: 'purple' };
+            return { text: '未识别', color: 'red' };
+          };
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 13 }}>
+                共选择 <strong>{summary.totalFiles}</strong> 个文件（成功 {summary.succeededFiles} 个
+                {summary.failedFiles > 0 ? (
+                  <>
+                    ，<span style={{ color: '#cf1322' }}>失败 {summary.failedFiles} 个</span>
+                  </>
+                ) : null}
+                ）；聚类后 <strong>{summary.patientCount}</strong> 位患者、
+                <strong>{summary.chartCount}</strong> 张检查表
+                {summary.mergedViewCount > 0 ? `、${summary.mergedViewCount} 个合并视图` : ''}
+                {summary.deduplicatedChartCount > 0
+                  ? `（同日重复去重 ${summary.deduplicatedChartCount} 张）`
+                  : ''}
+                {summary.sameDayCoexistCount > 0
+                  ? `（同日并存 ${summary.sameDayCoexistCount} 张）`
+                  : ''}
+                。
+              </div>
+
+              {plan.failedFiles.length > 0 ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={`${plan.failedFiles.length} 个文件解析失败（不影响其余文件导入）`}
+                  description={
+                    <ul style={{ paddingLeft: 18, margin: '4px 0 0', maxHeight: 110, overflowY: 'auto' }}>
+                      {plan.failedFiles.map((f, idx) => (
+                        <li key={`${f.fileName}-${idx}`}>
+                          <strong>{f.fileName}</strong>：{f.error || '未知错误'}
+                        </li>
+                      ))}
+                    </ul>
+                  }
+                />
+              ) : null}
+
+              <div>
+                <div style={{ fontWeight: 500, marginBottom: 6 }}>
+                  文件解析清单（{plan.files.length}）
+                </div>
+                <div
+                  style={{
+                    maxHeight: 160,
+                    overflowY: 'auto',
+                    border: '1px solid #f0f0f0',
+                    borderRadius: 6,
+                    padding: '6px 10px',
+                    background: '#fafafa',
+                  }}
+                >
+                  {plan.files.map((f, idx) => {
+                    const tag = formatLabel(f.format);
+                    return (
+                      <div
+                        key={`${f.fileName}-${idx}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '4px 0',
+                          borderBottom: idx === plan.files.length - 1 ? 'none' : '1px solid #f0f0f0',
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <Tag color={tag.color} style={{ marginRight: 6 }}>
+                            {tag.text}
+                          </Tag>
+                          <span title={f.fileName}>{f.fileName}</span>
+                        </div>
+                        <div style={{ flexShrink: 0, color: f.status === 'error' ? '#cf1322' : '#595959' }}>
+                          {f.status === 'error'
+                            ? '失败'
+                            : `${f.patientCount} 患者 / ${f.chartCount} 检查${
+                                f.mergedViewCount > 0 ? ` / ${f.mergedViewCount} 合并视图` : ''
+                              }`}
+                          {f.warnings.length > 0 ? (
+                            <Tag color="gold" style={{ marginLeft: 6, marginRight: 0 }}>
+                              {f.warnings.length} 告警
+                            </Tag>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {plan.warnings.length > 0 ? (
+                <div>
+                  <div style={{ fontWeight: 500, marginBottom: 6 }}>
+                    导入告警与提示（{plan.warnings.length}）
+                  </div>
+                  <div
+                    style={{
+                      maxHeight: 200,
+                      overflowY: 'auto',
+                      border: '1px solid #ffe58f',
+                      borderRadius: 6,
+                      padding: '6px 10px',
+                      background: '#fffbe6',
+                      fontSize: 12,
+                    }}
+                  >
+                    <ul style={{ paddingLeft: 18, margin: 0 }}>
+                      {plan.warnings.map((w, idx) => (
+                        <li key={`${w.fileName}-${w.code}-${idx}`} style={{ marginBottom: 4 }}>
+                          <Tag
+                            color={w.severity === 'warn' ? 'orange' : 'default'}
+                            style={{ marginRight: 6 }}
+                          >
+                            {w.severity === 'warn' ? '告警' : '提示'}
+                          </Tag>
+                          <span style={{ color: '#8c8c8c', marginRight: 6 }}>[{w.fileName}]</span>
+                          <span>{w.message}</span>
+                          {w.detail ? (
+                            <span style={{ color: '#8c8c8c', marginLeft: 6 }}>（{w.detail}）</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : null}
+
+            </div>
+          );
+        })() : null}
+      </Modal>
+      <Modal
+        open={importConflict !== null}
+        title="病历号已存在"
+        okText="确认导入"
+        cancelText="取消"
+        confirmLoading={batchBusy}
+        onCancel={() => setImportConflict(null)}
+        onOk={() => importConflict && void executeImport(importConflict.strategy)}
+      >
+        {importConflict ? (
           <div>
-            <p>
-              文件 {importState.fileName}：共 {importState.pkg.patients.length} 位患者、
-              {importState.pkg.patients.reduce((sum, item) => sum + item.charts.length, 0)}{' '}
-              张检查表。
-            </p>
-            <p>病历号已存在时：</p>
+            <p>以下 {importConflict.conflicts.length} 位患者的病历号已存在，请选择处理方式：</p>
+            <ul style={{ paddingLeft: 18, maxHeight: 140, overflowY: 'auto' }}>
+              {importConflict.conflicts.map((c) => (
+                <li key={c.record_no}>{c.record_no}（{c.name}）</li>
+              ))}
+            </ul>
             <Radio.Group
-              value={importState.strategy}
+              value={importConflict.strategy}
               onChange={(e) =>
-                setImportState((prev) =>
-                  prev ? { ...prev, strategy: e.target.value as PatientImportConflictStrategy } : prev
+                setImportConflict((prev) =>
+                  prev ? { ...prev, strategy: e.target.value as 'overwrite' | 'rename' } : prev,
                 )
               }
             >
               <Space direction="vertical">
-                <Radio value="skip">跳过该患者（默认）</Radio>
-                <Radio value="overwrite">覆盖现有患者及其全部检查表</Radio>
                 <Radio value="rename">改病历号后导入（加“-导入”后缀）</Radio>
+                <Radio value="overwrite">覆盖现有患者及其全部检查表</Radio>
               </Space>
             </Radio.Group>
           </div>
@@ -2426,57 +4404,65 @@ export default function App({
       >
         <AuditTimeline items={chartAudit} loading={loadingChartAudit} />
       </Drawer>
+      <MergeConflictModal
+        key={
+          mergeModalState
+            ? `${mergeModalState.editingViewId ?? 'new'}:${mergeModalState.sources.map((s) => s.id).join(',')}:${mergeModalState.displayDate}`
+            : 'closed'
+        }
+        open={mergeModalState !== null}
+        isEditing={Boolean(mergeModalState?.editingViewId)}
+        sources={mergeModalState?.sources ?? []}
+        initialDisplayDate={mergeModalState?.displayDate ?? ''}
+        initialStrategy={mergeModalState?.strategy ?? 'worst'}
+        initialResolutions={mergeModalState?.resolutions ?? {}}
+        invertLingual={preferences.invertLingual}
+        onCancel={() => setMergeModalState(null)}
+        onConfirm={handleConfirmMergeModal}
+      />
       <QrExportModal
         open={exportQrOpen}
         onClose={() => setExportQrOpen(false)}
         patientName={draft.name || activePatient?.name || ''}
-        chartDate={chartDate}
+        chartDate={effectiveChartDate}
         notes=""
         chartData={exportQrData}
+        mergedSnapshot={exportQrMerged}
       />
       <QrScanModal
         open={scanQrOpen}
         onClose={() => setScanQrOpen(false)}
-        hasActiveChart={activeChart != null}
+        hasActiveChart={activeChart != null && !activeMergedViewId}
+        mergedViewActive={Boolean(activeMergedViewId)}
+        readOnly={readOnly}
+        targetChartDate={activeChart && !activeMergedViewId ? chartDate : null}
+        targetChartData={activeChart && !activeMergedViewId ? currentChartData : null}
+        targetPra={activeChart && !activeMergedViewId ? praInputs : null}
         onImportAsNew={handleImportQrAsNew}
         onApplyToCurrent={handleApplyQrToCurrent}
       />
-      {activePatient && printSheets ? (
-        printSheets.map((sheet, index) => (
-          <PrintSheet
-            key={`${sheet.chartDate}-${index}`}
-            patientName={draft.name || activePatient.name}
-            gender={draft.gender}
-            birthDate={draft.birth_date}
-            chartDate={sheet.chartDate}
-            chartData={sheet.data}
-            stats={computeExamStats(sheet.data)}
-            pra={computePra(computeExamStats(sheet.data), sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
-            pageIndex={index + 1}
-            pageTotal={printSheets.length}
-            invertLingual={preferences.invertLingual}
-            visibleItems={sheet.visibleItems}
-          />
-        ))
-      ) : activePatient && activeChart ? (
-        <PrintSheet
-          patientName={draft.name || activePatient.name}
-          gender={draft.gender}
-          birthDate={draft.birth_date}
-          chartDate={chartDate}
-          chartData={printData ?? activeChart.data}
-          stats={computeExamStats(printData ?? currentChartData)}
-          pra={computePra(
-            computeExamStats(printData ?? currentChartData),
-            praInputs,
-            draft.birth_date,
-            chartDate,
-            visibleItems
-          )}
-          invertLingual={preferences.invertLingual}
-          visibleItems={visibleItems}
-        />
-      ) : null}
+      {activePatient && printMounted && printSheets
+        ? printSheets.map((sheet, index) => {
+            const sheetStats = computeExamStats(sheet.data);
+            return (
+              <PrintSheet
+                key={`${sheet.chartDate}-${index}`}
+                patientName={draft.name || activePatient.name}
+                gender={draft.gender}
+                birthDate={draft.birth_date}
+                chartDate={sheet.chartDate}
+                chartData={sheet.data}
+                stats={sheetStats}
+                pra={computePra(sheetStats, sheet.pra, draft.birth_date, sheet.chartDate, sheet.visibleItems)}
+                pageIndex={index + 1}
+                pageTotal={printSheets.length}
+                invertLingual={preferences.invertLingual}
+                visibleItems={sheet.visibleItems}
+                mergedSources={sheet.mergedSources}
+              />
+            );
+          })
+        : null}
     </>
   );
 }

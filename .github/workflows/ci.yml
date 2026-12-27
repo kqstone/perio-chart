@@ -1,7 +1,10 @@
 name: CI
 
+# Push CI only on main; PRs cover branch validation. Tag pushes
+# (v*) only publish npm, they must not re-run CI/Docker.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -31,6 +34,8 @@ jobs:
         run: pnpm test
       - name: Desktop store tests
         run: node --test apps/desktop/tests/store.test.mjs
+      - name: Unified release script tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Build package
         run: pnpm run build
       - name: Build playground
@@ -97,4 +102,23 @@ jobs:
           uv run alembic -c alembic-account.ini upgrade head
           uv run alembic -c alembic.ini upgrade head
       - name: Pytest
+        run: uv run pytest -q
+
+  # Same API suite on SQLite: the standalone Windows configuration.
+  # Guards the dual-track schema (alembic vs sqlite_init) from drift.
+  api-sqlite:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      TEST_DB_BACKEND: sqlite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Pytest (SQLite)
         run: uv run pytest -q

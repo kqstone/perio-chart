@@ -25,6 +25,16 @@ import type {
   SsoFinishResult,
   SsoStatus,
 } from './index';
+import type {
+  MergedViewCreatePayload,
+  MergedViewDeletePayload,
+  MergedViewRecord,
+  MergedViewUpdatePayload,
+} from '../mergeCharts';
+import {
+  normalizeMergedViewList,
+  normalizeMergedViewRecord,
+} from '../mergedViewPersistence';
 
 export interface DesktopAuthStatus {
   hasUser: boolean;
@@ -42,6 +52,154 @@ export interface HospitalOpenRequest {
   gender: 'male' | 'female' | '';
   remark: string;
   visit: string;
+}
+
+export type SyncBindingState =
+  | 'unbound'
+  | 'preflight_pending'
+  | 'initializing'
+  | 'active'
+  | 'auth_expired'
+  | 'wiping';
+
+export type SyncLoginIntent = 'login' | 'rebind';
+export type SyncPreflightChoice = 'merge' | 'serverOnly' | 'cancel';
+export type SyncSettingKey = 'display_preferences';
+
+export interface SyncAccountInfo {
+  id: string | null;
+  label: string;
+  serverOrigin: string | null;
+  username?: string | null;
+  email?: string | null;
+}
+
+export interface SyncPendingRebindSummary {
+  newAccount: SyncAccountInfo;
+}
+
+export interface SyncStatus {
+  bound: boolean;
+  state: SyncBindingState;
+  serverOrigin: string | null;
+  serverAccountLabel: string | null;
+  deviceId: string | null;
+  lastSeq: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  hasLocalPassword: boolean;
+  pendingRebind: SyncPendingRebindSummary | null;
+  loginInProgress: boolean;
+}
+
+export interface SyncFailedItem {
+  id: string;
+  entity_type: 'patient' | 'chart' | 'app_setting' | string;
+  entity_id: string;
+  op: 'upsert' | 'delete' | string;
+  last_error_code: string | null;
+  last_error_msg: string | null;
+  updated_at: string | null;
+}
+
+export interface SyncEntityCounts {
+  patients: number;
+  charts: number;
+  app_settings: number;
+}
+
+export interface SyncPreflightSummary {
+  currentSeq: number;
+  localCounts: SyncEntityCounts;
+  serverCounts: SyncEntityCounts;
+  localOnly: SyncEntityCounts;
+  serverOnly: SyncEntityCounts;
+  bothSameId: SyncEntityCounts;
+  suspectedDuplicatePatients: {
+    count: number;
+    sampleRecordNos: string[];
+  };
+}
+
+export interface SyncInventoryCounts {
+  patients: number;
+  charts: number;
+  settings: number;
+  dirtyPatients: number;
+  dirtyCharts: number;
+  dirtySettings: number;
+  dirtyTotal: number;
+  pendingOutbox: number;
+  unreadConflicts: number;
+}
+
+export interface SyncConfirmPrepare {
+  token: string;
+  confirmText: string;
+  expiresAt: string;
+  counts: SyncInventoryCounts;
+}
+
+export interface SyncRebindPrepare extends SyncConfirmPrepare {
+  currentAccount: SyncAccountInfo;
+  newAccount: SyncAccountInfo;
+}
+
+export type SyncLoginResult =
+  | {
+      status: 'bound';
+      user: { id: string; username?: string; email?: string; [k: string]: unknown };
+      isNewBinding: boolean;
+    }
+  | {
+      status: 'needs_rebind';
+      currentAccount: SyncAccountInfo;
+      newAccount: SyncAccountInfo;
+    };
+
+export interface SyncEngineStatus extends SyncStatus {
+  syncing: boolean;
+  offline: boolean;
+  pendingCount: number;
+  failedPermanentCount: number;
+  failedPermanentItems?: SyncFailedItem[];
+  unreadConflicts: number;
+  nextRetryAt: string | null;
+  preflight: SyncPreflightSummary | null;
+}
+
+export interface SyncConflictItem {
+  id: string;
+  owner_id: string;
+  entity_type: 'patient' | 'chart' | 'app_setting' | string;
+  entity_id: string;
+  copy_entity_id: string | null;
+  patient_id: string | null;
+  winner: string | null;
+  resolution: string | null;
+  message: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface SyncDataChangedInfo {
+  source?: 'push_conflict' | 'snapshot' | 'pull' | 'preflight_reset' | 'rebind' | string;
+}
+
+export interface SyncUserSettingRow<T = unknown> {
+  owner_id: string;
+  key: string;
+  value: T;
+  value_json: string;
+  version: number;
+  base_version: number | null;
+  server_seq: number | null;
+  dirty: number;
+  dirty_fields: string | null;
+  local_rev: number;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PerioDesktopApi {
@@ -68,9 +226,58 @@ export interface PerioDesktopApi {
   chartsGet(id: string): Promise<ChartDetail>;
   chartsUpdate(id: string, payload: ChartUpdatePayload): Promise<ChartDetail>;
   chartsDelete(id: string): Promise<{ deleted: boolean }>;
+  // Merged views: same names/signatures as the api layer (camelCase
+  // record fields), backed by the local SQLite merged_views table.
+  // The mergedViews* spellings are the current preload names; wrappers
+  // below accept either until the contract is unified.
+  fetchMergedViews?: (patientId: string) => Promise<MergedViewRecord[]>;
+  createMergedView?: (
+    patientId: string,
+    payload: MergedViewCreatePayload
+  ) => Promise<MergedViewRecord>;
+  updateMergedView?: (
+    id: string,
+    payload: MergedViewUpdatePayload
+  ) => Promise<MergedViewRecord>;
+  deleteMergedView?: (
+    id: string,
+    payload?: MergedViewDeletePayload
+  ) => Promise<{ deleted: boolean }>;
+  mergedViewsList?: (patientId: string) => Promise<unknown>;
+  mergedViewsCreate?: (patientId: string, payload: unknown) => Promise<unknown>;
+  mergedViewsUpdate?: (id: string, payload: unknown) => Promise<unknown>;
+  mergedViewsDelete?: (id: string) => Promise<{ deleted: boolean }>;
   auditPatient(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
   auditChart(id: string, limit: number): Promise<{ items: AuditEventItem[] }>;
   auditRecord(id: string, action: string): Promise<{ recorded: boolean }>;
+  syncStatus(): Promise<SyncStatus>;
+  syncLogin(intent?: SyncLoginIntent): Promise<SyncLoginResult>;
+  syncCancelLogin(): Promise<{ ok: boolean; cancelled: boolean }>;
+  syncLogout(): Promise<{ ok: boolean }>;
+  syncGetServerUrl(): Promise<string>;
+  syncSetServerUrl(url: string): Promise<string>;
+  syncDiscardRebind(): Promise<{ ok: boolean; discarded: boolean }>;
+  syncGetSetting<T = unknown>(key: SyncSettingKey): Promise<SyncUserSettingRow<T> | null>;
+  syncSetSetting<T = unknown>(key: SyncSettingKey, value: T): Promise<SyncUserSettingRow<T> | null>;
+  syncNow(): Promise<SyncEngineStatus>;
+  syncEngineStatus(): Promise<SyncEngineStatus>;
+  syncConflicts(options?: { unreadOnly?: boolean; limit?: number }): Promise<SyncConflictItem[]>;
+  syncMarkConflictRead(id?: string): Promise<{ ok: boolean; updated: number }>;
+  syncRetryFailed(id?: string): Promise<{ ok: boolean; retried: number }>;
+  syncDiscardFailed(id?: string): Promise<{ ok: boolean; discarded: number }>;
+  syncPreflight(): Promise<SyncPreflightSummary | null>;
+  syncPreparePreflightReset(): Promise<SyncConfirmPrepare>;
+  syncResolvePreflight(
+    choice: SyncPreflightChoice,
+    options?: { token?: string; confirmText?: string }
+  ): Promise<{ ok: boolean; state: SyncBindingState }>;
+  syncPrepareRebind(): Promise<SyncRebindPrepare>;
+  syncConfirmRebind(
+    token: string,
+    confirmText: string
+  ): Promise<{ ok: boolean; state: SyncBindingState; bindingEpoch: number }>;
+  onSyncStatus(callback: (status: SyncEngineStatus) => void): () => void;
+  onSyncDataChanged(callback: (info: SyncDataChangedInfo) => void): () => void;
   consumePendingOpen(): Promise<HospitalOpenRequest | null>;
   onOpenPatient(callback: (request: HospitalOpenRequest) => void): () => void;
 }
@@ -146,6 +353,50 @@ export function updateChart(id: string, payload: ChartUpdatePayload): Promise<Ch
 
 export function deleteChart(id: string): Promise<{ deleted: boolean }> {
   return api().chartsDelete(id);
+}
+
+export async function fetchMergedViews(patientId: string): Promise<MergedViewRecord[]> {
+  const a = api();
+  const fn = a.fetchMergedViews ?? a.mergedViewsList;
+  if (!fn) throw new Error('桌面数据接口不可用：合并视图');
+  return normalizeMergedViewList(await fn(patientId));
+}
+
+export async function createMergedView(
+  patientId: string,
+  payload: MergedViewCreatePayload
+): Promise<MergedViewRecord> {
+  const a = api();
+  const fn = a.createMergedView ?? a.mergedViewsCreate;
+  if (!fn) throw new Error('桌面数据接口不可用：合并视图');
+  const record = normalizeMergedViewRecord(await fn(patientId, payload));
+  if (!record) throw new Error('创建合并视图失败：桌面端未返回合并视图');
+  return record;
+}
+
+export async function updateMergedView(
+  id: string,
+  payload: MergedViewUpdatePayload
+): Promise<MergedViewRecord> {
+  const a = api();
+  const fn = a.updateMergedView ?? a.mergedViewsUpdate;
+  if (!fn) throw new Error('桌面数据接口不可用：合并视图');
+  // The desktop store reads expected_version; camelCase is accepted for
+  // the other fields. Send both spellings of the version guard.
+  const wire = { ...payload, expected_version: payload.expectedVersion };
+  const record = normalizeMergedViewRecord(await fn(id, wire));
+  if (!record) throw new Error('更新合并视图失败：桌面端未返回合并视图');
+  return record;
+}
+
+export function deleteMergedView(
+  id: string,
+  payload?: MergedViewDeletePayload
+): Promise<{ deleted: boolean }> {
+  const a = api();
+  if (a.deleteMergedView) return a.deleteMergedView(id, payload);
+  if (a.mergedViewsDelete) return a.mergedViewsDelete(id);
+  throw new Error('桌面数据接口不可用：合并视图');
 }
 
 export function fetchPatientAudit(id: string): Promise<{ items: AuditEventItem[] }> {
@@ -307,4 +558,106 @@ export function onHospitalOpenPatient(
   callback: (request: HospitalOpenRequest) => void
 ): () => void {
   return api().onOpenPatient(callback);
+}
+
+export function syncStatus(): Promise<SyncStatus> {
+  return api().syncStatus();
+}
+
+export function syncLogin(intent?: SyncLoginIntent): Promise<SyncLoginResult> {
+  return api().syncLogin(intent);
+}
+
+export function syncCancelLogin(): Promise<{ ok: boolean; cancelled: boolean }> {
+  return api().syncCancelLogin();
+}
+
+export function syncLogout(): Promise<{ ok: boolean }> {
+  return api().syncLogout();
+}
+
+export function syncGetServerUrl(): Promise<string> {
+  return api().syncGetServerUrl();
+}
+
+export function syncSetServerUrl(url: string): Promise<string> {
+  return api().syncSetServerUrl(url);
+}
+
+export function syncDiscardRebind(): Promise<{ ok: boolean; discarded: boolean }> {
+  return api().syncDiscardRebind();
+}
+
+export function syncGetSetting<T = unknown>(
+  key: SyncSettingKey
+): Promise<SyncUserSettingRow<T> | null> {
+  return api().syncGetSetting<T>(key);
+}
+
+export function syncSetSetting<T = unknown>(
+  key: SyncSettingKey,
+  value: T
+): Promise<SyncUserSettingRow<T> | null> {
+  return api().syncSetSetting<T>(key, value);
+}
+
+export function syncNow(): Promise<SyncEngineStatus> {
+  return api().syncNow();
+}
+
+export function syncEngineStatus(): Promise<SyncEngineStatus> {
+  return api().syncEngineStatus();
+}
+
+export function syncConflicts(options?: {
+  unreadOnly?: boolean;
+  limit?: number;
+}): Promise<SyncConflictItem[]> {
+  return api().syncConflicts(options);
+}
+
+export function syncMarkConflictRead(id?: string): Promise<{ ok: boolean; updated: number }> {
+  return api().syncMarkConflictRead(id);
+}
+
+export function syncRetryFailed(id?: string): Promise<{ ok: boolean; retried: number }> {
+  return api().syncRetryFailed(id);
+}
+
+export function syncDiscardFailed(id?: string): Promise<{ ok: boolean; discarded: number }> {
+  return api().syncDiscardFailed(id);
+}
+
+export function syncPreflight(): Promise<SyncPreflightSummary | null> {
+  return api().syncPreflight();
+}
+
+export function syncPreparePreflightReset(): Promise<SyncConfirmPrepare> {
+  return api().syncPreparePreflightReset();
+}
+
+export function syncResolvePreflight(
+  choice: SyncPreflightChoice,
+  options?: { token?: string; confirmText?: string }
+): Promise<{ ok: boolean; state: SyncBindingState }> {
+  return api().syncResolvePreflight(choice, options);
+}
+
+export function syncPrepareRebind(): Promise<SyncRebindPrepare> {
+  return api().syncPrepareRebind();
+}
+
+export function syncConfirmRebind(
+  token: string,
+  confirmText: string
+): Promise<{ ok: boolean; state: SyncBindingState; bindingEpoch: number }> {
+  return api().syncConfirmRebind(token, confirmText);
+}
+
+export function onSyncStatus(callback: (status: SyncEngineStatus) => void): () => void {
+  return api().onSyncStatus(callback);
+}
+
+export function onSyncDataChanged(callback: (info: SyncDataChangedInfo) => void): () => void {
+  return api().onSyncDataChanged(callback);
 }

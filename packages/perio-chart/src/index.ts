@@ -1,24 +1,44 @@
 export {
+  KTW_MAX,
+  KTW_MIN,
   LOWER_TEETH_LEFT_TO_RIGHT,
   UPPER_TEETH_LEFT_TO_RIGHT,
   TOOTH_TYPE_CONFIG,
   UNCERTAIN_THRESHOLD,
   buildChartData,
+  calcAttachedGingiva,
   chartHasMeaningfulData,
   createDefaultChartData,
   createDefaultToothData,
   groupUncertainByTooth,
+  hasBopData,
+  hasKtwData,
+  hasPiData,
+  hasSupData,
+  hasToothBopData,
+  hasToothKtwData,
+  hasToothPiData,
+  hasToothSupData,
   isBlankTooth,
   isMolar,
+  isRightSideTooth,
   isUpperMolar,
+  siteDisplayOrder,
   mergeChartFillEmpty,
+  normalizeBleedingTriple,
+  normalizeBoolTriple,
+  normalizeKtw,
   normalizePlaque,
+  normalizeSuppurationTriple,
   plaqueBuccal,
   plaqueLingual,
 } from './types';
 export type {
+  BoolSiteValue,
+  BoolTriple,
   BuildChartDataOptions,
   ChartData,
+  PlaqueQuad,
   SiteTriple,
   SiteValue,
   ToothData,
@@ -35,8 +55,68 @@ export type {
   UseChartHistoryResult,
 } from './useChartHistory';
 export { PerioChartBoard } from './PerioChartBoard';
-export { ALL_PERIO_ITEMS, PERIO_ITEM_LABELS, normalizeVisibleItems } from './visibleItems';
+export { PERIO_MESSAGES, PerioI18nProvider, getToothTypeLabel, resolvePerioMessages, usePerioI18n } from './i18n';
+export type { PerioI18nValue, PerioLocale, PerioMessages } from './i18n';
+export {
+  ALL_PERIO_ITEMS,
+  DEFAULT_PERIO_ITEMS,
+  PERIO_ITEM_LABELS,
+  autoRevealDataItems,
+  isDefaultVisibleItems,
+  normalizeVisibleItems,
+} from './visibleItems';
 export type { PerioItem } from './visibleItems';
+export {
+  DEFAULT_ENTRY_METRIC_ORDER,
+  DEFAULT_ENTRY_ORDER,
+  ENTRY_ORDER_PRESETS,
+  buildEntryRankMap,
+  buildEntrySequence,
+  buildQuadrantRuns,
+  entryCellKey,
+  entryOrderEqual,
+  entryScopeFromEl,
+  findAdjacentEntry,
+  findNextSideEntry,
+  findNextToothEntry,
+  focusAdjacentEntry,
+  getOrderedQuadrantRunsPreview,
+  isEntryDisabled,
+  isEntryFilled,
+  matchEntryOrderPreset,
+  normalizeEntryOrder,
+  normalizeMetricOrder,
+} from './entrySequence';
+export type {
+  EntryCellKeyParts,
+  EntryOrderConfig,
+  EntryOrderPreset,
+  EntryOrderPresetId,
+  EntryQuadrantCode,
+  EntryScope,
+  EntryScreenDir,
+  EntrySide,
+  EntrySideFlow,
+  EntrySiteOrder,
+  EntryToothInternalOrder,
+} from './entrySequence';
+export { EntryOrderProvider, useEntryOrder } from './EntryOrderContext';
+export type { EntryOrderContextValue } from './EntryOrderContext';
+export { computeBopStats, computeKtwStats, computePiStats, computeSupStats } from './stats';
+export type {
+  BoolGroupStats,
+  BoolSideStats,
+  BopGroupStats,
+  BopStats,
+  KtwGroupStats,
+  KtwStats,
+  PiGroupStats,
+  PiStats,
+  SupGroupStats,
+  SupStats,
+} from './stats';
+export { KTW_CONFLICT_REVIEW_DIFF, mergeBoolSide, mergeKtwValue, mergePlaqueQuad, mergeSupSide } from './mergeRules';
+export type { BoolSideMergeOutcome, KtwMergeOutcome, PlaqueMergeOutcome, SupSideMergeOutcome } from './mergeRules';
 export { ToothColumn } from './ToothColumn';
 export { ToothSvg } from './ToothSvg';
 export type { ToothSvgProps } from './ToothSvg';
@@ -56,7 +136,7 @@ export {
   isToothSideRecorded,
   svgYToPixelY,
 } from './toothDepthLines';
-export type { DepthPoint, FurcationMarker, QuadrantDepthLines } from './toothDepthLines';
+export type { DepthPoint, FurcationMarker, QuadrantDepthLines, SupDot } from './toothDepthLines';
 export {
   getPdSeverity,
   getPdSeverityLevel,

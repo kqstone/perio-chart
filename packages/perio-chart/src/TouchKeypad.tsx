@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -14,84 +15,130 @@ import {
   type KeypadPlacement,
   type TouchKeypadContextValue,
 } from './touchKeypadLogic';
+import { usePerioI18n, type PerioMessages } from './i18n';
+import {
+  entryScopeFromEl,
+  findAdjacentEntry,
+  findNextSideEntry,
+} from './entrySequence';
+import { useEntryOrder } from './EntryOrderContext';
 
 const ROMAN = ['0', 'I', 'II', 'III', 'IV'];
+const KTW_VALUES = Array.from({ length: 16 }, (_, i) => i);
 
-function entryCells(): HTMLElement[] {
-  return Array.from(
-    document.querySelectorAll<HTMLElement>('[data-perio-entry="true"][tabindex]'),
-  ).filter((el) => el.tabIndex > 0 && !(el as HTMLInputElement).disabled);
-}
+const KeypadButton: React.FC<{
+  label: React.ReactNode;
+  onPress: () => void;
+  className?: string;
+  disabled?: boolean;
+  ariaLabel?: string;
+}> = ({ label, onPress, className, disabled, ariaLabel }) => (
+  <button
+    type="button"
+    tabIndex={-1}
+    className={`perio-keypad-key ${className ?? ''}`.trim()}
+    disabled={disabled}
+    aria-label={ariaLabel}
+    onPointerDown={(e) => e.preventDefault()}
+    onClick={onPress}
+  >
+    {label}
+  </button>
+);
 
-function neighbourCell(currentTabIndex: number | undefined, dir: 1 | -1): HTMLElement | null {
-  if (currentTabIndex == null) return null;
-  const cells = entryCells()
-    .filter((el) => (dir === 1 ? el.tabIndex > currentTabIndex : el.tabIndex < currentTabIndex))
-    .sort((a, b) => a.tabIndex - b.tabIndex);
-  return dir === 1 ? (cells[0] ?? null) : (cells[cells.length - 1] ?? null);
-}
-
-function displayValue(target: EntryTarget): string {
+function displayValue(target: EntryTarget, m: PerioMessages): string {
   const { kind, value } = target;
-  if (kind === 'bop' || kind === 'pi') return value ? '阳性' : '阴性';
-  if (value == null) return '空';
+  if (kind === 'bop' || kind === 'pi' || kind === 'sup') {
+    return value === true ? m.positive : value === false ? m.negative : m.unexamined;
+  }
+  if (value == null) return m.empty;
+  if (kind === 'ktw') return `${value} mm`;
   if (kind === 'mob' || kind === 'furc') return ROMAN[Number(value)] ?? String(value);
   return String(value);
 }
 
-const KIND_HINT: Record<EntryKind, string> = {
-  pd: '点数字录入并自动跳下一格；两位数先点 +10 再点个位',
-  gm: '点数字录入并自动跳下一格；负值先点「− 负」，两位数先点 +10',
-  bop: '点阳性 / 阴性录入并自动跳下一格',
-  pi: '点阳性 / 阴性录入并自动跳下一格',
-  mob: '点分级录入并自动跳下一格',
-  furc: '点分级录入并自动跳下一格',
-};
+const kindHint = (m: PerioMessages): Record<EntryKind, string> => ({
+  pd: m.hintPd,
+  gm: m.hintGm,
+  bop: m.hintBop,
+  sup: m.hintSup,
+  pi: m.hintPi,
+  mob: m.hintGrade,
+  furc: m.hintGrade,
+  ktw: m.hintKtw,
+});
 
 export const TouchKeypadProvider: React.FC<{
   /** False in read-only boards: tapping cells never opens the panel. */
   enabled?: boolean;
   children: React.ReactNode;
 }> = ({ enabled = true, children }) => {
+  const { messages: m } = usePerioI18n();
+  const { skipFilled } = useEntryOrder();
   const [target, setTarget] = useState<EntryTarget | null>(null);
   const [activeEl, setActiveEl] = useState<HTMLElement | null>(null);
   const [placement, setPlacement] = useState<KeypadPlacement>('bottom');
   const [plus10, setPlus10] = useState(false);
   const [negative, setNegative] = useState(false);
-  const [advancing, setAdvancing] = useState(false);
 
-  const panelHeight = () =>
-    document.querySelector<HTMLElement>('.perio-touch-keypad')?.offsetHeight ?? 190;
+  const enabledRef = useRef(enabled);
+  const targetRef = useRef<EntryTarget | null>(null);
+  const activeElRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const advancingRef = useRef(false);
+  const advanceTimerRef = useRef<number | null>(null);
+  const suppressNextSyncMeasureRef = useRef(false);
+
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
+
+  useEffect(() => () => {
+    if (advanceTimerRef.current != null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+  }, []);
+
+  const panelHeight = useCallback(
+    () => panelRef.current?.offsetHeight ?? 190,
+    [],
+  );
 
   const placeFor = useCallback((el: HTMLElement) => {
     setPlacement(decideKeypadPlacement(el.getBoundingClientRect(), window.innerHeight, panelHeight()));
-  }, []);
+  }, [panelHeight]);
 
   const activate = useCallback((next: EntryTarget, el: HTMLElement) => {
-    if (!enabled) return;
+    if (!enabledRef.current) return;
+    activeElRef.current = el;
+    targetRef.current = next;
     setActiveEl(el);
     setPlus10(false);
     setNegative(false);
     setTarget(next);
     placeFor(el);
-  }, [enabled, placeFor]);
+  }, [placeFor]);
 
   const syncIfOpen = useCallback((next: EntryTarget, el: HTMLElement) => {
-    if (!enabled || !target) return;
+    if (!enabledRef.current || !targetRef.current) return;
+    activeElRef.current = el;
+    targetRef.current = next;
     setActiveEl(el);
     setPlus10(false);
     setNegative(false);
     setTarget(next);
-    placeFor(el);
-  }, [enabled, target, placeFor]);
+    if (!suppressNextSyncMeasureRef.current) {
+      placeFor(el);
+    }
+  }, [placeFor]);
 
   const close = useCallback(() => {
+    targetRef.current = null;
+    activeElRef.current = null;
     setTarget(null);
     setActiveEl(null);
   }, []);
-
-  // Read-only flip while open: the board keys this provider by readOnly,
-  // so losing the edit lock remounts it and the panel closes.
 
   // Keep the panel off the active row while scrolling / resizing.
   useEffect(() => {
@@ -133,73 +180,107 @@ export const TouchKeypadProvider: React.FC<{
     };
   }, [target, close]);
 
-  const move = useCallback((dir: 1 | -1) => {
-    if (!target) return;
-    const next = neighbourCell(target.tabIndex, dir);
+  const focusCell = useCallback((next: HTMLElement | null, dir: 1 | -1) => {
     if (!next) {
-      if (dir === 1) close(); // entered past the last cell: done
+      if (dir === 1) close();
       return;
     }
-    // preventScroll: placement logic keeps the row visible; the browser's
-    // focus scroll would happily park the cell under the fixed panel.
-    next.focus({ preventScroll: true });
+    suppressNextSyncMeasureRef.current = true;
+    try {
+      next.focus({ preventScroll: true });
+    } finally {
+      suppressNextSyncMeasureRef.current = false;
+    }
     const rect = next.getBoundingClientRect();
     const panelH = panelHeight();
     const place = decideKeypadPlacement(rect, window.innerHeight, panelH);
     setPlacement(place);
-    // If the cell is outside the strip not covered by the panel, scroll
-    // just enough to bring it into that strip.
     const safeTop = place === 'top' ? panelH + 20 : 8;
     const safeBottom = place === 'bottom' ? window.innerHeight - panelH - 20 : window.innerHeight - 8;
     if (rect.top < safeTop) window.scrollBy(0, rect.top - safeTop);
     else if (rect.bottom > safeBottom) window.scrollBy(0, rect.bottom - safeBottom);
-    // The focus handler (syncIfOpen) retargets the panel to the new cell.
-  }, [target, close]);
+  }, [close, panelHeight]);
+
+  const move = useCallback((dir: 1 | -1, respectSkipFilled = false) => {
+    const current = targetRef.current;
+    if (!current) return;
+    const scope = entryScopeFromEl(activeElRef.current);
+    focusCell(
+      findAdjacentEntry(current.tabIndex, dir, scope, {
+        skipFilled: respectSkipFilled && skipFilled,
+      }),
+      dir,
+    );
+  }, [focusCell, skipFilled]);
+
+  const scheduleAdvance = useCallback((fn: () => void) => {
+    if (advanceTimerRef.current != null) {
+      window.clearTimeout(advanceTimerRef.current);
+    }
+    advanceTimerRef.current = window.setTimeout(() => {
+      advanceTimerRef.current = null;
+      advancingRef.current = false;
+      fn();
+    }, 0);
+  }, []);
 
   const commitAndAdvance = useCallback((value: EntryValue) => {
-    if (!target || advancing) return;
-    setAdvancing(true);
-    target.commit(value);
-    setTarget({ ...target, value });
-    // Advance after React re-renders with the new data, so the next
-    // cell's commit closure captures fresh tooth values (advancing in
-    // the same tick would let a same-tooth next site overwrite this one).
-    window.setTimeout(() => {
-      setAdvancing(false);
-      move(1);
-    }, 0);
-  }, [target, advancing, move]);
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.commit(value);
+    const updated = { ...current, value };
+    targetRef.current = updated;
+    setTarget(updated);
+    scheduleAdvance(() => move(1, true));
+  }, [move, scheduleAdvance]);
 
   const commitStay = useCallback((value: EntryValue) => {
-    if (!target) return;
-    target.commit(value);
-    setTarget({ ...target, value });
-  }, [target]);
+    const current = targetRef.current;
+    if (!current) return;
+    current.commit(value);
+    const updated = { ...current, value };
+    targetRef.current = updated;
+    setTarget(updated);
+  }, []);
 
   const contextValue = useMemo<TouchKeypadContextValue>(
     () => ({ enabled, activate, syncIfOpen, close }),
     [enabled, activate, syncIfOpen, close],
   );
 
-  const keyButton = (
-    label: React.ReactNode,
-    onPress: () => void,
-    opts: { className?: string; disabled?: boolean; ariaLabel?: string } = {},
-  ) => (
-    <button
-      type="button"
-      tabIndex={-1}
-      className={`perio-keypad-key ${opts.className ?? ''}`.trim()}
-      disabled={opts.disabled}
-      aria-label={opts.ariaLabel}
-      // Keep focus on the entry cell so its outline stays and the physical
-      // keyboard keeps working while the panel is open.
-      onPointerDown={(e) => e.preventDefault()}
-      onClick={onPress}
-    >
-      {label}
-    </button>
-  );
+  const handleMarkBopAndSup = useCallback(() => {
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.onMarkBopAndSup?.();
+    const updated = { ...current, value: true };
+    targetRef.current = updated;
+    setTarget(updated);
+    scheduleAdvance(() => move(1, true));
+  }, [move, scheduleAdvance]);
+
+  const handleNoSupAndNext = useCallback(() => {
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.onNoSupAndNext?.();
+    scheduleAdvance(() => {
+      const latest = targetRef.current;
+      focusCell(findNextSideEntry(latest?.tabIndex, activeElRef.current, 'sup'), 1);
+    });
+  }, [focusCell, scheduleAdvance]);
+
+  const handleClearSide = useCallback(() => {
+    const current = targetRef.current;
+    if (!current || advancingRef.current) return;
+    advancingRef.current = true;
+    current.onClearSide?.();
+    const updated = { ...current, value: null };
+    targetRef.current = updated;
+    setTarget(updated);
+    scheduleAdvance(() => move(1, true));
+  }, [move, scheduleAdvance]);
 
   let keys: React.ReactNode = null;
   if (target) {
@@ -209,41 +290,143 @@ export const TouchKeypadProvider: React.FC<{
         <>
           <div className="perio-keypad-digits">
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d) => (
-              <React.Fragment key={d}>
-                {keyButton(String(d), () => {
+              <KeypadButton
+                key={d}
+                label={String(d)}
+                onPress={() => {
                   commitAndAdvance(touchDigitValue(kind, d, plus10, negative));
                   setPlus10(false);
                   setNegative(false);
-                })}
-              </React.Fragment>
+                }}
+              />
             ))}
-            {keyButton('+10', () => setPlus10((v) => !v), {
-              className: `perio-keypad-plus10 ${plus10 ? 'is-on' : ''}`,
-            })}
-            {keyButton('− 负', () => setNegative((v) => !v), {
-              className: `perio-keypad-negative ${negative ? 'is-on' : ''}`,
-              disabled: kind === 'pd',
-              ariaLabel: kind === 'pd' ? '负号（PD 不可用）' : '负号切换',
-            })}
+            <KeypadButton
+              label="+10"
+              className={`perio-keypad-plus10 ${plus10 ? 'is-on' : ''}`}
+              onPress={() => setPlus10((v) => !v)}
+            />
+            <KeypadButton
+              label={m.negativeButton}
+              className={`perio-keypad-negative ${negative ? 'is-on' : ''}`}
+              disabled={kind === 'pd'}
+              ariaLabel={kind === 'pd' ? m.negativeUnavailablePd : m.negativeToggle}
+              onPress={() => setNegative((v) => !v)}
+            />
           </div>
           <div className="perio-keypad-actions">
-            {keyButton('清空', () => commitAndAdvance(null))}
-            {keyButton('⌫ 退格', () => commitStay(null))}
-            {keyButton('下一格 ›', () => move(1), { className: 'perio-keypad-next' })}
+            <KeypadButton label={m.clear} onPress={() => commitAndAdvance(null)} />
+            <KeypadButton label={m.backspace} onPress={() => commitStay(null)} />
+            <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
           </div>
         </>
       );
-    } else if (kind === 'bop' || kind === 'pi') {
+    } else if (kind === 'ktw') {
+      keys = (
+        <>
+          <div className="perio-keypad-ktw-grid">
+            {KTW_VALUES.map((v) => (
+              <KeypadButton
+                key={v}
+                label={v === 0 ? '0 mm' : String(v)}
+                className={[
+                  value === v ? 'is-on' : '',
+                  v === 0 ? 'perio-keypad-ktw-zero' : v < 2 ? 'perio-keypad-ktw-low' : '',
+                ].filter(Boolean).join(' ')}
+                ariaLabel={v === 0 ? m.ktwZeroWarning : `${v} mm`}
+                onPress={() => commitAndAdvance(v)}
+              />
+            ))}
+          </div>
+          <div className="perio-keypad-actions">
+            <KeypadButton
+              label={m.clear}
+              className={value == null ? 'perio-keypad-clear-on' : ''}
+              ariaLabel={m.ktwUnrecorded}
+              onPress={() => commitAndAdvance(null)}
+            />
+            <KeypadButton label={m.backspace} onPress={() => commitStay(null)} />
+            <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
+          </div>
+        </>
+      );
+    } else if (kind === 'sup') {
       keys = (
         <div className="perio-keypad-choices">
-          {keyButton('阳性', () => commitAndAdvance(true), {
-            className: `perio-keypad-positive ${value === true ? 'is-on' : ''}`,
-          })}
-          {keyButton('阴性', () => commitAndAdvance(false), {
-            className: `perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`,
-          })}
-          {keyButton('清空', () => commitAndAdvance(false))}
-          {keyButton('下一格 ›', () => move(1), { className: 'perio-keypad-next' })}
+          <KeypadButton
+            label={m.positive}
+            className={`perio-keypad-sup-positive ${value === true ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(true)}
+          />
+          <KeypadButton
+            label={m.negative}
+            className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(false)}
+          />
+          {target.onMarkBopAndSup ? (
+            <KeypadButton
+              label={m.markBopSup}
+              className="perio-keypad-bop-sup"
+              onPress={handleMarkBopAndSup}
+            />
+          ) : null}
+          {target.onNoSupAndNext ? (
+            <KeypadButton
+              label={m.supNoAndNext}
+              onPress={handleNoSupAndNext}
+            />
+          ) : null}
+          {target.onClearSide ? (
+            <KeypadButton
+              label={m.clearSide}
+              className={value == null ? 'perio-keypad-clear-on' : ''}
+              onPress={handleClearSide}
+            />
+          ) : null}
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
+        </div>
+      );
+    } else if (kind === 'bop') {
+      keys = (
+        <div className="perio-keypad-choices">
+          <KeypadButton
+            label={m.positive}
+            className={`perio-keypad-positive ${value === true ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(true)}
+          />
+          <KeypadButton
+            label={m.negative}
+            className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(false)}
+          />
+          {target.onClearSide ? (
+            <KeypadButton
+              label={m.clearSide}
+              className={value == null ? 'perio-keypad-clear-on' : ''}
+              onPress={handleClearSide}
+            />
+          ) : null}
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
+        </div>
+      );
+    } else if (kind === 'pi') {
+      keys = (
+        <div className="perio-keypad-choices">
+          <KeypadButton
+            label={m.positive}
+            className={`perio-keypad-positive ${value === true ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(true)}
+          />
+          <KeypadButton
+            label={m.negative}
+            className={`perio-keypad-negative-choice ${value === false ? 'is-on' : ''}`}
+            onPress={() => commitAndAdvance(false)}
+          />
+          <KeypadButton
+            label={m.clear}
+            className={value == null ? 'perio-keypad-clear-on' : ''}
+            onPress={() => commitAndAdvance(null)}
+          />
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );
     } else {
@@ -251,16 +434,19 @@ export const TouchKeypadProvider: React.FC<{
       keys = (
         <div className="perio-keypad-choices">
           {ROMAN.slice(0, maxGrade + 1).map((roman, grade) => (
-            <React.Fragment key={roman}>
-              {keyButton(roman, () => commitAndAdvance(grade), {
-                className: value === grade ? 'is-on' : '',
-              })}
-            </React.Fragment>
+            <KeypadButton
+              key={roman}
+              label={roman}
+              className={value === grade ? 'is-on' : ''}
+              onPress={() => commitAndAdvance(grade)}
+            />
           ))}
-          {keyButton('清空', () => commitAndAdvance(null), {
-            className: value == null ? 'perio-keypad-clear-on' : '',
-          })}
-          {keyButton('下一格 ›', () => move(1), { className: 'perio-keypad-next' })}
+          <KeypadButton
+            label={m.clear}
+            className={value == null ? 'perio-keypad-clear-on' : ''}
+            onPress={() => commitAndAdvance(null)}
+          />
+          <KeypadButton label={m.nextCell} className="perio-keypad-next" onPress={() => move(1)} />
         </div>
       );
     }
@@ -271,19 +457,20 @@ export const TouchKeypadProvider: React.FC<{
       {children}
       {target && (
         <div
+          ref={panelRef}
           className={`perio-touch-keypad perio-touch-keypad-${placement}`}
           role="group"
-          aria-label={`触摸录入键盘 ${target.label}`}
+          aria-label={`${m.keypadAria} ${target.label}`}
         >
           <div className="perio-keypad-head">
             <span className="perio-keypad-title">
-              正在录入 <strong>{target.label}</strong>
+              {m.entering} <strong>{target.label}</strong>
             </span>
-            <span className="perio-keypad-current">{displayValue(target)}</span>
-            <span className="perio-keypad-hint">{KIND_HINT[target.kind]}</span>
+            <span className="perio-keypad-current">{displayValue(target, m)}</span>
+            <span className="perio-keypad-hint">{kindHint(m)[target.kind]}</span>
             <span className="perio-keypad-head-actions">
-              {keyButton('‹ 上一格', () => move(-1), { className: 'perio-keypad-nav' })}
-              {keyButton('×', close, { className: 'perio-keypad-close', ariaLabel: '关闭键盘' })}
+              <KeypadButton label={m.prevCell} className="perio-keypad-nav" onPress={() => move(-1)} />
+              <KeypadButton label="×" className="perio-keypad-close" ariaLabel={m.closeKeypad} onPress={close} />
             </span>
           </div>
           {keys}

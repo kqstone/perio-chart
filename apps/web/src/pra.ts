@@ -1,4 +1,17 @@
-import { normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
+import {
+  computeBopStats,
+  computeKtwStats,
+  computePiStats,
+  computeSupStats,
+  normalizeBoolTriple,
+  normalizeVisibleItems,
+  type BopStats,
+  type ChartData,
+  type KtwStats,
+  type PerioItem,
+  type PiStats,
+  type SupStats,
+} from '@kqstone/perio-chart';
 
 /**
  * Per-exam statistics and PRA (Lang & Tonetti 2003) for the
@@ -34,16 +47,54 @@ export interface ExamStats {
   /** Missing teeth out of 28 (third molars excluded), for PRA. */
   toothLoss28: number;
   bopSites: number;
-  bopPercent: number;
+  /** Whole-number percentage over examined BOP sites; null when unexamined. */
+  bopPercent: number | null;
   pdMean: number;
   pd4Plus: number;
   pd5Plus: number;
   pd6Plus: number;
-  plaquePercent: number;
+  /** Whole-number percentage over examined PI sites; null when unexamined. */
+  plaquePercent: number | null;
   recMax: number;
   mobilityTeeth: number;
   furcationTeeth: number;
+  /** Recorded PD sites and the four severity bands (green/yellow/light/dark). */
+  pdSites: number;
+  pdDistribution: [number, number, number, number];
+  bopTotalSites: number;
+  plaqueSites: number;
+  plaqueTotalSites: number;
+  /** Where recMax was seen, e.g. 16 颊侧; empty when none recorded. */
+  recMaxLabel: string;
+  /** Simplified PSR sextants in display order; score null = X (all missing). */
+  psrSextants: Array<{ score: number | null; asterisk: boolean }>;
+  /** Highest sextant score; standard PSR has no total or risk grade. */
+  psrMax: number | null;
+  /** Detailed BOP statistics (denominator = examined sides only). */
+  bop: BopStats;
+  /** Detailed PI / PCR statistics (denominator = examined sites only). */
+  pi: PiStats;
+  /** Supplementary KTW (KMW for implants) statistics; does not alter PRA/PSR. */
+  ktw: KtwStats;
+  /** Supplementary SUP statistics; does not alter PRA/PSR. */
+  sup: SupStats;
 }
+
+// Standard PSR sextants (third molars excluded), display order:
+// upper right / upper anterior / upper left, then lower right /
+// lower anterior / lower left.
+const PSR_SEXTANTS: number[][] = [
+  [17, 16, 15, 14],
+  [13, 12, 11, 21, 22, 23],
+  [24, 25, 26, 27],
+  [47, 46, 45, 44],
+  [43, 42, 41, 31, 32, 33],
+  [34, 35, 36, 37],
+];
+
+// A sextant with a single remaining tooth is scored with the adjacent
+// sextant (PSR rule) and shown as X itself.
+const PSR_ADJACENT = [1, 0, 1, 4, 3, 4];
 
 const WISDOM_TEETH = new Set(['18', '28', '38', '48']);
 
@@ -51,14 +102,14 @@ export function computeExamStats(data: ChartData): ExamStats {
   let probableTeeth = 0;
   let missingTeeth = 0;
   let toothLoss28 = 0;
-  let bopSites = 0;
   let pdSum = 0;
   let pdSites = 0;
   let pd4Plus = 0;
   let pd5Plus = 0;
   let pd6Plus = 0;
-  let plaqueSurfaces = 0;
+  const pdDistribution: [number, number, number, number] = [0, 0, 0, 0];
   let recMax = 0;
+  let recMaxLabel = '';
   let mobilityTeeth = 0;
   let furcationTeeth = 0;
 
@@ -70,43 +121,101 @@ export function computeExamStats(data: ChartData): ExamStats {
     }
     if (tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
     probableTeeth += 1;
-    for (const v of [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual]) {
-      if (v == null) continue; // blank is not a measured 0
+    const pdAll = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual];
+    const bopB = normalizeBoolTriple(tooth.bleeding_buccal);
+    const bopL = normalizeBoolTriple(tooth.bleeding_lingual);
+    const bopAll = [...(bopB ?? [false, false, false]), ...(bopL ?? [false, false, false])];
+    pdAll.forEach((v, i) => {
+      if (v == null) return; // blank is not a measured 0
       pdSum += v;
       pdSites += 1;
       if (v >= 4) pd4Plus += 1;
       if (v >= 5) pd5Plus += 1;
       if (v >= 6) pd6Plus += 1;
-    }
-    for (const b of [...tooth.bleeding_buccal, ...tooth.bleeding_lingual]) {
-      if (b) bopSites += 1;
-    }
-    for (const p of tooth.plaque ?? []) {
-      if (p) plaqueSurfaces += 1;
-    }
-    for (const r of [...tooth.recession_buccal, ...tooth.recession_lingual]) {
-      if (r != null && r > recMax) recMax = r;
-    }
+      if (v >= 6) pdDistribution[3] += 1;
+      else if (v === 5) pdDistribution[2] += 1;
+      else if (v === 4 && bopAll[i]) pdDistribution[1] += 1;
+      else pdDistribution[0] += 1;
+    });
+    tooth.recession_buccal.forEach((r) => {
+      if (r != null && r > recMax) { recMax = r; recMaxLabel = `${fdi} 颊侧`; }
+    });
+    tooth.recession_lingual.forEach((r) => {
+      if (r != null && r > recMax) { recMax = r; recMaxLabel = `${fdi} 舌侧`; }
+    });
     if ((tooth.mobility ?? 0) >= 1) mobilityTeeth += 1;
     const furcation = tooth.tooth_type === 'implant' ? [] : [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
     if (furcation.some((g) => (g ?? 0) >= 1)) furcationTeeth += 1;
   }
 
-  const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
+  // Simplified PSR: calculus (score 2) is not collected, so sextants score
+  // 0/1/3/4/X from PD+BOP; * flags furcation/mobility >= II or GM >= 3.
+  const sextantRaw = PSR_SEXTANTS.map((teeth) => {
+    let score: number | null = null;
+    let asterisk = false;
+    let present = 0;
+    for (const fdi of teeth) {
+      const tooth = data[String(fdi)];
+      if (!tooth || tooth.tooth_type === 'missing' || tooth.tooth_type === 'bridge' || tooth.tooth_type === 'removable') continue;
+      present += 1;
+      const pds = [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual].filter(
+        (v): v is number => v != null
+      );
+      if (pds.length === 0) continue;
+      const maxPd = Math.max(...pds);
+      const bop = [
+        ...(tooth.bleeding_buccal ?? []),
+        ...(tooth.bleeding_lingual ?? []),
+      ].some(Boolean);
+      const toothScore = maxPd >= 6 ? 4 : maxPd >= 4 ? 3 : bop ? 1 : 0;
+      score = score == null ? toothScore : Math.max(score, toothScore);
+      const furc = tooth.tooth_type === 'implant' ? [] : [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
+      const gm = [...tooth.recession_buccal, ...tooth.recession_lingual].some((r) => (r ?? 0) >= 3);
+      if ((tooth.mobility ?? 0) >= 2 || furc.some((g) => (g ?? 0) >= 2) || gm) asterisk = true;
+    }
+    return { score, asterisk, present };
+  });
+  const psrSextants = sextantRaw.map((s) => ({ score: s.score, asterisk: s.asterisk }));
+  sextantRaw.forEach((s, i) => {
+    if (s.present !== 1) return;
+    const target = psrSextants[PSR_ADJACENT[i]];
+    if (s.score != null) {
+      target.score = target.score == null ? s.score : Math.max(target.score, s.score);
+    }
+    if (s.asterisk) target.asterisk = true;
+    psrSextants[i] = { score: null, asterisk: false };
+  });
+  const psrScores = psrSextants.map((s) => s.score).filter((s): s is number => s != null);
+  const psrMax = psrScores.length ? Math.max(...psrScores) : null;
+
+  const bopStats = computeBopStats(data);
+  const piStats = computePiStats(data);
   return {
     probableTeeth,
     missingTeeth,
     toothLoss28,
-    bopSites,
-    bopPercent: pct(bopSites, probableTeeth * 6),
+    bopSites: bopStats.positiveSites,
+    bopPercent: bopStats.percent != null ? Math.round(bopStats.percent) : null,
     pdMean: pdSites > 0 ? Math.round((pdSum / pdSites) * 10) / 10 : 0,
     pd4Plus,
     pd5Plus,
     pd6Plus,
-    plaquePercent: pct(plaqueSurfaces, probableTeeth * 4),
+    plaquePercent: piStats.percent != null ? Math.round(piStats.percent) : null,
     recMax,
     mobilityTeeth,
     furcationTeeth,
+    pdSites,
+    pdDistribution,
+    bopTotalSites: bopStats.totalSites,
+    plaqueSites: piStats.positiveSites,
+    plaqueTotalSites: piStats.totalSites,
+    recMaxLabel,
+    psrSextants,
+    psrMax,
+    bop: bopStats,
+    pi: piStats,
+    ktw: computeKtwStats(data),
+    sup: computeSupStats(data),
   };
 }
 
@@ -169,8 +278,15 @@ export function computePra(
     {
       key: 'bop',
       label: 'BOP',
-      value: visible.has('bop') ? `${stats.bopPercent}%` : '未录入',
-      level: visible.has('bop') ? levelOf(stats.bopPercent, 10, 25) : null,
+      value: !visible.has('bop')
+        ? '未录入'
+        : stats.bopPercent == null
+          ? '未检查'
+          : `${stats.bopPercent}%`,
+      level:
+        visible.has('bop') && stats.bopPercent != null
+          ? levelOf(stats.bopPercent, 10, 25)
+          : null,
     },
     {
       key: 'pockets',

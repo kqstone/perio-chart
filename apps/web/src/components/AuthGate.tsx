@@ -7,24 +7,14 @@ import {
   Divider,
   Dropdown,
   Input,
-  Modal,
   Space,
   Spin,
-  Switch,
-  Table,
   Tabs,
-  Tag,
 } from 'antd';
 import { LogoutOutlined, SettingOutlined, UserOutlined } from '@ant-design/icons';
 import {
-  adminApproveUser,
-  adminPatchUser,
-  adminRejectUser,
-  adminResetPassword,
   changePassword,
   deleteDesktopUser,
-  fetchAdminSettings,
-  fetchAdminUsers,
   fetchAuthConfig,
   fetchMe,
   fetchSsoStatus,
@@ -35,11 +25,13 @@ import {
   ssoCreateAccount,
   ssoFinish,
   ssoStart,
-  updateAdminSettings,
-  type AdminSettings,
+  syncGetSetting,
+  syncSetSetting,
   type AuthConfig,
   type AuthUser,
   type SsoBindRequired,
+  type SyncConflictItem,
+  type SyncDataChangedInfo,
 } from '../api';
 import {
   SSO_AUTO_FLAG,
@@ -57,15 +49,31 @@ import {
   type AccountUser,
 } from '@kqstone/account-ui-react';
 import { accountClient, getAuthToken, setAuthToken } from '../api/accountClient';
-import { AdminAuditTabs } from './AdminAudit';
 import DesktopUserGate from './DesktopUserGate';
+import { adminRedirectTarget } from './roleRedirect';
 import SettingsPage from './SettingsPage';
+import {
+  DesktopAccountSyncRow,
+  DesktopDeveloperSettings,
+  DesktopSyncOverlay,
+  SyncStatusBar,
+} from './DesktopSync';
+import { useDesktopSync, type DesktopSyncController } from './useDesktopSync';
+import { normalizeDisplayPreferences, preferencesEqual } from './desktopSyncHelpers';
 import {
   DEFAULT_PREFERENCES,
   loadPreferences,
   savePreferences,
   type DisplayPreferences,
 } from '../preferences';
+
+export interface DesktopSyncCallbacks {
+  onDataChanged?: (info: SyncDataChangedInfo) => void;
+  onNavigateConflict?: (
+    conflict: SyncConflictItem,
+    target: 'original' | 'copy'
+  ) => Promise<void> | void;
+}
 
 const CONSENT_TEXT = (
   <>
@@ -94,197 +102,31 @@ function LegalLinks() {
   );
 }
 
-const STATUS_TAGS: Record<AuthUser['approval_status'], { color: string; label: string }> = {
-  pending: { color: 'gold', label: '待审批' },
-  approved: { color: 'green', label: '已通过' },
-  rejected: { color: 'red', label: '已拒绝' },
-};
-
-function AdminPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { message, modal } = AntdApp.useApp();
-  const [status, setStatus] = useState('pending');
-  const [users, setUsers] = useState<AuthUser[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [settings, setSettings] = useState<AdminSettings | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [list, cfg] = await Promise.all([fetchAdminUsers(status), fetchAdminSettings()]);
-      setUsers(list.items);
-      setSettings(cfg);
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '加载用户失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [message, status]);
-
-  useEffect(() => {
-    if (open) void load();
-  }, [load, open]);
-
-  const act = async (fn: () => Promise<unknown>, okText: string) => {
-    try {
-      await fn();
-      message.success(okText);
-      await load();
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '操作失败');
-    }
-  };
-
-  const resetPassword = (user: AuthUser) => {
-    let password = '';
-    modal.confirm({
-      title: `重置 ${user.username} 的密码`,
-      content: (
-        <Input.Password
-          placeholder="新密码（至少 8 位）"
-          onChange={(e) => {
-            password = e.target.value;
-          }}
-        />
-      ),
-      onOk: () => act(() => adminResetPassword(user.id, password), '密码已重置'),
-    });
-  };
-
-  const toggleSetting = async (patch: Partial<AdminSettings>) => {
-    try {
-      setSettings(await updateAdminSettings(patch));
-      message.success('设置已保存');
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存设置失败');
-    }
-  };
-
-  return (
-    <Modal title="管理" open={open} onCancel={onClose} footer={null} width={960}>
-      <Tabs
-        items={[
-          {
-            key: 'users',
-            label: '用户管理',
-            children: (
-              <>
-      {settings ? (
-        <Space size="large" style={{ marginBottom: 16 }}>
-          <span>
-            开放注册{' '}
-            <Switch
-              checked={settings.allowRegister}
-              onChange={(v) => void toggleSetting({ allowRegister: v })}
-            />
-          </span>
-          <span>
-            新注册需审批{' '}
-            <Switch
-              checked={settings.requireApproval}
-              onChange={(v) => void toggleSetting({ requireApproval: v })}
-            />
-          </span>
-        </Space>
-      ) : null}
-      <Tabs
-        activeKey={status}
-        onChange={setStatus}
-        items={[
-          { key: 'pending', label: '待审批' },
-          { key: 'approved', label: '已通过' },
-          { key: 'rejected', label: '已拒绝' },
-          { key: 'all', label: '全部' },
-        ]}
-      />
-      <Table<AuthUser>
-        rowKey="id"
-        loading={loading}
-        dataSource={users}
-        pagination={false}
-        columns={[
-          { title: '用户名', dataIndex: 'username' },
-          { title: '邮箱', dataIndex: 'email' },
-          {
-            title: '状态',
-            render: (_, u) => (
-              <Space>
-                <Tag color={STATUS_TAGS[u.approval_status].color}>
-                  {STATUS_TAGS[u.approval_status].label}
-                </Tag>
-                {u.is_admin ? <Tag color="teal">管理员</Tag> : null}
-                {!u.is_active ? <Tag color="default">已禁用</Tag> : null}
-              </Space>
-            ),
-          },
-          {
-            title: '操作',
-            render: (_, u) => (
-              <Space wrap>
-                {u.approval_status !== 'approved' ? (
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={() => void act(() => adminApproveUser(u.id), '已通过审批')}
-                  >
-                    通过
-                  </Button>
-                ) : null}
-                {u.approval_status === 'pending' ? (
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => void act(() => adminRejectUser(u.id), '已拒绝')}
-                  >
-                    拒绝
-                  </Button>
-                ) : null}
-                <Button
-                  size="small"
-                  onClick={() =>
-                    void act(
-                      () => adminPatchUser(u.id, { is_active: !u.is_active }),
-                      u.is_active ? '已禁用' : '已启用'
-                    )
-                  }
-                >
-                  {u.is_active ? '禁用' : '启用'}
-                </Button>
-                <Button size="small" onClick={() => resetPassword(u)}>
-                  重置密码
-                </Button>
-              </Space>
-            ),
-          },
-        ]}
-      />
-              </>
-            ),
-          },
-          { key: 'audit', label: '审计日志', children: <AdminAuditTabs /> },
-        ]}
-      />
-    </Modal>
-  );
-}
-
 function UserMenu({
   user,
   preferences,
   onPreferencesChange,
   onLogout,
   onUserChange,
+  onRequestChangePassword,
+  desktopSync,
 }: {
   user: AuthUser;
   preferences: DisplayPreferences;
   onPreferencesChange: (prefs: DisplayPreferences) => void;
   onLogout: () => void;
   onUserChange: (user: AuthUser) => void;
+  onRequestChangePassword?: () => void;
+  desktopSync?: DesktopSyncController;
 }) {
   const { message, modal } = AntdApp.useApp();
-  const [adminOpen, setAdminOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const openChangePassword = () => {
+    if (onRequestChangePassword) {
+      onRequestChangePassword();
+      return;
+    }
     let current = '';
     let next = '';
     let confirm = '';
@@ -406,16 +248,6 @@ function UserMenu({
                   },
                 ]
               : []),
-            ...(user.is_admin
-              ? [
-                  {
-                    key: 'admin',
-                    label: '用户管理',
-                    icon: <SettingOutlined />,
-                    onClick: () => setAdminOpen(true),
-                  },
-                ]
-              : []),
             ...(isDesktopApp
               ? []
               : [
@@ -431,16 +263,18 @@ function UserMenu({
       >
         <Button icon={<UserOutlined />}>{user.username}</Button>
       </Dropdown>
-      {user.is_admin ? <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} /> : null}
       {settingsOpen ? (
         <SettingsPage
           username={user.username}
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
           onClose={() => setSettingsOpen(false)}
+          developerContent={
+            desktopSync ? <DesktopDeveloperSettings controller={desktopSync} /> : undefined
+          }
           accountContent={
             isDesktopApp ? (
-              <Space direction="vertical" size="middle">
+              <Space direction="vertical" size="middle" style={{ width: '100%' }}>
                 <span style={{ color: '#475569', fontSize: 13 }}>
                   本地用户「{user.username}」
                   {user.has_password ? '已设置密码，登录时需输入密码。' : '未设置密码，点击即可登录。'}
@@ -448,6 +282,12 @@ function UserMenu({
                 <Button onClick={openChangePassword}>
                   {user.has_password ? '修改密码' : '设置密码'}
                 </Button>
+                {desktopSync ? (
+                  <>
+                    <Divider style={{ margin: '4px 0' }} />
+                    <DesktopAccountSyncRow controller={desktopSync} />
+                  </>
+                ) : null}
               </Space>
             ) : (
               <ProfileFields
@@ -530,6 +370,8 @@ function AuthPage({
   const startSso = async () => {
     setSsoStarting(true);
     try {
+      const target = oauthReturnTarget();
+      if (target) sessionStorage.setItem(OAUTH_RETURN_KEY, target);
       const { url } = await ssoStart();
       window.location.assign(url);
     } catch (err) {
@@ -590,6 +432,14 @@ function AuthPage({
             <Button type="link" block onClick={() => setMode('reset')}>
               忘记密码
             </Button>
+            {config.allowRegister ? (
+              <p style={{ textAlign: 'center', margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
+                还没有账号？
+                <Button type="link" style={{ padding: '0 2px' }} onClick={() => setMode('register')}>
+                  立即注册
+                </Button>
+              </p>
+            ) : null}
           </>
         ) : mode === 'reset' ? (
           <>
@@ -787,16 +637,193 @@ type SsoView =
   | { kind: 'pending' }
   | { kind: 'error'; message: string };
 
+function DesktopAuthShell({
+  user,
+  preferences,
+  onPreferencesChange,
+  onApplyRemotePreferences,
+  onLogout,
+  onUserChange,
+  children,
+}: {
+  user: AuthUser;
+  preferences: DisplayPreferences;
+  onPreferencesChange: (prefs: DisplayPreferences) => void;
+  onApplyRemotePreferences: (prefs: DisplayPreferences) => void;
+  onLogout: () => void;
+  onUserChange: (user: AuthUser) => void;
+  children: (
+    headerExtra: React.ReactNode,
+    preferences: DisplayPreferences,
+    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
+    onPreferencesChange?: (prefs: DisplayPreferences) => void
+  ) => React.ReactNode;
+}) {
+  const { message, modal } = AntdApp.useApp();
+  const [syncCallbacks, setSyncCallbacks] = useState<DesktopSyncCallbacks | null>(null);
+
+  const registerSyncCallbacks = useCallback((callbacks: DesktopSyncCallbacks | null) => {
+    setSyncCallbacks(callbacks);
+  }, []);
+
+  const refreshRemotePreferences = useCallback(async () => {
+    try {
+      const row = await syncGetSetting<DisplayPreferences>('display_preferences');
+      const normalized = normalizeDisplayPreferences(row?.value);
+      if (normalized) onApplyRemotePreferences(normalized);
+    } catch {
+      // Keep local preferences untouched on read failure.
+    }
+  }, [onApplyRemotePreferences]);
+
+  const handleDataChanged = useCallback(
+    (info: SyncDataChangedInfo) => {
+      syncCallbacks?.onDataChanged?.(info);
+    },
+    [syncCallbacks]
+  );
+
+  const handleNavigateConflict = useCallback(
+    (conflict: SyncConflictItem, target: 'original' | 'copy') =>
+      syncCallbacks?.onNavigateConflict?.(conflict, target),
+    [syncCallbacks]
+  );
+
+  const syncController = useDesktopSync({
+    userId: user.id,
+    hasLocalPassword: Boolean(user.has_password),
+    onDataChanged: handleDataChanged,
+    onNavigateConflict: handleNavigateConflict,
+    onPreferencesRefresh: refreshRemotePreferences,
+  });
+
+  const openChangePassword = useCallback(() => {
+    let current = '';
+    let next = '';
+    let confirm = '';
+    modal.confirm({
+      title: user.has_password
+        ? '修改密码（新密码留空则清空为无密码）'
+        : '设置密码（留空保持无密码）',
+      content: (
+        <Space direction="vertical" style={{ width: '100%' }}>
+          {user.has_password ? (
+            <Input.Password
+              placeholder="当前密码"
+              autoComplete="current-password"
+              onChange={(e) => {
+                current = e.target.value;
+              }}
+            />
+          ) : null}
+          <Input.Password
+            placeholder="新密码（至少 8 位，可留空）"
+            autoComplete="new-password"
+            onChange={(e) => {
+              next = e.target.value;
+            }}
+          />
+          <Input.Password
+            placeholder="确认新密码"
+            autoComplete="new-password"
+            onChange={(e) => {
+              confirm = e.target.value;
+            }}
+          />
+        </Space>
+      ),
+      onOk: async () => {
+        if (next !== confirm) throw new Error('两次输入的新密码不一致');
+        if (!next && user.has_password) {
+          await new Promise<void>((resolve, reject) => {
+            modal.confirm({
+              title: '安全警告：清空密码',
+              content:
+                '清空后任何人都能点击该用户直接登录，该用户的患者数据没有任何保护。确定清空吗？',
+              okText: '确定清空',
+              cancelText: '取消',
+              okButtonProps: { danger: true },
+              onOk: () => resolve(),
+              onCancel: () => reject(new Error('已取消')),
+            });
+          });
+        }
+        await changePassword(current, next);
+        message.success(next ? '密码已设置' : '密码已清空');
+        window.location.reload();
+      },
+    });
+  }, [message, modal, user.has_password]);
+
+  return (
+    <>
+      {children(
+        <>
+          <SyncStatusBar controller={syncController} />
+          <UserMenu
+            user={user}
+            preferences={preferences}
+            onPreferencesChange={onPreferencesChange}
+            onUserChange={onUserChange}
+            onLogout={onLogout}
+            onRequestChangePassword={openChangePassword}
+            desktopSync={syncController}
+          />
+        </>,
+        preferences,
+        registerSyncCallbacks,
+        onPreferencesChange
+      )}
+      <DesktopSyncOverlay
+        controller={syncController}
+        onOpenChangePassword={openChangePassword}
+      />
+    </>
+  );
+}
+
+const OAUTH_RETURN_KEY = 'perio_oauth_return';
+
+function oauthReturnTarget(): string | null {
+  const fromQuery = new URLSearchParams(window.location.search).get('oauth_return');
+  const raw = fromQuery || sessionStorage.getItem(OAUTH_RETURN_KEY);
+  if (!raw || !raw.startsWith('/api/v1/oauth/authorize?')) return null;
+  return raw;
+}
+
+async function syncOauthCookie(): Promise<boolean> {
+  const token = getAuthToken();
+  if (!token) return false;
+  try {
+    const res = await fetch('/api/v1/oauth/session', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export default function AuthGate({
   children,
 }: {
-  children: (headerExtra: React.ReactNode, preferences: DisplayPreferences) => React.ReactNode;
+  children: (
+    headerExtra: React.ReactNode,
+    preferences: DisplayPreferences,
+    registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
+    onPreferencesChange?: (prefs: DisplayPreferences) => void
+  ) => React.ReactNode;
 }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
   const [ssoView, setSsoView] = useState<SsoView>({ kind: 'none' });
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
+  const [forceLogin, setForceLogin] = useState(
+    () => !isDesktopApp && new URLSearchParams(window.location.search).get('prompt') === 'login'
+  );
   // Display preferences are per user (web account / desktop local user):
   // loaded from storage for the current user, overrides kept per user id.
   const [prefOverride, setPrefOverride] = useState<{
@@ -816,6 +843,22 @@ export default function AuthGate({
       if (!user) return;
       setPrefOverride({ userId: user.id, prefs });
       savePreferences(user.id, prefs);
+      if (isDesktopApp) {
+        void syncSetSetting('display_preferences', prefs).catch(() => undefined);
+      }
+    },
+    [user],
+  );
+
+  const applyRemotePreferences = useCallback(
+    (prefs: DisplayPreferences) => {
+      if (!user) return;
+      setPrefOverride((prev) => {
+        const current = prev?.userId === user.id ? prev.prefs : loadPreferences(user.id);
+        if (preferencesEqual(current, prefs)) return prev;
+        savePreferences(user.id, prefs);
+        return { userId: user.id, prefs };
+      });
     },
     [user],
   );
@@ -826,11 +869,50 @@ export default function AuthGate({
     sessionStorage.removeItem(SSO_AUTO_FLAG);
     setSsoView({ kind: 'none' });
     setAuthNotice(undefined);
+    setForceLogin(false);
     setUser(authed);
+    if (!isDesktopApp && !authed.is_admin) {
+      const target = oauthReturnTarget();
+      void syncOauthCookie().then((ok) => {
+        if (target && ok) {
+          sessionStorage.removeItem(OAUTH_RETURN_KEY);
+          window.location.replace(target);
+        }
+      });
+    }
     if (isDesktopApp) {
       setConfig((prev) => (prev ? { ...prev, hasUser: true } : prev));
     }
   }, []);
+
+  // Admins never enter the workbench: bounce to the independent
+  // /admin/ console (the API also 403s admin tokens here).
+  useEffect(() => {
+    const target = adminRedirectTarget(user, isDesktopApp);
+    if (!target) return;
+    // Mirror the login into the HttpOnly admin cookie first so the
+    // console opens signed-in, then drop the workbench token.
+    (async () => {
+      try {
+        await fetch('/api/admin/session', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Perio-Admin': '1',
+            ...(getAuthToken()
+              ? { Authorization: `Bearer ${getAuthToken()}` }
+              : {}),
+          },
+          body: JSON.stringify({ next: target }),
+          credentials: 'same-origin',
+        });
+      } catch {
+        // Console will show its own login form if mirroring failed.
+      }
+      setAuthToken(null);
+      window.location.replace(target);
+    })();
+  }, [user]);
 
   // SSO callback: /app/sso/callback?code=..&state=.. (or ?error=..).
   // Params are scrubbed from the URL before any async work; the state is
@@ -885,7 +967,20 @@ export default function AuthGate({
         setConfig(cfg);
         if (cfg.authMode === 'local') {
           const me = await fetchMe().catch(() => null);
-          if (!cancelled && me?.user) setUser(me.user);
+          if (!cancelled && me?.user) {
+            setUser(me.user);
+            if (!isDesktopApp && !me.user.is_admin) {
+              const target = oauthReturnTarget();
+              const promptLogin =
+                new URLSearchParams(window.location.search).get('prompt') === 'login';
+              void syncOauthCookie().then((ok) => {
+                if (target && ok && !promptLogin) {
+                  sessionStorage.removeItem(OAUTH_RETURN_KEY);
+                  window.location.replace(target);
+                }
+              });
+            }
+          }
         }
       } catch {
         if (!cancelled) {
@@ -941,6 +1036,8 @@ export default function AuthGate({
       try {
         const status = await fetchSsoStatus();
         if (!status.enabled) return;
+        const target = oauthReturnTarget();
+        if (target) sessionStorage.setItem(OAUTH_RETURN_KEY, target);
         const { url } = await ssoStart();
         window.location.assign(url);
       } catch {
@@ -993,11 +1090,34 @@ export default function AuthGate({
     );
   }
   if (config.authMode === 'none') return <>{children(null, DEFAULT_PREFERENCES)}</>;
-  if (!user) {
+  if (!user || forceLogin) {
     if (isDesktopApp) {
       return <DesktopUserGate config={config} notice={authNotice} onAuthed={onAuthed} />;
     }
     return <AuthPage config={config} notice={authNotice} onAuthed={onAuthed} />;
+  }
+  if (adminRedirectTarget(user, isDesktopApp)) {
+    return (
+      <div className="auth-page">
+        <Spin size="large" tip="管理员账号正在前往管理界面…" />
+      </div>
+    );
+  }
+  if (isDesktopApp) {
+    return (
+      <DesktopAuthShell
+        user={user}
+        preferences={preferences}
+        onPreferencesChange={updatePreferences}
+        onApplyRemotePreferences={applyRemotePreferences}
+        onUserChange={setUser}
+        onLogout={() => {
+          void logout().finally(() => setUser(null));
+        }}
+      >
+        {children}
+      </DesktopAuthShell>
+    );
   }
   return (
     <>
@@ -1008,10 +1128,16 @@ export default function AuthGate({
           onPreferencesChange={updatePreferences}
           onUserChange={setUser}
           onLogout={() => {
+            void fetch('/api/v1/oauth/session', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+            }).catch(() => undefined);
             void logout().finally(() => setUser(null));
           }}
         />,
         preferences,
+        undefined,
+        updatePreferences,
       )}
     </>
   );

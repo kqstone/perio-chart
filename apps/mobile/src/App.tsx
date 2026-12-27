@@ -24,6 +24,8 @@ import { SettingsModal } from './components/SettingsModal';
 import { ZoomableBoard } from './components/ZoomableBoard';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
 import { generateAndApplyEntry } from './llm/applyVoiceEntry';
+import { clearPreviousRound } from './llm/entryContext';
+import { normalizeVoiceText } from './llm/voiceNormalize';
 import {
   loadLlmConfig,
   loadStoredChart,
@@ -37,8 +39,34 @@ const SHORT_PRESS_MS = 300;
 const IS_VOICE_APP = import.meta.env.VITE_VOICE_APP === '1';
 /** Swipe up past this while holding to open the panel instead of auto-filling. */
 const SWIPE_UP_THRESHOLD_PX = 60;
+const MAX_RECORDING_MS = 60_000;
+const WARN_TIMEOUT_MS = 50_000;
+const QUIET_HINT_DELAY_MS = 1_500;
+const QUIET_LEVEL_THRESHOLD = 0.08;
+const METER_BAR_WEIGHTS = [0.42, 0.65, 0.85, 1.0, 1.12, 1.0, 0.85, 0.65, 0.42];
 
 type VoicePhase = 'idle' | 'holding' | 'stopping' | 'generating';
+
+interface VoiceSession {
+  startedAt: number;
+  recording: boolean;
+  segments: string[];
+  startY: number;
+  swipeUp: boolean;
+  hasHeardSpeech: boolean;
+  lastLoudAt: number;
+}
+
+function formatElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.min(599, Math.floor(ms / 1000)));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function cloneChartSnapshot(chart: ChartData): ChartData {
+  return JSON.parse(JSON.stringify(chart)) as ChartData;
+}
 
 function MobileWorkspace() {
   const { message, modal } = AntdApp.useApp();
@@ -55,7 +83,6 @@ function MobileWorkspace() {
   const [asrStatus, setAsrStatus] = useState<AsrStatusResult>({
     nativeSupported: false,
     modelReady: false,
-    offlineModelReady: false,
     downloading: false,
     listening: false,
     hasMicPermission: false,
@@ -74,19 +101,27 @@ function MobileWorkspace() {
   const alignerRef = useRef(new VoicePreviewAligner());
   const fallbackSeqRef = useRef(0);
   const [partialText, setPartialText] = useState('');
+  const [volumeLevel, setVolumeLevel] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [quietHint, setQuietHint] = useState<'none' | 'tooQuiet' | 'lowAfterSpeech'>('none');
   const [swipeUp, setSwipeUp] = useState(false);
-  const voiceSessionRef = useRef<{
-    startedAt: number;
-    recording: boolean;
-    segments: string[];
-    startY: number;
-    swipeUp: boolean;
-  } | null>(null);
+  const [timedOutHint, setTimedOutHint] = useState(false);
+
+  const voiceSessionRef = useRef<VoiceSession | null>(null);
+  const voicePhaseRef = useRef<VoicePhase>('idle');
+  const finishVoiceSessionRef = useRef<(timedOutFromEvent?: boolean) => Promise<void>>(
+    async () => undefined,
+  );
+
+  useEffect(() => {
+    voicePhaseRef.current = voicePhase;
+  }, [voicePhase]);
 
   const refreshAsrStatus = useCallback(async () => {
     try {
       const next = await SherpaAsr.getStatus();
       setAsrStatus(next);
+      setAsrMode(next.mode);
       if (next.modelReady) void SherpaAsr.warmUp().catch(() => {});
     } catch {
       // Ignore outside native shell
@@ -107,85 +142,31 @@ function MobileWorkspace() {
     setConvStatus('点语音对话，喊「小周小周」开始');
     await SherpaAsr.stopListening().catch(() => undefined);
   }, []);
-  useEffect(() => { convOnRef.current = convOn; }, [convOn]);
-
-  // ASR events for the hold-to-talk session only; the drawer keeps its own
-  // listeners for in-panel dictation.
   useEffect(() => {
-    const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
-    handles.push(
-      SherpaAsr.addListener('partialResult', (ev) => {
-        if (voiceSessionRef.current?.recording) setPartialText(ev.text);
-        const engine = convEngineRef.current;
-        if (convOnRef.current && engine && ev.text.trim()) {
-          // 边报边填, but only the stable, capped preview: raw zipformer
-          // partials duplicate digit tokens and used to fill 5-7 cells for
-          // 3 spoken digits, then jump back on the clean segment final.
-          const seq = ev.seq ?? fallbackSeqRef.current + 1;
-          if (alignerRef.current.feedPartial(seq, ev.text)) {
-            setPreviewChart(engine.previewPartials(alignerRef.current.pendingPreviews()));
-          }
-          setConvStatus(ev.text);
-        }
-      }),
-      SherpaAsr.addListener('segmentResult', (ev) => {
-        const engine = convEngineRef.current;
-        if (!convOnRef.current || !engine || !ev.text.trim()) return;
-        // Idempotent per segment seq. (Same-text/800ms dedup swallowed
-        // legitimate repeated groups and let re-spoken groups double-fill.)
-        const seq = ev.seq ?? ++fallbackSeqRef.current;
-        if (!alignerRef.current.commit(seq)) return;
-        const event = engine.feedFinal(ev.text);
-        // Keep later segments' previews, replayed on the new committed state.
-        const pending = alignerRef.current.pendingPreviews();
-        if (pending.length) {
-          setPreviewChart(engine.previewPartials(pending));
-        } else {
-          setPreviewChart(null);
-        }
-        setChartData(engine.chart);
-        const cursor = event.cursor;
-        const stateLabel = { WAKE_LISTENING: '待唤醒', ACTIVE: '录入中', PAUSED: '已暂停', ENDED: '已结束' }[event.state];
-        setConvStatus(event.answer ?? `${stateLabel} · ${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`);
-        const speak = event.answer ?? (event.intents.some((i) => i.type === 'WAKE') ? '在' : undefined);
-        if (speak && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(speak));
-        }
-        if (event.state === 'ENDED') void stopConversation();
-      }),
-    );
-    handles.push(
-      SherpaAsr.addListener('finalResult', (ev) => {
-        const session = voiceSessionRef.current;
-        if (session?.recording && ev.text.trim()) {
-          session.segments.push(ev.text.trim());
-          setPartialText('');
-        }
-      }),
-    );
-    handles.push(
-      SherpaAsr.addListener('asrError', (ev) => {
-        if (voiceSessionRef.current?.recording || convOnRef.current) {
-          message.error(ev.message || '语音识别出错');
-        }
-        if (convOnRef.current) setConvStatus(ev.message || '语音识别出错');
-      }),
-      SherpaAsr.addListener('modeChange', (ev) => {
-        setAsrMode(ev.mode);
-        if (ev.mode === 'local' && (convOnRef.current || voiceSessionRef.current?.recording)) {
-          // Cloud failure fallback must be visible, never silent.
-          message.warning(ev.message);
-          if (convOnRef.current) setConvStatus(`本地模式 · ${ev.message}`);
-        }
-      }),
-    );
-    return () => {
-      handles.forEach((p) => {
-        void p.then((h) => h.remove());
-      });
-    };
-  }, [message, stopConversation]);
+    convOnRef.current = convOn;
+  }, [convOn]);
+
+  // Smooth elapsed timer and quiet/silence hint while holding to talk.
+  useEffect(() => {
+    if (voicePhase !== 'holding') return;
+    const timer = window.setInterval(() => {
+      const session = voiceSessionRef.current;
+      if (!session) return;
+      const now = Date.now();
+      const nextElapsed = Math.min(MAX_RECORDING_MS, now - session.startedAt);
+      setElapsedMs(nextElapsed);
+      if (!session.recording || nextElapsed >= WARN_TIMEOUT_MS) {
+        setQuietHint('none');
+      } else if (!session.hasHeardSpeech && nextElapsed >= QUIET_HINT_DELAY_MS) {
+        setQuietHint('tooQuiet');
+      } else if (session.hasHeardSpeech && now - session.lastLoudAt >= 3_000) {
+        setQuietHint('lowAfterSpeech');
+      } else {
+        setQuietHint('none');
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [voicePhase]);
 
   const handleSaveConfig = useCallback((next: LlmConfig) => {
     setLlmConfig(next);
@@ -232,6 +213,7 @@ function MobileWorkspace() {
       onOk: () => {
         setUndoSnapshot(chartData);
         setChartData(createDefaultChartData());
+        clearPreviousRound();
         message.success('已新建空白检查表');
       },
     });
@@ -244,7 +226,10 @@ function MobileWorkspace() {
   }, []);
 
   const toggleConversation = async () => {
-    if (convOn) { await stopConversation(); return; }
+    if (convOn) {
+      await stopConversation();
+      return;
+    }
     if (!asrStatus.nativeSupported) {
       message.warning('语音对话仅支持 Android APK');
       return;
@@ -270,18 +255,236 @@ function MobileWorkspace() {
     }
   };
 
+  const canRecordNative =
+    asrStatus.nativeSupported && (asrStatus.cloudKeySet || asrStatus.modelReady);
+
+  const finishVoiceSession = useCallback(
+    async (timedOutFromEvent = false) => {
+      const session = voiceSessionRef.current;
+      if (!session || voicePhaseRef.current !== 'holding') return;
+      voiceSessionRef.current = null;
+      const heldMs = Date.now() - session.startedAt;
+      const openPanel = session.swipeUp;
+      setSwipeUp(false);
+      setVolumeLevel(0);
+      setPartialText('');
+
+      if (!timedOutFromEvent && heldMs < SHORT_PRESS_MS) {
+        setVoicePhase('idle');
+        setElapsedMs(0);
+        setQuietHint('none');
+        setTimedOutHint(false);
+        if (session.recording) void SherpaAsr.stopListening().catch(() => undefined);
+        message.info('长按语音录入：松手自动填入，上滑松手打开录入面板');
+        return;
+      }
+
+      if (!session.recording) {
+        setVoicePhase('idle');
+        setElapsedMs(0);
+        setQuietHint('none');
+        setTimedOutHint(false);
+        if (asrStatus.nativeSupported && !asrStatus.cloudKeySet && !asrStatus.modelReady) {
+          message.warning(
+            '尚未填写百炼 API Key 或下载离线语音模型，请在首页设置中配置，或在面板内用键盘/输入法语音输入',
+          );
+          if (IS_VOICE_APP) {
+            setSettingsOpen(true);
+            return;
+          }
+        }
+        openAiPanel('');
+        return;
+      }
+
+      setQuietHint('none');
+      setTimedOutHint(timedOutFromEvent);
+      setVoicePhase('stopping');
+      let stoppedText = '';
+      let timedOut = timedOutFromEvent;
+      try {
+        const result = await SherpaAsr.stopListening();
+        stoppedText = result.text.trim();
+        timedOut = timedOut || Boolean(result.timedOut);
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '停止语音识别失败');
+      }
+      if (timedOut) {
+        message.info('已达 60 秒录音上限，已自动结束录音');
+      }
+      const rawTranscript = stoppedText || session.segments.join('，');
+      const transcript = normalizeVoiceText(rawTranscript.trim());
+      setElapsedMs(0);
+      setTimedOutHint(false);
+      void refreshAsrStatus();
+
+      // Swipe up (or nothing recognised): hand the normalized transcript to the panel.
+      if (openPanel || !transcript) {
+        setVoicePhase('idle');
+        openAiPanel(transcript);
+        return;
+      }
+
+      // Direct release: normalize -> LLM -> fill chart in one pass.
+      setVoicePhase('generating');
+      try {
+        const { result, summaryText, pdDefaultStripped } = await generateAndApplyEntry({
+          inputText: transcript,
+          config: llmConfig,
+          currentChart: chartData,
+          autoFillUnmentionedTeeth: llmConfig.autoFillUnmentionedTeeth,
+          autoFillMentionedSites: llmConfig.autoFillMentionedSites,
+        });
+        setVoicePhase('idle');
+        handleApplyAiChart(result.chartData, summaryText);
+        if (pdDefaultStripped) {
+          message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
+        }
+        if (result.warnings.length > 0) {
+          message.warning(result.warnings.join('；'));
+        }
+      } catch (err) {
+        setVoicePhase('idle');
+        message.error(err instanceof Error ? err.message : 'LLM 生成失败，已打开面板可手动重试');
+        openAiPanel(transcript);
+      }
+    },
+    [
+      asrStatus.cloudKeySet,
+      asrStatus.modelReady,
+      asrStatus.nativeSupported,
+      chartData,
+      handleApplyAiChart,
+      llmConfig,
+      message,
+      openAiPanel,
+      refreshAsrStatus,
+    ],
+  );
+
+  useEffect(() => {
+    finishVoiceSessionRef.current = finishVoiceSession;
+  }, [finishVoiceSession]);
+
+  // ASR events for both hold-to-talk and continuous voice-conversation modes.
+  useEffect(() => {
+    const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
+    handles.push(
+      SherpaAsr.addListener('volumeLevel', (ev) => {
+        const session = voiceSessionRef.current;
+        if (!session?.recording) return;
+        const level = Math.max(0, Math.min(1, Number.isFinite(ev.level) ? ev.level : 0));
+        setVolumeLevel(level);
+        if (Number.isFinite(ev.elapsedMs)) {
+          setElapsedMs(Math.min(MAX_RECORDING_MS, Math.max(0, ev.elapsedMs)));
+        }
+        if (level >= QUIET_LEVEL_THRESHOLD) {
+          session.hasHeardSpeech = true;
+          session.lastLoudAt = Date.now();
+          setQuietHint('none');
+        }
+      }),
+      SherpaAsr.addListener('partialResult', (ev) => {
+        if (voiceSessionRef.current?.recording) setPartialText(ev.text);
+        const engine = convEngineRef.current;
+        if (convOnRef.current && engine && ev.text.trim()) {
+          // 边报边填, capped to stable prefix so token bursts never jump past one tooth.
+          const seq = ev.seq ?? fallbackSeqRef.current + 1;
+          if (alignerRef.current.feedPartial(seq, ev.text)) {
+            setPreviewChart(engine.previewPartials(alignerRef.current.pendingPreviews()));
+          }
+          setConvStatus(ev.text);
+        }
+      }),
+      SherpaAsr.addListener('segmentResult', (ev) => {
+        const engine = convEngineRef.current;
+        if (!convOnRef.current || !engine || !ev.text.trim()) return;
+        // Idempotent per segment seq.
+        const seq = ev.seq ?? ++fallbackSeqRef.current;
+        if (!alignerRef.current.commit(seq)) return;
+        const event = engine.feedFinal(ev.text);
+        // Keep later segments' previews, replayed on the new committed state.
+        const pending = alignerRef.current.pendingPreviews();
+        if (pending.length) {
+          setPreviewChart(engine.previewPartials(pending));
+        } else {
+          setPreviewChart(null);
+        }
+        // Clone snapshot so PerioChartBoard memo comparators (#106) always detect mutations.
+        setChartData(cloneChartSnapshot(engine.chart));
+        const cursor = event.cursor;
+        const stateLabel = {
+          WAKE_LISTENING: '待唤醒',
+          ACTIVE: '录入中',
+          PAUSED: '已暂停',
+          ENDED: '已结束',
+        }[event.state];
+        setConvStatus(
+          event.answer ??
+            `${stateLabel} · ${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`,
+        );
+        const speak =
+          event.answer ?? (event.intents.some((i) => i.type === 'WAKE') ? '在' : undefined);
+        if (speak && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(speak));
+        }
+        if (event.state === 'ENDED') void stopConversation();
+      }),
+      SherpaAsr.addListener('finalResult', (ev) => {
+        const session = voiceSessionRef.current;
+        if (session?.recording && ev.text.trim()) {
+          session.segments.push(ev.text.trim());
+          setPartialText('');
+        }
+      }),
+      SherpaAsr.addListener('stateChange', (ev) => {
+        if (ev.mode) setAsrMode(ev.mode);
+        if (!ev.listening && ev.timedOut && voiceSessionRef.current?.recording) {
+          void finishVoiceSessionRef.current(true);
+        }
+      }),
+      SherpaAsr.addListener('asrError', (ev) => {
+        if (voiceSessionRef.current?.recording || convOnRef.current) {
+          message.error(ev.message || '语音识别出错');
+        }
+        if (convOnRef.current) setConvStatus(ev.message || '语音识别出错');
+      }),
+      SherpaAsr.addListener('modeChange', (ev) => {
+        setAsrMode(ev.mode);
+        if (ev.mode === 'local' && (convOnRef.current || voiceSessionRef.current?.recording)) {
+          // Cloud failure fallback must be visible, never silent.
+          message.warning(ev.message);
+          if (convOnRef.current) setConvStatus(`本地模式 · ${ev.message}`);
+        }
+      }),
+    );
+    return () => {
+      handles.forEach((p) => {
+        void p.then((h) => h.remove());
+      });
+    };
+  }, [message, stopConversation]);
+
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (voicePhase !== 'idle') return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const recording = asrStatus.nativeSupported && (asrStatus.cloudKeySet || asrStatus.modelReady);
+    const now = Date.now();
+    const recording = canRecordNative;
     voiceSessionRef.current = {
-      startedAt: Date.now(),
+      startedAt: now,
       recording,
       segments: [],
       startY: event.clientY,
       swipeUp: false,
+      hasHeardSpeech: false,
+      lastLoudAt: now,
     };
     setPartialText('');
+    setVolumeLevel(0);
+    setElapsedMs(0);
+    setQuietHint('none');
+    setTimedOutHint(false);
     setSwipeUp(false);
     setVoicePhase('holding');
     if (recording) {
@@ -302,96 +505,39 @@ function MobileWorkspace() {
     }
   };
 
-  const handleVoicePressEnd = async () => {
-    const session = voiceSessionRef.current;
-    if (!session || voicePhase !== 'holding') return;
-    voiceSessionRef.current = null;
-    const heldMs = Date.now() - session.startedAt;
-    const openPanel = session.swipeUp;
-    setSwipeUp(false);
-
-    if (heldMs < SHORT_PRESS_MS) {
-      setVoicePhase('idle');
-      setPartialText('');
-      if (session.recording) void SherpaAsr.stopListening().catch(() => undefined);
-      message.info('长按语音录入：松手自动填入，上滑松手打开录入面板');
-      return;
-    }
-
-    if (!session.recording) {
-      setVoicePhase('idle');
-      if (asrStatus.nativeSupported && !asrStatus.cloudKeySet && !asrStatus.modelReady) {
-        message.warning('尚未填写百炼 API Key，请在设置中填写（或下载离线语音模型），或在面板内用键盘/输入法语音输入');
-        setSettingsOpen(true);
-      }
-      openAiPanel('');
-      return;
-    }
-
-    setVoicePhase('stopping');
-    let stoppedText = '';
-    try {
-      const result = await SherpaAsr.stopListening();
-      stoppedText = result.text.trim();
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '停止语音识别失败');
-    }
-    const segments = [...session.segments];
-    if (stoppedText && !segments.join('，').includes(stoppedText)) {
-      segments.push(stoppedText);
-    }
-    const transcript = segments.join('，');
-    setPartialText('');
-    void refreshAsrStatus();
-
-    // Swipe up (or nothing recognised): hand the transcript to the panel.
-    if (openPanel || !transcript.trim()) {
-      setVoicePhase('idle');
-      openAiPanel(transcript);
-      return;
-    }
-
-    // Direct release: generate rules and fill the chart without the panel.
-    setVoicePhase('generating');
-    try {
-      const { result, summaryText, pdDefaultStripped } = await generateAndApplyEntry({
-        inputText: transcript,
-        config: llmConfig,
-        currentChart: chartData,
-        autoFillUnmentionedTeeth: llmConfig.autoFillUnmentionedTeeth,
-        autoFillMentionedSites: llmConfig.autoFillMentionedSites,
-      });
-      setVoicePhase('idle');
-      handleApplyAiChart(result.chartData, summaryText);
-      if (pdDefaultStripped) {
-        message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
-      }
-      if (result.warnings.length > 0) {
-        message.warning(result.warnings.join('；'));
-      }
-    } catch (err) {
-      setVoicePhase('idle');
-      message.error(err instanceof Error ? err.message : 'LLM 生成失败，已打开面板可手动重试');
-      openAiPanel(transcript);
-    }
-  };
+  const activeNativeRecording = voicePhase === 'holding' && canRecordNative;
+  const isNearTimeout = activeNativeRecording && elapsedMs >= WARN_TIMEOUT_MS;
+  const isTooQuiet = activeNativeRecording && !isNearTimeout && quietHint === 'tooQuiet';
+  const isLowVolumeAfterSpeech =
+    activeNativeRecording && !isNearTimeout && quietHint === 'lowAfterSpeech';
 
   const voiceHint =
     voicePhase === 'stopping'
-      ? '正在识别…'
+      ? timedOutHint
+        ? '已达 60 秒上限，正在识别…'
+        : '正在识别…'
       : voicePhase === 'generating'
         ? '正在生成规则并填入…'
         : !asrStatus.nativeSupported
           ? '浏览器预览：松手进入录入面板'
           : !asrStatus.cloudKeySet && !asrStatus.modelReady
-            ? '未填百炼 API Key，松手进入设置'
-            : partialText || (asrMode === 'cloud' ? '云端识别中…' : '本地识别中…');
-  const gestureHint =
-    voicePhase === 'holding' && asrStatus.nativeSupported && (asrStatus.cloudKeySet || asrStatus.modelReady)
-      ? swipeUp
-        ? '松手打开语音/文字面板'
-        : '上滑打开面板 · 松手自动生成并填入'
-      : null;
+            ? IS_VOICE_APP
+              ? '未填百炼 API Key，松手进入设置'
+              : '未配置百炼 Key 或离线模型，松手进入录入面板'
+            : isNearTimeout
+              ? '即将到达 60 秒上限'
+              : isTooQuiet
+                ? '声音太小，请靠近麦克风'
+                : isLowVolumeAfterSpeech
+                  ? '当前声音较轻'
+                  : partialText || (asrMode === 'cloud' ? '云端识别中…' : '本地识别中…');
+
+  const statusWarn = isNearTimeout || isTooQuiet || isLowVolumeAfterSpeech || timedOutHint;
+  const gestureHint = activeNativeRecording
+    ? swipeUp
+      ? '松手打开语音/文字面板'
+      : '上滑打开面板 · 松手自动生成并填入'
+    : null;
 
   return (
     <div className="mobile-shell">
@@ -405,12 +551,35 @@ function MobileWorkspace() {
       </button>
 
       <ZoomableBoard>
-        <PerioChartBoard chartData={previewChart ?? chartData} hideRowLabels onToothChange={handleToothChange} />
+        <PerioChartBoard
+          chartData={previewChart ?? chartData}
+          hideRowLabels
+          onToothChange={handleToothChange}
+        />
       </ZoomableBoard>
 
       {voicePhase !== 'idle' && (
         <div className={`mobile-voice-overlay${swipeUp ? ' swipe-up' : ''}`}>
-          <div>{voiceHint}</div>
+          {activeNativeRecording && (
+            <div className="mobile-voice-meter-row">
+              <div className="mobile-voice-meter" aria-hidden="true">
+                {METER_BAR_WEIGHTS.map((weight, idx) => {
+                  const pct = Math.min(100, Math.max(16, Math.round(volumeLevel * weight * 100)));
+                  return (
+                    <span
+                      key={idx}
+                      className={`mobile-voice-meter-bar${volumeLevel >= QUIET_LEVEL_THRESHOLD ? ' active' : ''}`}
+                      style={{ height: `${pct}%` }}
+                    />
+                  );
+                })}
+              </div>
+              <span className={`mobile-voice-timer${isNearTimeout ? ' warn' : ''}`}>
+                {formatElapsed(elapsedMs)}
+              </span>
+            </div>
+          )}
+          <div className={`mobile-voice-status${statusWarn ? ' warn' : ''}`}>{voiceHint}</div>
           {gestureHint && <div className="mobile-voice-gesture">{gestureHint}</div>}
         </div>
       )}
@@ -460,8 +629,8 @@ function MobileWorkspace() {
                 aria-label="长按语音录入"
                 onPointerDown={handleVoicePressStart}
                 onPointerMove={handleVoicePressMove}
-                onPointerUp={() => void handleVoicePressEnd()}
-                onPointerCancel={() => void handleVoicePressEnd()}
+                onPointerUp={() => void finishVoiceSession(false)}
+                onPointerCancel={() => void finishVoiceSession(false)}
                 onContextMenu={(event) => event.preventDefault()}
               >
                 <AudioOutlined />

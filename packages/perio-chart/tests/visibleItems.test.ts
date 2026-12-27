@@ -1,19 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import { getArchRowSpecs } from '../src/boardRows';
 import { buildQuadrantDepthLines } from '../src/toothDepthLines';
-import { ALL_PERIO_ITEMS, normalizeVisibleItems } from '../src/visibleItems';
+import { ALL_PERIO_ITEMS, DEFAULT_PERIO_ITEMS, autoRevealDataItems, normalizeVisibleItems } from '../src/visibleItems';
 import { createDefaultChartData } from '../src/types';
 
 describe('normalizeVisibleItems', () => {
-  it('defaults to all items', () => {
-    expect(normalizeVisibleItems()).toEqual([...ALL_PERIO_ITEMS]);
-    expect(normalizeVisibleItems(null)).toEqual([...ALL_PERIO_ITEMS]);
-    expect(normalizeVisibleItems([])).toEqual([...ALL_PERIO_ITEMS]);
+  it('defaults to the 6 core items (excluding ktw/sup) for zero regression', () => {
+    expect(DEFAULT_PERIO_ITEMS).toEqual(['pd', 'gm', 'bop', 'pi', 'mob', 'furc']);
+    expect(ALL_PERIO_ITEMS).toEqual(['pd', 'gm', 'bop', 'pi', 'mob', 'furc', 'ktw', 'sup']);
+    expect(normalizeVisibleItems()).toEqual([...DEFAULT_PERIO_ITEMS]);
+    expect(normalizeVisibleItems(null)).toEqual([...DEFAULT_PERIO_ITEMS]);
+    expect(normalizeVisibleItems([])).toEqual([...DEFAULT_PERIO_ITEMS]);
   });
 
   it('filters unknown entries and keeps canonical order', () => {
-    expect(normalizeVisibleItems(['furc', 'pd', 'nope', 'pd'])).toEqual(['pd', 'furc']);
-    expect(normalizeVisibleItems(['nope'])).toEqual([...ALL_PERIO_ITEMS]);
+    expect(normalizeVisibleItems(['sup', 'furc', 'ktw', 'pd', 'nope', 'pd'])).toEqual(['pd', 'furc', 'ktw', 'sup']);
+    expect(normalizeVisibleItems(['nope'])).toEqual([...DEFAULT_PERIO_ITEMS]);
+  });
+
+  it('autoRevealDataItems reveals ktw/sup when data exists', () => {
+    const empty = createDefaultChartData();
+    expect(autoRevealDataItems(null, empty)).toEqual([...DEFAULT_PERIO_ITEMS]);
+
+    const withKtwZero = createDefaultChartData();
+    withKtwZero['16'].keratinized_tissue_width = 0;
+    expect(autoRevealDataItems(null, withKtwZero)).toContain('ktw');
+    expect(autoRevealDataItems(null, withKtwZero)).not.toContain('sup');
+
+    const withSupNeg = createDefaultChartData();
+    withSupNeg['16'].suppuration_buccal = [false, false, false];
+    withSupNeg['16'].suppuration_lingual = [false, false, false];
+    expect(autoRevealDataItems(['pd'], withSupNeg)).toEqual(['pd', 'sup']);
   });
 });
 
@@ -35,6 +52,14 @@ describe('getArchRowSpecs visibleItems', () => {
   it('shows CAL only when pd and gm both visible', () => {
     const kinds = getArchRowSpecs(true, true, false, false, ['pd', 'gm']).map((r) => r.row);
     expect(kinds.filter((k) => k === 'cal')).toHaveLength(2);
+  });
+
+  it('chartOnly keeps buccal/lingual svg + fdi + mob, no entry rows', () => {
+    for (const isUpper of [true, false]) {
+      const rows = getArchRowSpecs(isUpper, true, false, false, ['pd'], true);
+      expect(rows.map((r) => r.row)).toEqual(['svg', 'fdi', 'mob', 'svg']);
+      expect(rows.filter((r) => r.row === 'svg').map((r) => r.side).sort()).toEqual(['buccal', 'lingual']);
+    }
   });
 });
 

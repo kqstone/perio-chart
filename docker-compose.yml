@@ -29,6 +29,8 @@ services:
         condition: service_healthy
     environment:
       POSTGRES_HOST: db
+      PERIO_BACKUP_DIR: /app/backups
+      PERIO_BACKUP_ALLOWED_DIRS: /app/backups
       POSTGRES_PORT: "5432"
       POSTGRES_DB: ${POSTGRES_DB:-perio}
       POSTGRES_USER: ${POSTGRES_USER:-perio}
@@ -41,6 +43,9 @@ services:
       # Create the directory before first up; replace files inside it
       # afterwards, do not recreate the directory itself.
       - ${DOWNLOADS_DIR:-./downloads}:/app/downloads:ro
+      # Admin database backups (create before first up). Only this
+      # mounted directory is selectable in the admin console.
+      - ${BACKUPS_DIR:-./backups}:/app/backups
 
   web:
     image: ghcr.io/kqstone/perio-chart-web:latest

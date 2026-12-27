@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from account_kit.deps import get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +24,13 @@ from app.edit_lock import (
     lock_body,
     release_lock,
 )
-from app.models import Chart, Patient, PatientEditLock
+from app.merged_views import (
+    active_merged_views,
+    cascade_delete_patient_merged_views,
+    view_source_ids,
+)
+from app.models import Chart, MergedView, Patient, PatientEditLock
+from app.role_guard import require_workbench_user
 from app.routers.common import (
     get_owned_patient,
     patient_charts,
@@ -41,6 +46,14 @@ from app.schemas import (
     PatientUpdatePayload,
 )
 from app.serializers import patient_detail, patient_summary
+from app.sync_changelog import (
+    append_changelog,
+    chart_fields,
+    merged_view_fields,
+    diff_patient_fields,
+    patient_fields,
+    serialize_value,
+)
 
 router = APIRouter(prefix="/api/patients", tags=["patients"])
 
@@ -54,7 +67,7 @@ async def list_patients(
     q: str = "",
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     conditions = [Patient.owner_id == user.id, Patient.deleted_at.is_(None)]
@@ -105,7 +118,7 @@ async def list_patients(
 async def create_patient(
     payload: PatientPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     name = payload.name.strip()
@@ -140,6 +153,16 @@ async def create_patient(
     )
     db.add(patient)
     await db.flush()
+    patient.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="patient",
+        entity_id=patient.id,
+        op="upsert",
+        entity_version=int(patient.version or 1),
+        changed_fields=patient_fields(patient, include_updated_at=True),
+        actor_user_id=user.id,
+    )
     async with safe_audit(db):
         await record_event(
             db, owner_id=user.id, user=user, entity_type="patient",
@@ -174,13 +197,37 @@ async def _owned_patients(db, owner_id, patient_ids):
 async def batch_export_patients(
     payload: PatientBatchIdsPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patients = await _owned_patients(db, user.id, payload.patient_ids)
     exported = []
     for patient in patients:
-        charts = await patient_charts(db, user.id, patient.id)
+        charts = list(reversed(await patient_charts(db, user.id, patient.id)))
+        # Package-local references so merged_views can point at source
+        # charts without exposing database ids; stable under reordering
+        # of the charts array (unlike positional indexes).
+        export_id_by_chart = {
+            str(chart.id): f"c{index}" for index, chart in enumerate(charts)
+        }
+        merged_views = []
+        for view in await active_merged_views(db, user.id, patient.id):
+            source_ids = view_source_ids(view)
+            if not all(sid in export_id_by_chart for sid in source_ids):
+                # Active views always reference live charts of the
+                # patient; skip defensively rather than emit a package
+                # whose references cannot resolve on import.
+                continue
+            merged_views.append({
+                "source_refs": [export_id_by_chart[sid] for sid in source_ids],
+                "display_date": view.display_date.isoformat(),
+                "strategy": view.strategy,
+                "resolutions": {
+                    key: export_id_by_chart[str(value)]
+                    for key, value in (view.resolutions or {}).items()
+                    if str(value) in export_id_by_chart
+                },
+            })
         exported.append({
             "record_no": patient.record_no,
             "name": patient.name,
@@ -190,6 +237,7 @@ async def batch_export_patients(
             "id_card": patient.id_card or "",
             "charts": [
                 {
+                    "export_id": export_id_by_chart[str(chart.id)],
                     "chart_date": chart.chart_date.isoformat(),
                     "data": chart.data or {},
                     "bone_loss_percent": chart.bone_loss_percent,
@@ -197,8 +245,9 @@ async def batch_export_patients(
                     "systemic": chart.systemic or "",
                     "visible_items": chart.visible_items,
                 }
-                for chart in reversed(charts)
+                for chart in charts
             ],
+            "merged_views": merged_views,
         })
         async with safe_audit(db):
             await record_event(
@@ -206,27 +255,90 @@ async def batch_export_patients(
                 entity_id=patient.id, action="patient.export",
                 patient_id=patient.id,
                 summary=f"患者 {patient.record_no} 批量导出（含 {len(charts)} 张检查表）",
-                metadata={"chart_count": len(charts), "batch_size": len(patients)},
+                metadata={
+                    "chart_count": len(charts),
+                    "merged_view_count": len(merged_views),
+                    "batch_size": len(patients),
+                },
                 request=request,
             )
     await db.commit()
     return {
         "format": "perio-chart-patient-export",
-        "schema_version": 1,
+        "schema_version": 4,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "patients": exported,
     }
+
+
+def _validate_import_package(package) -> None:
+    """Pre-validate merged-view references for the whole package.
+
+    Any bad reference (duplicate/missing export_id, dangling
+    source_refs, <2 sources after de-duplication, same source in two
+    views, resolution outside its sources) blocks the entire import
+    before anything is written -- merged relationships are never
+    silently dropped. v1 packages carry no merged_views and pass.
+    """
+    for item in package.patients:
+        export_ids = [c.export_id for c in item.charts if c.export_id]
+        if len(export_ids) != len(set(export_ids)):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "IMPORT_PACKAGE_INVALID",
+                    "message": f"患者 {item.record_no} 的导出包中 export_id 重复",
+                },
+            )
+        known = set(export_ids)
+        used_refs: set[str] = set()
+        for view in item.merged_views:
+            refs = list(dict.fromkeys(view.source_refs))
+            if len(refs) < 2 or not set(refs) <= known:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "IMPORT_PACKAGE_INVALID",
+                        "message": (
+                            f"患者 {item.record_no} 的合并视图引用了不存在的"
+                            "源检查表或源不足 2 张"
+                        ),
+                    },
+                )
+            if used_refs & set(refs):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "IMPORT_PACKAGE_INVALID",
+                        "message": (
+                            f"患者 {item.record_no} 的合并视图存在同源占用冲突"
+                        ),
+                    },
+                )
+            used_refs |= set(refs)
+            if not set(view.resolutions.values()) <= set(refs):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "IMPORT_PACKAGE_INVALID",
+                        "message": (
+                            f"患者 {item.record_no} 的合并视图冲突裁决"
+                            "引用了源之外的检查表"
+                        ),
+                    },
+                )
 
 
 @router.post("/batch-import")
 async def batch_import_patients(
     payload: PatientBatchImportPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
+    _validate_import_package(payload.package)
     result = {"imported": 0, "overwritten": 0, "renamed": 0, "skipped": 0,
-              "charts": 0, "details": []}
+              "charts": 0, "merged_views": 0, "details": []}
     for item in payload.package.patients:
         record_no = item.record_no.strip()
         existing = await db.scalar(
@@ -266,20 +378,52 @@ async def batch_import_patients(
         else:
             # Overwrite keeps the patient identity; old charts are soft-deleted
             # after snapshots so the replacement remains auditable/recoverable.
+            old_charts = await patient_charts(db, user.id, patient.id)
             async with safe_audit(db):
                 await flush_patient_buffers(db, patient.id, user=user, request=request)
-                for old_chart in await patient_charts(db, user.id, patient.id):
+                for old_chart in old_charts:
                     await save_snapshot(db, chart=old_chart, user=user, reason="pre_overwrite")
-                    old_chart.deleted_at = datetime.now(timezone.utc)
-                    await touch(db, old_chart)
+            now = datetime.now(timezone.utc)
+            await cascade_delete_patient_merged_views(
+                db, owner_id=user.id, user=user, patient_id=patient.id,
+                now=now, actor_user_id=user.id,
+                audit_metadata={"cascaded_from_import_overwrite": str(patient.id)},
+                request=request,
+            )
+            for old_chart in old_charts:
+                old_chart.deleted_at = now
+                await touch(db, old_chart)
+                old_chart.server_seq = await append_changelog(
+                    db,
+                    owner_id=user.id,
+                    entity_type="chart",
+                    entity_id=old_chart.id,
+                    op="delete",
+                    entity_version=int(old_chart.version or 1),
+                    changed_fields=None,
+                    actor_user_id=user.id,
+                )
         patient.name = item.name.strip()
         patient.gender = item.gender
         patient.birth_date = item.birth_date
         patient.phone = (item.phone or "").strip()
         patient.id_card = (item.id_card or "").strip().upper()
         await db.flush()
+        if existing is not None and status == "overwritten":
+            await touch(db, patient)
+        patient.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="patient",
+            entity_id=patient.id,
+            op="upsert",
+            entity_version=int(patient.version or 1),
+            changed_fields=patient_fields(patient, include_updated_at=True),
+            actor_user_id=user.id,
+        )
+        new_charts: list[Chart] = []
         for exported_chart in item.charts:
-            db.add(Chart(
+            new_chart = Chart(
                 owner_id=user.id,
                 patient_id=patient.id,
                 chart_date=exported_chart.chart_date,
@@ -288,16 +432,81 @@ async def batch_import_patients(
                 smoking=exported_chart.smoking,
                 systemic=exported_chart.systemic,
                 visible_items=exported_chart.visible_items,
-            ))
-        await touch(db, patient)
+            )
+            db.add(new_chart)
+            new_charts.append(new_chart)
+        if new_charts:
+            await db.flush()
+            for new_chart in new_charts:
+                new_chart.server_seq = await append_changelog(
+                    db,
+                    owner_id=user.id,
+                    entity_type="chart",
+                    entity_id=new_chart.id,
+                    op="upsert",
+                    entity_version=int(new_chart.version or 1),
+                    changed_fields=chart_fields(new_chart, include_updated_at=True),
+                    actor_user_id=user.id,
+                )
+        # Remap package-local export_id references onto the fresh
+        # chart ids; merged views always get fresh ids too, so a
+        # repeated import can never collide with existing views.
+        new_id_by_export_id = {
+            exported_chart.export_id: str(new_chart.id)
+            for exported_chart, new_chart in zip(item.charts, new_charts)
+            if exported_chart.export_id
+        }
+        new_views: list[MergedView] = []
+        for exported_view in item.merged_views:
+            source_refs = list(dict.fromkeys(exported_view.source_refs))
+            view = MergedView(
+                owner_id=user.id,
+                patient_id=patient.id,
+                source_ids=[new_id_by_export_id[ref] for ref in source_refs],
+                display_date=exported_view.display_date,
+                strategy=exported_view.strategy,
+                resolutions={
+                    key: new_id_by_export_id[ref]
+                    for key, ref in exported_view.resolutions.items()
+                },
+                conflict_of_id=None,
+            )
+            db.add(view)
+            new_views.append(view)
+        if new_views:
+            await db.flush()
+            for view in new_views:
+                view.server_seq = await append_changelog(
+                    db,
+                    owner_id=user.id,
+                    entity_type="merged_view",
+                    entity_id=view.id,
+                    op="upsert",
+                    entity_version=int(view.version or 1),
+                    changed_fields=merged_view_fields(view, include_updated_at=True),
+                    actor_user_id=user.id,
+                )
+            async with safe_audit(db):
+                for view in new_views:
+                    await record_event(
+                        db, owner_id=user.id, user=user,
+                        entity_type="merged_view", entity_id=view.id,
+                        action="merged_view.create", patient_id=patient.id,
+                        summary=f"患者 {record_no} 批量导入合并视图",
+                        metadata={"source": "batch_import"},
+                        new_version=int(view.version or 1),
+                        request=request,
+                    )
         await db.flush()
         result[status] += 1
         result["charts"] += len(item.charts)
+        result["merged_views"] += len(new_views)
         result["details"].append({
             "record_no": item.record_no,
             "status": status,
             "saved_record_no": record_no,
             "charts": len(item.charts),
+            "merged_views": len(new_views),
         })
         async with safe_audit(db):
             await record_event(
@@ -306,6 +515,7 @@ async def batch_import_patients(
                 patient_id=patient.id,
                 summary=f"患者 {record_no} 批量导入（{status}，{len(item.charts)} 张检查表）",
                 metadata={"status": status, "chart_count": len(item.charts),
+                          "merged_view_count": len(new_views),
                           "conflict_strategy": payload.conflict_strategy},
                 request=request,
             )
@@ -317,7 +527,7 @@ async def batch_import_patients(
 async def batch_delete_patients(
     payload: PatientBatchIdsPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patients = await _owned_patients(db, user.id, payload.patient_ids)
@@ -337,16 +547,46 @@ async def batch_delete_patients(
                 await save_snapshot(db, chart=chart, user=user, reason="pre_delete")
         patient.deleted_at = now
         await touch(db, patient)
+        patient.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="patient",
+            entity_id=patient.id,
+            op="delete",
+            entity_version=int(patient.version or 1),
+            changed_fields=None,
+            actor_user_id=user.id,
+        )
+        deleted_views = await cascade_delete_patient_merged_views(
+            db, owner_id=user.id, user=user, patient_id=patient.id,
+            now=now, actor_user_id=user.id,
+            audit_metadata={"cascaded_from_patient": str(patient.id)},
+            request=request,
+        )
         for chart in charts:
             chart.deleted_at = now
             await touch(db, chart)
+            chart.server_seq = await append_changelog(
+                db,
+                owner_id=user.id,
+                entity_type="chart",
+                entity_id=chart.id,
+                op="delete",
+                entity_version=int(chart.version or 1),
+                changed_fields=None,
+                actor_user_id=user.id,
+            )
         async with safe_audit(db):
             await record_event(
                 db, owner_id=user.id, user=user, entity_type="patient",
                 entity_id=patient.id, action="patient.delete",
                 patient_id=patient.id,
                 summary=summarize("patient.delete", [], patient.record_no),
-                metadata={"chart_count": len(charts), "batch_size": len(patients)},
+                metadata={
+                    "chart_count": len(charts),
+                    "merged_view_count": len(deleted_views),
+                    "batch_size": len(patients),
+                },
                 request=request,
             )
     await db.commit()
@@ -356,7 +596,7 @@ async def batch_delete_patients(
 @router.get("/{patient_id}")
 async def get_patient(
     patient_id: uuid.UUID,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -368,7 +608,7 @@ async def update_patient(
     patient_id: uuid.UUID,
     payload: PatientUpdatePayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -387,6 +627,7 @@ async def update_patient(
             },
         )
     before = patient_state(patient)
+    before_sync = patient_fields(patient)
     base_version = int(patient.version or 1)
     fields = payload.model_fields_set
     if "name" in fields:
@@ -414,7 +655,20 @@ async def update_patient(
         patient.phone = payload.phone.strip()
     if "id_card" in fields and payload.id_card is not None:
         patient.id_card = payload.id_card.strip().upper()
-    await touch(db, patient)
+    changed_sync = diff_patient_fields(before_sync, patient_fields(patient))
+    if changed_sync:
+        await touch(db, patient)
+        changed_sync["updated_at"] = serialize_value(patient.updated_at)
+        patient.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="patient",
+            entity_id=patient.id,
+            op="upsert",
+            entity_version=int(patient.version or 1),
+            changed_fields=changed_sync,
+            actor_user_id=user.id,
+        )
     changes = diff_patient(before, patient_state(patient))
     if changes:
         async with safe_audit(db):
@@ -436,7 +690,7 @@ async def delete_patient(
     patient_id: uuid.UUID,
     request: Request,
     payload: DeletePayload | None = None,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
@@ -454,17 +708,43 @@ async def delete_patient(
     now = datetime.now(timezone.utc)
     patient.deleted_at = now
     await touch(db, patient)
+    patient.server_seq = await append_changelog(
+        db,
+        owner_id=user.id,
+        entity_type="patient",
+        entity_id=patient.id,
+        op="delete",
+        entity_version=int(patient.version or 1),
+        changed_fields=None,
+        actor_user_id=user.id,
+    )
+    deleted_views = await cascade_delete_patient_merged_views(
+        db, owner_id=user.id, user=user, patient_id=patient_id,
+        now=now, actor_user_id=user.id,
+        audit_metadata={"cascaded_from_patient": str(patient_id)},
+        request=request,
+    )
     charts = await patient_charts(db, user.id, patient_id)
     for chart in charts:
         chart.deleted_at = now
         await touch(db, chart)
+        chart.server_seq = await append_changelog(
+            db,
+            owner_id=user.id,
+            entity_type="chart",
+            entity_id=chart.id,
+            op="delete",
+            entity_version=int(chart.version or 1),
+            changed_fields=None,
+            actor_user_id=user.id,
+        )
     async with safe_audit(db):
         await record_event(
             db, owner_id=user.id, user=user, entity_type="patient",
             entity_id=patient.id, action="patient.delete",
             patient_id=patient.id,
             summary=summarize("patient.delete", [], patient.record_no),
-            metadata={"chart_count": len(charts)},
+            metadata={"chart_count": len(charts), "merged_view_count": len(deleted_views)},
             request=request,
         )
     await db.commit()
@@ -480,21 +760,22 @@ async def acquire_patient_lock(
     patient_id: uuid.UUID,
     payload: LockPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     patient = await get_owned_patient(db, user.id, patient_id)
-    lock = await acquire_lock(
-        db, patient=patient, user=user, holder_id=payload.holder_id, request=request
+    lock, took_over, forced = await acquire_lock(
+        db, patient=patient, user=user, holder_id=payload.holder_id,
+        request=request, force=payload.force,
     )
-    return lock_body(lock)
+    return lock_body(lock, took_over=took_over, forced=forced)
 
 
 @router.post("/{patient_id}/lock/heartbeat")
 async def heartbeat_patient_lock(
     patient_id: uuid.UUID,
     payload: LockPayload,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_patient(db, user.id, patient_id)
@@ -507,7 +788,7 @@ async def release_patient_lock(
     patient_id: uuid.UUID,
     payload: LockPayload,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_patient(db, user.id, patient_id)

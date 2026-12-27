@@ -73,6 +73,7 @@ body,
   bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
   transform: translateX(-50%);
   z-index: 40;
+  min-width: 196px;
   max-width: 86vw;
   padding: 10px 16px;
   border-radius: 12px;
@@ -87,6 +88,53 @@ body,
 
 .mobile-voice-overlay.swipe-up {
   background: rgba(22, 119, 255, 0.92);
+}
+
+.mobile-voice-meter-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.mobile-voice-meter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+}
+
+.mobile-voice-meter-bar {
+  width: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.45);
+  transition: height 0.09s linear, background-color 0.15s ease;
+}
+
+.mobile-voice-meter-bar.active {
+  background: #52c41a;
+}
+
+.mobile-voice-overlay.swipe-up .mobile-voice-meter-bar.active {
+  background: #ffffff;
+}
+
+.mobile-voice-timer {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+}
+
+.mobile-voice-timer.warn,
+.mobile-voice-status.warn {
+  color: #ffd666;
+}
+
+.mobile-voice-overlay.swipe-up .mobile-voice-timer.warn,
+.mobile-voice-overlay.swipe-up .mobile-voice-status.warn {
+  color: #ffffff;
 }
 
 .mobile-voice-gesture {

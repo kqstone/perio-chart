@@ -16,6 +16,79 @@ const baseStats: ExamStats = {
   recMax: 0,
   mobilityTeeth: 0,
   furcationTeeth: 0,
+  pdSites: 0,
+  pdDistribution: [0, 0, 0, 0],
+  bopTotalSites: 168,
+  plaqueSites: 0,
+  plaqueTotalSites: 112,
+  recMaxLabel: '',
+  psrSextants: Array.from({ length: 6 }, () => ({ score: 0, asterisk: false })),
+  psrMax: 0,
+  bop: {
+    hasData: true,
+    recordedTeeth: 28,
+    positiveTeeth: 0,
+    positiveSites: 0,
+    totalSites: 168,
+    percent: 0,
+    buccalPositiveSites: 0,
+    buccalTotalSites: 84,
+    lingualPositiveSites: 0,
+    lingualTotalSites: 84,
+    upperPositiveSites: 0,
+    upperTotalSites: 84,
+    lowerPositiveSites: 0,
+    lowerTotalSites: 84,
+    natural: { recordedTeeth: 28, positiveSites: 0, totalSites: 168, percent: 0 },
+    implant: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+  },
+  pi: {
+    hasData: false,
+    recordedTeeth: 0,
+    positiveTeeth: 0,
+    positiveSites: 0,
+    totalSites: 0,
+    percent: null,
+    buccalPositiveSites: 0,
+    buccalTotalSites: 0,
+    lingualPositiveSites: 0,
+    lingualTotalSites: 0,
+    natural: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+    implant: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+  },
+  ktw: {
+    eligibleTeeth: 28,
+    recordedTeeth: 0,
+    coverage: 0,
+    coveragePercent: 0,
+    mean: null,
+    min: null,
+    lt2Count: 0,
+    eq0Count: 0,
+    lt2Percent: null,
+    agZeroCount: 0,
+    natural: { recordedTeeth: 0, mean: null, min: null, lt2Count: 0, eq0Count: 0, lt2Percent: null },
+    implant: { recordedTeeth: 0, mean: null, min: null, lt2Count: 0, eq0Count: 0, lt2Percent: null },
+  },
+  sup: {
+    hasData: false,
+    recordedTeeth: 0,
+    positiveTeeth: 0,
+    positiveSites: 0,
+    totalSites: 0,
+    percent: null,
+    coPositiveSites: 0,
+    buccalPositiveSites: 0,
+    buccalTotalSites: 0,
+    lingualPositiveSites: 0,
+    lingualTotalSites: 0,
+    upperPositiveSites: 0,
+    upperTotalSites: 0,
+    lowerPositiveSites: 0,
+    lowerTotalSites: 0,
+    natural: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+    implant: { recordedTeeth: 0, positiveSites: 0, totalSites: 0, percent: null },
+  },
 };
 
 describe('computeExamStats', () => {
@@ -37,6 +110,39 @@ describe('computeExamStats', () => {
     expect(stats.bopSites).toBe(2);
     expect(stats.mobilityTeeth).toBe(1);
     expect(stats.furcationTeeth).toBe(1);
+  });
+
+  it('computes PD distribution and simplified PSR sextants/max', () => {
+    const chart = createDefaultChartData();
+    for (const fdi of Object.keys(chart)) {
+      chart[fdi] = { ...createDefaultToothData(), probing_depth_buccal: [2, 2, 2], probing_depth_lingual: [2, 2, 2] };
+    }
+    chart['16'] = { ...chart['16'], probing_depth_buccal: [6, 5, 4], bleeding_buccal: [false, false, true], mobility: 2 };
+    for (const fdi of ['48', '47', '46', '45', '44']) chart[fdi] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    const stats = computeExamStats(chart);
+    expect(stats.pdDistribution[3]).toBe(1);
+    expect(stats.pdDistribution[2]).toBe(1);
+    expect(stats.pdDistribution[1]).toBe(1);
+    expect(stats.psrSextants[0]).toEqual({ score: 4, asterisk: true });
+    expect(stats.psrSextants[3].score).toBeNull();
+    expect(stats.psrMax).toBe(4);
+  });
+
+  it('PSR excludes third molars and merges single-tooth sextants', () => {
+    const chart = createDefaultChartData();
+    for (const fdi of Object.keys(chart)) {
+      chart[fdi] = { ...createDefaultToothData(), probing_depth_buccal: [2, 2, 2], probing_depth_lingual: [2, 2, 2] };
+    }
+    // Deep third molar must not raise the upper-right sextant.
+    chart['18'] = { ...chart['18'], probing_depth_buccal: [9, 9, 9] };
+    // Upper-left sextant keeps only 27 (deep): scored with anterior, shown X.
+    for (const fdi of ['24', '25', '26']) chart[fdi] = { ...createDefaultToothData(), tooth_type: 'missing' };
+    chart['27'] = { ...chart['27'], probing_depth_buccal: [7, 7, 7] };
+    const stats = computeExamStats(chart);
+    expect(stats.psrSextants[0].score).toBe(0);
+    expect(stats.psrSextants[2].score).toBeNull();
+    expect(stats.psrSextants[1].score).toBe(4);
+    expect(stats.psrMax).toBe(4);
   });
 
   it('does not count implant furcation in stats', () => {
@@ -120,7 +226,7 @@ describe('computePra thresholds (Lang & Tonetti 2003)', () => {
     expect(settled.overall).toBe('high');
   });
 
-  it('hidden pd/bop make those PRA factors unrecorded', () => {
+  it('hidden pd/bop make those PRA factors unrecorded, and unexamined bop stays unset', () => {
     const pra = computePra(
       baseStats,
       { boneLossPercent: 30, smoking: 'none', systemic: 'none' },
@@ -134,6 +240,15 @@ describe('computePra thresholds (Lang & Tonetti 2003)', () => {
     expect(bop?.value).toBe('未录入');
     expect(pockets?.level).toBeNull();
     expect(pra.complete).toBe(false);
+
+    const unexaminedBop = computePra(
+      { ...baseStats, bopPercent: null, bop: { ...baseStats.bop, hasData: false, totalSites: 0, percent: null } },
+      { boneLossPercent: 10, smoking: 'none', systemic: 'none' },
+      '1990-01-01',
+      '2026-12-18',
+    );
+    expect(unexaminedBop.parameters[0]).toMatchObject({ key: 'bop', value: '未检查', level: null });
+    expect(unexaminedBop.complete).toBe(false);
   });
 
   it('next recall date adds months', () => {

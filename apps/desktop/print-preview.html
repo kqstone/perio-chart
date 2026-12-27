@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self'; img-src 'self' data: blob:; connect-src 'self';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>打印预览 - Perio Chart</title>
+    <link rel="stylesheet" href="./print-preview.css" />
+  </head>
+  <body>
+    <div class="pp-layout">
+      <main class="pp-viewer" aria-label="文档预览">
+        <div class="pp-toolbar">
+          <div class="pp-toolbar-group">
+            <span class="pp-page-badge" id="pageIndicator">第 - / - 页</span>
+          </div>
+          <div class="pp-toolbar-group">
+            <button type="button" class="pp-icon-btn" id="zoomOutBtn" title="缩小" aria-label="缩小">−</button>
+            <span class="pp-zoom-label" id="zoomLabel">100%</span>
+            <button type="button" class="pp-icon-btn" id="zoomInBtn" title="放大" aria-label="放大">+</button>
+            <span class="pp-toolbar-sep" aria-hidden="true"></span>
+            <button type="button" class="pp-tool-btn" id="fitWidthBtn">适应宽度</button>
+            <button type="button" class="pp-tool-btn" id="fitPageBtn">适应页面</button>
+          </div>
+        </div>
+        <div class="pp-scroll" id="previewScroll">
+          <div class="pp-pages" id="pagesContainer">
+            <div class="pp-placeholder" id="viewerStatus">正在生成打印预览…</div>
+          </div>
+        </div>
+      </main>
+
+      <aside class="pp-sidebar" aria-label="打印设置">
+        <header class="pp-header">
+          <h1 class="pp-title">打印预览</h1>
+          <span class="pp-mode-tag" id="modeTag">单张检查表</span>
+        </header>
+
+        <div class="pp-sidebar-body">
+          <div class="pp-alert pp-alert-warning hidden" id="warningBanner" role="status"></div>
+          <div class="pp-alert pp-alert-error hidden" id="errorBanner" role="alert"></div>
+          <div class="pp-alert pp-alert-success hidden" id="successBanner" role="status"></div>
+
+          <div class="pp-field">
+            <label class="pp-label" for="printerSelect">打印机</label>
+            <select class="pp-select" id="printerSelect"></select>
+            <div class="pp-hint" id="printerHint"></div>
+          </div>
+
+          <div class="pp-field">
+            <label class="pp-label" for="copiesInput">份数</label>
+            <div class="pp-stepper">
+              <button type="button" class="pp-step-btn" id="copiesDecBtn" aria-label="减少份数">−</button>
+              <input
+                class="pp-input pp-copies-input"
+                id="copiesInput"
+                type="number"
+                min="1"
+                max="99"
+                step="1"
+                value="1"
+              />
+              <button type="button" class="pp-step-btn" id="copiesIncBtn" aria-label="增加份数">+</button>
+            </div>
+            <div class="pp-field-error hidden" id="copiesError"></div>
+          </div>
+
+          <div class="pp-field">
+            <span class="pp-label">页码范围</span>
+            <div class="pp-radio-group" role="radiogroup" aria-label="页码范围">
+              <label class="pp-radio">
+                <input type="radio" name="pageRangeMode" value="all" checked />
+                <span>全部页</span>
+              </label>
+              <label class="pp-radio">
+                <input type="radio" name="pageRangeMode" value="custom" />
+                <span>自定义</span>
+              </label>
+            </div>
+            <input
+              class="pp-input pp-range-input hidden"
+              id="pageRangeInput"
+              type="text"
+              placeholder="例如：1-3,5"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <div class="pp-field-error hidden" id="pageRangeError"></div>
+          </div>
+
+          <div class="pp-field">
+            <span class="pp-label">色彩</span>
+            <div class="pp-segmented" role="radiogroup" aria-label="色彩">
+              <label class="pp-seg-item">
+                <input type="radio" name="colorMode" value="color" checked />
+                <span>彩色</span>
+              </label>
+              <label class="pp-seg-item">
+                <input type="radio" name="colorMode" value="bw" />
+                <span>黑白</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="pp-field">
+            <label class="pp-label" for="duplexSelect">双面打印</label>
+            <select class="pp-select" id="duplexSelect">
+              <option value="simplex">单面</option>
+              <option value="longEdge">双面（长边翻转）</option>
+              <option value="shortEdge">双面（短边翻转）</option>
+            </select>
+          </div>
+
+          <div class="pp-row-2">
+            <div class="pp-field">
+              <label class="pp-label" for="paperSelect">纸张尺寸</label>
+              <select class="pp-select" id="paperSelect">
+                <option value="A4">A4 (210×297 mm)</option>
+                <option value="Letter">Letter</option>
+              </select>
+            </div>
+            <div class="pp-field">
+              <span class="pp-label">方向</span>
+              <div class="pp-readonly-box" id="orientationBox">纵向</div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="pp-footer">
+          <button type="button" class="pp-btn pp-btn-primary" id="printBtn">打印</button>
+          <div class="pp-footer-row">
+            <button type="button" class="pp-btn pp-btn-secondary" id="exportPdfBtn">导出 PDF</button>
+            <button type="button" class="pp-btn pp-btn-secondary" id="cancelBtn">取消</button>
+          </div>
+          <button type="button" class="pp-btn pp-btn-link" id="systemPrintBtn">
+            使用系统打印对话框…
+          </button>
+        </footer>
+      </aside>
+    </div>
+
+    <script type="module" src="./print-preview.js"></script>
+  </body>
+</html>

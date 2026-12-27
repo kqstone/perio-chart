@@ -64,3 +64,17 @@ test('idCard passes only with a valid check digit', () => {
   const junk = parseProtocolUrl('periochart://open?card=1&idCard=abc');
   assert.equal(junk.idCard, '');
 });
+
+test('focus action ignores all query parameters; callback URLs are ignored', () => {
+  assert.deepEqual(parseProtocolUrl('periochart://focus'), { action: 'focus' });
+  assert.deepEqual(
+    parseProtocolUrl('periochart://focus?code=secret&state=xyz&token=tok'),
+    { action: 'focus' }
+  );
+  assert.deepEqual(parseProtocolUrl('periochart:focus?code=abc'), { action: 'focus' });
+  assert.equal(
+    parseProtocolUrl('periochart://callback?code=secret&state=xyz'),
+    null
+  );
+  assert.equal(parseProtocolUrl('periochart://callback?token=tok'), null);
+});

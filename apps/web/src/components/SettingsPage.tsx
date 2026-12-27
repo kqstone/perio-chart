@@ -1,23 +1,43 @@
 import React, { useState } from 'react';
-import { Button, Switch } from 'antd';
+import { Button, Checkbox, Switch } from 'antd';
+import {
+  ALL_PERIO_ITEMS,
+  PERIO_ITEM_LABELS,
+  type PerioItem,
+} from '@kqstone/perio-chart';
 import {
   ArrowLeftOutlined,
+  CloudServerOutlined,
   InfoCircleOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
   SlidersOutlined,
 } from '@ant-design/icons';
 import type { DisplayPreferences } from '../preferences';
+import EntryOrderSettingsCard from './EntryOrderSettingsCard';
 
-type SettingsTab = 'account' | 'preferences' | 'about';
+type SettingsTab = 'account' | 'preferences' | 'developer' | 'about';
 
-const TABS: Array<{
+const PERIO_ITEM_NAMES: Record<PerioItem, string> = {
+  pd: '探诊深度',
+  gm: '龈缘位置',
+  bop: '探诊出血',
+  pi: '菌斑',
+  mob: '松动度',
+  furc: '根分叉',
+  ktw: '角化组织宽度',
+  sup: '溢脓',
+};
+
+interface SettingsTabItem {
   key: SettingsTab;
   label: string;
   desc: string;
   icon: React.ReactNode;
   color: string;
-}> = [
+}
+
+const BASE_TABS: SettingsTabItem[] = [
   {
     key: 'account',
     label: '账号与安全',
@@ -40,6 +60,14 @@ const TABS: Array<{
     color: '#722ed1',
   },
 ];
+
+const DEVELOPER_TAB: SettingsTabItem = {
+  key: 'developer',
+  label: '开发者选项',
+  desc: '服务器地址与同步设置',
+  icon: <CloudServerOutlined />,
+  color: '#0284c7',
+};
 
 function PreferenceRow({
   title,
@@ -73,18 +101,23 @@ export default function SettingsPage({
   preferences,
   onPreferencesChange,
   accountContent,
+  developerContent,
   onClose,
 }: {
   username: string;
   preferences: DisplayPreferences;
   onPreferencesChange: (prefs: DisplayPreferences) => void;
   accountContent: React.ReactNode;
+  developerContent?: React.ReactNode;
   onClose: () => void;
 }) {
+  const tabs: SettingsTabItem[] = developerContent
+    ? [BASE_TABS[0], BASE_TABS[1], DEVELOPER_TAB, BASE_TABS[2]]
+    : BASE_TABS;
   const [tab, setTab] = useState<SettingsTab>('preferences');
   // Mobile only: false = grouped list, true = sub-page (CSS ignores on desktop).
   const [mobileDetail, setMobileDetail] = useState(false);
-  const active = TABS.find((t) => t.key === tab) ?? TABS[1];
+  const active = tabs.find((t) => t.key === tab) ?? tabs[1];
 
   const openTab = (key: SettingsTab) => {
     setTab(key);
@@ -110,7 +143,7 @@ export default function SettingsPage({
 
       <div className={`settings-body${mobileDetail ? ' mobile-detail' : ''}`}>
         <nav className="settings-rail" aria-label="设置分类">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.key}
               type="button"
@@ -137,7 +170,10 @@ export default function SettingsPage({
 
           {tab === 'account' ? (
             <div className="settings-card">{accountContent}</div>
+          ) : tab === 'developer' && developerContent ? (
+            developerContent
           ) : tab === 'preferences' ? (
+            <>
             <div className="settings-card">
               <div className="settings-card-title">牙周检查表显示</div>
               <PreferenceRow
@@ -152,20 +188,64 @@ export default function SettingsPage({
                 checked={preferences.hideToothChart}
                 onChange={(v) => onPreferencesChange({ ...preferences, hideToothChart: v })}
               />
+              <div className="settings-pref-row settings-default-items-row">
+                <div className="settings-pref-text">
+                  <div className="settings-pref-title">默认录入指标</div>
+                  <div className="settings-pref-desc">
+                    每次新建检查表时默认可录入以下指标；建表后仍可在检查表右上角「录入指标」中单独修改，不影响已有检查表。至少保留一项。
+                  </div>
+                  <div className="settings-default-items">
+                    {ALL_PERIO_ITEMS.map((item) => {
+                      const checked = preferences.defaultEntryItems.includes(item);
+                      return (
+                        <Checkbox
+                          key={item}
+                          checked={checked}
+                          disabled={checked && preferences.defaultEntryItems.length === 1}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? ALL_PERIO_ITEMS.filter(
+                                  (candidate) =>
+                                    candidate === item ||
+                                    preferences.defaultEntryItems.includes(candidate)
+                                )
+                              : preferences.defaultEntryItems.filter(
+                                  (candidate) => candidate !== item
+                                );
+                            if (next.length > 0) {
+                              onPreferencesChange({
+                                ...preferences,
+                                defaultEntryItems: [...next],
+                              });
+                            }
+                          }}
+                        >
+                          {PERIO_ITEM_LABELS[item]} {PERIO_ITEM_NAMES[item]}
+                        </Checkbox>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
               <PreferenceRow
-                title="隐藏选择录入项目浮窗"
-                desc="开启后检查表右上角不再显示「录入项目」浮窗入口；已为检查表设置的录入项目显示范围仍然生效。"
+                title="隐藏选择录入指标浮窗"
+                desc="开启后检查表右上角不再显示「录入指标」浮窗入口；已为检查表设置的录入指标显示范围仍然生效。"
                 checked={preferences.hideEntryItemsPanel}
                 onChange={(v) =>
                   onPreferencesChange({ ...preferences, hideEntryItemsPanel: v })
                 }
               />
             </div>
+            <EntryOrderSettingsCard
+              value={preferences.entryOrder}
+              onChange={(entryOrder) => onPreferencesChange({ ...preferences, entryOrder })}
+            />
+            </>
           ) : (
             <div className="settings-card">
               <div className="settings-card-title">PerioChart 牙周检查表</div>
               <p className="settings-about-text">
-                牙周检查表录入工具：键盘与触摸快速录入、自动保存、指标统计与 PRA
+                牙周检查表录入工具：键盘与触摸快速录入、自动保存、指标变化与 PRA
                 文献参考分层、A4 打印与二维码导入。统计与 PRA
                 为录入数据的计算结果，不构成诊断或治疗建议。
               </p>

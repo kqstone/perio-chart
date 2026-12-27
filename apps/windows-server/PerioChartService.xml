@@ -1,0 +1,27 @@
+<service>
+  <!-- WinSW service definition. Installed next to PerioChartServer.exe
+       as PerioChartService.exe (WinSW binary) + this file.
+       Data lives in C:\ProgramData\PerioChart and is never touched by
+       install/upgrade/uninstall of the program files. -->
+  <id>PerioChartService</id>
+  <name>PerioChart Server</name>
+  <description>PerioChart 牙周检查表单机服务器（官网/工作台/API 同源托管，SQLite）</description>
+  <executable>%BASE%\PerioChartServer.exe</executable>
+  <arguments>--data-dir "C:\ProgramData\PerioChart"</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <env name="PYTHONUTF8" value="1"/>
+  <env name="PYTHONIOENCODING" value="utf-8"/>
+  <env name="PERIO_DATA_DIR" value="C:\ProgramData\PerioChart"/>
+  <env name="PERIO_STANDALONE" value="1"/>
+  <startmode>Automatic</startmode>
+  <stoptimeout>15 sec</stoptimeout>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+  <logpath>C:\ProgramData\PerioChart\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>

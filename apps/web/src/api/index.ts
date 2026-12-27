@@ -35,6 +35,8 @@ export interface ChartSummary {
   systemic: SystemicFactor;
   /** Entry items shown for this chart; null = all. */
   visible_items: PerioItem[] | null;
+  /** Set when this chart was saved as a sync conflict copy of another chart. */
+  conflict_of_id?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -79,7 +81,11 @@ export type PatientImportConflictStrategy = 'skip' | 'overwrite' | 'rename';
 
 export interface PatientExportPackage {
   format: 'perio-chart-patient-export';
-  schema_version: 1;
+  /** v1: charts only. v2: charts carry `export_id`, patients may carry
+   * `merged_views` referencing those package-local ids. v3: adds optional
+   * KTW/SUP fields on ToothData. v4: explicit null unexamined states for
+   * BOP/SUP (single-side) and PI (per-site). Export produces v4; import accepts v1..v4. */
+  schema_version: 1 | 2 | 3 | 4;
   exported_at?: string;
   patients: Array<{
     record_no: string;
@@ -89,12 +95,21 @@ export interface PatientExportPackage {
     phone?: string;
   id_card?: string;
     charts: Array<{
+      /** Package-local reference (v2), only valid inside this patient. */
+      export_id?: string;
       chart_date: string;
       data: ChartData;
       bone_loss_percent: number | null;
       smoking: SmokingStatus;
       systemic: SystemicFactor;
       visible_items?: PerioItem[] | null;
+    }>;
+    /** Merged-view rules (v2); no collapsed, no derived snapshot. */
+    merged_views?: Array<{
+      source_refs: string[];
+      display_date: string;
+      strategy: 'worst' | 'latest' | 'earliest';
+      resolutions: Record<string, string>;
     }>;
   }>;
 }
@@ -118,6 +133,7 @@ export interface ChartPayload {
   chart_date: string;
   data?: ChartData;
   copy_from_chart_id?: string;
+  inherit_tooth_types?: boolean;
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
   systemic?: SystemicFactor;
@@ -190,6 +206,8 @@ export interface PatientLockState {
   holder_id?: string;
   expires_at?: string;
   ttl_seconds?: number;
+  took_over?: boolean;
+  forced?: boolean;
 }
 
 export interface PatientPage {
@@ -312,13 +330,121 @@ export const createPatientChart = impl.createPatientChart;
 export const fetchChart = impl.fetchChart;
 export const updateChart = impl.updateChart;
 export const deleteChart = impl.deleteChart;
+// Merged views (persisted derivation rules; see mergeCharts.ts for the
+// record/payload contract). HTTP: GET/POST /patients/{id}/merged-views,
+// PATCH/DELETE /merged-views/{id}; desktop: window.perioApi same names.
+export type {
+  MergedViewCreatePayload,
+  MergedViewDeletePayload,
+  MergedViewRecord,
+  MergedViewUpdatePayload,
+} from '../mergeCharts';
+export const fetchMergedViews = impl.fetchMergedViews;
+export const createMergedView = impl.createMergedView;
+export const updateMergedView = impl.updateMergedView;
+export const deleteMergedView = impl.deleteMergedView;
 export const acquirePatientLock = impl.acquirePatientLock;
 export const heartbeatPatientLock = impl.heartbeatPatientLock;
 export const releasePatientLock = impl.releasePatientLock;
 export const fetchPatientAudit = impl.fetchPatientAudit;
 export const consumePendingHospitalOpen = impl.consumePendingHospitalOpen;
 export const onHospitalOpenPatient = impl.onHospitalOpenPatient;
-export type { HospitalOpenRequest } from './desktop';
+export type {
+  HospitalOpenRequest,
+  SyncAccountInfo,
+  SyncBindingState,
+  SyncConfirmPrepare,
+  SyncConflictItem,
+  SyncDataChangedInfo,
+  SyncEngineStatus,
+  SyncEntityCounts,
+  SyncFailedItem,
+  SyncInventoryCounts,
+  SyncLoginIntent,
+  SyncLoginResult,
+  SyncPendingRebindSummary,
+  SyncPreflightChoice,
+  SyncPreflightSummary,
+  SyncRebindPrepare,
+  SyncSettingKey,
+  SyncStatus,
+  SyncUserSettingRow,
+} from './desktop';
+import type {
+  SyncBindingState,
+  SyncConflictItem,
+  SyncDataChangedInfo,
+  SyncEngineStatus,
+  SyncLoginIntent,
+  SyncLoginResult,
+  SyncPreflightChoice,
+  SyncSettingKey,
+  SyncUserSettingRow,
+} from './desktop';
+export const syncStatus = impl.syncStatus;
+export function syncLogin(intent?: SyncLoginIntent): Promise<SyncLoginResult> {
+  return impl === desktop ? desktop.syncLogin(intent) : http.syncLogin();
+}
+export const syncCancelLogin = impl.syncCancelLogin;
+export const syncLogout = impl.syncLogout;
+export const syncGetServerUrl = impl.syncGetServerUrl;
+export function syncSetServerUrl(url: string): Promise<string> {
+  return impl === desktop ? desktop.syncSetServerUrl(url) : http.syncSetServerUrl();
+}
+export const syncDiscardRebind = impl.syncDiscardRebind;
+export function syncGetSetting<T = unknown>(
+  key: SyncSettingKey
+): Promise<SyncUserSettingRow<T> | null> {
+  return impl === desktop ? desktop.syncGetSetting<T>(key) : Promise.resolve(null);
+}
+export function syncSetSetting<T = unknown>(
+  key: SyncSettingKey,
+  value: T
+): Promise<SyncUserSettingRow<T> | null> {
+  return impl === desktop ? desktop.syncSetSetting<T>(key, value) : Promise.resolve(null);
+}
+export const syncNow = impl.syncNow;
+export const syncEngineStatus = impl.syncEngineStatus;
+export function syncConflicts(options?: {
+  unreadOnly?: boolean;
+  limit?: number;
+}): Promise<SyncConflictItem[]> {
+  return impl === desktop ? desktop.syncConflicts(options) : Promise.resolve([]);
+}
+export function syncMarkConflictRead(id?: string): Promise<{ ok: boolean; updated: number }> {
+  return impl === desktop ? desktop.syncMarkConflictRead(id) : http.syncMarkConflictRead();
+}
+export function syncRetryFailed(id?: string): Promise<{ ok: boolean; retried: number }> {
+  return impl === desktop ? desktop.syncRetryFailed(id) : http.syncRetryFailed();
+}
+export function syncDiscardFailed(id?: string): Promise<{ ok: boolean; discarded: number }> {
+  return impl === desktop ? desktop.syncDiscardFailed(id) : http.syncDiscardFailed();
+}
+export const syncPreflight = impl.syncPreflight;
+export const syncPreparePreflightReset = impl.syncPreparePreflightReset;
+export function syncResolvePreflight(
+  choice: SyncPreflightChoice,
+  options?: { token?: string; confirmText?: string }
+): Promise<{ ok: boolean; state: SyncBindingState }> {
+  return impl === desktop
+    ? desktop.syncResolvePreflight(choice, options)
+    : http.syncResolvePreflight();
+}
+export const syncPrepareRebind = impl.syncPrepareRebind;
+export function syncConfirmRebind(
+  token: string,
+  confirmText: string
+): Promise<{ ok: boolean; state: SyncBindingState; bindingEpoch: number }> {
+  return impl === desktop
+    ? desktop.syncConfirmRebind(token, confirmText)
+    : http.syncConfirmRebind();
+}
+export function onSyncStatus(callback: (status: SyncEngineStatus) => void): () => void {
+  return impl === desktop ? desktop.onSyncStatus(callback) : http.onSyncStatus();
+}
+export function onSyncDataChanged(callback: (info: SyncDataChangedInfo) => void): () => void {
+  return impl === desktop ? desktop.onSyncDataChanged(callback) : http.onSyncDataChanged();
+}
 export const fetchChartAudit = impl.fetchChartAudit;
 export const recordChartAuditEvent = impl.recordChartAuditEvent;
 

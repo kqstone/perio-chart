@@ -105,7 +105,9 @@ export class AutoSaveController<TSnapshot, TDiff> {
       this.pendingDirty = true;
       return;
     }
-    this.setState({ status: 'dirty' });
+    if (this.state.status !== 'dirty') {
+      this.setState({ status: 'dirty' });
+    }
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => void this.flush(), this.options.debounceMs);
     if (!this.maxWaitTimer) {
@@ -214,6 +216,17 @@ export class AutoSaveController<TSnapshot, TDiff> {
     }
   }
 
+  /** Clear active resource state when no chart is selected. */
+  clear() {
+    this.generation += 1;
+    this.clearTimers();
+    this.inFlight = null;
+    this.pendingDirty = false;
+    this.baseline = null;
+    this.current = null;
+    this.setState({ status: 'idle', lastSavedAt: null, error: null });
+  }
+
   dispose() {
     this.generation += 1;
     this.clearTimers();
@@ -271,8 +284,12 @@ export function useAutoSave<TSnapshot, TDiff>(options: {
   useEffect(() => {
     if (resourceKeyRef.current === options.resourceKey) return;
     resourceKeyRef.current = options.resourceKey;
+    if (options.resourceKey === null) {
+      controller.clear();
+      return;
+    }
     const snapshot = optionsRef.current.getSnapshot();
-    if (snapshot !== null && options.resourceKey !== null) {
+    if (snapshot !== null) {
       controller.resetBaseline(snapshot);
     }
   }, [controller, options.resourceKey]);

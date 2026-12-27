@@ -20,9 +20,17 @@ import {
   FileTextOutlined,
   InboxOutlined,
   ReloadOutlined,
+  WarningFilled,
 } from '@ant-design/icons';
 import jsQR from 'jsqr';
-import { decodeChartQrPayload, type DecodedChartQrResult } from '@kqstone/perio-chart';
+import { decodeChartQrPayload, type ChartData, type DecodedChartQrResult } from '@kqstone/perio-chart';
+import {
+  evaluateQrOverwriteGuard,
+  getLocalTodayDate,
+  resolveQrNewChartDate,
+  summarizeChartContent,
+} from '../chartGuards';
+import type { PraInputs } from '../pra';
 import { ScannerWedgeBuffer } from './scannerWedge';
 
 const { Text } = Typography;
@@ -32,6 +40,15 @@ interface QrScanModalProps {
   open: boolean;
   onClose: () => void;
   hasActiveChart: boolean;
+  /** A merged view is active: apply-to-current is forbidden (read-only
+   * derivation); importing as a new independent chart stays allowed. */
+  mergedViewActive?: boolean;
+  /** Read-only lock on the active patient: disables overwrite. */
+  readOnly?: boolean;
+  /** Active target chart metadata used to decide direct overwrite vs confirmation. */
+  targetChartDate?: string | null;
+  targetChartData?: ChartData | null;
+  targetPra?: PraInputs | null;
   onImportAsNew: (decoded: DecodedChartQrResult) => Promise<void>;
   onApplyToCurrent: (decoded: DecodedChartQrResult) => void;
 }
@@ -73,6 +90,11 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   open,
   onClose,
   hasActiveChart,
+  mergedViewActive = false,
+  readOnly = false,
+  targetChartDate = null,
+  targetChartData = null,
+  targetPra = null,
   onImportAsNew,
   onApplyToCurrent,
 }) => {
@@ -82,6 +104,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [rawText, setRawText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string | undefined>(undefined);
 
@@ -90,6 +113,33 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const decodingRef = useRef(false);
+  const confirmCancelBtnRef = useRef<HTMLButtonElement>(null);
+  const confirmNewBtnRef = useRef<HTMLButtonElement>(null);
+
+  const today = getLocalTodayDate();
+  const newChartDate = resolveQrNewChartDate(decoded?.meta?.chart_date, today);
+  const overwriteDecision = open
+    ? evaluateQrOverwriteGuard({
+        hasActiveChart,
+        mergedViewActive,
+        readOnly,
+        chartDate: targetChartDate,
+        chartData: targetChartData,
+        pra: targetPra,
+        today,
+      })
+    : {
+        canOverwrite: false,
+        blockReason: null,
+        needsConfirm: false,
+        isNotToday: false,
+        isNonEmpty: false,
+        defaultFocus: null,
+        message: '',
+      };
+  const contentSummary = open && confirmOverwriteOpen
+    ? summarizeChartContent(targetChartData, targetPra)
+    : { teethCount: 0, itemCount: 0, labels: [] as string[] };
 
   const stopCamera = useCallback(() => {
     if (rafRef.current != null) {
@@ -163,6 +213,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
     setError(null);
     setCameraError(null);
     setRawText('');
+    setConfirmOverwriteOpen(false);
   }, [stopCamera]);
 
   const handleClose = useCallback(() => {
@@ -334,9 +385,22 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
     return () => window.removeEventListener('paste', onPaste);
   }, [open, activeTab, decoded, handleImageBlob]);
 
+  useEffect(() => {
+    if (!confirmOverwriteOpen) return;
+    const timer = window.setTimeout(() => {
+      if (overwriteDecision.defaultFocus === 'new') {
+        confirmNewBtnRef.current?.focus();
+      } else if (overwriteDecision.defaultFocus === 'cancel') {
+        confirmCancelBtnRef.current?.focus();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [confirmOverwriteOpen, overwriteDecision.defaultFocus]);
+
   const handleReset = () => {
     setDecoded(null);
     setError(null);
+    setConfirmOverwriteOpen(false);
   };
 
   const handleCreateNew = async () => {
@@ -351,12 +415,26 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
   };
 
   const handleApplyCurrent = () => {
-    if (!decoded) return;
+    if (!decoded || !overwriteDecision.canOverwrite) return;
+    if (overwriteDecision.needsConfirm) {
+      setConfirmOverwriteOpen(true);
+      return;
+    }
+    onApplyToCurrent(decoded);
+    handleClose();
+  };
+
+  const handleConfirmOverwrite = () => {
+    if (!decoded || !overwriteDecision.canOverwrite) {
+      setConfirmOverwriteOpen(false);
+      return;
+    }
     onApplyToCurrent(decoded);
     handleClose();
   };
 
   return (
+    <>
     <Modal
       title="扫描二维码录入检查表"
       open={open}
@@ -365,12 +443,15 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
       width={540}
       footer={
         decoded ? (
-          <Space>
+          <Space wrap>
             <Button icon={<ReloadOutlined />} onClick={handleReset} disabled={submitting}>
               重新扫描
             </Button>
-            {hasActiveChart && (
-              <Button onClick={handleApplyCurrent} disabled={submitting}>
+            {hasActiveChart && !mergedViewActive && (
+              <Button
+                onClick={handleApplyCurrent}
+                disabled={submitting || !overwriteDecision.canOverwrite}
+              >
                 覆盖当前检查表
               </Button>
             )}
@@ -380,7 +461,7 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
               loading={submitting}
               onClick={handleCreateNew}
             >
-              新建为检查记录
+              新建检查记录（{newChartDate}）
             </Button>
           </Space>
         ) : (
@@ -389,6 +470,13 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
       }
     >
       <Flex vertical gap={12}>
+        {mergedViewActive ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="合并视图只读，不支持扫码导入到合并视图；可新建为独立普通检查记录。"
+          />
+        ) : null}
         {error && <Alert type="error" title={error} showIcon />}
 
         {decoded ? (
@@ -421,7 +509,23 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
                   <Tag color="blue">已记录牙位: {decoded.summary.recordedTeeth}</Tag>
                   <Tag>缺失牙: {decoded.summary.missingTeeth}</Tag>
                   <Tag color="orange">PD≥4mm 位点: {decoded.summary.pd4PlusSites}</Tag>
-                  <Tag color="red">BOP 位点: {decoded.summary.bopSites}</Tag>
+                  <Tag color={decoded.summary.bopExamined === false ? 'default' : 'red'}>
+                    {decoded.summary.bopExamined === false ? 'BOP: 未查' : `BOP 位点: ${decoded.summary.bopSites}`}
+                  </Tag>
+                  {decoded.summary.piExamined ? (
+                    <Tag color="gold">PI+: {decoded.summary.piPositiveSites ?? 0} 位点</Tag>
+                  ) : null}
+                  {decoded.summary.ktwRecordedTeeth ? (
+                    <Tag color={decoded.summary.ktwLt2Teeth ? 'gold' : 'default'}>
+                      KTW: {decoded.summary.ktwRecordedTeeth}牙
+                      {decoded.summary.ktwLt2Teeth ? ` (<2mm: ${decoded.summary.ktwLt2Teeth})` : ''}
+                    </Tag>
+                  ) : null}
+                  {decoded.summary.supExamined ? (
+                    <Tag color={decoded.summary.supPositiveSites ? 'volcano' : 'green'}>
+                      SUP+: {decoded.summary.supPositiveSites ?? 0} 位点
+                    </Tag>
+                  ) : null}
                 </Space>
               </Descriptions.Item>
             </Descriptions>
@@ -538,5 +642,91 @@ export const QrScanModal: React.FC<QrScanModalProps> = ({
         )}
       </Flex>
     </Modal>
+
+    <Modal
+      open={confirmOverwriteOpen && Boolean(decoded)}
+      centered
+      width={420}
+      maskClosable={false}
+      onCancel={() => setConfirmOverwriteOpen(false)}
+      title={
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <WarningFilled style={{ color: '#d97706' }} />
+          确认覆盖当前检查表
+        </span>
+      }
+      footer={
+        <Space wrap>
+          <Button
+            ref={confirmCancelBtnRef}
+            type="text"
+            disabled={submitting}
+            onClick={() => setConfirmOverwriteOpen(false)}
+          >
+            取消
+          </Button>
+          <Button
+            danger
+            disabled={submitting || !overwriteDecision.canOverwrite}
+            onClick={handleConfirmOverwrite}
+          >
+            覆盖当前表
+          </Button>
+          <Button
+            ref={confirmNewBtnRef}
+            type="primary"
+            loading={submitting}
+            onClick={() => void handleCreateNew()}
+          >
+            新建检查记录（{newChartDate}）
+          </Button>
+        </Space>
+      }
+    >
+      <Flex vertical gap={10}>
+        <Space wrap size={6}>
+          {overwriteDecision.isNotToday ? (
+            <Tag color="warning">非当日</Tag>
+          ) : null}
+          {overwriteDecision.isNonEmpty ? (
+            <Tag color="default">已有数据</Tag>
+          ) : null}
+          {targetChartDate ? <Tag>{targetChartDate}</Tag> : <Tag>日期缺失</Tag>}
+        </Space>
+        <Text>{overwriteDecision.message}</Text>
+        <div
+          style={{
+            fontSize: 12.5,
+            lineHeight: 1.75,
+            color: '#475569',
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: 8,
+            padding: '8px 12px',
+          }}
+        >
+          <div>
+            · 目标日期：{targetChartDate?.trim() || '缺失/异常'}
+            {overwriteDecision.isNotToday ? '（非当日）' : '（今日）'}
+          </div>
+          <div>· 当前今日：{today}</div>
+          <div>
+            · 扫码日期：{decoded?.meta?.chart_date?.trim() || '未包含（新建默认今日）'}
+          </div>
+          <div>
+            · 已有内容：
+            {overwriteDecision.isNonEmpty
+              ? `${contentSummary.labels.join(' / ') || '已有记录'}${
+                  contentSummary.teethCount > 0 ? `（${contentSummary.teethCount} 颗牙，` : '（'
+                }${contentSummary.itemCount} 项记录）`
+              : '空表'}
+          </div>
+          <div style={{ color: '#64748b', marginTop: 2 }}>
+            覆盖将保留目标表日期；操作后可通过「撤销」一键恢复。
+          </div>
+        </div>
+      </Flex>
+    </Modal>
+    </>
   );
 };

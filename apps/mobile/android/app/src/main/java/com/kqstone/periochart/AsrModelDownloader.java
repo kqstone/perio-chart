@@ -12,44 +12,34 @@ import java.security.MessageDigest;
 import java.util.Locale;
 
 /**
- * On-demand downloader and SHA-256 verifier for the Sherpa-ONNX ASR models: the streaming
- * bilingual Zipformer (live preview, ~199MB) plus the offline SenseVoice int8 model
- * (second-pass re-recognition on release, ~240MB). Nothing is bundled in the APK.
+ * On-demand downloader and SHA-256 verifier for the offline Sherpa-ONNX SenseVoice int8 model
+ * (~240MB). Nothing is bundled in the APK. Legacy streaming Zipformer artifacts are silently
+ * cleaned up via an explicit whitelist.
  */
 public final class AsrModelDownloader {
     private static final String TAG = "AsrModelDownloader";
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 60000;
 
-    public static final String ASR_MODEL_DIR = "models/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20";
-    public static final String ASR_TOKENS_FILENAME = "tokens.txt";
-    public static final String ASR_ENCODER_FILENAME = "encoder-epoch-99-avg-1.int8.onnx";
-    public static final String ASR_DECODER_FILENAME = "decoder-epoch-99-avg-1.int8.onnx";
-    public static final String ASR_JOINER_FILENAME = "joiner-epoch-99-avg-1.int8.onnx";
+    // Explicit legacy whitelist removed during single-model upgrade.
+    private static final String LEGACY_STREAMING_MODEL_DIR =
+        "models/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20";
+    private static final String LEGACY_HOTWORDS_FILENAME = "perio-hotwords.txt";
 
-    private static final String UPSTREAM_MODEL_NAME =
-        "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20";
-    private static final String MODELSCOPE_BASE =
-        "https://www.modelscope.cn/api/v1/models/pkufool/" + UPSTREAM_MODEL_NAME + "/repo?Revision=master&FilePath=";
-    private static final String HF_MIRROR_BASE =
-        "https://hf-mirror.com/csukuangfj/" + UPSTREAM_MODEL_NAME + "/resolve/main/";
-    private static final String HF_BASE =
-        "https://huggingface.co/csukuangfj/" + UPSTREAM_MODEL_NAME + "/resolve/main/";
-
-    public static final String OFFLINE_MODEL_DIR =
+    public static final String MODEL_DIR =
         "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
-    public static final String OFFLINE_MODEL_FILENAME = "model.int8.onnx";
-    public static final String OFFLINE_TOKENS_FILENAME = "tokens.txt";
+    public static final String MODEL_FILENAME = "model.int8.onnx";
+    public static final String TOKENS_FILENAME = "tokens.txt";
 
-    private static final String OFFLINE_UPSTREAM_NAME =
+    private static final String UPSTREAM_NAME =
         "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
-    private static final String OFFLINE_HF_MIRROR_BASE =
-        "https://hf-mirror.com/csukuangfj/" + OFFLINE_UPSTREAM_NAME + "/resolve/main/";
-    private static final String OFFLINE_HF_BASE =
-        "https://huggingface.co/csukuangfj/" + OFFLINE_UPSTREAM_NAME + "/resolve/main/";
+    private static final String HF_MIRROR_BASE =
+        "https://hf-mirror.com/csukuangfj/" + UPSTREAM_NAME + "/resolve/main/";
+    private static final String HF_BASE =
+        "https://huggingface.co/csukuangfj/" + UPSTREAM_NAME + "/resolve/main/";
     // Mainland mirror (ModelScope CDN). Its q8 export differs by a few hundred bytes from the
-    // sherpa int8 export, so both SHA-256 values are accepted for the offline model file.
-    private static final String OFFLINE_MODELSCOPE_BASE =
+    // sherpa int8 export, so both SHA-256 values are accepted for the model file.
+    private static final String MODELSCOPE_BASE =
         "https://www.modelscope.cn/api/v1/models/xiaowangge/sherpa-onnx-sense-voice-small/repo?Revision=master&FilePath=";
 
     public interface ProgressListener {
@@ -72,61 +62,30 @@ public final class AsrModelDownloader {
         }
     }
 
-    private static final ModelComponent[] REQUIRED_COMPONENTS = new ModelComponent[] {
+    private static final ModelComponent[] MODEL_COMPONENTS = new ModelComponent[] {
         new ModelComponent(
-            ASR_MODEL_DIR,
-            ASR_TOKENS_FILENAME,
-            new String[] { "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3" },
-            56_317L,
-            new String[] { MODELSCOPE_BASE + ASR_TOKENS_FILENAME, HF_MIRROR_BASE + ASR_TOKENS_FILENAME, HF_BASE + ASR_TOKENS_FILENAME }
-        ),
-        new ModelComponent(
-            ASR_MODEL_DIR,
-            ASR_ENCODER_FILENAME,
-            new String[] { "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b" },
-            181_895_032L,
-            new String[] { MODELSCOPE_BASE + ASR_ENCODER_FILENAME, HF_MIRROR_BASE + ASR_ENCODER_FILENAME, HF_BASE + ASR_ENCODER_FILENAME }
-        ),
-        new ModelComponent(
-            ASR_MODEL_DIR,
-            ASR_DECODER_FILENAME,
-            new String[] { "1a70c593d71e53f023f5f55b0b4cfff5055abb786ee3992e5f63dc2e273cc4fa" },
-            13_091_040L,
-            new String[] { MODELSCOPE_BASE + ASR_DECODER_FILENAME, HF_MIRROR_BASE + ASR_DECODER_FILENAME, HF_BASE + ASR_DECODER_FILENAME }
-        ),
-        new ModelComponent(
-            ASR_MODEL_DIR,
-            ASR_JOINER_FILENAME,
-            new String[] { "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0" },
-            3_228_404L,
-            new String[] { MODELSCOPE_BASE + ASR_JOINER_FILENAME, HF_MIRROR_BASE + ASR_JOINER_FILENAME, HF_BASE + ASR_JOINER_FILENAME }
-        )
-    };
-
-    private static final ModelComponent[] OFFLINE_COMPONENTS = new ModelComponent[] {
-        new ModelComponent(
-            OFFLINE_MODEL_DIR,
-            OFFLINE_TOKENS_FILENAME,
+            MODEL_DIR,
+            TOKENS_FILENAME,
             new String[] { "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc" },
             315_894L,
             new String[] {
-                OFFLINE_MODELSCOPE_BASE + OFFLINE_TOKENS_FILENAME,
-                OFFLINE_HF_MIRROR_BASE + OFFLINE_TOKENS_FILENAME,
-                OFFLINE_HF_BASE + OFFLINE_TOKENS_FILENAME
+                MODELSCOPE_BASE + TOKENS_FILENAME,
+                HF_MIRROR_BASE + TOKENS_FILENAME,
+                HF_BASE + TOKENS_FILENAME
             }
         ),
         new ModelComponent(
-            OFFLINE_MODEL_DIR,
-            OFFLINE_MODEL_FILENAME,
+            MODEL_DIR,
+            MODEL_FILENAME,
             new String[] {
                 "6887cdd6fc94c3e4cb5aea8b62dead45229643708d20b8ec8a4a736dfb45f6af",
                 "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
             },
             239_233_841L,
             new String[] {
-                OFFLINE_MODELSCOPE_BASE + "model_q8.onnx",
-                OFFLINE_HF_MIRROR_BASE + OFFLINE_MODEL_FILENAME,
-                OFFLINE_HF_BASE + OFFLINE_MODEL_FILENAME
+                MODELSCOPE_BASE + "model_q8.onnx",
+                HF_MIRROR_BASE + MODEL_FILENAME,
+                HF_BASE + MODEL_FILENAME
             }
         )
     };
@@ -134,11 +93,7 @@ public final class AsrModelDownloader {
     private AsrModelDownloader() {}
 
     public static File getModelDir(Context context) {
-        return new File(context.getFilesDir(), ASR_MODEL_DIR);
-    }
-
-    public static File getOfflineModelDir(Context context) {
-        return new File(context.getFilesDir(), OFFLINE_MODEL_DIR);
+        return new File(context.getFilesDir(), MODEL_DIR);
     }
 
     private static boolean componentsReady(Context context, ModelComponent[] components) {
@@ -151,52 +106,77 @@ public final class AsrModelDownloader {
         return true;
     }
 
-    /** Streaming preview model ready (required to start dictation). */
+    /** Returns true when the SenseVoice model files are present and pass SHA-256 verification. */
     public static boolean isModelReady(Context context) {
-        return componentsReady(context, REQUIRED_COMPONENTS);
+        return componentsReady(context, MODEL_COMPONENTS);
     }
 
-    /** Offline SenseVoice second-pass model ready. */
-    public static boolean isOfflineModelReady(Context context) {
-        return componentsReady(context, OFFLINE_COMPONENTS);
+    /**
+     * Silently remove legacy streaming Zipformer directory and hotwords file using an explicit
+     * whitelist. Never throws or blocks callers on failure.
+     */
+    public static void cleanupLegacyStreamingArtifacts(Context context) {
+        try {
+            File filesDir = context.getFilesDir();
+            if (filesDir == null) return;
+
+            File legacyDir = new File(filesDir, LEGACY_STREAMING_MODEL_DIR);
+            if (legacyDir.exists()) {
+                deleteRecursively(legacyDir);
+            }
+
+            File legacyHotwords = new File(filesDir, LEGACY_HOTWORDS_FILENAME);
+            if (legacyHotwords.exists() && legacyHotwords.isFile()) {
+                if (!legacyHotwords.delete()) {
+                    Log.w(TAG, "Failed to delete legacy hotwords file: " + legacyHotwords.getAbsolutePath());
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Legacy streaming artifact cleanup failed (ignored)", e);
+        }
+    }
+
+    private static void deleteRecursively(File target) {
+        if (target == null || !target.exists()) return;
+        File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory()) {
+                    deleteRecursively(child);
+                } else {
+                    //noinspection ResultOfMethodCallIgnored
+                    child.delete();
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
     }
 
     public static void deleteModel(Context context) {
-        for (String dirName : new String[] { ASR_MODEL_DIR, OFFLINE_MODEL_DIR }) {
-            File dir = new File(context.getFilesDir(), dirName);
-            if (!dir.exists()) continue;
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File f : files) {
-                    //noinspection ResultOfMethodCallIgnored
-                    f.delete();
-                }
-            }
-            //noinspection ResultOfMethodCallIgnored
-            dir.delete();
+        cleanupLegacyStreamingArtifacts(context);
+        File dir = new File(context.getFilesDir(), MODEL_DIR);
+        if (dir.exists()) {
+            deleteRecursively(dir);
         }
     }
 
     public static boolean ensureModelDownloaded(Context context, ProgressListener listener) {
-        for (String dirName : new String[] { ASR_MODEL_DIR, OFFLINE_MODEL_DIR }) {
-            File dir = new File(context.getFilesDir(), dirName);
-            if (!dir.exists() && !dir.mkdirs()) {
-                listener.onProgress(-1, "无法创建模型存储目录", false);
-                return false;
-            }
+        cleanupLegacyStreamingArtifacts(context);
+
+        File dir = new File(context.getFilesDir(), MODEL_DIR);
+        if (!dir.exists() && !dir.mkdirs()) {
+            listener.onProgress(-1, "无法创建模型存储目录", false);
+            return false;
         }
 
-        if (isModelReady(context) && isOfflineModelReady(context)) {
+        if (isModelReady(context)) {
             listener.onProgress(100, "离线语音模型已校验就绪", true);
             return true;
         }
 
-        ModelComponent[] all = new ModelComponent[REQUIRED_COMPONENTS.length + OFFLINE_COMPONENTS.length];
-        System.arraycopy(REQUIRED_COMPONENTS, 0, all, 0, REQUIRED_COMPONENTS.length);
-        System.arraycopy(OFFLINE_COMPONENTS, 0, all, REQUIRED_COMPONENTS.length, OFFLINE_COMPONENTS.length);
-
         long totalBytes = 0L;
-        for (ModelComponent comp : all) {
+        for (ModelComponent comp : MODEL_COMPONENTS) {
             totalBytes += comp.approxBytes;
         }
         totalBytes = Math.max(1L, totalBytes);
@@ -204,8 +184,7 @@ public final class AsrModelDownloader {
         long completedBytes = 0L;
         listener.onProgress(0, "开始下载离线语音模型 (0%)...", false);
 
-        for (ModelComponent comp : all) {
-            File dir = new File(context.getFilesDir(), comp.dirName);
+        for (ModelComponent comp : MODEL_COMPONENTS) {
             File targetFile = new File(dir, comp.fileName);
             if (targetFile.exists() && verifySha256(targetFile, comp.expectedSha256)) {
                 completedBytes += comp.approxBytes;
@@ -357,4 +336,3 @@ public final class AsrModelDownloader {
         }
     }
 }
-

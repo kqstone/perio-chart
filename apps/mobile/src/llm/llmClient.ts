@@ -1,5 +1,12 @@
+import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
-import { buildPerioLlmSystemPrompt, normalizeAsrText, type PerioDslField } from './perioRuleDsl';
+import type { PreviousRound } from './entryContext';
+import {
+  buildPerioLlmSystemPrompt,
+  normalizeAsrText,
+  type ChartTypeSummary,
+  type PerioDslField,
+} from './perioRuleDsl';
 
 export interface LlmPreset {
   id: string;
@@ -57,7 +64,51 @@ export interface ConvertTextToDslOptions {
   config: LlmConfig;
   uiScopeTeeth?: number[] | null;
   uiScopeFields?: PerioDslField[] | null;
+  currentChart?: ChartData;
+  chartSummary?: string | ChartTypeSummary;
+  chartStructureSummary?: string | null;
+  previousRound?: PreviousRound | null;
+  incremental?: boolean;
   signal?: AbortSignal;
+}
+
+/**
+ * Assemble the user message for the LLM. When neither chart structure summary
+ * nor previous round is supplied, returns the normalized input text directly so
+ * existing context-free requests remain unchanged.
+ */
+export function buildUserMessage({
+  userText,
+  previousRound,
+  chartStructureSummary,
+}: {
+  userText: string;
+  previousRound?: PreviousRound | null;
+  chartStructureSummary?: string | null;
+}): string {
+  const summary = chartStructureSummary?.trim();
+  const hasPrev = Boolean(previousRound && (previousRound.inputText.trim() || previousRound.dslText.trim()));
+
+  if (!summary && !hasPrev) {
+    return userText;
+  }
+
+  const sections: string[] = [];
+  if (summary) {
+    sections.push(`【当前表状态】\n${summary}`);
+  }
+  if (hasPrev && previousRound) {
+    sections.push(
+      [
+        '【上一轮参考（仅供指代消解；只输出本轮变更，不要重复上一轮 DSL；纠正/修改类除外，按本轮指令输出修正行）】',
+        `原文：${previousRound.inputText.trim()}`,
+        'DSL：',
+        previousRound.dslText.trim() || '(无)',
+      ].join('\n'),
+    );
+  }
+  sections.push(`【本轮输入】\n${userText}`);
+  return sections.join('\n\n');
 }
 
 /** Call an OpenAI-compatible chat completions endpoint and return compact DSL lines. */
@@ -66,6 +117,11 @@ export async function convertTextToPerioDsl({
   config,
   uiScopeTeeth,
   uiScopeFields,
+  currentChart,
+  chartSummary,
+  chartStructureSummary,
+  previousRound,
+  incremental,
   signal,
 }: ConvertTextToDslOptions): Promise<string> {
   const userText = normalizeAsrText(inputText).trim();
@@ -80,7 +136,19 @@ export async function convertTextToPerioDsl({
   }
 
   const url = normalizeCompletionsUrl(config.baseUrl);
-  const systemPrompt = buildPerioLlmSystemPrompt({ uiScopeTeeth, uiScopeFields });
+  const systemPrompt = buildPerioLlmSystemPrompt({
+    uiScopeTeeth,
+    uiScopeFields,
+    currentChart,
+    chartSummary,
+    incremental,
+  });
+
+  const userMessage = buildUserMessage({
+    userText,
+    previousRound,
+    chartStructureSummary,
+  });
 
   const response = await fetch(url, {
     method: 'POST',
@@ -93,7 +161,7 @@ export async function convertTextToPerioDsl({
       temperature: 0.1,
       messages: [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: userText },
+        { role: 'user', content: userMessage },
       ],
     }),
     signal,

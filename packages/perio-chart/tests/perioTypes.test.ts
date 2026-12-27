@@ -34,8 +34,10 @@ describe('perio types utilities', () => {
   });
 
   it('normalizes plaque arrays of varying lengths', () => {
-    expect(normalizePlaque()).toEqual([false, false, false, false]);
-    expect(normalizePlaque([1, '0'])).toEqual([true, false, false, false]);
+    expect(normalizePlaque()).toEqual([null, null, null, null]);
+    expect(normalizePlaque(null)).toEqual([null, null, null, null]);
+    expect(normalizePlaque([1, '0'])).toEqual([true, false, null, null]);
+    expect(normalizePlaque(['', null, 1, 0])).toEqual([null, null, true, false]);
     expect(normalizePlaque([false, true, false, true])).toEqual([false, true, false, true]);
   });
 

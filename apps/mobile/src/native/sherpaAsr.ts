@@ -3,14 +3,13 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 export interface AsrStatusResult {
   nativeSupported: boolean;
   modelReady: boolean;
-  offlineModelReady: boolean;
   downloading: boolean;
   listening: boolean;
   hasMicPermission: boolean;
   modelDir: string;
   /** Bailian API key entered in settings (stored on-device, never returned). */
   cloudKeySet: boolean;
-  /** Active/last ASR path: cloud (Bailian) or local (offline models). */
+  /** Active/last ASR path: cloud (Bailian) or local (offline SenseVoice model). */
   mode: 'cloud' | 'local';
 }
 
@@ -26,6 +25,12 @@ export interface AsrTextEvent {
   seq?: number;
 }
 
+export interface AsrVolumeEvent {
+  rms: number; // normalized RMS 0..1
+  level: number; // meter level 0..1
+  elapsedMs: number;
+}
+
 export interface AsrErrorEvent {
   message: string;
 }
@@ -33,11 +38,17 @@ export interface AsrErrorEvent {
 export interface AsrStateEvent {
   listening: boolean;
   mode?: 'cloud' | 'local';
+  timedOut?: boolean;
 }
 
 export interface AsrModeEvent {
   mode: 'cloud' | 'local';
   message: string;
+}
+
+export interface AsrStopResult {
+  text: string;
+  timedOut?: boolean;
 }
 
 export interface SherpaAsrPlugin {
@@ -48,10 +59,14 @@ export interface SherpaAsrPlugin {
   /** Store/clear the user-entered Bailian API key on-device (empty clears). */
   setCloudApiKey(options: { apiKey: string }): Promise<{ cloudKeySet: boolean }>;
   startListening(options?: { continuous?: boolean }): Promise<{ started: boolean }>;
-  stopListening(): Promise<{ text: string }>;
+  stopListening(): Promise<AsrStopResult>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (event: AsrDownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'volumeLevel',
+    listenerFunc: (event: AsrVolumeEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'partialResult',
@@ -90,7 +105,6 @@ export const SherpaAsr: SherpaAsrPlugin = {
       return {
         nativeSupported: false,
         modelReady: false,
-        offlineModelReady: false,
         downloading: false,
         listening: false,
         hasMicPermission: false,
@@ -144,4 +158,3 @@ export const SherpaAsr: SherpaAsrPlugin = {
     return NativeSherpaAsr.addListener(eventName, listenerFunc);
   },
 };
-
