@@ -2,8 +2,14 @@
 // Voice interaction phase 1 (M1): streaming intent protocol, L0 dictionary,
 // L1 deterministic parser, dialogue state machine and transaction engine.
 // Pure logic only — no ASR/audio/UI. Host feeds partial/final transcripts.
-import { buildChartData, createDefaultChartData, isMolar } from './types';
-import type { ChartData, ToothData, ToothType } from './types';
+import {
+  buildChartData,
+  createDefaultChartData,
+  isMolar,
+  normalizeBoolTriple,
+  normalizePlaque,
+} from './types';
+import type { BoolTriple, ChartData, PlaqueQuad, ToothData, ToothType } from './types';
 
 export type VoiceMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC';
 export type VoiceSide = 'buccal' | 'lingual';
@@ -526,9 +532,16 @@ export class VoiceSessionEngine {
     if (!t) return;
     if (metric === 'PD') t[side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual'][siteIndex] = value;
     else if (metric === 'GM') t[side === 'buccal' ? 'recession_buccal' : 'recession_lingual'][siteIndex] = value;
-    else if (metric === 'BOP') t[side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual'][siteIndex] = value !== 0;
-    else if (metric === 'PI') {
-      const plaque = [...(t.plaque ?? [false, false, false, false])] as [boolean, boolean, boolean, boolean];
+    else if (metric === 'BOP') {
+      // #109: BOP is side-level examined state; null = unexamined.
+      // Writing any site marks that side examined while keeping the opposite side null.
+      const field = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
+      const arr: BoolTriple = normalizeBoolTriple(t[field]) ?? [false, false, false];
+      arr[siteIndex] = value !== 0;
+      t[field] = arr;
+    } else if (metric === 'PI') {
+      // #109: PI is per-site tri-state (null/false/true); preserve unexamined null sites.
+      const plaque: PlaqueQuad = [...normalizePlaque(t.plaque)];
       plaque[side === 'buccal' ? siteIndex : 3] = value !== 0;
       t.plaque = plaque;
     } else if (metric === 'MOB') t.mobility = value;
@@ -550,12 +563,22 @@ export class VoiceSessionEngine {
       return `${name}根分叉${v.length ? v.join('、') + '度' : '未录入'}`;
     }
     const s = side ?? 'buccal';
-    const arr = metric === 'PD' ? t[s === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual']
-      : metric === 'GM' ? t[s === 'buccal' ? 'recession_buccal' : 'recession_lingual']
-      : metric === 'BOP' ? t[s === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual'].map((b) => (b ? 1 : 0))
-      : [t.plaque?.[0], t.plaque?.[1], t.plaque?.[2]].map((b) => (b ? 1 : 0));
+    const sideLabel = s === 'buccal' ? '颊侧' : '舌腭侧';
     const label = { PD: '探诊深度', GM: '牙龈退缩', BOP: '探诊出血', PI: '菌斑' }[metric as string] ?? metric;
-    return `${name}${s === 'buccal' ? '颊侧' : '舌腭侧'}${label}${arr.map((v) => v ?? '空').join('、')}`;
+    if (metric === 'BOP') {
+      const bArr = normalizeBoolTriple(t[s === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual']);
+      if (!bArr) return `${name}${sideLabel}${label}未检查`;
+      return `${name}${sideLabel}${label}${bArr.map((b) => (b ? 1 : 0)).join('、')}`;
+    }
+    if (metric === 'PI') {
+      const plaque = normalizePlaque(t.plaque);
+      const raw = s === 'buccal' ? [plaque[0], plaque[1], plaque[2]] : [plaque[3]];
+      if (raw.every((b) => b === null)) return `${name}${sideLabel}${label}未检查`;
+      return `${name}${sideLabel}${label}${raw.map((b) => (b === null ? '空' : b ? 1 : 0)).join('、')}`;
+    }
+    const arr = metric === 'PD' ? t[s === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual']
+      : t[s === 'buccal' ? 'recession_buccal' : 'recession_lingual'];
+    return `${name}${sideLabel}${label}${arr.map((v) => v ?? '空').join('、')}`;
   }
 
   private apply(intent: VoiceIntent): string | undefined {
@@ -613,6 +636,14 @@ export class VoiceSessionEngine {
         if (t) {
           t.tooth_type = intent.toothType;
           if (intent.toothType === 'implant') { t.furcation_buccal = null; t.furcation_lingual = null; }
+          if (intent.toothType === 'missing') {
+            t.bleeding_buccal = null;
+            t.bleeding_lingual = null;
+            t.suppuration_buccal = null;
+            t.suppuration_lingual = null;
+            t.plaque = [null, null, null, null];
+            t.keratinized_tissue_width = null;
+          }
         }
         break;
       }
@@ -632,16 +663,31 @@ export class VoiceSessionEngine {
           : this.remainingTeeth();
         for (const fdi of teeth) {
           if (except.has(fdi) || this.skippable(fdi, this.cursor.metric)) continue;
+          const t = this.tooth(fdi);
           if (this.cursor.metric === 'MOB') {
-            if (this.tooth(fdi).mobility == null) this.writeValue(fdi, this.cursor.side, 0, 'MOB', intent.value);
+            if (t.mobility == null) this.writeValue(fdi, this.cursor.side, 0, 'MOB', intent.value);
           } else if (this.cursor.metric === 'FURC') {
             this.writeValue(fdi, this.cursor.side, 0, 'FURC', intent.value);
+          } else if (this.cursor.metric === 'BOP') {
+            const field = this.cursor.side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
+            if (normalizeBoolTriple(t[field]) != null) continue;
+            for (const si of [0, 1, 2]) {
+              this.writeValue(fdi, this.cursor.side, si, 'BOP', intent.value);
+            }
+          } else if (this.cursor.metric === 'PI') {
+            const plaque = normalizePlaque(t.plaque);
+            if (this.cursor.side === 'lingual') {
+              if (plaque[3] == null) this.writeValue(fdi, 'lingual', 0, 'PI', intent.value);
+            } else {
+              for (const si of [0, 1, 2]) {
+                if (plaque[si] != null) continue;
+                this.writeValue(fdi, 'buccal', si, 'PI', intent.value);
+              }
+            }
           } else {
             const arr = this.cursor.metric === 'PD'
-              ? this.tooth(fdi)[this.cursor.side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual']
-              : this.cursor.metric === 'GM'
-                ? this.tooth(fdi)[this.cursor.side === 'buccal' ? 'recession_buccal' : 'recession_lingual']
-                : null;
+              ? t[this.cursor.side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual']
+              : t[this.cursor.side === 'buccal' ? 'recession_buccal' : 'recession_lingual'];
             for (const si of [0, 1, 2]) {
               if (arr && arr[si] != null) continue;
               this.writeValue(fdi, this.cursor.side, si, this.cursor.metric, intent.value);

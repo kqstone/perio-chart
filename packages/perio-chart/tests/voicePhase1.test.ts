@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   VoicePreviewAligner,
   VoiceSessionEngine,
+  VOICE_ROUTE,
   capPreviewText,
   extractVoiceNumbers,
   normalizeVoiceText,
   parseVoiceUtterance,
 } from '../src/voice';
+import { ENTRY_ORDER_PRESETS, buildQuadrantRuns } from '../src/entrySequence';
+import { siteDisplayOrder } from '../src/types';
 
 // Synthetic transcripts modelled on clinic sample phrasing (no real patient data).
 describe('voice L0 dictionary', () => {
@@ -322,5 +325,116 @@ describe('voice preview aligner (build.39 field fix)', () => {
     expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
     expect(e.cursor.fdi).toBe(18);
     expect(chart['18'].probing_depth_buccal.filter((v) => v != null)).toHaveLength(3);
+  });
+});
+
+describe('sync-main adaptations (#109 null unexamined, #91 display order, #111 preset match)', () => {
+  it('keeps BOP/SUP/PI null until voice explicitly writes them', () => {
+    const e = new VoiceSessionEngine();
+    expect(e.chart['18'].bleeding_buccal).toBeNull();
+    expect(e.chart['18'].bleeding_lingual).toBeNull();
+    expect(e.chart['18'].suppuration_buccal).toBeNull();
+    expect(e.chart['18'].suppuration_lingual).toBeNull();
+    expect(e.chart['18'].plaque).toEqual([null, null, null, null]);
+
+    e.feedFinal('小周小周');
+    const bopQuery = e.feedFinal('右上八颊侧探诊出血多少');
+    expect(bopQuery.answer).toContain('未检查');
+    const piQuery = e.feedFinal('右上八颊侧菌斑多少');
+    expect(piQuery.answer).toContain('未检查');
+  });
+
+  it('writes BOP side-level examined state without touching opposite side or other teeth', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊出血');
+    e.feedFinal('零'); // 18 buccal DB (site 2) examined negative
+    expect(e.chart['18'].bleeding_buccal).toEqual([false, false, false]);
+    expect(e.chart['18'].bleeding_lingual).toBeNull();
+    expect(e.chart['17'].bleeding_buccal).toBeNull();
+
+    e.feedFinal('一'); // 18 buccal B (site 1) positive
+    expect(e.chart['18'].bleeding_buccal).toEqual([false, true, false]);
+    expect(e.feedFinal('右上八颊侧探诊出血多少').answer).toContain('0、1、0');
+    expect(e.feedFinal('右上八舌侧探诊出血多少').answer).toContain('未检查');
+  });
+
+  it('preserves unexamined PI null sites on single-site writes and lingual writes', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧菌斑');
+    e.feedFinal('一'); // 18 buccal DB (site 2) positive; MB/B/L stay null
+    expect(e.chart['18'].plaque).toEqual([null, null, true, null]);
+    expect(e.feedFinal('右上八颊侧菌斑多少').answer).toContain('空、空、1');
+    expect(e.feedFinal('右上八舌侧菌斑多少').answer).toContain('未检查');
+
+    e.feedFinal('右上八舌侧菌斑改成0');
+    expect(e.chart['18'].plaque).toEqual([null, null, true, false]);
+    expect(e.feedFinal('右上八舌侧菌斑多少').answer).toContain('0');
+  });
+
+  it('FILL_DEFAULT does not overwrite examined BOP sides or PI sites', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊出血');
+    e.feedFinal('一零零'); // 18 buccal [false, false, true]
+    e.feedFinal('其他都是零');
+    expect(e.chart['18'].bleeding_buccal).toEqual([false, false, true]);
+    expect(e.chart['17'].bleeding_buccal).toEqual([false, false, false]);
+    expect(e.chart['17'].bleeding_lingual).toBeNull();
+
+    const e2 = new VoiceSessionEngine(); e2.feedFinal('小周小周');
+    e2.feedFinal('右上颊侧菌斑');
+    e2.feedFinal('一'); // 18 buccal DB = true
+    e2.feedFinal('其他都是零');
+    expect(e2.chart['18'].plaque).toEqual([false, false, true, null]);
+    expect(e2.chart['17'].plaque).toEqual([false, false, false, null]);
+
+    // Lingual default only sets plaque[3], keeping buccal sites null.
+    const e3 = new VoiceSessionEngine(); e3.feedFinal('小周小周');
+    e3.feedFinal('右上舌侧菌斑');
+    e3.feedFinal('其他都是零');
+    expect(e3.chart['18'].plaque).toEqual([null, null, null, false]);
+  });
+
+  it('clears BOP/SUP/PI/KTW when voice marks a tooth missing', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊出血');
+    e.feedFinal('一一一');
+    e.chart['18'].suppuration_buccal = [true, false, false];
+    e.chart['18'].plaque = [true, null, false, null];
+    e.chart['18'].keratinized_tissue_width = 3;
+    e.feedFinal('右上八缺失');
+    expect(e.chart['18'].tooth_type).toBe('missing');
+    expect(e.chart['18'].bleeding_buccal).toBeNull();
+    expect(e.chart['18'].suppuration_buccal).toBeNull();
+    expect(e.chart['18'].plaque).toEqual([null, null, null, null]);
+    expect(e.chart['18'].keratinized_tissue_width).toBeNull();
+  });
+
+  it('matches #91 right-quadrant render order and #111 quadrant-clockwise route', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('三四五');
+    // Stored anatomically [MB, B, DB] = [5, 4, 3]; rendered [2,1,0] -> [3, 4, 5].
+    expect(siteDisplayOrder(18).map((i) => e.chart['18'].probing_depth_buccal[i])).toEqual([3, 4, 5]);
+    e.feedFinal('左上颊侧探诊深度');
+    e.feedFinal('六七八');
+    expect(siteDisplayOrder(21).map((i) => e.chart['21'].probing_depth_buccal[i])).toEqual([6, 7, 8]);
+
+    const cw = ENTRY_ORDER_PRESETS.find((p) => p.id === 'quadrant-clockwise')!;
+    const runs = buildQuadrantRuns(cw.config.quadrantOrder);
+    expect(cw.config.quadrantOrder).toEqual([1, 2, 3, 4]);
+    expect(runs.map((r) => [r.quadrants, r.dir])).toEqual([
+      [[1, 2], 'ltr'],
+      [[3, 4], 'rtl'],
+    ]);
+    expect(VOICE_ROUTE.map((s) => [Math.floor(s.teeth[0] / 10), s.side, s.direction])).toEqual([
+      [1, 'buccal', 'distalToMesial'],
+      [2, 'buccal', 'mesialToDistal'],
+      [2, 'lingual', 'distalToMesial'],
+      [1, 'lingual', 'mesialToDistal'],
+      [3, 'buccal', 'distalToMesial'],
+      [4, 'buccal', 'mesialToDistal'],
+      [4, 'lingual', 'distalToMesial'],
+      [3, 'lingual', 'mesialToDistal'],
+    ]);
   });
 });
