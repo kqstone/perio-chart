@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Continuous conversation phases (user ruling 2026-12-27): dictation streams
  * to cloud; standby/pause disconnects cloud entirely (no audio upload, no
  * quota burn) and only the local SenseVoice model watches for the wake word
- * 小周小周 (or 继续 while paused). Button press and wake word are equivalent
+ * 小周小周 (or 小周继续 while paused; bare 继续 never resumes). Button press and wake word are equivalent
  * entries into dictation. One audio thread owns the AudioRecord and switches
  * sub-loops by phase.
  */
@@ -236,7 +236,7 @@ public class SherpaAsrPlugin extends Plugin {
 
     /**
      * Standby wake watch: local SenseVoice only, cloud disconnected, audio
-     * never uploaded. Emits wakeDetected when 小周小周 (or 继续） is heard;
+     * never uploaded. Emits wakeDetected when 小周小周 (or 小周继续） is heard;
      * the host then calls resumeDictation. Requires the local model.
      */
     @PluginMethod
@@ -765,7 +765,7 @@ public class SherpaAsrPlugin extends Plugin {
      * Standby/pause wake watch: RMS-endpointed segments through the local
      * SenseVoice model only. Nothing is uploaded and no segmentResult is
      * emitted — only wakeDetected for the full wake word 小周小周
-     * (homophone-tolerant) or 继续. The host then resumes dictation, which
+     * (homophone-tolerant) or 小周继续. The host then resumes dictation, which
      * reconnects cloud. Detection runs on the ordered segment executor;
      * queued segments are re-checked against the phase before emitting so
      * a resume cannot double-fire.
@@ -853,7 +853,7 @@ public class SherpaAsrPlugin extends Plugin {
             .replace('洲', '周').replace('州', '周').replace('粥', '周');
         String kind = null;
         if (folded.contains("小周小周")) kind = "wake";
-        else if (folded.contains("继续")) kind = "resume";
+        else if (folded.contains("小周继续")) kind = "resume";
         if (kind == null) return;
         if (!isListening.get() || !"wake".equals(voicePhase)) return;
         JSObject ev = new JSObject();

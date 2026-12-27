@@ -109,7 +109,9 @@ describe('voice session engine', () => {
     e.feedFinal('暂停');
     e.feedFinal('九九九');
     expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
-    e.feedFinal('继续录');
+    e.feedFinal('继续录'); // bare 继续 no longer resumes (2026-12-27 ruling)
+    expect(e.state).toBe('PAUSED');
+    e.feedFinal('小周继续');
     e.feedFinal('四四四');
     expect(e.chart['17'].probing_depth_buccal).toEqual([4, 4, 4]);
     const ev = e.feedFinal('右上八颊侧探诊深度多少');
@@ -132,7 +134,7 @@ describe('voice session engine', () => {
     e.feedFinal('二二二');
     expect(e.chart['17'].probing_depth_buccal).toEqual([2, 2, 2]);
   });
-  it('pause disconnects, 继续/小周小周 reconnects, 结束 returns to standby', () => {
+  it('pause disconnects, 小周继续/小周小周 reconnects, 结束 returns to standby', () => {
     const e = new VoiceSessionEngine();
     e.activate();
     e.feedFinal('右上颊侧探诊深度');
@@ -143,7 +145,12 @@ describe('voice session engine', () => {
     expect(pauseEv.connectionAction).toBe('disconnect');
     e.feedFinal('九九九');
     expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
-    const resumeEv = e.feedFinal('继续');
+    // Bare 继续 must not resume (false-trigger guard, 2026-12-27 ruling).
+    const bareEv = e.feedFinal('继续');
+    expect(e.state).toBe('PAUSED');
+    expect(bareEv.connectionAction).toBe('none');
+    // Homophone resume phrase reconnects.
+    const resumeEv = e.feedFinal('小洲继续');
     expect(e.state).toBe('ACTIVE');
     expect(resumeEv.connectionAction).toBe('connect');
     e.feedFinal('四四四');
@@ -161,10 +168,12 @@ describe('voice session engine', () => {
     expect(e.chart['16'].probing_depth_buccal).toEqual([5, 5, 5]);
   });
 
-  it('standby gate: only full wake word enters, 继续/小周 alone do not', () => {
+  it('standby gate: only full wake word enters, 继续/小周继续/小周 alone do not', () => {
     const e = new VoiceSessionEngine();
     expect(e.state).toBe('STANDBY');
     e.feedFinal('继续');
+    expect(e.state).toBe('STANDBY');
+    e.feedFinal('小周继续'); // resume phrase only works from PAUSED
     expect(e.state).toBe('STANDBY');
     e.feedFinal('小周'); // bare 小周 is not the four-char wake word
     expect(e.state).toBe('STANDBY');
@@ -176,7 +185,7 @@ describe('voice session engine', () => {
     expect(ev.connectionAction).toBe('connect');
     e.feedFinal('三三三');
     expect(e.chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
-    // Pause, then wake word (not just 继续） also resumes, cursor kept.
+    // Pause, then wake word also resumes, cursor kept.
     e.feedFinal('暂停');
     expect(e.state).toBe('PAUSED');
     e.feedFinal('小周小周');

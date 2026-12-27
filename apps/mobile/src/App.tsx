@@ -96,7 +96,7 @@ function MobileWorkspace() {
 
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   // Conversation state: standby/paused = cloud disconnected, local model
-  // watches for 小周小周/继续； active = cloud dictation. Button and wake
+  // watches for 小周小周/小周继续； active = cloud dictation. Button and wake
   // word are equivalent entries into active.
   const [convState, setConvState] = useState<'off' | 'standby' | 'active' | 'paused'>('off');
   const convOn = convState !== 'off';
@@ -480,7 +480,7 @@ function MobileWorkspace() {
         const cursor = event.cursor;
         const stateLabel = {
           ACTIVE: '录入中',
-          PAUSED: '已暂停（云端已断开，说「继续」或「小周小周」恢复）',
+          PAUSED: '已暂停（云端已断开，说「小周继续」或「小周小周」恢复）',
           STANDBY: '待机 · 喊「小周小周」或点按钮开始录入',
         }[event.state];
         setConvState(
@@ -511,13 +511,13 @@ function MobileWorkspace() {
         }
       }),
       SherpaAsr.addListener('wakeDetected', (ev) => {
-        // Local model heard 小周小周 (standby/paused) or 继续 (paused):
+        // Local model heard 小周小周 (standby/paused) or 小周继续 (paused):
         // equivalent to pressing the button — reconnect cloud, dictate.
         const state = convStateRef.current;
         if (state === 'standby' && ev.kind === 'wake') {
           void enterDictation();
         } else if (state === 'paused') {
-          convEngineRef.current?.feedFinal(ev.kind === 'wake' ? '小周小周' : '继续');
+          convEngineRef.current?.feedFinal(ev.kind === 'wake' ? '小周小周' : '小周继续');
           void enterDictation();
         }
         if ((state === 'standby' && ev.kind === 'wake') || state === 'paused') {

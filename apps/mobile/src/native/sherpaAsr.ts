@@ -12,7 +12,7 @@ export interface AsrStatusResult {
   /** Active/last ASR path: cloud (Bailian) or local (offline SenseVoice model). */
   mode: 'cloud' | 'local';
   /** Continuous phase: dictation streams to cloud; wake = standby/paused,
-   *  cloud disconnected, local model watches for 小周小周/继续 only. */
+   *  cloud disconnected, local model watches for 小周小周/小周继续 only. */
   voicePhase: 'dictation' | 'wake';
   /** Wake word needs the local model; without it only the button works. */
   wakeWatchAvailable: boolean;
@@ -48,7 +48,7 @@ export interface AsrStateEvent {
 }
 
 export interface AsrWakeEvent {
-  /** wake = 小周小周 heard; resume = 继续 heard (only meaningful when paused). */
+  /** wake = 小周小周 heard; resume = 小周继续 heard (only meaningful when paused; bare 继续 never resumes). */
   kind: 'wake' | 'resume';
   text: string;
 }

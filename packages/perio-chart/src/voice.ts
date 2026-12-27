@@ -84,7 +84,7 @@ export interface VoiceProtocolEvent {
 export const VOICE_HOTWORDS: Array<{ text: string; weight: number }> = [
   '小周小周', '探诊深度', '牙龈退缩', '探诊出血', '菌斑', '松动度', '根分叉', '角化龈宽度', '溢脓',
   '颊侧', '舌侧', '腭侧', '近中', '远中', '右上', '左上', '右下', '左下',
-  '撤销', '暂停', '继续', '结束录入', '阳性', '阴性', '种植体', '缺牙',
+  '撤销', '暂停', '小周继续', '继续', '结束录入', '阳性', '阴性', '种植体', '缺牙',
 ].map((text) => ({ text, weight: text === '小周小周' ? 3 : 2 }));
 
 /** L0 homophone / ASR-error corrections observed in clinic samples. */
@@ -116,6 +116,16 @@ export const VOICE_HOMOPHONES: Record<string, string> = {
  *  chitchat mentioning 小周 cannot false-wake from standby/pause. */
 export function isWakeWord(raw: string): boolean {
   return normalizeVoiceText(raw).includes('小周小周');
+}
+
+/** Pause-resume phrase 小周继续， homophone-tolerant （小洲继续 etc.).
+ *  User ruling 2026-12-27: a bare 继续 must not resume from PAUSED —
+ *  it is too common in chitchat and false-triggers; only the prefixed
+ *  phrase (or the wake word) reconnects. STANDBY does not admit it. */
+export function isResumeWord(raw: string): boolean {
+  return normalizeVoiceText(raw)
+    .replace(/[洲州粥]/g, '周')
+    .includes('小周继续');
 }
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -1023,7 +1033,8 @@ export class VoiceSessionEngine {
     switch (intent.type) {
       // WAKE （小周小周， full four chars — enforced at the feedFinal gate)
       // enters dictation from STANDBY/PAUSED and is a harmless confirm in
-      // ACTIVE. RESUME （继续） only resumes PAUSED, never wakes STANDBY.
+      // ACTIVE. RESUME only resumes PAUSED when spoken as 小周继续 (gate
+      // enforces; bare 继续 in ACTIVE stays a harmless continuation).
       // 结束 returns to STANDBY (cloud disconnects, wake watch resumes).
       case 'WAKE': this.state = 'ACTIVE'; break;
       case 'PAUSE': if (this.state === 'ACTIVE') this.state = 'PAUSED'; break;
@@ -1346,12 +1357,15 @@ export class VoiceSessionEngine {
     // Standby/pause gate: cloud is disconnected and only the local model
     // watches for the wake word, so nothing here may fill the chart.
     // STANDBY admits only the full wake word 小周小周 (homophone-tolerant);
-    // PAUSED also admits 继续 and 结束. Everything else is chitchat.
+    // PAUSED also admits 小周继续 and 结束. A bare 继续 resumes nothing
+    // (false-trigger guard, user ruling 2026-12-27); 小周继续 does not
+    // wake STANDBY. Everything else is chitchat.
     if (this.state !== 'ACTIVE') {
       const wake = isWakeWord(text);
-      const admitted = wake
+      const resume = this.state === 'PAUSED' && isResumeWord(text);
+      const admitted = wake || resume
         || (this.state === 'PAUSED'
-          && intents.some((i) => i.type === 'RESUME' || i.type === 'END_SESSION'));
+          && intents.some((i) => i.type === 'END_SESSION'));
       if (!admitted) {
         return {
           schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
@@ -1364,7 +1378,9 @@ export class VoiceSessionEngine {
       // into the now-connecting cloud session).
       for (const intent of intents) {
         if (intent.type === 'WAKE' || intent.type === 'RESUME' || intent.type === 'END_SESSION') {
-          if (intent.type !== 'WAKE' || wake) this.apply(intent);
+          if (intent.type === 'WAKE' && !wake) continue;
+          if (intent.type === 'RESUME' && !resume) continue;
+          this.apply(intent);
         }
       }
       return {
