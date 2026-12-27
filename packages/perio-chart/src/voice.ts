@@ -33,21 +33,24 @@ export type VoiceIntent =
   | { type: 'SET_CONTEXT'; metric?: VoiceMetric; side?: VoiceSide; fdi?: number; quadrant?: number; direction?: VoiceDirection; jaw?: 'upper' | 'lower' }
   | { type: 'FILL_SEQUENCE'; values: number[] }
   /** Exception-list entry (BOP/PI/SUP): one named site written positive (or
-   *  negative when explicitly spoken 阴性). Unreported sites stay null until
-   *  the list is finished, then default to negative (user ruling 2026-12-27). */
+   *  negative when explicitly spoken 阴性). Unreported sites stay null;
+   *  finishing the list （报完/切指标/结束） fills nothing — only an explicit
+   *  其他位点阴性-style sentence defaults them (user ruling 2026-12-27). */
   | { type: 'SET_LIST_SITE'; metric: 'BOP' | 'PI' | 'SUP'; fdi: number; side: VoiceSide; siteIndex: number; value: boolean }
   /** MOB exception-list entry: one named tooth with its mobility degree. */
   | { type: 'SET_MOB_TOOTH'; fdi: number; value: number }
   /** Valued exception-list entry (PD/GM named site, FURC/KTW named tooth).
    *  Every metric supports both list and sequential dictation (user ruling
-   *  2026-12-27); the sentence shape decides. Unlike BOP/PI/SUP/MOB these
-   *  have no default fill — unreported sites/teeth stay empty. Writing a
+   *  2026-12-27); the sentence shape decides. PD/GM/KTW have no default
+   *  fill; FURC fills 0 only on explicit 其他牙零度. Writing a
    *  list entry does not move the sequential cursor, so switching back to
    *  sequential dictation resumes where the route left off. */
   | { type: 'SET_LIST_VALUE'; metric: 'PD' | 'GM' | 'FURC' | 'KTW'; fdi: number; side: VoiceSide; siteIndex: number; value: number }
-  /** Exception list finished （报完/录完/没了/其余阴性/switch metric/结束）:
-   *  unreported sites/teeth default to negative/0, missing teeth stay null. */
-  | { type: 'FINISH_LIST'; metric: VoiceMetric }
+  /** Explicit list default （其他位点/位置/牙阴性、其他牙零度…): unreported
+   *  sites/teeth of a BOP/PI/SUP/MOB/FURC exception list fill negative/0,
+   *  reported values preserved, missing teeth stay null. Never implicit:
+   *  报完/录完/没了/switching metric/结束 fill nothing. */
+  | { type: 'FILL_LIST_DEFAULT'; metric: VoiceMetric }
   | { type: 'FILL_DEFAULT'; value: number; exceptTeeth?: number[] }
   | { type: 'CORRECT_LAST'; value: number }
   | { type: 'CORRECT_LAST_GROUP'; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
@@ -377,7 +380,7 @@ export function parseValuedSiteList(
 /**
  * FURC exception list: named molars with degrees — 根分叉右上六二度、
  * 左上七一度 / 右上六颊侧二度舌侧一度. Unreported molars stay empty
- * (no default 0, unlike MOB). Anchor sentences （从右上六开始二度…) and
+ * (0 only on explicit 其他牙零度). Anchor sentences （从右上六开始二度…) and
  * bare degree runs stay sequential. Side defaults to the spoken side,
  * else the dictation side, else buccal.
  */
@@ -500,34 +503,68 @@ export function parseVoiceUtterance(
     }];
   }
 
+  // Explicit list default, the ONLY way unreported exception-list
+  // sites/teeth fill negative/0 (user ruling 2026-12-27, overturning the
+  // earlier finish-fill): 其他位点阴性 / 其他位置阴性 / 其他牙阴性 /
+  // 其余位点都是阴性 / 其他都阴性 / 剩下的都阴性 / 其他牙都是零度 /
+  // 其他都是0. With a metric word it applies to that metric
+  // （其他位点探诊出血阴性）; without one, to the list metric currently
+  // being dictated. No list context (and no list entries in the same
+  // breath) -> no trigger. PD/GM/KTW have no negative concept: the
+  // sentence never fills them. Bare 其他都是零/0 with no list in progress
+  // keeps its legacy sequential meaning (fill remaining route teeth).
+  const explicitFill = t.match(
+    /(?:其他|其余|余下|剩下|剩余)(?:的)?(位点|位置|部位|牙齿|牙)?(?:的)?(?:探诊出血|出血|菌斑|溢脓|松动度|松动|根分叉|BOP|PI|SUP)?(?:都)?(?:是|为)?(阴性|零度|零|0)(?![一二三四五六七八九\d度])/);
+  if (explicitFill && explicitFill.index !== undefined) {
+    const fillable: VoiceMetric[] = ['BOP', 'PI', 'SUP', 'MOB', 'FURC'];
+    const legacyBare = !explicitFill[1] && (explicitFill[2] === '零' || explicitFill[2] === '0');
+    const remainder = (t.slice(0, explicitFill.index)
+      + t.slice(explicitFill.index + explicitFill[0].length)).replace(/^[，,、]+|[，,、]+$/g, '');
+    if (metric && !fillable.includes(metric)) {
+      const rest = remainder ? parseVoiceUtterance(remainder, context) : [];
+      return rest.length ? [...intents, ...rest] : [{ type: 'IGNORE', reason: 'chitchat' }];
+    }
+    const target = metric
+      ?? (context?.listMetric && fillable.includes(context.listMetric)
+        && context.metric === context.listMetric ? context.listMetric : undefined);
+    if (target) {
+      const rest = remainder ? parseVoiceUtterance(remainder, context) : [];
+      const restHasList = rest.some((i) => i.type === 'SET_LIST_SITE' || i.type === 'SET_MOB_TOOTH'
+        || (i.type === 'SET_LIST_VALUE' && i.metric === 'FURC'));
+      const hasListContext = context?.listMetric !== undefined
+        && fillable.includes(context.listMetric);
+      if (hasListContext || restHasList) {
+        return [...intents, ...rest, { type: 'FILL_LIST_DEFAULT', metric: target }];
+      }
+    }
+    if (!legacyBare) return [{ type: 'IGNORE', reason: 'chitchat' }];
+    // legacyBare with no list in progress: fall through to FILL_DEFAULT.
+  }
+
   // Complex correction sentences / announced corrections (17录错了应该是455…).
   const correction = parseCorrectionSentence(t, side, metric, context?.quadrant);
   if (correction) return [...intents, ...correction];
 
   // Exception-list finish spoken alone: 报完了 / 录完了 / 就这些 / 没了.
-  // Only meaningful while a list is in progress; otherwise chitchat (a bare
-  // 录完了 mid-KTW must not end anything). 结束 is END_SESSION above; the
-  // engine inserts the finish fill before it when a list is open.
+  // Fills nothing (explicit 其他位点阴性 is the only default trigger);
+  // list context is kept so a following explicit sentence still applies.
   const finishSpoken = /报完|录完|就这些|以上就是|没了$/.test(t);
-  if (finishSpoken && context?.listMetric
+  if (finishSpoken && !metric
     && !/(颊侧|唇侧|舌侧|腭侧)(远中|中央|近中)/.test(t)
     && extractVoiceNumbers(stripToothRefs(t)).length === 0) {
-    return [...intents, { type: 'FINISH_LIST', metric: context.listMetric }];
+    return [{ type: 'IGNORE', reason: 'chitchat' }];
   }
 
   // BOP/PI/SUP exception list: named positive sites only. Triggered by the
   // metric word itself, or by site-list shape while that metric's dictation
   // is in progress (engine cursor metric), so PD anchors like 现在到左上七颊侧
-  // never write list sites. A finish phrase in the same breath closes it.
+  // never write list sites. A finish phrase in the same breath fills nothing.
   const listMetric = metric === 'BOP' || metric === 'PI' || metric === 'SUP' ? metric
     : context?.metric === 'BOP' || context?.metric === 'PI' || context?.metric === 'SUP'
       ? context.metric : undefined;
   if (listMetric) {
     const siteList = parseSiteList(listMetric, t, context?.fdi, context?.quadrant);
-    if (siteList) {
-      if (finishSpoken) siteList.push({ type: 'FINISH_LIST', metric: listMetric });
-      return [...intents, ...siteList];
-    }
+    if (siteList) return [...intents, ...siteList];
   }
 
   // PD/GM valued exception list: named sites with values. Explicit metric
@@ -543,7 +580,8 @@ export function parseVoiceUtterance(
     if (valued) return [...intents, ...valued];
   }
 
-  // FURC exception list: named molars with degrees, no default fill.
+  // FURC exception list: named molars with degrees; unreported fill 0 only
+  // on explicit 其他牙零度.
   if (metric === 'FURC' || (context?.metric === 'FURC' && !metric)) {
     const furc = parseFurcList(t, context?.listSide ?? context?.side);
     if (furc) return [...intents, ...furc];
@@ -572,12 +610,7 @@ export function parseVoiceUtterance(
         mobList.push({ type: 'SET_MOB_TOOTH', fdi: Number(m[1]), value: DIGITS[m[2]] ?? Number(m[2]) });
       }
     }
-    if (mobList.length) {
-      if (finishSpoken || /(?:其他|其余|余下|剩下)(?:的)?(?:牙齿|牙)?(?:都)?(?:是|为)?零/.test(t)) {
-        mobList.push({ type: 'FINISH_LIST', metric: 'MOB' });
-      }
-      return [...intents, ...mobList];
-    }
+    if (mobList.length) return [...intents, ...mobList];
   }
 
   // In-utterance self-correction: 534哦不对不对536 -> keep only the corrected group.
@@ -597,7 +630,7 @@ export function parseVoiceUtterance(
   const afterChange = t.split(/改成|改为/)[1];
   const numbers = extractVoiceNumbers(stripToothRefs(afterChange ?? t)
     .replace(/有一个|有一颗|一个牙/g, '')
-    .replace(/(?:其他|其余|余下|剩下)(?:的)?(?:牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])度?/, ''));
+    .replace(/(?:其他|其余|余下|剩下|剩余)(?:的)?(?:位点|位置|部位|牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])度?/, ''));
 
   // Targeted correction: 左下五舌侧牙龈退缩改成121 / 修改左下五舌侧121
   if (fdi && /(改|不对|错了|错误)/.test(t) && numbers.length && !(/继续/.test(t) && !/改成|改为/.test(t))) {
@@ -635,7 +668,7 @@ export function parseVoiceUtterance(
 
   // Exception default, possibly with a specific exception in the same breath:
   // 左下4二度松动其他牙都是零度 / 上颌其余都是一度 / 其他都是零
-  const def = t.match(/(?:其他|其余|余下|剩下)(?:的)?(?:牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])/);
+  const def = t.match(/(?:其他|其余|余下|剩下|剩余)(?:的)?(?:位点|位置|部位|牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])/);
   if (def) {
     const v = def[1] === '阳性' ? 1 : def[1] === '阴性' ? 0 : extractVoiceNumbers(def[1])[0] ?? 0;
     if (metric || side || direction) {
@@ -756,10 +789,10 @@ export class VoiceSessionEngine {
   private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
   /** Quadrant head split by ASR （左上的。); valid for the next final only. */
   private pendingQuadrant: number | undefined;
-  /** Exception-list metric currently being dictated (BOP/PI/SUP/MOB named
-   *  positives only). Finishing it （报完/切指标/结束） defaults every
-   *  unreported site/tooth to negative/0. Sequential dictation of the same
-   *  metric clears it without filling. */
+  /** Exception-list metric currently being dictated (named positives /
+   *  degrees only). Finishing it （报完/切指标/结束） fills nothing; only an
+   *  explicit 其他位点阴性-style sentence defaults unreported sites/teeth
+   *  to negative/0. Sequential dictation of the same metric clears it. */
   private listMetric: VoiceMetric | undefined;
   /** Last tooth/side named in an exception list, for omitted-tooth/site
    *  continuation across utterances （颊侧中央 / 远中六）. Kept apart from the
@@ -925,11 +958,12 @@ export class VoiceSessionEngine {
     return `${name}${sideLabel}${label}${arr.map((v) => v ?? '空').join('、')}`;
   }
 
-  /** Close an exception list: unreported = negative/0 (user ruling
-   *  2026-12-27). Whole mouth, both sides; named positives and explicit
-   *  values preserved; missing teeth stay null. Direct writes so
+  /** Explicit list default （其他位点阴性 / 其他牙零度…): unreported =
+   *  negative/0, whole mouth, both sides; named positives and explicit
+   *  values preserved; missing teeth stay null. FURC fills molars only
+   *  (implants/non-molars have no furcation). Direct writes so
    *  CORRECT_LAST still points at the last dictated site, not the fill. */
-  private finishExceptionList(metric: VoiceMetric): void {
+  private fillListDefault(metric: VoiceMetric): void {
     for (const [key, t] of Object.entries(this.chart)) {
       if (t.tooth_type === 'missing') continue;
       if (metric === 'BOP' || metric === 'SUP') {
@@ -942,8 +976,19 @@ export class VoiceSessionEngine {
         t.plaque = normalizePlaque(t.plaque).map((b) => b ?? false) as PlaqueQuad;
       } else if (metric === 'MOB') {
         if (t.mobility == null) t.mobility = 0;
+      } else if (metric === 'FURC') {
+        const fdi = Number(key);
+        if (t.tooth_type === 'implant' || !isMolar(fdi)) continue;
+        if (!t.furcation_buccal) t.furcation_buccal = [0];
+        else t.furcation_buccal = t.furcation_buccal.map((v) => v ?? 0);
+        const lingualSites = fdi >= 11 && fdi <= 28 ? 2 : 1;
+        if (!t.furcation_lingual) t.furcation_lingual = Array(lingualSites).fill(0);
+        else {
+          const arr = [...t.furcation_lingual];
+          while (arr.length < lingualSites) arr.push(null);
+          t.furcation_lingual = arr.map((v) => v ?? 0);
+        }
       }
-      void key;
     }
     if (this.listMetric === metric) this.listMetric = undefined;
   }
@@ -1051,8 +1096,8 @@ export class VoiceSessionEngine {
       case 'FILL_DEFAULT': {
         if (this.listMetric && this.listMetric === this.cursor.metric
           && (intent.value === 0)
-          && ['BOP', 'PI', 'SUP', 'MOB'].includes(this.listMetric)) {
-          this.finishExceptionList(this.listMetric);
+          && ['BOP', 'PI', 'SUP', 'MOB', 'FURC'].includes(this.listMetric)) {
+          this.fillListDefault(this.listMetric);
           break;
         }
         // Fill remaining teeth of current route stage; MOB/FURC defaults
@@ -1161,8 +1206,8 @@ export class VoiceSessionEngine {
         this.lastListFdi = intent.fdi; this.lastListSide = intent.side;
         break;
       }
-      case 'FINISH_LIST':
-        this.finishExceptionList(intent.metric);
+      case 'FILL_LIST_DEFAULT':
+        this.fillListDefault(intent.metric);
         break;
       case 'PENDING_CORRECTION':
         this.pendingCorrection = { fdi: intent.fdi, side: intent.side, metric: intent.metric, fillAtCursor: intent.fillAtCursor };
@@ -1261,20 +1306,9 @@ export class VoiceSessionEngine {
     this.pendingCorrection = undefined;
     this.pendingQuadrant = undefined;
     this.utteranceSeq++;
-    // Switching metric (or ending the session) with an exception list open
-    // finishes it first: unreported sites default to negative/0, in the
-    // same undoable transaction as the switch utterance.
-    if (this.listMetric && this.state === 'ACTIVE') {
-      const switches = intents.some((i) =>
-        (i.type === 'SET_CONTEXT' && i.metric && i.metric !== this.listMetric)
-        || (i.type === 'SET_LIST_SITE' && i.metric !== this.listMetric)
-        || (i.type === 'SET_MOB_TOOTH' && this.listMetric !== 'MOB')
-        || (i.type === 'SET_LIST_VALUE' && i.metric !== this.listMetric)
-        || i.type === 'END_SESSION');
-      if (switches && !intents.some((i) => i.type === 'FINISH_LIST')) {
-        intents.unshift({ type: 'FINISH_LIST', metric: this.listMetric });
-      }
-    }
+    // Switching metric or ending the session with an exception list open
+    // fills nothing: unreported sites/teeth stay null until an explicit
+    // 其他位点阴性-style sentence defaults them.
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
@@ -1306,7 +1340,7 @@ export class VoiceSessionEngine {
       }
       kind = 'ROLLBACK';
     } else {
-      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FINISH_LIST'].includes(i.type));
+      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT'].includes(i.type));
       if (writes) {
         this.undoStack.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text, listMetric: this.listMetric, lastListFdi: this.lastListFdi, lastListSide: this.lastListSide });
         this.redoStack = [];

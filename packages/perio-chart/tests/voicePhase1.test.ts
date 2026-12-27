@@ -584,17 +584,17 @@ describe('KTW/SUP raw-transcript split shapes', () => {
   });
 });
 
-describe('exception lists for BOP/PI/MOB + default-negative finish (2026-12-27 ruling)', () => {
-  it('BOP list + 报完了 fills unreported sites negative both sides, missing stays null', () => {
+describe('exception lists: no implicit default, explicit 其他位点阴性 only (2026-12-27 ruling)', () => {
+  it('BOP list + 报完了 fills nothing; explicit 其他位点阴性 fills both sides', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('右上八左上八右下八左下八缺失');
     e.feedFinal('探诊出血右上七颊侧远中和颊侧中央');
     e.feedFinal('左上五腭侧近中');
     e.feedFinal('右下六舌侧远中');
-    // Before finish: unreported still null.
+    e.feedFinal('报完了'); // finish fills nothing (new ruling)
     expect(e.chart['11'].bleeding_buccal).toBeNull();
     expect(e.chart['17'].bleeding_lingual).toBeNull();
-    e.feedFinal('报完了');
+    e.feedFinal('其他位点阴性'); // explicit designation fills
     expect(e.chart['17'].bleeding_buccal).toEqual([false, true, true]);
     expect(e.chart['17'].bleeding_lingual).toEqual([false, false, false]);
     expect(e.chart['25'].bleeding_lingual).toEqual([true, false, false]);
@@ -602,45 +602,49 @@ describe('exception lists for BOP/PI/MOB + default-negative finish (2026-12-27 r
     expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
     expect(e.chart['31'].bleeding_lingual).toEqual([false, false, false]);
     expect(e.chart['18'].bleeding_buccal).toBeNull(); // missing
-    // Finish fill is one undoable transaction.
+    // Explicit fill is one undoable transaction.
     e.feedFinal('撤销');
     expect(e.chart['11'].bleeding_buccal).toBeNull();
     e.feedFinal('重做');
     expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
   });
 
-  it('PI list + switching metric finishes with plaque defaults', () => {
+  it('PI list + switching metric fills nothing; explicit 其他位置菌斑阴性 fills', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('菌斑左上五颊侧近中');
     e.feedFinal('右下五舌侧中央'); // lingual single site -> plaque[3]
-    expect(e.chart['11'].plaque).toEqual([null, null, null, null]);
-    e.feedFinal('探诊深度'); // metric switch finishes PI list
+    e.feedFinal('探诊深度'); // metric switch fills nothing (new ruling)
     expect(e.cursor.metric).toBe('PD');
+    expect(e.chart['11'].plaque).toEqual([null, null, null, null]);
+    expect(e.chart['25'].plaque).toEqual([true, null, null, null]);
+    // Explicit sentence with metric word applies to that metric.
+    e.feedFinal('其他位置菌斑阴性');
     expect(e.chart['25'].plaque).toEqual([true, false, false, false]);
     expect(e.chart['45'].plaque).toEqual([false, false, false, true]);
     expect(e.chart['11'].plaque).toEqual([false, false, false, false]);
   });
 
-  it('SUP list + 结束 finishes then ends session', () => {
+  it('SUP list + 结束 ends session and fills nothing', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('溢脓右上七颊侧远中');
     e.feedFinal('结束');
     expect(e.state).toBe('ENDED');
     expect(e.chart['17'].suppuration_buccal).toEqual([false, false, true]);
-    expect(e.chart['11'].suppuration_lingual).toEqual([false, false, false]);
+    expect(e.chart['11'].suppuration_lingual).toBeNull();
+    expect(e.chart['17'].suppuration_lingual).toBeNull();
   });
 
-  it('MOB list + 没了 defaults unreported teeth to 0', () => {
+  it('MOB list + 没了 fills nothing; explicit 其他牙都是零度 defaults to 0', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('左下八缺失');
     e.feedFinal('松动度右上六二度');
     e.feedFinal('左下五一 度');
-    expect(e.chart['16'].mobility).toBe(2);
-    expect(e.chart['35'].mobility).toBe(1);
+    e.feedFinal('没了'); // finish fills nothing (new ruling)
     expect(e.chart['11'].mobility).toBeNull();
-    e.feedFinal('没了');
+    e.feedFinal('其他牙都是零度');
     expect(e.chart['11'].mobility).toBe(0);
     expect(e.chart['16'].mobility).toBe(2);
+    expect(e.chart['35'].mobility).toBe(1);
     expect(e.chart['38'].mobility).toBeNull(); // missing
   });
 
@@ -806,13 +810,103 @@ describe('both dictation styles for every metric (2026-12-27 ruling)', () => {
     expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
-  it('BOP list then PD list finishes BOP defaults first (cross-metric list switch)', () => {
+  it('BOP list then PD list fills no BOP defaults (cross-metric list switch)', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('探诊出血右上七颊侧远中');
     e.feedFinal('探诊深度左下五舌侧近中六');
-    expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
+    expect(e.chart['11'].bleeding_buccal).toBeNull(); // switch fills nothing
     expect(e.chart['17'].bleeding_buccal).toEqual([false, false, true]);
     expect(e.chart['35'].probing_depth_lingual).toEqual([6, null, null]);
     expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+});
+
+describe('explicit list default sentences (2026-12-27 ruling)', () => {
+  it('FURC list + 报完 fills nothing; 其他牙零度 fills molars 0 only', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右下八缺失');
+    e.feedFinal('根分叉右上六二度左上七一度');
+    e.feedFinal('报完了');
+    expect(e.chart['17'].furcation_buccal).toBeNull();
+    e.feedFinal('其他牙零度');
+    expect(e.chart['16'].furcation_buccal).toEqual([2]); // reported preserved
+    expect(e.chart['27'].furcation_buccal).toEqual([1]);
+    expect(e.chart['17'].furcation_buccal).toEqual([0]);
+    expect(e.chart['17'].furcation_lingual).toEqual([0, 0]); // upper molar 2 sites
+    expect(e.chart['46'].furcation_lingual).toEqual([0]); // lower molar 1 site
+    expect(e.chart['11'].furcation_buccal).toBeNull(); // non-molar untouched
+    expect(e.chart['48'].furcation_buccal).toBeNull(); // missing untouched
+    e.feedFinal('撤销'); // explicit fill undoable
+    expect(e.chart['17'].furcation_buccal).toBeNull();
+  });
+
+  it('explicit variants: 其他都阴性 / 剩下的都阴性 / 其余位点都是阴性 / 其他都是0', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('溢脓右上七颊侧远中');
+    e.feedFinal('其他都阴性');
+    expect(e.chart['11'].suppuration_buccal).toEqual([false, false, false]);
+    expect(e.chart['17'].suppuration_buccal).toEqual([false, false, true]);
+
+    const e2 = new VoiceSessionEngine(); e2.feedFinal('小周小周');
+    e2.feedFinal('探诊出血左上五颊侧近中');
+    e2.feedFinal('剩下的都阴性');
+    expect(e2.chart['11'].bleeding_lingual).toEqual([false, false, false]);
+    expect(e2.chart['25'].bleeding_buccal).toEqual([true, false, false]);
+
+    const e3 = new VoiceSessionEngine(); e3.feedFinal('小周小周');
+    e3.feedFinal('菌斑右下五颊侧中央');
+    e3.feedFinal('其余位点都是阴性');
+    expect(e3.chart['45'].plaque).toEqual([false, true, false, false]);
+    expect(e3.chart['11'].plaque).toEqual([false, false, false, false]);
+
+    const e4 = new VoiceSessionEngine(); e4.feedFinal('小周小周');
+    e4.feedFinal('松动度右上六二度');
+    e4.feedFinal('其他都是0');
+    expect(e4.chart['11'].mobility).toBe(0);
+    expect(e4.chart['16'].mobility).toBe(2);
+  });
+
+  it('explicit sentence with metric word: 其他位点探诊出血阴性', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('探诊出血右上七颊侧远中');
+    e.feedFinal('其他位点探诊出血阴性');
+    expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
+    expect(e.chart['17'].bleeding_buccal).toEqual([false, false, true]);
+  });
+
+  it('same-breath list entries + explicit default', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('探诊出血右上七颊侧远中其他位点阴性');
+    expect(e.chart['17'].bleeding_buccal).toEqual([false, false, true]);
+    expect(e.chart['11'].bleeding_lingual).toEqual([false, false, false]);
+    const e2 = new VoiceSessionEngine(); e2.feedFinal('小周小周');
+    e2.feedFinal('根分叉右上六二度其他牙零度');
+    expect(e2.chart['16'].furcation_buccal).toEqual([2]);
+    expect(e2.chart['17'].furcation_buccal).toEqual([0]);
+  });
+
+  it('no list context: explicit sentence does not trigger', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('其他位点阴性');
+    expect(e.chart['11'].bleeding_buccal).toBeNull();
+    expect(e.chart['11'].suppuration_buccal).toBeNull();
+    e.feedFinal('其他位点探诊出血阴性'); // metric word but no list context
+    expect(e.chart['11'].bleeding_buccal).toBeNull();
+    e.feedFinal('其他牙零度');
+    expect(e.chart['11'].mobility).toBeNull();
+    expect(e.chart['17'].furcation_buccal).toBeNull();
+  });
+
+  it('PD/GM/KTW lists: explicit sentence fills nothing', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('探诊深度右上六颊侧远中六');
+    e.feedFinal('其他位点阴性');
+    expect(e.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.chart['16'].probing_depth_lingual).toEqual([null, null, null]);
+    const e2 = new VoiceSessionEngine(); e2.feedFinal('小周小周');
+    e2.feedFinal('角化龈宽度左上五四右上七三');
+    e2.feedFinal('其他牙零度');
+    expect(e2.chart['11'].keratinized_tissue_width).toBeNull();
+    expect(e2.chart['25'].keratinized_tissue_width).toBe(4);
   });
 });
