@@ -115,6 +115,43 @@ describe('voice session engine', () => {
     const ev = e.feedFinal('右上八颊侧探诊深度多少');
     expect(ev.answer).toContain('3');
   });
+  it('button-press activation: new session dictates without wake word', () => {
+    // New ruling: 点按钮即激活 — no 小周小周 needed before dictation.
+    const e = new VoiceSessionEngine();
+    expect(e.state).toBe('ACTIVE');
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('三四五');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([5, 4, 3]);
+    // Saying the old wake word mid-session is a harmless confirm.
+    e.feedFinal('小周小周');
+    expect(e.state).toBe('ACTIVE');
+    e.feedFinal('二二二');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([2, 2, 2]);
+  });
+  it('pause blocks, 继续 resumes, 结束 gates until host re-activates', () => {
+    const e = new VoiceSessionEngine();
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('三三三');
+    e.feedFinal('暂停');
+    expect(e.state).toBe('PAUSED');
+    e.feedFinal('九九九');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
+    e.feedFinal('继续');
+    expect(e.state).toBe('ACTIVE');
+    e.feedFinal('四四四');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([4, 4, 4]);
+    e.feedFinal('结束');
+    expect(e.state).toBe('ENDED');
+    e.feedFinal('五五五');
+    e.feedFinal('小周小周'); // wake word does not revive an ended session
+    e.feedFinal('五五五');
+    expect(e.state).toBe('ENDED');
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+    e.activate(); // host button press again
+    expect(e.state).toBe('ACTIVE');
+    e.feedFinal('五五五');
+    expect(e.chart['16'].probing_depth_buccal).toEqual([5, 5, 5]);
+  });
   it('partial does not commit', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     const ev = e.feedPartial('三四三');
@@ -128,14 +165,15 @@ describe('voice session engine', () => {
     expect(e.chart['11'].recession_buccal).toEqual([0, 0, 0]);
   });
 
-  it('wake gate blocks fills before wake, preview fills provisionally', () => {
+  it('no wake gate: fills immediately, preview fills provisionally', () => {
+    // Updated for button-press activation (was: wake gate blocks fills
+    // before 小周小周). Dictation now fills from the first utterance.
     const e = new VoiceSessionEngine();
     e.feedFinal('三三三');
-    expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
-    e.feedFinal('小周小周');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
     const pv = e.previewPartial('三四');
-    expect(pv.chart['18'].probing_depth_buccal[2]).toBe(3);
-    expect(e.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(pv.chart['17'].probing_depth_buccal[2]).toBe(3);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
   });
 });
 

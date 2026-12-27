@@ -14,7 +14,7 @@ import type { BoolTriple, ChartData, PlaqueQuad, ToothData, ToothType } from './
 export type VoiceMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP';
 export type VoiceSide = 'buccal' | 'lingual';
 export type VoiceDirection = 'distalToMesial' | 'mesialToDistal';
-export type VoiceSessionState = 'WAKE_LISTENING' | 'ACTIVE' | 'PAUSED' | 'ENDED';
+export type VoiceSessionState = 'ACTIVE' | 'PAUSED' | 'ENDED';
 export type VoiceCommitState = 'PROVISIONAL' | 'COMMITTED' | 'NEEDS_CONFIRM' | 'ROLLED_BACK';
 
 export interface VoiceCursor {
@@ -779,7 +779,11 @@ interface Tx {
 export class VoiceSessionEngine {
   chart: ChartData;
   cursor: VoiceCursor = { fdi: 18, side: 'buccal', siteIndex: 2, metric: 'PD', direction: 'distalToMesial' };
-  state: VoiceSessionState = 'WAKE_LISTENING';
+  /** Button-press activation: a new session starts ACTIVE, dictation fills
+   *  immediately — no wake word needed （小周小周 stays a harmless confirm /
+   *  resume). 暂停 → PAUSED, 继续 → ACTIVE, 结束 → ENDED; the host calls
+   *  activate() (or builds a fresh engine) on the next button press. */
+  state: VoiceSessionState = 'ACTIVE';
   readonly sessionId: string;
   private utteranceSeq = 0;
   private undoStack: Tx[] = [];
@@ -804,6 +808,11 @@ export class VoiceSessionEngine {
     this.chart = chart ? buildChartData(clone(chart), { legacyZeroBlank: false }) : createDefaultChartData();
     this.sessionId = sessionId;
   }
+
+  /** Host button press: (re)activate dictation, e.g. after 结束 ended the
+   *  previous session. Cursor/chart are kept; a fresh engine is equivalent
+   *  for a brand-new session. */
+  activate(): void { this.state = 'ACTIVE'; }
 
   private tooth(fdi: number): ToothData { return this.chart[String(fdi)]; }
   private skippable(fdi: number, metric: VoiceMetric): boolean {
@@ -995,9 +1004,12 @@ export class VoiceSessionEngine {
 
   private apply(intent: VoiceIntent): string | undefined {
     switch (intent.type) {
+      // 小周小周 is no longer required; saying it is a harmless confirm in
+      // ACTIVE and resumes from PAUSED, but never revives an ENDED session
+      // (only the host button / activate() does).
       case 'WAKE': if (this.state !== 'ENDED') this.state = 'ACTIVE'; break;
-      case 'PAUSE': this.state = 'PAUSED'; break;
-      case 'RESUME': this.state = 'ACTIVE'; break;
+      case 'PAUSE': if (this.state === 'ACTIVE') this.state = 'PAUSED'; break;
+      case 'RESUME': if (this.state !== 'ENDED') this.state = 'ACTIVE'; break;
       case 'END_SESSION': this.state = 'ENDED'; break;
       case 'SET_CONTEXT': {
         // KTW: buccal single value, route 18→28 then 48→38 (missing skipped,
@@ -1312,9 +1324,9 @@ export class VoiceSessionEngine {
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
-    // Wake gate: before 小周小周 (or after 结束) dictation/chitchat fills nothing.
-    if ((this.state === 'WAKE_LISTENING' || this.state === 'ENDED')
-      && !intents.some((i) => i.type === 'WAKE')) {
+    // Ended gate: after 结束 dictation/chitchat fills nothing, wake word
+    // included — re-activation is the host button (activate()), not voice.
+    if (this.state === 'ENDED') {
       return {
         schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
         commitState: 'ROLLED_BACK', kind: 'STATE', intents: [{ type: 'IGNORE', reason: 'chitchat' }],

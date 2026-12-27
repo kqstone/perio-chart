@@ -94,7 +94,7 @@ function MobileWorkspace() {
 
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   const [convOn, setConvOn] = useState(false);
-  const [convStatus, setConvStatus] = useState('点语音对话，喊「小周小周」开始');
+  const [convStatus, setConvStatus] = useState('点语音对话开始录入');
   const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
   const convEngineRef = useRef<VoiceSessionEngine | null>(null);
   const convOnRef = useRef(false);
@@ -139,7 +139,7 @@ function MobileWorkspace() {
   const stopConversation = useCallback(async () => {
     setConvOn(false);
     setPreviewChart(null);
-    setConvStatus('点语音对话，喊「小周小周」开始');
+    setConvStatus('点语音对话开始录入');
     await SherpaAsr.stopListening().catch(() => undefined);
   }, []);
   useEffect(() => {
@@ -246,7 +246,7 @@ function MobileWorkspace() {
     alignerRef.current.reset();
     fallbackSeqRef.current = 0;
     setConvOn(true);
-    setConvStatus('待唤醒 · 喊「小周小周」');
+    setConvStatus('录入中 · 直接报数，说「暂停」可暂停');
     try {
       await SherpaAsr.startListening({ continuous: true });
     } catch (err) {
@@ -414,9 +414,8 @@ function MobileWorkspace() {
         setChartData(cloneChartSnapshot(engine.chart));
         const cursor = event.cursor;
         const stateLabel = {
-          WAKE_LISTENING: '待唤醒',
           ACTIVE: '录入中',
-          PAUSED: '已暂停',
+          PAUSED: '已暂停（说「继续」恢复）',
           ENDED: '已结束',
         }[event.state];
         setConvStatus(
