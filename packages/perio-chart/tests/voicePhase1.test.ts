@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  VOICE_AUTO_PAUSE_MS,
   VoicePreviewAligner,
   VoiceSessionEngine,
   VOICE_ROUTE,
@@ -214,6 +215,102 @@ describe('voice session engine', () => {
     const pv = e.previewPartial('三四');
     expect(pv.chart['17'].probing_depth_buccal[2]).toBe(3);
     expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+});
+
+describe('voice auto-pause after 30s without effective audio input', () => {
+  it('fires at exactly 30s idle, disconnects, keeps cursor, resumes via 小周继续', () => {
+    const e = new VoiceSessionEngine();
+    e.activate(0);
+    e.feedFinal('右上颊侧探诊深度', 0);
+    e.feedFinal('三三三', 0);
+    expect(e.cursor.fdi).toBe(17);
+    expect(e.checkAutoPause(VOICE_AUTO_PAUSE_MS - 1)).toBeNull();
+    expect(e.state).toBe('ACTIVE');
+    const ev = e.checkAutoPause(VOICE_AUTO_PAUSE_MS);
+    expect(ev).not.toBeNull();
+    expect(ev!.state).toBe('PAUSED');
+    expect(ev!.pauseReason).toBe('auto');
+    expect(ev!.connectionAction).toBe('disconnect');
+    expect(ev!.intents).toEqual([{ type: 'AUTO_PAUSE' }]);
+    expect(e.state).toBe('PAUSED');
+    expect(e.pauseReason).toBe('auto');
+    expect(e.cursor.fdi).toBe(17); // cursor kept across auto-pause
+    // Paused dictation fills nothing; auto-pause does not re-trigger.
+    e.feedFinal('九九九', VOICE_AUTO_PAUSE_MS + 5_000);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.checkAutoPause(VOICE_AUTO_PAUSE_MS + 120_000)).toBeNull();
+    expect(e.autoPause()).toBeNull();
+    // Bare 继续 still does not resume; 小周继续 reconnects and dictation
+    // continues at the kept cursor.
+    e.feedFinal('继续', VOICE_AUTO_PAUSE_MS + 121_000);
+    expect(e.state).toBe('PAUSED');
+    const resumeEv = e.feedFinal('小周继续', VOICE_AUTO_PAUSE_MS + 122_000);
+    expect(e.state).toBe('ACTIVE');
+    expect(e.pauseReason).toBeUndefined();
+    expect(resumeEv.connectionAction).toBe('connect');
+    e.feedFinal('四四四', VOICE_AUTO_PAUSE_MS + 123_000);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([4, 4, 4]);
+  });
+
+  it('speech-level audio activity resets the idle timer', () => {
+    const e = new VoiceSessionEngine();
+    e.activate(0);
+    // Speaking with no recognized text still counts (host RMS signal).
+    e.noteAudioActivity(25_000);
+    expect(e.checkAutoPause(25_000 + VOICE_AUTO_PAUSE_MS - 1)).toBeNull();
+    expect(e.state).toBe('ACTIVE');
+    expect(e.checkAutoPause(25_000 + VOICE_AUTO_PAUSE_MS)).not.toBeNull();
+    expect(e.state).toBe('PAUSED');
+    expect(e.pauseReason).toBe('auto');
+    // Activity while paused does not resume or re-arm anything.
+    e.noteAudioActivity(200_000);
+    expect(e.state).toBe('PAUSED');
+    expect(e.checkAutoPause(300_000)).toBeNull();
+  });
+
+  it('recognized partial/final text resets the idle timer (auxiliary signal)', () => {
+    const e = new VoiceSessionEngine();
+    e.activate(0);
+    e.feedPartial('三', 20_000);
+    expect(e.checkAutoPause(20_000 + VOICE_AUTO_PAUSE_MS - 1)).toBeNull();
+    e.feedFinal('右上颊侧探诊深度', 49_000);
+    expect(e.checkAutoPause(49_000 + VOICE_AUTO_PAUSE_MS - 1)).toBeNull();
+    expect(e.state).toBe('ACTIVE');
+    expect(e.checkAutoPause(49_000 + VOICE_AUTO_PAUSE_MS)).not.toBeNull();
+    expect(e.pauseReason).toBe('auto');
+  });
+
+  it('standby never auto-pauses; wake entry starts the timer; button resume re-arms', () => {
+    const e = new VoiceSessionEngine();
+    expect(e.state).toBe('STANDBY');
+    expect(e.checkAutoPause(999_999)).toBeNull();
+    expect(e.autoPause()).toBeNull();
+    expect(e.state).toBe('STANDBY');
+    // Wake word entry starts the idle timer at entry time.
+    e.feedFinal('小周小周', 1_000);
+    expect(e.state).toBe('ACTIVE');
+    expect(e.checkAutoPause(1_000 + VOICE_AUTO_PAUSE_MS - 1)).toBeNull();
+    expect(e.checkAutoPause(1_000 + VOICE_AUTO_PAUSE_MS)).not.toBeNull();
+    expect(e.pauseReason).toBe('auto');
+    // Button resume re-enters and re-arms from the press.
+    e.activate(100_000);
+    expect(e.state).toBe('ACTIVE');
+    expect(e.pauseReason).toBeUndefined();
+    expect(e.checkAutoPause(100_000 + VOICE_AUTO_PAUSE_MS - 1)).toBeNull();
+    expect(e.checkAutoPause(100_000 + VOICE_AUTO_PAUSE_MS)).not.toBeNull();
+  });
+
+  it('manual pause is distinguishable and does not auto-trigger afterwards', () => {
+    const e = new VoiceSessionEngine();
+    e.activate(0);
+    const ev = e.feedFinal('暂停', 1_000);
+    expect(e.state).toBe('PAUSED');
+    expect(e.pauseReason).toBe('manual');
+    expect(ev.pauseReason).toBe('manual');
+    expect(ev.connectionAction).toBe('disconnect');
+    expect(e.checkAutoPause(1_000 + VOICE_AUTO_PAUSE_MS + 60_000)).toBeNull();
+    expect(e.pauseReason).toBe('manual');
   });
 });
 

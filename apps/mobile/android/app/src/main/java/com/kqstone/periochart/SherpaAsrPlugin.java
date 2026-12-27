@@ -52,7 +52,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * quota burn) and only the local SenseVoice model watches for the wake word
  * 小周小周 (or 小周继续 while paused; bare 继续 never resumes). Button press and wake word are equivalent
  * entries into dictation. One audio thread owns the AudioRecord and switches
- * sub-loops by phase.
+ * sub-loops by phase. Dictation auto-pauses after 30s without effective
+ * audio input (speech RMS / recognized text), same disconnect path.
  */
 @CapacitorPlugin(
     name = "SherpaAsr",
@@ -72,6 +73,15 @@ public class SherpaAsrPlugin extends Plugin {
     private static final int MIN_SEGMENT_SAMPLES = SAMPLE_RATE / 4;
     private static final double VAD_SPEECH_RMS = 0.015;
     private static final int VAD_SILENCE_CHUNKS_TO_END = 16; // 16 * 50ms = 800ms
+    // Auto-pause (user ruling 2026-12-28): continuous dictation with 30s of
+    // no effective audio input pauses like a spoken 暂停 — cloud
+    // disconnects (stop quota burn), local wake watch takes over, resume
+    // via 小周继续/小周小周/button. Effective input is primarily speech-level
+    // RMS (>= VAD_SPEECH_RMS, checked per audio chunk on the audio thread,
+    // so speaking that yields no recognized text never false-pauses);
+    // recognized partial/segment text resets as an auxiliary signal. Pure
+    // silence / low ambient noise below the VAD threshold does not reset.
+    private static final long AUTO_PAUSE_IDLE_MS = 30_000L;
     private static final int VAD_PRE_ROLL_SAMPLES = SAMPLE_RATE / 4; // 250ms pre-roll
 
     // Cloud (Bailian) state. The API key lives in on-device SharedPreferences
@@ -108,6 +118,10 @@ public class SherpaAsrPlugin extends Plugin {
     // suspended knows it even if resume flips the phase back before the
     // loop notices (pause-then-quick-resume must reconnect, not end).
     private final AtomicInteger suspendGeneration = new AtomicInteger(0);
+    // Last effective dictation input (speech RMS or recognized text);
+    // drives the 30s auto-pause. Written by the audio thread and ASR
+    // callbacks, read by the audio thread only.
+    private volatile long lastDictationActivityMs = 0L;
     private static final int CLOUD_ENDED = 0;
     private static final int CLOUD_FALLBACK = 1;
     private static final int CLOUD_SUSPENDED = 2;
@@ -223,10 +237,42 @@ public class SherpaAsrPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /** Effective dictation input seen: reset the auto-pause idle timer. */
+    private void noteDictationActivity() {
+        lastDictationActivityMs = System.currentTimeMillis();
+    }
+
+    /**
+     * Fire auto-pause when continuous dictation has had no effective audio
+     * input for AUTO_PAUSE_IDLE_MS. Same path as pauseDictation: cloud
+     * WebSocket closes immediately, phase flips to wake watch, host is
+     * notified via autoPaused to sync engine/UI. Called from the audio
+     * thread per chunk; standby/paused (wake phase) never re-triggers and
+     * hold-to-talk (non-continuous) is exempt. Returns true when fired —
+     * the caller loop then exits and the dispatcher takes over the record.
+     */
+    private boolean maybeAutoPause() {
+        if (!continuousMode || !isListening.get() || !"dictation".equals(voicePhase)) {
+            return false;
+        }
+        long idleMs = System.currentTimeMillis() - lastDictationActivityMs;
+        if (idleMs < AUTO_PAUSE_IDLE_MS) return false;
+        voicePhase = "wake";
+        suspendGeneration.incrementAndGet();
+        DashScopeAsrClient client = cloudClient;
+        if (client != null) client.close();
+        JSObject ev = new JSObject();
+        ev.put("idleMs", idleMs);
+        ev.put("wakeWatchAvailable", AsrModelDownloader.isModelReady(getContext()));
+        notifyListeners("autoPaused", ev);
+        return true;
+    }
+
     @PluginMethod
     public void startListening(PluginCall call) {
         continuousMode = Boolean.TRUE.equals(call.getBoolean("continuous", false));
         voicePhase = "dictation";
+        noteDictationActivity();
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             requestPermissionForAlias("microphone", call, "microphonePermissionCallback");
             return;
@@ -292,6 +338,8 @@ public class SherpaAsrPlugin extends Plugin {
     public void resumeDictation(PluginCall call) {
         continuousMode = true;
         voicePhase = "dictation";
+        // Entering dictation (button or wake word) starts the idle timer.
+        noteDictationActivity();
         if (isListening.get()) {
             JSObject ret = new JSObject();
             ret.put("started", true);
@@ -505,6 +553,8 @@ public class SherpaAsrPlugin extends Plugin {
         segmentExecutor.execute(() -> {
             String clean = runOfflinePass(copy, copy.length);
             if (clean.isEmpty()) return;
+            // Recognized text: auxiliary auto-pause activity signal.
+            if (continuousMode) noteDictationActivity();
             JSObject seg = new JSObject();
             seg.put("text", clean);
             seg.put("seq", seq);
@@ -613,6 +663,14 @@ public class SherpaAsrPlugin extends Plugin {
                 if (nowMs - lastVolumeEmitMs >= VOLUME_EMIT_INTERVAL_MS) {
                     lastVolumeEmitMs = nowMs;
                     emitVolumeRms(rms, nowMs - startMs);
+                }
+
+                if (continuousMode) {
+                    // Speech-level RMS is the primary auto-pause activity
+                    // signal; 30s without it auto-pauses (segment in
+                    // flight is dropped, same as manual pause).
+                    if (rms >= VAD_SPEECH_RMS) noteDictationActivity();
+                    if (maybeAutoPause()) break;
                 }
 
                 if (!continuousMode) {
@@ -876,6 +934,8 @@ public class SherpaAsrPlugin extends Plugin {
         DashScopeAsrClient client = new DashScopeAsrClient(new DashScopeAsrClient.Listener() {
             @Override public void onStarted() {}
             @Override public void onPartial(String text) {
+                // Recognized text: auxiliary auto-pause activity signal.
+                if (text != null && !text.trim().isEmpty()) noteDictationActivity();
                 JSObject ev = new JSObject();
                 ev.put("text", text);
                 ev.put("seq", cloudSeq.get());
@@ -886,6 +946,7 @@ public class SherpaAsrPlugin extends Plugin {
                 }
             }
             @Override public void onSegment(String text) {
+                if (text != null && !text.trim().isEmpty()) noteDictationActivity();
                 int seq = cloudSeq.getAndIncrement();
                 synchronized (cloudCommitted) {
                     cloudCommitted.append(text);
@@ -928,9 +989,17 @@ public class SherpaAsrPlugin extends Plugin {
                 int read = record.read(byteBuf, 0, byteBuf.length);
                 if (read <= 0) continue;
                 long nowMs = System.currentTimeMillis();
+                double rms = computePcm16LeRms(byteBuf, read);
                 if (nowMs - lastVolumeEmitMs >= VOLUME_EMIT_INTERVAL_MS) {
                     lastVolumeEmitMs = nowMs;
-                    emitVolumeRms(computePcm16LeRms(byteBuf, read), nowMs - startMs);
+                    emitVolumeRms(rms, nowMs - startMs);
+                }
+                if (continuousMode) {
+                    // Speech-level RMS resets the idle timer (primary
+                    // signal); 30s without effective input auto-pauses
+                    // before this chunk is uploaded.
+                    if (rms >= VAD_SPEECH_RMS) noteDictationActivity();
+                    if (maybeAutoPause()) break;
                 }
                 if (!client.sendPcm(byteBuf, read)) break;
             }

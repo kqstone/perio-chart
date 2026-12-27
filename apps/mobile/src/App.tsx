@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import {
   PerioChartBoard,
+  VOICE_ACTIVITY_RMS_THRESHOLD,
   VoicePreviewAligner,
   VoiceSessionEngine,
   createDefaultChartData,
@@ -43,6 +44,12 @@ const MAX_RECORDING_MS = 60_000;
 const WARN_TIMEOUT_MS = 50_000;
 const QUIET_HINT_DELAY_MS = 1_500;
 const QUIET_LEVEL_THRESHOLD = 0.08;
+/** Auto-pause status (30s without effective audio input; cloud already
+ *  disconnected by native, or by the host fallback timer below). */
+const AUTO_PAUSED_STATUS = '已自动暂停（30秒无录入，云端已断开，说「小周继续」恢复）';
+const AUTO_PAUSED_NO_MODEL_STATUS =
+  '已自动暂停（30秒无录入，云端已断开；本地模型未下载，只能点按钮恢复）';
+const MANUAL_PAUSED_NO_MODEL_STATUS = '已暂停（云端已断开；本地模型未下载，只能点按钮恢复）';
 const METER_BAR_WEIGHTS = [0.42, 0.65, 0.85, 1.0, 1.12, 1.0, 0.85, 0.65, 0.42];
 
 type VoicePhase = 'idle' | 'holding' | 'stopping' | 'generating';
@@ -166,6 +173,33 @@ function MobileWorkspace() {
     convOnRef.current = convOn;
     convStateRef.current = convState;
   }, [convOn, convState]);
+
+  // Auto-pause fallback timer: native audio thread is the primary 30s
+  // idle timer (per-chunk RMS) and emits autoPaused; this host tick covers
+  // a missed native event. Activity is fed to the engine from volumeLevel
+  // RMS (>= VOICE_ACTIVITY_RMS_THRESHOLD) and recognized text. Whichever
+  // fires first wins — the other is a no-op once paused. Standby/paused
+  // never tick, so auto-pause cannot re-trigger.
+  useEffect(() => {
+    if (convState !== 'active') return;
+    const timer = window.setInterval(() => {
+      const engine = convEngineRef.current;
+      if (!engine || convStateRef.current !== 'active') return;
+      const event = engine.checkAutoPause();
+      if (!event) return;
+      setConvState('paused');
+      setPreviewChart(null);
+      setConvStatus(AUTO_PAUSED_STATUS);
+      void SherpaAsr.pauseDictation()
+        .then((res) => {
+          if (!res.wakeWatchAvailable && convStateRef.current === 'paused') {
+            setConvStatus(AUTO_PAUSED_NO_MODEL_STATUS);
+          }
+        })
+        .catch(() => undefined);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [convState]);
 
   // Standby wake watch on entry (voice package only): local model hears
   // 小周小周, cloud stays disconnected until then. Never prompts for the
@@ -300,7 +334,7 @@ function MobileWorkspace() {
     }
     convEngineRef.current.activate();
     setConvState('active');
-    setConvStatus('录入中 · 直接报数，说「暂停」可暂停（暂停即断开云端）');
+    setConvStatus('录入中 · 直接报数，说「暂停」可暂停（暂停即断开云端，30秒无录入自动暂停）');
     try {
       await SherpaAsr.resumeDictation();
     } catch (err) {
@@ -436,6 +470,16 @@ function MobileWorkspace() {
     const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
     handles.push(
       SherpaAsr.addListener('volumeLevel', (ev) => {
+        // Speech-level RMS = effective audio input: reset the auto-pause
+        // idle timer (primary signal; low ambient noise below the native
+        // VAD threshold does not reset).
+        if (
+          convStateRef.current === 'active' &&
+          Number.isFinite(ev.rms) &&
+          ev.rms >= VOICE_ACTIVITY_RMS_THRESHOLD
+        ) {
+          convEngineRef.current?.noteAudioActivity();
+        }
         const session = voiceSessionRef.current;
         if (!session?.recording) return;
         const level = Math.max(0, Math.min(1, Number.isFinite(ev.level) ? ev.level : 0));
@@ -453,6 +497,8 @@ function MobileWorkspace() {
         if (voiceSessionRef.current?.recording) setPartialText(ev.text);
         const engine = convEngineRef.current;
         if (convStateRef.current === 'active' && engine && ev.text.trim()) {
+          // Recognized text: auxiliary auto-pause activity signal.
+          engine.noteAudioActivity();
           // 边报边填, capped to stable prefix so token bursts never jump past one tooth.
           const seq = ev.seq ?? fallbackSeqRef.current + 1;
           if (alignerRef.current.feedPartial(seq, ev.text)) {
@@ -480,7 +526,10 @@ function MobileWorkspace() {
         const cursor = event.cursor;
         const stateLabel = {
           ACTIVE: '录入中',
-          PAUSED: '已暂停（云端已断开，说「小周继续」或「小周小周」恢复）',
+          PAUSED:
+            event.pauseReason === 'auto'
+              ? AUTO_PAUSED_STATUS
+              : '已暂停（云端已断开，说「小周继续」或「小周小周」恢复）',
           STANDBY: '待机 · 喊「小周小周」或点按钮开始录入',
         }[event.state];
         setConvState(
@@ -504,7 +553,11 @@ function MobileWorkspace() {
           void SherpaAsr.pauseDictation()
             .then((res) => {
               if (!res.wakeWatchAvailable) {
-                setConvStatus('已暂停（云端已断开；本地模型未下载，只能点按钮恢复）');
+                setConvStatus(
+                  event.pauseReason === 'auto'
+                    ? AUTO_PAUSED_NO_MODEL_STATUS
+                    : MANUAL_PAUSED_NO_MODEL_STATUS,
+                );
               }
             })
             .catch(() => undefined);
@@ -526,6 +579,19 @@ function MobileWorkspace() {
             window.speechSynthesis.speak(new SpeechSynthesisUtterance('在'));
           }
         }
+      }),
+      SherpaAsr.addListener('autoPaused', (ev) => {
+        // Native 30s-idle auto-pause: cloud already disconnected and local
+        // wake watch already running natively — only sync engine/UI here
+        // (no second pauseDictation). Cursor is kept; resume via
+        // 小周继续/小周小周/button. If the host fallback timer fired first,
+        // engine.autoPause() returns null and this is a no-op.
+        const engine = convEngineRef.current;
+        if (!engine || convStateRef.current !== 'active') return;
+        if (!engine.autoPause()) return;
+        setConvState('paused');
+        setPreviewChart(null);
+        setConvStatus(ev.wakeWatchAvailable ? AUTO_PAUSED_STATUS : AUTO_PAUSED_NO_MODEL_STATUS);
       }),
       SherpaAsr.addListener('finalResult', (ev) => {
         const session = voiceSessionRef.current;

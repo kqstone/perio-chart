@@ -20,6 +20,20 @@ export type VoiceSessionState = 'STANDBY' | 'ACTIVE' | 'PAUSED';
  *  wake-word watch only) on entering PAUSED/STANDBY. */
 export type VoiceConnectionAction = 'connect' | 'disconnect' | 'none';
 export type VoiceCommitState = 'PROVISIONAL' | 'COMMITTED' | 'NEEDS_CONFIRM' | 'ROLLED_BACK';
+/** Why the session is PAUSED: spoken 暂停 vs 30s without effective audio
+ *  input (user ruling 2026-12-28). UI wording differs; resume path is the
+ *  same （小周继续/小周小周/button, cloud reconnects, cursor kept). */
+export type VoicePauseReason = 'manual' | 'auto';
+/** Continuous ACTIVE dictation with no effective audio input for this long
+ *  auto-pauses: cloud disconnects (stop quota burn), local wake watch only. */
+export const VOICE_AUTO_PAUSE_MS = 30_000;
+/** RMS at/above this counts as speech activity and resets the auto-pause
+ *  timer. Matches the native silence-endpoint VAD threshold
+ *  (SherpaAsrPlugin VAD_SPEECH_RMS); pure silence / low ambient noise below
+ *  it does not reset. Recognized text (partial/final) also resets, as an
+ *  auxiliary signal — audio activity is primary so speaking without any
+ *  recognized text never false-pauses. */
+export const VOICE_ACTIVITY_RMS_THRESHOLD = 0.015;
 
 export interface VoiceCursor {
   fdi: number;
@@ -33,6 +47,8 @@ export interface VoiceCursor {
 export type VoiceIntent =
   | { type: 'WAKE' }
   | { type: 'PAUSE' } | { type: 'RESUME' } | { type: 'END_SESSION' }
+  /** 30s without effective audio input while ACTIVE (host/native timer). */
+  | { type: 'AUTO_PAUSE' }
   | { type: 'UNDO' } | { type: 'REDO' }
   | { type: 'SET_CONTEXT'; metric?: VoiceMetric; side?: VoiceSide; fdi?: number; quadrant?: number; direction?: VoiceDirection; jaw?: 'upper' | 'lower' }
   | { type: 'FILL_SEQUENCE'; values: number[] }
@@ -77,6 +93,8 @@ export interface VoiceProtocolEvent {
   answer?: string;
   state: VoiceSessionState;
   connectionAction: VoiceConnectionAction;
+  /** Set when state is PAUSED: manual （说暂停） vs auto (30s idle). */
+  pauseReason?: VoicePauseReason;
   cursor: VoiceCursor;
 }
 
@@ -808,6 +826,11 @@ export class VoiceSessionEngine {
    *  wake-word watch; entering ACTIVE signals the host to connect cloud,
    *  entering PAUSED/STANDBY signals disconnect. 结束 returns to STANDBY. */
   state: VoiceSessionState = 'STANDBY';
+  /** Why PAUSED (manual vs 30s-idle auto); undefined unless PAUSED. */
+  pauseReason: VoicePauseReason | undefined;
+  /** Last effective audio input while ACTIVE (speech-level RMS reported by
+   *  the host, or any recognized partial/final text). Drives auto-pause. */
+  private lastActivityAt: number | null = null;
   readonly sessionId: string;
   private utteranceSeq = 0;
   private undoStack: Tx[] = [];
@@ -834,12 +857,56 @@ export class VoiceSessionEngine {
   }
 
   /** Host button press: enter dictation directly from STANDBY/PAUSED.
-   *  Cursor/chart are kept. The host connects cloud ASR alongside. */
-  activate(): void { this.state = 'ACTIVE'; }
+   *  Cursor/chart are kept. The host connects cloud ASR alongside.
+   *  Entering ACTIVE starts the 30s auto-pause idle timer. */
+  activate(now: number = Date.now()): void {
+    this.state = 'ACTIVE';
+    this.pauseReason = undefined;
+    this.lastActivityAt = now;
+  }
 
   /** Host-side return to standby (button stop): cloud disconnects, local
    *  wake-word watch may continue. Cursor/chart are kept. */
-  standby(): void { this.state = 'STANDBY'; }
+  standby(): void {
+    this.state = 'STANDBY';
+    this.pauseReason = undefined;
+    this.lastActivityAt = null;
+  }
+
+  /** Host reports speech-level audio activity (RMS >=
+   *  VOICE_ACTIVITY_RMS_THRESHOLD): resets the auto-pause idle timer.
+   *  Primary activity signal — speaking that yields no recognized text
+   *  still counts, so it can never false-pause mid-speech. No-op unless
+   *  ACTIVE (standby/paused never accumulate or re-trigger). */
+  noteAudioActivity(now: number = Date.now()): void {
+    if (this.state === 'ACTIVE') this.lastActivityAt = now;
+  }
+
+  /** Auto-pause now (native audio-thread timer fired): same path as a
+   *  spoken 暂停 — PAUSED + disconnect directive, cursor kept, resume via
+   *  小周继续/小周小周/button. Returns the state event, or null when not
+   *  ACTIVE (standby/paused never re-trigger). */
+  autoPause(): VoiceProtocolEvent | null {
+    if (this.state !== 'ACTIVE') return null;
+    this.state = 'PAUSED';
+    this.pauseReason = 'auto';
+    this.lastActivityAt = null;
+    this.utteranceSeq++;
+    return {
+      schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
+      commitState: 'COMMITTED', kind: 'STATE', intents: [{ type: 'AUTO_PAUSE' }],
+      state: this.state, connectionAction: 'disconnect', pauseReason: 'auto',
+      cursor: clone(this.cursor),
+    };
+  }
+
+  /** Host timer tick: auto-pause when ACTIVE has seen no effective audio
+   *  input for VOICE_AUTO_PAUSE_MS. Returns the auto-pause event or null. */
+  checkAutoPause(now: number = Date.now()): VoiceProtocolEvent | null {
+    if (this.state !== 'ACTIVE' || this.lastActivityAt === null) return null;
+    if (now - this.lastActivityAt < VOICE_AUTO_PAUSE_MS) return null;
+    return this.autoPause();
+  }
 
   private tooth(fdi: number): ToothData { return this.chart[String(fdi)]; }
   private skippable(fdi: number, metric: VoiceMetric): boolean {
@@ -1036,10 +1103,19 @@ export class VoiceSessionEngine {
       // ACTIVE. RESUME only resumes PAUSED when spoken as 小周继续 (gate
       // enforces; bare 继续 in ACTIVE stays a harmless continuation).
       // 结束 returns to STANDBY (cloud disconnects, wake watch resumes).
-      case 'WAKE': this.state = 'ACTIVE'; break;
-      case 'PAUSE': if (this.state === 'ACTIVE') this.state = 'PAUSED'; break;
-      case 'RESUME': if (this.state === 'PAUSED') this.state = 'ACTIVE'; break;
-      case 'END_SESSION': this.state = 'STANDBY'; break;
+      case 'WAKE':
+        this.state = 'ACTIVE'; this.pauseReason = undefined; break;
+      case 'PAUSE':
+        if (this.state === 'ACTIVE') { this.state = 'PAUSED'; this.pauseReason = 'manual'; }
+        break;
+      case 'AUTO_PAUSE':
+        if (this.state === 'ACTIVE') { this.state = 'PAUSED'; this.pauseReason = 'auto'; }
+        break;
+      case 'RESUME':
+        if (this.state === 'PAUSED') { this.state = 'ACTIVE'; this.pauseReason = undefined; }
+        break;
+      case 'END_SESSION':
+        this.state = 'STANDBY'; this.pauseReason = undefined; break;
       case 'SET_CONTEXT': {
         // KTW: buccal single value, route 18→28 then 48→38 (missing skipped,
         // so a bare switch lands on 17 when 18 is missing). Anchor tooth
@@ -1295,6 +1371,7 @@ export class VoiceSessionEngine {
     if (/^[1-4][1-8]$/.test(normalizeVoiceText(text))) return { chart: clone(this.chart), event };
     const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
     ghost.cursor = clone(this.cursor); ghost.state = this.state;
+    ghost.pauseReason = this.pauseReason; ghost.lastActivityAt = this.lastActivityAt;
     ghost.pendingCorrection = this.pendingCorrection;
     ghost.pendingQuadrant = this.pendingQuadrant;
     ghost.listMetric = this.listMetric;
@@ -1308,6 +1385,7 @@ export class VoiceSessionEngine {
     if (this.state !== 'ACTIVE' || !texts.length) return clone(this.chart);
     const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
     ghost.cursor = clone(this.cursor); ghost.state = this.state;
+    ghost.pauseReason = this.pauseReason; ghost.lastActivityAt = this.lastActivityAt;
     ghost.pendingCorrection = this.pendingCorrection;
     ghost.pendingQuadrant = this.pendingQuadrant;
     ghost.listMetric = this.listMetric;
@@ -1327,18 +1405,26 @@ export class VoiceSessionEngine {
     };
   }
 
-  /** Partial transcript: provisional intents only, chart untouched. */
-  feedPartial(text: string): VoiceProtocolEvent {
+  /** Partial transcript: provisional intents only, chart untouched.
+   *  Recognized text is auxiliary auto-pause activity (audio RMS is
+   *  primary, via noteAudioActivity). */
+  feedPartial(text: string, now: number = Date.now()): VoiceProtocolEvent {
+    if (text.trim()) this.noteAudioActivity(now);
     const intents = this.resolvePendingCorrection(text, parseVoiceUtterance(text, this.parseContext()));
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq + 1,
       revision: 1, commitState: 'PROVISIONAL', kind: 'PARTIAL_INTENT',
-      intents, state: this.state, connectionAction: 'none', cursor: clone(this.cursor),
+      intents, state: this.state, connectionAction: 'none',
+      pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+      cursor: clone(this.cursor),
     };
   }
 
   /** Final transcript: commit as one undoable transaction. */
-  feedFinal(text: string): VoiceProtocolEvent {
+  feedFinal(text: string, now: number = Date.now()): VoiceProtocolEvent {
+    // Recognized text while ACTIVE resets the auto-pause idle timer
+    // (auxiliary signal; speech-level RMS via noteAudioActivity is primary).
+    if (this.state === 'ACTIVE' && text.trim()) this.lastActivityAt = now;
     const intents = this.state === 'ACTIVE'
       ? this.resolvePendingCorrection(text, parseVoiceUtterance(text, this.parseContext()))
       : parseVoiceUtterance(text, this.parseContext());
@@ -1370,7 +1456,9 @@ export class VoiceSessionEngine {
         return {
           schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
           commitState: 'ROLLED_BACK', kind: 'STATE', intents: [{ type: 'IGNORE', reason: 'chitchat' }],
-          state: this.state, connectionAction: 'none', cursor: clone(this.cursor),
+          state: this.state, connectionAction: 'none',
+          pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+          cursor: clone(this.cursor),
         };
       }
       // Apply only the state intents; any dictation riding along in the
@@ -1383,10 +1471,14 @@ export class VoiceSessionEngine {
           this.apply(intent);
         }
       }
+      // Entering ACTIVE (wake/resume) starts the auto-pause idle timer;
+      // 结束 to STANDBY clears it.
+      this.lastActivityAt = (this.state as VoiceSessionState) === 'ACTIVE' ? now : null;
       return {
         schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
         commitState: 'COMMITTED', kind: 'STATE', intents, state: this.state,
         connectionAction: (this.state as VoiceSessionState) === 'ACTIVE' ? 'connect' : 'none',
+        pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
         cursor: clone(this.cursor),
       };
     }
@@ -1413,11 +1505,13 @@ export class VoiceSessionEngine {
       }
       if (answer) kind = 'QUERY_ANSWER';
     }
+    if (this.state !== 'ACTIVE') this.lastActivityAt = null;
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
       commitState: 'COMMITTED', kind, intents, answer, state: this.state,
       // 暂停/结束 disconnect cloud (stop quota burn, local wake watch only).
       connectionAction: prevState === 'ACTIVE' && this.state !== 'ACTIVE' ? 'disconnect' : 'none',
+      pauseReason: (this.state as VoiceSessionState) === 'PAUSED' ? this.pauseReason : undefined,
       cursor: clone(this.cursor),
     };
   }

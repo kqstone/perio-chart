@@ -58,6 +58,14 @@ export interface AsrModeEvent {
   message: string;
 }
 
+/** Native auto-pause: 30s of dictation with no effective audio input
+ *  (speech-level RMS or recognized text). Native has already disconnected
+ *  cloud and switched to local wake watch, same as pauseDictation. */
+export interface AsrAutoPausedEvent {
+  idleMs: number;
+  wakeWatchAvailable: boolean;
+}
+
 export interface AsrStopResult {
   text: string;
   timedOut?: boolean;
@@ -109,6 +117,10 @@ export interface SherpaAsrPlugin {
   addListener(
     eventName: 'wakeDetected',
     listenerFunc: (event: AsrWakeEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'autoPaused',
+    listenerFunc: (event: AsrAutoPausedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'stateChange',

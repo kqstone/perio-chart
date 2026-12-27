@@ -208,6 +208,8 @@ export type {
   PerioTryRecognizeResult,
 } from './templates/templateTypes';
 export {
+  VOICE_ACTIVITY_RMS_THRESHOLD,
+  VOICE_AUTO_PAUSE_MS,
   VOICE_HOMOPHONES,
   VOICE_HOTWORDS,
   VOICE_ROUTE,
@@ -227,6 +229,7 @@ export type {
   VoiceDirection,
   VoiceIntent,
   VoiceMetric,
+  VoicePauseReason,
   VoiceProtocolEvent,
   VoiceSessionState,
   VoiceSide,
