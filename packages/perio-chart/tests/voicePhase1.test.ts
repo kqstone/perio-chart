@@ -490,15 +490,15 @@ describe('KTW/SUP dictation (2026-12-27 sample, PDF ground truth)', () => {
 
   it('KTW two-digit value stays one tooth, missing teeth skipped on route', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
-    e.feedFinal('右上七缺失');
+    e.feedFinal('右上八右上七缺失');
     e.feedFinal('角化龈宽度');
-    expect(e.cursor.fdi).toBe(16); // 17 missing -> route starts at 16
+    expect(e.cursor.fdi).toBe(16); // 18/17 missing -> route starts at 16
     e.feedFinal('十二三');
     expect(ktwOf(e, 16)).toBe(12);
     expect(ktwOf(e, 15)).toBe(3);
   });
 
-  it('SUP exception list writes only named positives, rest stays null', () => {
+  it('SUP exception list writes only named positives, rest null until finished', () => {
     const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
     e.feedFinal('右上八左上八右下八左下八缺失');
     e.feedFinal('现在录溢脓也是从右上七开始我直接报溢脓的位点吧');
@@ -581,5 +581,122 @@ describe('KTW/SUP raw-transcript split shapes', () => {
     e.feedFinal('五的颊侧近中');
     expect(e.chart['45'].suppuration_buccal).toEqual([true, false, false]);
     expect(e.chart['25'].suppuration_buccal).toEqual([true, false, false]);
+  });
+});
+
+describe('exception lists for BOP/PI/MOB + default-negative finish (2026-12-27 ruling)', () => {
+  it('BOP list + 报完了 fills unreported sites negative both sides, missing stays null', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上八左上八右下八左下八缺失');
+    e.feedFinal('探诊出血右上七颊侧远中和颊侧中央');
+    e.feedFinal('左上五腭侧近中');
+    e.feedFinal('右下六舌侧远中');
+    // Before finish: unreported still null.
+    expect(e.chart['11'].bleeding_buccal).toBeNull();
+    expect(e.chart['17'].bleeding_lingual).toBeNull();
+    e.feedFinal('报完了');
+    expect(e.chart['17'].bleeding_buccal).toEqual([false, true, true]);
+    expect(e.chart['17'].bleeding_lingual).toEqual([false, false, false]);
+    expect(e.chart['25'].bleeding_lingual).toEqual([true, false, false]);
+    expect(e.chart['46'].bleeding_lingual).toEqual([false, false, true]);
+    expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
+    expect(e.chart['31'].bleeding_lingual).toEqual([false, false, false]);
+    expect(e.chart['18'].bleeding_buccal).toBeNull(); // missing
+    // Finish fill is one undoable transaction.
+    e.feedFinal('撤销');
+    expect(e.chart['11'].bleeding_buccal).toBeNull();
+    e.feedFinal('重做');
+    expect(e.chart['11'].bleeding_buccal).toEqual([false, false, false]);
+  });
+
+  it('PI list + switching metric finishes with plaque defaults', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('菌斑左上五颊侧近中');
+    e.feedFinal('右下五舌侧中央'); // lingual single site -> plaque[3]
+    expect(e.chart['11'].plaque).toEqual([null, null, null, null]);
+    e.feedFinal('探诊深度'); // metric switch finishes PI list
+    expect(e.cursor.metric).toBe('PD');
+    expect(e.chart['25'].plaque).toEqual([true, false, false, false]);
+    expect(e.chart['45'].plaque).toEqual([false, false, false, true]);
+    expect(e.chart['11'].plaque).toEqual([false, false, false, false]);
+  });
+
+  it('SUP list + 结束 finishes then ends session', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('溢脓右上七颊侧远中');
+    e.feedFinal('结束');
+    expect(e.state).toBe('ENDED');
+    expect(e.chart['17'].suppuration_buccal).toEqual([false, false, true]);
+    expect(e.chart['11'].suppuration_lingual).toEqual([false, false, false]);
+  });
+
+  it('MOB list + 没了 defaults unreported teeth to 0', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('左下八缺失');
+    e.feedFinal('松动度右上六二度');
+    e.feedFinal('左下五一 度');
+    expect(e.chart['16'].mobility).toBe(2);
+    expect(e.chart['35'].mobility).toBe(1);
+    expect(e.chart['11'].mobility).toBeNull();
+    e.feedFinal('没了');
+    expect(e.chart['11'].mobility).toBe(0);
+    expect(e.chart['16'].mobility).toBe(2);
+    expect(e.chart['38'].mobility).toBeNull(); // missing
+  });
+
+  it('sequential BOP dictation does not trigger list finish on switch or 报完', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊出血');
+    e.feedFinal('一零一'); // 18 buccal sequential
+    e.feedFinal('报完了');
+    expect(e.chart['17'].bleeding_buccal).toBeNull();
+    e.feedFinal('探诊深度');
+    expect(e.chart['17'].bleeding_buccal).toBeNull();
+    expect(e.chart['17'].bleeding_lingual).toBeNull();
+  });
+
+  it('list then sequential numbers of same metric cancels default fill', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('探诊出血右上七颊侧远中');
+    e.feedFinal('一零一'); // back to sequential BOP at cursor
+    e.feedFinal('报完了');
+    expect(e.chart['11'].bleeding_buccal).toBeNull();
+  });
+});
+
+describe('KTW third molars + single-digit long gaps (2026-12-27 ruling)', () => {
+  const ktwOf = (e: VoiceSessionEngine, fdi: number) => e.chart[String(fdi)].keratinized_tissue_width;
+  it('route includes present third molars 18→28 / 48→38', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('角化龈宽度');
+    expect(e.cursor.fdi).toBe(18);
+    e.feedFinal('四三三二五五五六七五五五四三三二'); // 18..28 (16 teeth)
+    expect([18, 17, 11, 21, 27, 28].map((f) => ktwOf(e, f))).toEqual([4, 3, 6, 7, 3, 2]);
+    e.feedFinal('现在到下颌');
+    expect(e.cursor.fdi).toBe(48);
+    e.feedFinal('二一一二一一二二二二一一二一一二'); // 48..38
+    expect([48, 47, 41, 31, 37, 38].map((f) => ktwOf(e, f))).toEqual([2, 1, 2, 2, 1, 2]);
+  });
+  it('anchor 从右上八开始 / 从右上七开始 both align', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('角化龈宽度从右上八开始');
+    expect(e.cursor.fdi).toBe(18);
+    e.feedFinal('角化龈宽度从右上七开始');
+    expect(e.cursor.fdi).toBe(17);
+  });
+  it('single-digit finals with chitchat gaps advance one tooth each, preview does not commit', () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上八左上八右下八左下八缺失');
+    e.feedFinal('角化龈宽度从右上七开始');
+    const pv = e.previewPartial('三');
+    expect(pv.chart['17'].keratinized_tissue_width).toBe(3); // provisional
+    expect(ktwOf(e, 17)).toBeNull(); // not committed
+    e.feedFinal('三');
+    e.feedFinal('好嘴巴长大一点'); // long gap / chitchat, cursor holds
+    e.feedFinal('三'); // same digit again is a new tooth, not deduped
+    e.feedFinal('录完了'); // bare finish outside a list: no-op, cursor holds
+    e.feedFinal('二');
+    expect([17, 16, 15].map((f) => ktwOf(e, f))).toEqual([3, 3, 2]);
+    expect(e.cursor.fdi).toBe(14);
   });
 });

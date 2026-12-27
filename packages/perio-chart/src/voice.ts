@@ -32,9 +32,15 @@ export type VoiceIntent =
   | { type: 'UNDO' } | { type: 'REDO' }
   | { type: 'SET_CONTEXT'; metric?: VoiceMetric; side?: VoiceSide; fdi?: number; quadrant?: number; direction?: VoiceDirection; jaw?: 'upper' | 'lower' }
   | { type: 'FILL_SEQUENCE'; values: number[] }
-  /** SUP exception-list entry: one named site written positive (or negative
-   *  when explicitly spoken 阴性). Unreported sites stay null (#109). */
-  | { type: 'SET_SUP_SITE'; fdi: number; side: VoiceSide; siteIndex: number; value: boolean }
+  /** Exception-list entry (BOP/PI/SUP): one named site written positive (or
+   *  negative when explicitly spoken 阴性). Unreported sites stay null until
+   *  the list is finished, then default to negative (user ruling 2026-12-27). */
+  | { type: 'SET_LIST_SITE'; metric: 'BOP' | 'PI' | 'SUP'; fdi: number; side: VoiceSide; siteIndex: number; value: boolean }
+  /** MOB exception-list entry: one named tooth with its mobility degree. */
+  | { type: 'SET_MOB_TOOTH'; fdi: number; value: number }
+  /** Exception list finished （报完/录完/没了/其余阴性/switch metric/结束）:
+   *  unreported sites/teeth default to negative/0, missing teeth stay null. */
+  | { type: 'FINISH_LIST'; metric: VoiceMetric }
   | { type: 'FILL_DEFAULT'; value: number; exceptTeeth?: number[] }
   | { type: 'CORRECT_LAST'; value: number }
   | { type: 'CORRECT_LAST_GROUP'; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
@@ -288,18 +294,23 @@ function parseCorrectionSentence(
 }
 
 /**
- * SUP exception-list dictation (2026-12-27 sample): only positive sites are
- * named, one after another — 右上七颊侧远中 / 右上四颊侧远中和颊侧中央 /
- * 左下五舌侧近中和远中. Tooth may be omitted (沿用上一牙, fallbackFdi from
- * the engine cursor), side may be omitted on later sites of the same tooth
- * (舌侧近中和远中), jaw words (下颌) are separators. A site spoken with
- * 阴性 writes negative; default is positive. Returns null when the text is
- * not a site list (no 侧+位点 pattern), so other parsing is untouched.
+ * Exception-list dictation (SUP sample 2026-12-27, extended to BOP/PI by
+ * user ruling same day): only positive sites are named, one after another —
+ * 右上七颊侧远中 / 右上四颊侧远中和颊侧中央 / 左下五舌侧近中和远中. Tooth
+ * may be omitted (沿用上一牙, fallbackFdi from the engine cursor), side may
+ * be omitted on later sites of the same tooth （舌侧近中和远中）, jaw words
+ * （下颌） are separators. A site spoken with 阴性 writes negative; default
+ * is positive. Returns null when the text is not a site list (no 侧+位点
+ * pattern, or spoken digit values present — that is sequential dictation),
+ * so other parsing is untouched.
  */
-export function parseSupSiteList(
-  t: string, fallbackFdi?: number, pendingQuadrant?: number,
+export function parseSiteList(
+  metric: 'BOP' | 'PI' | 'SUP', t: string, fallbackFdi?: number, pendingQuadrant?: number,
 ): VoiceIntent[] | null {
   if (!/(颊侧|唇侧|舌侧|腭侧)(远中|中央|近中)/.test(t)) return null;
+  if (extractVoiceNumbers(stripToothRefs(t)
+    .replace(/^[一二三四五六七八1-8]的(?=颊侧|唇侧|舌侧|腭侧)/, '')
+    .replace(/[1-4][1-8](?=颊侧|唇侧|舌侧|腭侧|号)/g, '')).length) return null;
   const intents: VoiceIntent[] = [];
   let fdi = fallbackFdi;
   // ASR split 右下。| 五的颊侧近中: leading bare digit + pending quadrant.
@@ -315,7 +326,7 @@ export function parseSupSiteList(
     if (m[4]) side = m[4] === '颊侧' || m[4] === '唇侧' ? 'buccal' : 'lingual';
     if (fdi === undefined || side === undefined) continue;
     const siteIndex = m[5] === '近中' ? 0 : m[5] === '中央' ? 1 : 2;
-    intents.push({ type: 'SET_SUP_SITE', fdi, side, siteIndex, value: m[6] !== '阴性' });
+    intents.push({ type: 'SET_LIST_SITE', metric, fdi, side, siteIndex, value: m[6] !== '阴性' });
   }
   return intents.length ? intents : null;
 }
@@ -325,7 +336,7 @@ export function parseSupSiteList(
  *  the 溢脓 word still parse while SUP dictation is in progress. */
 export function parseVoiceUtterance(
   raw: string,
-  context?: { metric?: VoiceMetric; fdi?: number; quadrant?: number },
+  context?: { metric?: VoiceMetric; fdi?: number; quadrant?: number; listMetric?: VoiceMetric },
 ): VoiceIntent[] {
   const t = normalizeVoiceText(raw);
   if (!t) return [];
@@ -393,12 +404,50 @@ export function parseVoiceUtterance(
   const correction = parseCorrectionSentence(t, side, metric, context?.quadrant);
   if (correction) return [...intents, ...correction];
 
-  // SUP exception list: named positive sites only. Triggered by the 溢脓
-  // word itself, or by site-list shape while SUP dictation is in progress
-  // (engine cursor metric), so PD anchors like 现在到左上七颊侧 never write SUP.
-  if (metric === 'SUP' || context?.metric === 'SUP') {
-    const supList = parseSupSiteList(t, context?.fdi, context?.quadrant);
-    if (supList) return [...intents, ...supList];
+  // Exception-list finish spoken alone: 报完了 / 录完了 / 就这些 / 没了.
+  // Only meaningful while a list is in progress; otherwise chitchat (a bare
+  // 录完了 mid-KTW must not end anything). 结束 is END_SESSION above; the
+  // engine inserts the finish fill before it when a list is open.
+  const finishSpoken = /报完|录完|就这些|以上就是|没了$/.test(t);
+  if (finishSpoken && context?.listMetric
+    && !/(颊侧|唇侧|舌侧|腭侧)(远中|中央|近中)/.test(t)
+    && extractVoiceNumbers(stripToothRefs(t)).length === 0) {
+    return [...intents, { type: 'FINISH_LIST', metric: context.listMetric }];
+  }
+
+  // BOP/PI/SUP exception list: named positive sites only. Triggered by the
+  // metric word itself, or by site-list shape while that metric's dictation
+  // is in progress (engine cursor metric), so PD anchors like 现在到左上七颊侧
+  // never write list sites. A finish phrase in the same breath closes it.
+  const listMetric = metric === 'BOP' || metric === 'PI' || metric === 'SUP' ? metric
+    : context?.metric === 'BOP' || context?.metric === 'PI' || context?.metric === 'SUP'
+      ? context.metric : undefined;
+  if (listMetric) {
+    const siteList = parseSiteList(listMetric, t, context?.fdi, context?.quadrant);
+    if (siteList) {
+      if (finishSpoken) siteList.push({ type: 'FINISH_LIST', metric: listMetric });
+      return [...intents, ...siteList];
+    }
+  }
+
+  // MOB exception list: named teeth with degrees — 右上六二度、左下五一 度 /
+  // 左下四二度松动. Triggered by the 松动 word or MOB dictation in progress;
+  // bare degree sequences without tooth refs stay sequential dictation.
+  if (metric === 'MOB' || context?.metric === 'MOB') {
+    const mobList: VoiceIntent[] = [];
+    for (const m of t.matchAll(/(右上|左上|左下|右下)([一二三四五六七八1-8])(?:松动)?([零一二三0-3])度/g)) {
+      mobList.push({
+        type: 'SET_MOB_TOOTH',
+        fdi: QUADRANT[m[1]] * 10 + (DIGITS[m[2]] ?? Number(m[2])),
+        value: DIGITS[m[3]] ?? Number(m[3]),
+      });
+    }
+    if (mobList.length) {
+      if (finishSpoken || /(?:其他|其余|余下|剩下)(?:的)?(?:牙齿|牙)?(?:都)?(?:是|为)?零/.test(t)) {
+        mobList.push({ type: 'FINISH_LIST', metric: 'MOB' });
+      }
+      return [...intents, ...mobList];
+    }
   }
 
   // In-utterance self-correction: 534哦不对不对536 -> keep only the corrected group.
@@ -546,17 +595,20 @@ export const VOICE_ROUTE: Array<{ teeth: number[]; side: VoiceSide; direction: V
 ];
 
 /** KTW route: one buccal-mid value per tooth, dictated across the midline
- *  右上7→左上7 then 右下7→左下7 (2026-12-27 sample), skipping missing teeth.
- *  Third molars are not on the route (dictate them by targeted correction). */
+ *  右上8→左上8 then 右下8→左下8, skipping missing teeth (third molars on
+ *  the route when present — user ruling 2026-12-27; sample had them missing
+ *  so dictation effectively ran 17→27 / 47→37). One value per tooth with
+ *  possibly long gaps between teeth: each single-digit final advances one
+ *  tooth, no three-digit grouping and no inter-utterance timeout. */
 export const VOICE_KTW_ROUTE: number[] = [
-  17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27,
-  47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37,
+  18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28,
+  48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38,
 ];
 
 const siteOrder = (d: VoiceDirection) => (d === 'distalToMesial' ? [2, 1, 0] : [0, 1, 2]);
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-interface Tx { chart: ChartData; cursor: VoiceCursor; label: string }
+interface Tx { chart: ChartData; cursor: VoiceCursor; label: string; listMetric?: VoiceMetric }
 
 export class VoiceSessionEngine {
   chart: ChartData;
@@ -571,6 +623,11 @@ export class VoiceSessionEngine {
   private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
   /** Quadrant head split by ASR （左上的。); valid for the next final only. */
   private pendingQuadrant: number | undefined;
+  /** Exception-list metric currently being dictated (BOP/PI/SUP/MOB named
+   *  positives only). Finishing it （报完/切指标/结束） defaults every
+   *  unreported site/tooth to negative/0. Sequential dictation of the same
+   *  metric clears it without filling. */
+  private listMetric: VoiceMetric | undefined;
 
   constructor(chart?: ChartData, sessionId = 'voice-session') {
     this.chart = chart ? buildChartData(clone(chart), { legacyZeroBlank: false }) : createDefaultChartData();
@@ -730,6 +787,29 @@ export class VoiceSessionEngine {
     return `${name}${sideLabel}${label}${arr.map((v) => v ?? '空').join('、')}`;
   }
 
+  /** Close an exception list: unreported = negative/0 (user ruling
+   *  2026-12-27). Whole mouth, both sides; named positives and explicit
+   *  values preserved; missing teeth stay null. Direct writes so
+   *  CORRECT_LAST still points at the last dictated site, not the fill. */
+  private finishExceptionList(metric: VoiceMetric): void {
+    for (const [key, t] of Object.entries(this.chart)) {
+      if (t.tooth_type === 'missing') continue;
+      if (metric === 'BOP' || metric === 'SUP') {
+        for (const field of metric === 'BOP'
+          ? ['bleeding_buccal', 'bleeding_lingual'] as const
+          : ['suppuration_buccal', 'suppuration_lingual'] as const) {
+          if (!normalizeBoolTriple(t[field])) t[field] = [false, false, false];
+        }
+      } else if (metric === 'PI') {
+        t.plaque = normalizePlaque(t.plaque).map((b) => b ?? false) as PlaqueQuad;
+      } else if (metric === 'MOB') {
+        if (t.mobility == null) t.mobility = 0;
+      }
+      void key;
+    }
+    if (this.listMetric === metric) this.listMetric = undefined;
+  }
+
   private apply(intent: VoiceIntent): string | undefined {
     switch (intent.type) {
       case 'WAKE': if (this.state !== 'ENDED') this.state = 'ACTIVE'; break;
@@ -737,12 +817,12 @@ export class VoiceSessionEngine {
       case 'RESUME': this.state = 'ACTIVE'; break;
       case 'END_SESSION': this.state = 'ENDED'; break;
       case 'SET_CONTEXT': {
-        // KTW: buccal single value, route 17→27 then 47→37. A bare metric
-        // switch starts at 17 (or the spoken jaw/quadrant anchor); an
+        // KTW: buccal single value, route 18→28 then 48→38 (missing skipped,
+        // so a bare switch lands on 17 when 18 is missing). Anchor tooth
         // explicit tooth （从右上七开始 / 现在到左上一） aligns the cursor.
         if (intent.metric === 'KTW' || (this.cursor.metric === 'KTW' && intent.jaw && !intent.metric)) {
-          const jawStart = intent.jaw === 'lower' ? 47 : intent.jaw === 'upper' ? 17 : undefined;
-          const quadStart = intent.quadrant ? [0, 17, 21, 31, 47][intent.quadrant] : undefined;
+          const jawStart = intent.jaw === 'lower' ? 48 : intent.jaw === 'upper' ? 18 : undefined;
+          const quadStart = intent.quadrant ? [0, 18, 21, 31, 48][intent.quadrant] : undefined;
           // Jaw word alone on the jaw already being dictated （上颌 garble
           // mid-upper-route) must not reset the cursor to the route start.
           const sameJaw = intent.jaw !== undefined && !intent.metric
@@ -750,7 +830,7 @@ export class VoiceSessionEngine {
           this.cursor = {
             ...this.cursor, metric: 'KTW', side: 'buccal', siteIndex: 1,
             fdi: intent.fdi ?? (sameJaw ? this.cursor.fdi : jawStart)
-              ?? quadStart ?? (intent.metric === 'KTW' ? 17 : this.cursor.fdi),
+              ?? quadStart ?? (intent.metric === 'KTW' ? 18 : this.cursor.fdi),
           };
           while (this.skippable(this.cursor.fdi, 'KTW')) this.advance();
           break;
@@ -823,6 +903,7 @@ export class VoiceSessionEngine {
         break;
       }
       case 'FILL_SEQUENCE':
+        if (this.listMetric === this.cursor.metric) this.listMetric = undefined;
         for (const v of intent.values) {
           while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
           this.writeValue(this.cursor.fdi, this.cursor.side, this.cursor.siteIndex, this.cursor.metric, v);
@@ -830,6 +911,11 @@ export class VoiceSessionEngine {
         }
         break;
       case 'FILL_DEFAULT': {
+        if (this.listMetric && this.listMetric === this.cursor.metric
+          && (intent.value === 0)) {
+          this.finishExceptionList(this.listMetric);
+          break;
+        }
         // Fill remaining teeth of current route stage; MOB/FURC defaults
         // (其他牙都是零度) apply to every tooth except the named exceptions.
         const except = new Set(intent.exceptTeeth ?? []);
@@ -912,11 +998,21 @@ export class VoiceSessionEngine {
         }
         break;
       }
-      case 'SET_SUP_SITE': {
-        this.writeValue(intent.fdi, intent.side, intent.siteIndex, 'SUP', intent.value ? 1 : 0);
-        this.cursor = { ...this.cursor, metric: 'SUP', fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex };
+      case 'SET_LIST_SITE': {
+        this.writeValue(intent.fdi, intent.side, intent.siteIndex, intent.metric, intent.value ? 1 : 0);
+        this.cursor = { ...this.cursor, metric: intent.metric, fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex };
+        this.listMetric = intent.metric;
         break;
       }
+      case 'SET_MOB_TOOTH': {
+        this.writeValue(intent.fdi, 'buccal', 0, 'MOB', intent.value);
+        this.cursor = { ...this.cursor, metric: 'MOB', fdi: intent.fdi };
+        this.listMetric = 'MOB';
+        break;
+      }
+      case 'FINISH_LIST':
+        this.finishExceptionList(intent.metric);
+        break;
       case 'PENDING_CORRECTION':
         this.pendingCorrection = { fdi: intent.fdi, side: intent.side, metric: intent.metric, fillAtCursor: intent.fillAtCursor };
         break;
@@ -964,6 +1060,7 @@ export class VoiceSessionEngine {
     ghost.cursor = clone(this.cursor); ghost.state = this.state;
     ghost.pendingCorrection = this.pendingCorrection;
     ghost.pendingQuadrant = this.pendingQuadrant;
+    ghost.listMetric = this.listMetric;
     ghost.feedFinal(text);
     return { chart: ghost.chart, event: { ...event, cursor: clone(ghost.cursor) } };
   }
@@ -975,6 +1072,7 @@ export class VoiceSessionEngine {
     ghost.cursor = clone(this.cursor); ghost.state = this.state;
     ghost.pendingCorrection = this.pendingCorrection;
     ghost.pendingQuadrant = this.pendingQuadrant;
+    ghost.listMetric = this.listMetric;
     for (const text of texts) {
       if (/^[1-4][1-8]$/.test(normalizeVoiceText(text))) continue;
       ghost.feedFinal(text);
@@ -984,7 +1082,7 @@ export class VoiceSessionEngine {
 
   /** Partial transcript: provisional intents only, chart untouched. */
   feedPartial(text: string): VoiceProtocolEvent {
-    const intents = this.resolvePendingCorrection(text, parseVoiceUtterance(text, { metric: this.cursor.metric, fdi: this.cursor.fdi, quadrant: this.pendingQuadrant }));
+    const intents = this.resolvePendingCorrection(text, parseVoiceUtterance(text, { metric: this.cursor.metric, fdi: this.cursor.fdi, quadrant: this.pendingQuadrant, listMetric: this.listMetric }));
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq + 1,
       revision: 1, commitState: 'PROVISIONAL', kind: 'PARTIAL_INTENT',
@@ -995,13 +1093,26 @@ export class VoiceSessionEngine {
   /** Final transcript: commit as one undoable transaction. */
   feedFinal(text: string): VoiceProtocolEvent {
     const intents = this.state === 'ACTIVE'
-      ? this.resolvePendingCorrection(text, parseVoiceUtterance(text, { metric: this.cursor.metric, fdi: this.cursor.fdi, quadrant: this.pendingQuadrant }))
-      : parseVoiceUtterance(text, { metric: this.cursor.metric, fdi: this.cursor.fdi, quadrant: this.pendingQuadrant });
+      ? this.resolvePendingCorrection(text, parseVoiceUtterance(text, { metric: this.cursor.metric, fdi: this.cursor.fdi, quadrant: this.pendingQuadrant, listMetric: this.listMetric }))
+      : parseVoiceUtterance(text, { metric: this.cursor.metric, fdi: this.cursor.fdi, quadrant: this.pendingQuadrant, listMetric: this.listMetric });
     // One-utterance window: consumed above or expired, either way it is gone
     // before this utterance applies (which may announce a fresh correction).
     this.pendingCorrection = undefined;
     this.pendingQuadrant = undefined;
     this.utteranceSeq++;
+    // Switching metric (or ending the session) with an exception list open
+    // finishes it first: unreported sites default to negative/0, in the
+    // same undoable transaction as the switch utterance.
+    if (this.listMetric && this.state === 'ACTIVE') {
+      const switches = intents.some((i) =>
+        (i.type === 'SET_CONTEXT' && i.metric && i.metric !== this.listMetric)
+        || (i.type === 'SET_LIST_SITE' && i.metric !== this.listMetric)
+        || (i.type === 'SET_MOB_TOOTH' && this.listMetric !== 'MOB')
+        || i.type === 'END_SESSION');
+      if (switches && !intents.some((i) => i.type === 'FINISH_LIST')) {
+        intents.unshift({ type: 'FINISH_LIST', metric: this.listMetric });
+      }
+    }
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
@@ -1027,14 +1138,14 @@ export class VoiceSessionEngine {
       const to = undo ? this.redoStack : this.undoStack;
       const tx = from.pop();
       if (tx) {
-        to.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text });
-        this.chart = tx.chart; this.cursor = tx.cursor;
+        to.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text, listMetric: this.listMetric });
+        this.chart = tx.chart; this.cursor = tx.cursor; this.listMetric = tx.listMetric;
       }
       kind = 'ROLLBACK';
     } else {
-      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_SUP_SITE'].includes(i.type));
+      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_MOB_TOOTH', 'FINISH_LIST'].includes(i.type));
       if (writes) {
-        this.undoStack.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text });
+        this.undoStack.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text, listMetric: this.listMetric });
         this.redoStack = [];
       }
       for (const intent of intents) {
