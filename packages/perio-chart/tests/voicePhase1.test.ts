@@ -190,6 +190,108 @@ describe('voice sample-recording regressions (2026-12-22)', () => {
   });
 });
 
+describe('complex correction sentences (build.45 field feedback)', () => {
+  const active = () => {
+    const e = new VoiceSessionEngine(); e.feedFinal('小周小周');
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('三三三'); // 18 buccal done, cursor on 17
+    e.feedFinal('二二二'); // 17 buccal [2,2,2], cursor on 16
+    return e;
+  };
+  it('FDI correction: 17录错了应该是455 replaces tooth 17, cursor unmoved', () => {
+    const e = active();
+    const ev = e.feedFinal('17录错了，应该是455');
+    expect(ev.intents).toContainEqual(
+      { type: 'CORRECT_TARGET', fdi: 17, side: undefined, metric: undefined, values: [4, 5, 5] });
+    // Spoken order distal->mesial: storage [MB,B,DB] = [5,5,4].
+    expect(e.chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    expect(e.cursor.fdi).toBe(16);
+    e.feedFinal('四四四');
+    expect(e.chart['16'].probing_depth_buccal).toEqual([4, 4, 4]);
+  });
+  it('FDI correction variants parse to CORRECT_TARGET', () => {
+    for (const s of ['把17改成455', '17应该是455', '17号颊侧455', '17颊侧改成455', '修改17舌侧121']) {
+      const intents = parseVoiceUtterance(s);
+      expect(intents, s).toContainEqual(expect.objectContaining({ type: 'CORRECT_TARGET', fdi: 17 }));
+      expect(intents.some((i) => i.type === 'FILL_SEQUENCE'), s).toBe(false);
+    }
+    expect(parseVoiceUtterance('修改17舌侧121')).toContainEqual(
+      { type: 'CORRECT_TARGET', fdi: 17, side: 'lingual', metric: undefined, values: [1, 2, 1] });
+    expect(parseVoiceUtterance('左上七录错了应该是455')).toContainEqual(
+      expect.objectContaining({ type: 'CORRECT_TARGET', fdi: 27, values: [4, 5, 5] }));
+    expect(parseVoiceUtterance('17缺失')).toContainEqual(
+      expect.objectContaining({ type: 'MARK_TOOTH_TYPE', fdi: 17, toothType: 'missing' }));
+  });
+  it('no-subject correction replaces last group; single value corrects last site', () => {
+    const e = active();
+    e.feedFinal('刚才录错了应该是455');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    const e2 = active();
+    e2.feedFinal('录错了应该是455');
+    expect(e2.chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    const e3 = active();
+    e3.feedFinal('上一个录错了应该是9');
+    // Single value, no tooth: last written site only (17 MB, storage index 0).
+    expect(e3.chart['17'].probing_depth_buccal).toEqual([9, 2, 2]);
+    const e4 = active();
+    e4.feedFinal('17应该是9');
+    // Single value against a named tooth: first site in walking order (DB).
+    expect(e4.chart['17'].probing_depth_buccal).toEqual([2, 2, 9]);
+  });
+  it('split finals: 17录错了 | 应该是455 does not fill 1、7 in between', () => {
+    const e = active();
+    const ev = e.feedFinal('17录错了');
+    expect(ev.intents).toContainEqual(expect.objectContaining({ type: 'PENDING_CORRECTION', fdi: 17 }));
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.cursor.fdi).toBe(16);
+    e.feedFinal('应该是455');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+  it('split finals: bare values continue a pending correction; 录错了 alone too', () => {
+    const e = active();
+    e.feedFinal('17录错了');
+    e.feedFinal('455');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    const e2 = active();
+    e2.feedFinal('录错了');
+    e2.feedFinal('应该是455');
+    expect(e2.chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    const e3 = active();
+    e3.feedFinal('534不对');
+    expect(e3.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+    e3.feedFinal('536');
+    expect(e3.chart['16'].probing_depth_buccal).toEqual([6, 3, 5]);
+  });
+  it('pending expires after one non-continuation final (normal dictation unaffected)', () => {
+    const e = active();
+    e.feedFinal('17录错了');
+    e.feedFinal('继续四四四'); // not a bare-value continuation: dictation, pending cleared
+    expect(e.chart['16'].probing_depth_buccal).toEqual([4, 4, 4]);
+    e.feedFinal('应该是455'); // no pending left: last-group correction on 16
+    expect(e.chart['16'].probing_depth_buccal).toEqual([5, 5, 4]);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([2, 2, 2]);
+  });
+  it('partial preview of a correction head fills nothing', () => {
+    const e = active();
+    for (const s of ['17', '17录错了', '17录错了应该是455']) {
+      const pv = e.previewPartial(s);
+      expect(pv.chart['16'].probing_depth_buccal, s).toEqual([null, null, null]);
+    }
+    expect(e.previewPartial('17录错了应该是455').chart['17'].probing_depth_buccal).toEqual([5, 5, 4]);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([2, 2, 2]); // committed untouched
+  });
+  it('plain dictation is not swallowed as FDI tooth', () => {
+    expect(parseVoiceUtterance('455')).toContainEqual({ type: 'FILL_SEQUENCE', values: [4, 5, 5] });
+    const bare = parseVoiceUtterance('17');
+    expect(bare.some((i) => i.type === 'CORRECT_TARGET' || i.type === 'PENDING_CORRECTION')).toBe(false);
+    expect(bare).toContainEqual({ type: 'FILL_SEQUENCE', values: [1, 7] });
+    const e = active();
+    e.feedFinal('455');
+    expect(e.chart['16'].probing_depth_buccal).toEqual([5, 5, 4]);
+  });
+});
+
 describe('voice preview aligner (build.39 field fix)', () => {
   it('duplicate-token partial burst previews at most one tooth group', () => {
     const a = new VoicePreviewAligner();

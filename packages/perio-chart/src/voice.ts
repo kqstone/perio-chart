@@ -30,6 +30,9 @@ export type VoiceIntent =
   | { type: 'CORRECT_LAST'; value: number }
   | { type: 'CORRECT_LAST_GROUP'; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
   | { type: 'CORRECT_TARGET'; fdi: number; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
+  /** Correction announced without values yet (17录错了 / 录错了): engine holds
+   *  it for exactly the next final utterance, which may carry 应该是455. */
+  | { type: 'PENDING_CORRECTION'; fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean }
   | { type: 'MARK_TOOTH_TYPE'; fdi: number; toothType: ToothType }
   | { type: 'QUERY'; fdi: number; side?: VoiceSide; metric: VoiceMetric }
   | { type: 'IGNORE'; reason: 'chitchat' | 'unparsed' };
@@ -137,9 +140,24 @@ export function parseToothRef(text: string): number | undefined {
   const t = normalizeVoiceText(text);
   const q = t.match(/(右上|左上|左下|右下)([一二三四五六七八1-8])/);
   if (q) return QUADRANT[q[1]] * 10 + (DIGITS[q[2]] ?? Number(q[2]));
-  const fdi = t.match(/([一二三四])([一二三四五六七八])(?=缺|种|改|颊|舌|腭|号)/);
+  const fdi = t.match(/([一二三四])([一二三四五六七八])(?=缺|种|改|颊|舌|腭|号|录错|错了|应该是)/);
   if (fdi) return DIGITS[fdi[1]] * 10 + DIGITS[fdi[2]];
-  return undefined;
+  return matchFdiDigitRef(t)?.fdi;
+}
+
+/**
+ * FDI digit tooth ref (17 = 右上七), only in an explicit tooth context:
+ * preceded by 修改/把/将, or followed by 号/侧/录错/错了/应该是/改成/缺失/种植/不对.
+ * Bare dictation numbers (PD 17, sites 1、7) have no such context and are
+ * never swallowed as a tooth. Returns the match span so callers can exclude
+ * the tooth digits from the spoken values.
+ */
+export function matchFdiDigitRef(t: string): { fdi: number; index: number; end: number } | undefined {
+  const m = t.match(/(?:修改|把|将)([1-4][1-8])(?=$|号|颊侧|舌侧|腭侧|录错|错了|应该是|改成|改为|缺失|种植|不对|的|深度|牙龈|松动|根分叉|菌斑|出血)/)
+    ?? t.match(/(?:^|[^\d])([1-4][1-8])(?=号|颊侧|舌侧|腭侧|录错|错了|应该是|改成|改为|缺失|种植|不对)/);
+  if (!m || m.index === undefined) return undefined;
+  const index = m.index + m[0].indexOf(m[1]);
+  return { fdi: Number(m[1]), index, end: index + 2 };
 }
 
 const METRIC_WORDS: Array<[RegExp, VoiceMetric]> = [
@@ -174,6 +192,66 @@ export function parseAllToothRefs(t: string): number[] {
   return out;
 }
 const stripToothRefs = (t: string) => t.replace(/(右上|左上|左下|右下)[一二三四五六七八1-8]/g, '');
+
+/**
+ * Complex correction sentences (field feedback build.45):
+ *   17录错了应该是455 / 把17改成455 / 17应该是455 / 17号颊侧455 /
+ *   17颊侧改成455 / 修改17舌侧121 / 左上七录错了应该是455 /
+ *   刚才录错了应该是455 / 录错了应该是455 (no subject -> last group).
+ * Returns null when the utterance is not a correction sentence, so plain
+ * sequential dictation is untouched. A correction announced without values
+ * (17录错了 / 录错了 / 534不对) yields PENDING_CORRECTION instead of filling
+ * the tooth digits / pre-correction group into the chart; the engine holds
+ * it for the next final utterance (ASR may split 17录错了 | 应该是455).
+ * Single-value Y against a named tooth writes the first site in walking
+ * order (same slot a 3-value group starts at); single-value Y without a
+ * tooth corrects the last written site (CORRECT_LAST).
+ */
+function parseCorrectionSentence(
+  t: string, side: VoiceSide | undefined, metric: VoiceMetric | undefined,
+): VoiceIntent[] | null {
+  const trigger = [...t.matchAll(/应该是|改成|改为/g)].pop();
+  const announced = /录错|错了|不对$/.test(t);
+  const fdiRef = matchFdiDigitRef(t);
+  const fdi = parseToothRef(t);
+  const lastGroupRef = /刚才|上一个|最后一个|上一组|上一颗/.test(t);
+  const modifyPrefix = /修改|把|将/.test(t.slice(0, (fdiRef?.index ?? 0) + 1));
+
+  // Values spoken after the correction trigger, tooth digits excluded.
+  const valuesAfterTrigger = trigger
+    ? extractVoiceNumbers(stripToothRefs(t.slice((trigger.index ?? 0) + trigger[0].length)))
+    : [];
+
+  if (trigger && valuesAfterTrigger.length) {
+    if (fdi) return [{ type: 'CORRECT_TARGET', fdi, side, metric, values: valuesAfterTrigger }];
+    if (valuesAfterTrigger.length >= 3 || lastGroupRef) {
+      return valuesAfterTrigger.length === 1
+        ? [{ type: 'CORRECT_LAST', value: valuesAfterTrigger[0] }]
+        : [{ type: 'CORRECT_LAST_GROUP', side, metric, values: valuesAfterTrigger }];
+    }
+    return [{ type: 'CORRECT_LAST', value: valuesAfterTrigger[valuesAfterTrigger.length - 1] }];
+  }
+
+  // Targeted fill without a trigger word: 17号颊侧455 / 修改17舌侧121.
+  if (fdiRef && (side || modifyPrefix || t[fdiRef.end] === '号')) {
+    const rest = t.slice(fdiRef.end).replace(/^号/, '');
+    const values = extractVoiceNumbers(stripToothRefs(rest));
+    if (values.length) return [{ type: 'CORRECT_TARGET', fdi: fdiRef.fdi, side, metric, values }];
+    if (side || metric) return [{ type: 'SET_CONTEXT', fdi: fdiRef.fdi, side, metric }];
+    return null;
+  }
+
+  // Announced correction, values not yet spoken -> pending, fill nothing.
+  if (announced || (trigger && !valuesAfterTrigger.length)) {
+    if (fdi) return [{ type: 'PENDING_CORRECTION', fdi, side, metric }];
+    // 534不对: the pre-correction group has not committed yet, so the
+    // corrected group fills at the cursor instead of replacing last writes.
+    const before = extractVoiceNumbers(stripToothRefs(t.split(/录错了|录错|错了|不对|应该是|改成|改为/)[0]));
+    if (before.length && !lastGroupRef) return [{ type: 'PENDING_CORRECTION', side, metric, fillAtCursor: true }];
+    return [{ type: 'PENDING_CORRECTION', side, metric }];
+  }
+  return null;
+}
 
 /** L1 deterministic parser: one utterance -> intents (no chart access). */
 export function parseVoiceUtterance(raw: string): VoiceIntent[] {
@@ -214,11 +292,17 @@ export function parseVoiceUtterance(raw: string): VoiceIntent[] {
     : /种植体|种植牙/.test(t) ? 'implant' : undefined;
   if (markType) {
     const refs = parseAllToothRefs(t);
+    const fdiRef = matchFdiDigitRef(t);
+    if (fdiRef && !refs.includes(fdiRef.fdi)) refs.push(fdiRef.fdi);
     if (refs.length) {
       for (const r of refs) intents.push({ type: 'MARK_TOOTH_TYPE', fdi: r, toothType: markType });
       return intents;
     }
   }
+
+  // Complex correction sentences / announced corrections (17录错了应该是455…).
+  const correction = parseCorrectionSentence(t, side, metric);
+  if (correction) return [...intents, ...correction];
 
   // In-utterance self-correction: 534哦不对不对536 -> keep only the corrected group.
   const corrSplit = t.split(/不对不对|不对是|不对/);
@@ -369,6 +453,8 @@ export class VoiceSessionEngine {
   private undoStack: Tx[] = [];
   private redoStack: Tx[] = [];
   private lastWrites: Array<{ fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric }> = [];
+  /** Announced correction awaiting values; valid for the next final only. */
+  private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
 
   constructor(chart?: ChartData, sessionId = 'voice-session') {
     this.chart = chart ? buildChartData(clone(chart), { legacyZeroBlank: false }) : createDefaultChartData();
@@ -587,18 +673,52 @@ export class VoiceSessionEngine {
         }
         break;
       }
+      case 'PENDING_CORRECTION':
+        this.pendingCorrection = { fdi: intent.fdi, side: intent.side, metric: intent.metric, fillAtCursor: intent.fillAtCursor };
+        break;
       case 'QUERY': return this.query(intent.fdi, intent.side, intent.metric);
       default: break;
     }
     return undefined;
   }
 
+  /**
+   * If a correction was announced last utterance (17录错了) and this one only
+   * carries the corrected values (应该是455 / bare 455), retarget the parsed
+   * intents at the pending tooth/group. Anything else (normal dictation,
+   * context switch, pause…) is not a continuation: caller clears the pending
+   * correction and the utterance parses normally. One-utterance window is
+   * the timeout — a stale announcement never hijacks later dictation.
+   */
+  private resolvePendingCorrection(text: string, intents: VoiceIntent[]): VoiceIntent[] {
+    const pending = this.pendingCorrection;
+    if (!pending) return intents;
+    const t = normalizeVoiceText(text);
+    const continuation = t.match(/^(?:应该是|改成|改为|是)(.+)$/);
+    const bareValues = /^[负零一二两三四五六七八九\d]+度?$/.test(t);
+    if (!continuation && !bareValues) return intents;
+    const values = extractVoiceNumbers(continuation ? continuation[1] : t);
+    if (!values.length) return intents;
+    if (pending.fillAtCursor) return [{ type: 'FILL_SEQUENCE', values }];
+    if (pending.fdi) {
+      return [{ type: 'CORRECT_TARGET', fdi: pending.fdi, side: pending.side, metric: pending.metric, values }];
+    }
+    return values.length === 1
+      ? [{ type: 'CORRECT_LAST', value: values[0] }]
+      : [{ type: 'CORRECT_LAST_GROUP', side: pending.side, metric: pending.metric, values }];
+  }
+
   /** Partial transcript: provisional chart preview (边报边填), committed chart untouched. */
   previewPartial(text: string): { chart: ChartData; event: VoiceProtocolEvent } {
     const event = this.feedPartial(text);
     if (this.state !== 'ACTIVE') return { chart: clone(this.chart), event };
+    // Bare FDI-range digits (17) may be the head of a correction sentence
+    // still streaming in; do not pre-fill 1、7 into the preview. The final
+    // utterance still parses normally if it really was dictation.
+    if (/^[1-4][1-8]$/.test(normalizeVoiceText(text))) return { chart: clone(this.chart), event };
     const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
     ghost.cursor = clone(this.cursor); ghost.state = this.state;
+    ghost.pendingCorrection = this.pendingCorrection;
     ghost.feedFinal(text);
     return { chart: ghost.chart, event: { ...event, cursor: clone(ghost.cursor) } };
   }
@@ -608,13 +728,17 @@ export class VoiceSessionEngine {
     if (this.state !== 'ACTIVE' || !texts.length) return clone(this.chart);
     const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
     ghost.cursor = clone(this.cursor); ghost.state = this.state;
-    for (const text of texts) ghost.feedFinal(text);
+    ghost.pendingCorrection = this.pendingCorrection;
+    for (const text of texts) {
+      if (/^[1-4][1-8]$/.test(normalizeVoiceText(text))) continue;
+      ghost.feedFinal(text);
+    }
     return ghost.chart;
   }
 
   /** Partial transcript: provisional intents only, chart untouched. */
   feedPartial(text: string): VoiceProtocolEvent {
-    const intents = parseVoiceUtterance(text);
+    const intents = this.resolvePendingCorrection(text, parseVoiceUtterance(text));
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq + 1,
       revision: 1, commitState: 'PROVISIONAL', kind: 'PARTIAL_INTENT',
@@ -624,7 +748,12 @@ export class VoiceSessionEngine {
 
   /** Final transcript: commit as one undoable transaction. */
   feedFinal(text: string): VoiceProtocolEvent {
-    const intents = parseVoiceUtterance(text);
+    const intents = this.state === 'ACTIVE'
+      ? this.resolvePendingCorrection(text, parseVoiceUtterance(text))
+      : parseVoiceUtterance(text);
+    // One-utterance window: consumed above or expired, either way it is gone
+    // before this utterance applies (which may announce a fresh correction).
+    this.pendingCorrection = undefined;
     this.utteranceSeq++;
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
