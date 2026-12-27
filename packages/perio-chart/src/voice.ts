@@ -69,6 +69,9 @@ export const VOICE_HOMOPHONES: Record<string, string> = {
   '假侧': '颊侧', '夹车': '颊侧', '额车': '腭侧', '种子体': '种植体',
   '又上': '右上', '太能出血': '探诊出血', '牙龈园': '牙龈缘', '均斑': '菌斑',
   '鸟椎': '牙周', '牙椎': '牙周',
+  // Bailian Paraformer-realtime-v2 errors observed 2026-12-27 clinic samples.
+  '手侧': '舌侧', '甲员': '牙龈缘', '甲阴员': '牙龈缘', '根门差': '根分叉',
+  '跟本差': '根分叉', '牙住袋': '牙周袋', '压住在': '牙周袋',
 };
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -78,6 +81,18 @@ export function normalizeVoiceText(raw: string): string {
   let t = (raw || '').replace(/[-−](\d)/g, '负$1');
   t = t.replace(/[\s，。,.、；;：:！!？?·…—\-~～]/g, '');
   for (const [wrong, right] of Object.entries(VOICE_HOMOPHONES)) t = t.split(wrong).join(right);
+  // Contextual Bailian Paraformer corrections (2026-12-27 samples). Kept
+  // narrow so ordinary words survive: each rule needs a charting context.
+  t = t
+    // 探诊深度 heard as 聊斋带深度 / 聊周带深度 / 要注待深度.
+    .replace(/(聊斋|聊周|要注待)(带|的)?深度/g, '探诊深度')
+    // 牙龈缘的位置 heard as 牙龈炎的位置 (牙龈炎 alone is a real term, keep it).
+    .replace(/牙龈炎(?=的位置|位置)/g, '牙龈缘')
+    // 七 heard as 漆/切 only in tooth references: 左上漆颊侧, 左上切舌侧.
+    .replace(/(右上|左上|右下|左下)(漆|切)/g, '$1七')
+    .replace(/(漆|切)(?=颊侧|舌侧|腭侧)/g, '七')
+    // 三一三 heard as English "Send 13" (digit context only).
+    .replace(/send(?=\d)/gi, '三');
   t = t.replace(/负号/g, '负').replace(/减/g, '负');
   return t;
 }
@@ -302,7 +317,7 @@ export function parseVoiceUtterance(raw: string): VoiceIntent[] {
   let values = extractVoiceNumbers(valueText);
   values = values.flatMap((v) => {
     if (Math.abs(v) <= 9) return [v];
-    if (metric === 'PD' && v <= 20) return [v];
+    if (metric === 'PD' && v >= 0 && v <= 20) return [v];
     // GM/BOP/PI/MOB/FURC dictation is single-digit per site: 12 -> 1,2; -10 -> -1,0.
     const digits = String(Math.abs(v)).split('').map(Number);
     if (v < 0) digits[0] = -digits[0];

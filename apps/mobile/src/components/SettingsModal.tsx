@@ -51,11 +51,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draft, setDraft] = useState<LlmConfig>(config);
   const [testing, setTesting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [cloudKeyDraft, setCloudKeyDraft] = useState('');
   const [downloadProgress, setDownloadProgress] = useState<AsrDownloadProgressEvent | null>(null);
 
   useEffect(() => {
     if (open) {
       setDraft(config);
+      setCloudKeyDraft('');
       void onRefreshAsrStatus();
     }
   }, [open, config, onRefreshAsrStatus]);
@@ -118,10 +120,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     message.success('已清理本地离线语音模型');
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     onSaveConfig(draft);
+    // Bailian key: only overwrite when the user typed a new one; it is stored
+    // on-device by the native plugin and never shown back.
+    if (cloudKeyDraft.trim() && isNativeAndroid()) {
+      try {
+        await SherpaAsr.setCloudApiKey({ apiKey: cloudKeyDraft.trim() });
+        await onRefreshAsrStatus();
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '百炼 API Key 保存失败');
+        return;
+      }
+    }
     message.success('设置已保存');
     onClose();
+  };
+
+  const handleClearCloudKey = async () => {
+    await SherpaAsr.setCloudApiKey({ apiKey: '' });
+    setCloudKeyDraft('');
+    await onRefreshAsrStatus();
+    message.success('已清除百炼 API Key，语音将使用本地离线模型');
   };
 
   return (
@@ -134,7 +154,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       footer={
         <Space>
           <Button onClick={onClose}>取消</Button>
-          <Button type="primary" onClick={handleSave}>
+          <Button type="primary" onClick={() => void handleSave()}>
             保存设置
           </Button>
         </Space>
@@ -183,7 +203,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <Flex align="center" justify="space-between">
           <Space>
             <SoundOutlined />
-            <Text strong>离线中文语音识别（Sherpa-ONNX）</Text>
+            <Text strong>云端语音识别（阿里云百炼）</Text>
+          </Space>
+          {asrStatus.cloudKeySet ? (
+            <Tag color="green" icon={<CheckCircleOutlined />}>
+              Key 已保存
+            </Tag>
+          ) : (
+            <Tag color="orange">未填 Key</Tag>
+          )}
+        </Flex>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          填入百炼 API Key 后语音录入走云端流式识别（Paraformer，含牙周热词），录音音频会上传阿里云；Key 只存本机、不进安装包。云端失败时自动回退本地离线模型并提示。留空保存表示不修改已存 Key。
+        </Text>
+        <Input.Password
+          addonBefore="百炼 Key"
+          value={cloudKeyDraft}
+          onChange={(e) => setCloudKeyDraft(e.target.value)}
+          placeholder={asrStatus.cloudKeySet ? '已保存，输入新 Key 可覆盖' : 'sk-...'}
+          autoComplete="off"
+        />
+        {asrStatus.cloudKeySet ? (
+          <Button danger icon={<DeleteOutlined />} onClick={() => void handleClearCloudKey()}>
+            清除百炼 Key
+          </Button>
+        ) : null}
+
+        <Divider style={{ margin: '4px 0' }} />
+
+        <Flex align="center" justify="space-between">
+          <Space>
+            <SoundOutlined />
+            <Text strong>离线中文语音识别（Sherpa-ONNX，云端回退）</Text>
           </Space>
           {asrStatus.modelReady ? (
             <Tag color="green" icon={<CheckCircleOutlined />}>

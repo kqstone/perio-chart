@@ -1,6 +1,8 @@
 package com.kqstone.periochart;
 
 import android.Manifest;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.annotation.SuppressLint;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -36,12 +38,20 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Capacitor plugin providing offline Chinese ASR via Sherpa-ONNX for push-to-dictate dental
- * charting: streaming Zipformer (beam search + dental hotwords) for the live preview, then an
- * offline SenseVoice second pass over the cached PCM on release for the final transcript.
+ * Capacitor plugin providing Chinese ASR for push-to-dictate dental charting.
+ *
+ * Primary path (when the user has entered a Bailian API key in settings):
+ * Alibaba Cloud Paraformer-realtime-v2 streaming over WebSocket, partials and
+ * sentence-end finals mapped onto the same events/seq semantics as local.
+ * Fallback path: offline Sherpa-ONNX streaming Zipformer preview plus a
+ * SenseVoice second pass. Cloud failure is surfaced to the UI and switches
+ * to the local path mid-session; it never fails silently.
  */
 @CapacitorPlugin(
     name = "SherpaAsr",
@@ -77,6 +87,20 @@ public class SherpaAsrPlugin extends Plugin {
     // Continuous conversation mode: endpoint segments are emitted as they
     // finish, no 60s cap, no offline second pass over the whole session.
     private volatile boolean continuousMode = false;
+    // Cloud (Bailian) state. The API key lives in on-device SharedPreferences
+    // only (entered in settings), never in the APK, repo or logs.
+    private static final String PREFS_NAME = "perio_voice_cloud";
+    private static final String PREF_CLOUD_API_KEY = "dashscope_api_key";
+    private volatile String activeMode = "local";
+    private volatile DashScopeAsrClient cloudClient;
+    private final AtomicInteger cloudSeq = new AtomicInteger(1);
+    private final StringBuilder cloudCommitted = new StringBuilder();
+
+    private String cloudApiKey() {
+        SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String key = prefs.getString(PREF_CLOUD_API_KEY, "");
+        return key != null ? key.trim() : "";
+    }
 
     @PluginMethod
     public void getStatus(PluginCall call) {
@@ -88,6 +112,23 @@ public class SherpaAsrPlugin extends Plugin {
         ret.put("listening", isListening.get());
         ret.put("hasMicPermission", getPermissionState("microphone") == PermissionState.GRANTED);
         ret.put("modelDir", AsrModelDownloader.getModelDir(getContext()).getAbsolutePath());
+        ret.put("cloudKeySet", !cloudApiKey().isEmpty());
+        ret.put("mode", activeMode);
+        call.resolve(ret);
+    }
+
+    /** Store the user-entered Bailian API key on-device. Empty string clears it. */
+    @PluginMethod
+    public void setCloudApiKey(PluginCall call) {
+        String key = call.getString("apiKey", "");
+        SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (key == null || key.trim().isEmpty()) {
+            prefs.edit().remove(PREF_CLOUD_API_KEY).apply();
+        } else {
+            prefs.edit().putString(PREF_CLOUD_API_KEY, key.trim()).apply();
+        }
+        JSObject ret = new JSObject();
+        ret.put("cloudKeySet", !cloudApiKey().isEmpty());
         call.resolve(ret);
     }
 
@@ -176,14 +217,16 @@ public class SherpaAsrPlugin extends Plugin {
             call.resolve(ret);
             return;
         }
-        if (!AsrModelDownloader.isModelReady(getContext())) {
-            call.reject("离线语音模型尚未下载，请先在设置中下载");
+        final String apiKey = cloudApiKey();
+        final boolean useCloud = !apiKey.isEmpty();
+        if (!useCloud && !AsrModelDownloader.isModelReady(getContext())) {
+            call.reject("尚未填写百炼 API Key，请先在设置中填写（或下载离线语音模型）");
             return;
         }
 
         executor.execute(() -> {
             try {
-                ensureRecognizer();
+                if (!useCloud) ensureRecognizer();
                 int minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
@@ -206,20 +249,39 @@ public class SherpaAsrPlugin extends Plugin {
                 audioRecord = record;
                 attachAudioEffects(record);
                 latestFullTranscript = "";
+                synchronized (cloudCommitted) { cloudCommitted.setLength(0); }
+                cloudSeq.set(1);
+                activeMode = useCloud ? "cloud" : "local";
                 isListening.set(true);
                 emitState(true);
+                emitMode(activeMode, useCloud ? "云端识别（百炼）" : "本地识别（离线模型）");
                 record.startRecording();
 
-                audioThread = new Thread(() -> runAsrLoop(record), "SherpaAsrLoop");
-                audioThread.start();
-                // Load the offline second-pass model while the user is speaking.
-                executor.execute(() -> {
-                    try {
-                        if (AsrModelDownloader.isOfflineModelReady(getContext())) ensureOfflineRecognizer();
-                    } catch (Exception e) {
-                        Log.w(TAG, "offline recognizer preload failed", e);
+                audioThread = new Thread(() -> {
+                    if (useCloud) {
+                        boolean fellBack = runCloudLoop(record, apiKey);
+                        if (fellBack && isListening.get()) {
+                            // Cloud failed mid-session: keep the same AudioRecord
+                            // and seq counter, continue on the local path.
+                            runAsrLoop(record, cloudSeq.get());
+                            return;
+                        }
+                        finishRecord(record);
+                    } else {
+                        runAsrLoop(record, 1);
                     }
-                });
+                }, "SherpaAsrLoop");
+                audioThread.start();
+                if (!useCloud) {
+                    // Load the offline second-pass model while the user is speaking.
+                    executor.execute(() -> {
+                        try {
+                            if (AsrModelDownloader.isOfflineModelReady(getContext())) ensureOfflineRecognizer();
+                        } catch (Exception e) {
+                            Log.w(TAG, "offline recognizer preload failed", e);
+                        }
+                    });
+                }
 
                 JSObject ret = new JSObject();
                 ret.put("started", true);
@@ -425,7 +487,7 @@ public class SherpaAsrPlugin extends Plugin {
         });
     }
 
-    private void runAsrLoop(AudioRecord record) {
+    private void runAsrLoop(AudioRecord record, int startSeq) {
         OnlineStream stream = null;
         StringBuilder committed = new StringBuilder();
         String lastSegment = "";
@@ -442,7 +504,7 @@ public class SherpaAsrPlugin extends Plugin {
         int segLen = 0;
         // Monotonic segment sequence: partials and their segment final share
         // a seq so the UI can align previews and commit idempotently.
-        int segmentSeq = 1;
+        int segmentSeq = startSeq;
         try {
             stream = recognizer.createStream("");
             short[] shortBuf = new short[SAMPLE_RATE / 10];
@@ -561,6 +623,140 @@ public class SherpaAsrPlugin extends Plugin {
         }
     }
 
+    private void finishRecord(AudioRecord record) {
+        try { record.stop(); } catch (Exception ignored) {}
+        try { record.release(); } catch (Exception ignored) {}
+        audioRecord = null;
+        isListening.set(false);
+        emitState(false);
+    }
+
+    private void emitMode(String mode, String message) {
+        activeMode = mode;
+        JSObject ev = new JSObject();
+        ev.put("mode", mode);
+        ev.put("message", message);
+        notifyListeners("modeChange", ev);
+    }
+
+    /**
+     * Cloud streaming loop. Returns true when the cloud path failed while the
+     * user is still dictating and the caller should fall back to local ASR on
+     * the same AudioRecord; false when the session ended normally (record
+     * still owned by caller, to be released via finishRecord).
+     */
+    private boolean runCloudLoop(AudioRecord record, String apiKey) {
+        final CountDownLatch finishedLatch = new CountDownLatch(1);
+        final String[] errorRef = new String[1];
+        DashScopeAsrClient client = new DashScopeAsrClient(new DashScopeAsrClient.Listener() {
+            @Override public void onStarted() {}
+            @Override public void onPartial(String text) {
+                JSObject ev = new JSObject();
+                ev.put("text", text);
+                ev.put("seq", cloudSeq.get());
+                notifyListeners("partialResult", ev);
+                synchronized (cloudCommitted) {
+                    latestFullTranscript = cloudCommitted.length() == 0
+                        ? text : cloudCommitted + text;
+                }
+            }
+            @Override public void onSegment(String text) {
+                int seq = cloudSeq.getAndIncrement();
+                synchronized (cloudCommitted) { cloudCommitted.append(text); }
+                latestFullTranscript = cloudCommitted.toString();
+                if (continuousMode) {
+                    JSObject seg = new JSObject();
+                    seg.put("text", text);
+                    seg.put("seq", seq);
+                    notifyListeners("segmentResult", seg);
+                }
+            }
+            @Override public void onError(String message) {
+                errorRef[0] = message;
+                finishedLatch.countDown();
+            }
+            @Override public void onFinished() { finishedLatch.countDown(); }
+        });
+        cloudClient = client;
+        client.start(apiKey);
+        long startMs = System.currentTimeMillis();
+        byte[] byteBuf = new byte[SAMPLE_RATE / 10 * 2];
+        boolean startTimedOut = false;
+        try {
+            while (isListening.get()) {
+                if (!continuousMode && System.currentTimeMillis() - startMs >= MAX_DICTATION_MS) {
+                    isListening.set(false);
+                    break;
+                }
+                if (client.isFailed()) break;
+                if (!client.isStarted()
+                    && System.currentTimeMillis() - startMs > 10_000L) {
+                    startTimedOut = true;
+                    break;
+                }
+                int read = record.read(byteBuf, 0, byteBuf.length);
+                if (read <= 0) continue;
+                if (!client.sendPcm(byteBuf, read)) break;
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "cloud ASR loop error", e);
+            if (errorRef[0] == null) errorRef[0] = "云端语音异常: " + e.getMessage();
+        }
+
+        boolean userStopped = !isListening.get();
+        if (!client.isFailed() && !startTimedOut) {
+            // Normal stop (or 60s cap): flush the task and collect the tail.
+            client.finish();
+            try {
+                finishedLatch.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            client.close();
+            cloudClient = null;
+            if (!continuousMode) {
+                String text = latestFullTranscript != null ? latestFullTranscript.trim() : "";
+                if (!text.isEmpty()) {
+                    JSObject fin = new JSObject();
+                    fin.put("text", text);
+                    notifyListeners("finalResult", fin);
+                }
+            }
+            return false;
+        }
+
+        // Failure path: surface it, then fall back to local if still dictating.
+        String reason = startTimedOut
+            ? "云端语音连接超时"
+            : (errorRef[0] != null ? errorRef[0] : "云端语音连接失败");
+        client.close();
+        cloudClient = null;
+        if (userStopped) {
+            JSObject err = new JSObject();
+            err.put("message", reason);
+            notifyListeners("asrError", err);
+            return false;
+        }
+        if (!AsrModelDownloader.isModelReady(getContext())) {
+            JSObject err = new JSObject();
+            err.put("message", reason + "；本地离线模型未下载，无法回退，请在设置中下载");
+            notifyListeners("asrError", err);
+            isListening.set(false);
+            return false;
+        }
+        emitMode("local", reason + "，已回退本地识别");
+        try {
+            ensureRecognizer();
+        } catch (Exception e) {
+            JSObject err = new JSObject();
+            err.put("message", reason + "；本地识别启动失败: " + e.getMessage());
+            notifyListeners("asrError", err);
+            isListening.set(false);
+            return false;
+        }
+        return true;
+    }
+
     private String stopInternal(boolean joinThread) {
         isListening.set(false);
         Thread t = audioThread;
@@ -584,6 +780,7 @@ public class SherpaAsrPlugin extends Plugin {
     private void emitState(boolean listening) {
         JSObject ev = new JSObject();
         ev.put("listening", listening);
+        ev.put("mode", activeMode);
         notifyListeners("stateChange", ev);
     }
 
@@ -607,6 +804,7 @@ public class SherpaAsrPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (cloudClient != null) cloudClient.close();
         stopInternal(false);
         releaseRecognizer();
         releaseOfflineRecognizer();

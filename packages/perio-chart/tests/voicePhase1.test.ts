@@ -13,6 +13,34 @@ describe('voice L0 dictionary', () => {
   it('corrects homophones from samples', () => {
     expect(normalizeVoiceText('夹侧手册军班根本差送动度')).toBe('颊侧舌侧菌斑根分叉松动度');
   });
+  it('corrects Bailian Paraformer errors from 2026-12-27 samples', () => {
+    expect(normalizeVoiceText('左上七的额侧')).toBe('左上七的腭侧');
+    expect(normalizeVoiceText('左下1到7的手侧位点')).toBe('左下1到7的舌侧位点');
+    expect(normalizeVoiceText('右上夹侧开始')).toBe('右上颊侧开始');
+    expect(normalizeVoiceText('现在开始报聊斋带深度')).toBe('现在开始报探诊深度');
+    expect(normalizeVoiceText('先记你要注待深度')).toBe('先记你探诊深度');
+    expect(normalizeVoiceText('再报牙龈炎的位置')).toBe('再报牙龈缘的位置');
+    expect(normalizeVoiceText('甲员的位置')).toBe('牙龈缘的位置');
+    expect(normalizeVoiceText('左上漆颊侧二度')).toBe('左上七颊侧二度');
+    expect(normalizeVoiceText('左上切舌侧近远中都是二度')).toBe('左上七舌侧近远中都是二度');
+    expect(normalizeVoiceText('舌侧压住在深度')).toBe('舌侧牙周袋深度');
+    expect(extractVoiceNumbers('322。Send 13。132')).toEqual([3, 2, 2, 3, 1, 3, 1, 3, 2]);
+  });
+  it('keeps contextual corrections from harming ordinary words', () => {
+    expect(normalizeVoiceText('牙龈炎需要治疗')).toBe('牙龈炎需要治疗');
+    expect(normalizeVoiceText('油漆')).toBe('油漆');
+    expect(normalizeVoiceText('send')).toBe('send');
+  });
+  it('unifies negative formats', () => {
+    expect(extractVoiceNumbers('001。012。0-2。负一')).toEqual([0, 0, 1, 0, 1, 2, 0, -2, -1]);
+    // 0-1 0 (GM dictation): -10 splits per site at parse level.
+    expect(parseVoiceUtterance('牙龈退缩0-1 0')).toContainEqual(
+      { type: 'FILL_SEQUENCE', values: [0, -1, 0] });
+    expect(extractVoiceNumbers('0-2-1')).toEqual([0, -2, -1]);
+    // -24 is a misheard digit pair, never a PD value: split per site.
+    expect(parseVoiceUtterance('探诊深度334。-24。535')).toContainEqual(
+      { type: 'FILL_SEQUENCE', values: [3, 3, 4, -2, 4, 5, 3, 5] });
+  });
   it('extracts dictation numbers', () => {
     expect(extractVoiceNumbers('三二三')).toEqual([3, 2, 3]);
     expect(extractVoiceNumbers('十一')).toEqual([11]);

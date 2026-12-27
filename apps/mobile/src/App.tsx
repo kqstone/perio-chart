@@ -60,7 +60,10 @@ function MobileWorkspace() {
     listening: false,
     hasMicPermission: false,
     modelDir: '',
+    cloudKeySet: false,
+    mode: 'local',
   });
+  const [asrMode, setAsrMode] = useState<'cloud' | 'local'>('local');
 
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   const [convOn, setConvOn] = useState(false);
@@ -163,8 +166,17 @@ function MobileWorkspace() {
     );
     handles.push(
       SherpaAsr.addListener('asrError', (ev) => {
-        if (voiceSessionRef.current?.recording) {
-          message.error(ev.message || '离线语音识别出错');
+        if (voiceSessionRef.current?.recording || convOnRef.current) {
+          message.error(ev.message || '语音识别出错');
+        }
+        if (convOnRef.current) setConvStatus(ev.message || '语音识别出错');
+      }),
+      SherpaAsr.addListener('modeChange', (ev) => {
+        setAsrMode(ev.mode);
+        if (ev.mode === 'local' && (convOnRef.current || voiceSessionRef.current?.recording)) {
+          // Cloud failure fallback must be visible, never silent.
+          message.warning(ev.message);
+          if (convOnRef.current) setConvStatus(`本地模式 · ${ev.message}`);
         }
       }),
     );
@@ -233,10 +245,17 @@ function MobileWorkspace() {
 
   const toggleConversation = async () => {
     if (convOn) { await stopConversation(); return; }
-    if (!asrStatus.nativeSupported || !asrStatus.modelReady) {
-      message.warning('请先在设置中下载离线语音模型');
+    if (!asrStatus.nativeSupported) {
+      message.warning('语音对话仅支持 Android APK');
+      return;
+    }
+    if (!asrStatus.cloudKeySet && !asrStatus.modelReady) {
+      message.warning('请先在设置中填写百炼 API Key（或下载离线语音模型）');
       setSettingsOpen(true);
       return;
+    }
+    if (!asrStatus.cloudKeySet) {
+      message.info('未填百炼 API Key，本次使用本地离线识别');
     }
     convEngineRef.current = new VoiceSessionEngine(chartData);
     alignerRef.current.reset();
@@ -254,7 +273,7 @@ function MobileWorkspace() {
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (voicePhase !== 'idle') return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const recording = asrStatus.nativeSupported && asrStatus.modelReady;
+    const recording = asrStatus.nativeSupported && (asrStatus.cloudKeySet || asrStatus.modelReady);
     voiceSessionRef.current = {
       startedAt: Date.now(),
       recording,
@@ -301,8 +320,9 @@ function MobileWorkspace() {
 
     if (!session.recording) {
       setVoicePhase('idle');
-      if (asrStatus.nativeSupported && !asrStatus.modelReady) {
-        message.warning('尚未下载离线语音模型，请在首页设置中下载，或在面板内用键盘/输入法语音输入');
+      if (asrStatus.nativeSupported && !asrStatus.cloudKeySet && !asrStatus.modelReady) {
+        message.warning('尚未填写百炼 API Key，请在设置中填写（或下载离线语音模型），或在面板内用键盘/输入法语音输入');
+        setSettingsOpen(true);
       }
       openAiPanel('');
       return;
@@ -363,11 +383,11 @@ function MobileWorkspace() {
         ? '正在生成规则并填入…'
         : !asrStatus.nativeSupported
           ? '浏览器预览：松手进入录入面板'
-          : !asrStatus.modelReady
-            ? '离线语音模型未下载，松手进入录入面板'
-            : partialText || '正在聆听…';
+          : !asrStatus.cloudKeySet && !asrStatus.modelReady
+            ? '未填百炼 API Key，松手进入设置'
+            : partialText || (asrMode === 'cloud' ? '云端识别中…' : '本地识别中…');
   const gestureHint =
-    voicePhase === 'holding' && asrStatus.nativeSupported && asrStatus.modelReady
+    voicePhase === 'holding' && asrStatus.nativeSupported && (asrStatus.cloudKeySet || asrStatus.modelReady)
       ? swipeUp
         ? '松手打开语音/文字面板'
         : '上滑打开面板 · 松手自动生成并填入'
@@ -396,7 +416,9 @@ function MobileWorkspace() {
       )}
 
       {IS_VOICE_APP && (
-        <div className={`mobile-conv-bar${convOn ? ' on' : ''}`}>{convStatus}</div>
+        <div className={`mobile-conv-bar${convOn ? ' on' : ''}`}>
+          {convOn ? `${asrMode === 'cloud' ? '云端' : '本地'} · ${convStatus}` : convStatus}
+        </div>
       )}
 
       {undoSnapshot && voicePhase === 'idle' && (

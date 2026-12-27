@@ -8,6 +8,10 @@ export interface AsrStatusResult {
   listening: boolean;
   hasMicPermission: boolean;
   modelDir: string;
+  /** Bailian API key entered in settings (stored on-device, never returned). */
+  cloudKeySet: boolean;
+  /** Active/last ASR path: cloud (Bailian) or local (offline models). */
+  mode: 'cloud' | 'local';
 }
 
 export interface AsrDownloadProgressEvent {
@@ -28,6 +32,12 @@ export interface AsrErrorEvent {
 
 export interface AsrStateEvent {
   listening: boolean;
+  mode?: 'cloud' | 'local';
+}
+
+export interface AsrModeEvent {
+  mode: 'cloud' | 'local';
+  message: string;
 }
 
 export interface SherpaAsrPlugin {
@@ -35,6 +45,8 @@ export interface SherpaAsrPlugin {
   downloadModel(): Promise<{ ready: boolean }>;
   warmUp(): Promise<{ warmed: boolean }>;
   deleteModel(): Promise<{ deleted: boolean }>;
+  /** Store/clear the user-entered Bailian API key on-device (empty clears). */
+  setCloudApiKey(options: { apiKey: string }): Promise<{ cloudKeySet: boolean }>;
   startListening(options?: { continuous?: boolean }): Promise<{ started: boolean }>;
   stopListening(): Promise<{ text: string }>;
   addListener(
@@ -58,6 +70,10 @@ export interface SherpaAsrPlugin {
     listenerFunc: (event: AsrErrorEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: 'modeChange',
+    listenerFunc: (event: AsrModeEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: 'stateChange',
     listenerFunc: (event: AsrStateEvent) => void,
   ): Promise<PluginListenerHandle>;
@@ -79,6 +95,8 @@ export const SherpaAsr: SherpaAsrPlugin = {
         listening: false,
         hasMicPermission: false,
         modelDir: '',
+        cloudKeySet: false,
+        mode: 'local',
       };
     }
     return NativeSherpaAsr.getStatus();
@@ -100,6 +118,12 @@ export const SherpaAsr: SherpaAsrPlugin = {
       return { deleted: false };
     }
     return NativeSherpaAsr.deleteModel();
+  },
+  async setCloudApiKey(options: { apiKey: string }) {
+    if (!isNativeAndroid()) {
+      throw new Error('云端语音仅支持在 Android APK 中配置');
+    }
+    return NativeSherpaAsr.setCloudApiKey(options);
   },
   async startListening(options?: { continuous?: boolean }) {
     if (!isNativeAndroid()) {
