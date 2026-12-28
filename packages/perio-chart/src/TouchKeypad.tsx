@@ -71,8 +71,10 @@ const kindHint = (m: PerioMessages): Record<EntryKind, string> => ({
 export const TouchKeypadProvider: React.FC<{
   /** False in read-only boards: tapping cells never opens the panel. */
   enabled?: boolean;
+  /** Optional listener invoked when the keypad activates, moves, or closes on a cell. */
+  onActiveElementChange?: (el: HTMLElement | null) => void;
   children: React.ReactNode;
-}> = ({ enabled = true, children }) => {
+}> = ({ enabled = true, onActiveElementChange, children }) => {
   const { messages: m } = usePerioI18n();
   const { skipFilled } = useEntryOrder();
   const [target, setTarget] = useState<EntryTarget | null>(null);
@@ -82,6 +84,7 @@ export const TouchKeypadProvider: React.FC<{
   const [negative, setNegative] = useState(false);
 
   const enabledRef = useRef(enabled);
+  const onActiveElementChangeRef = useRef(onActiveElementChange);
   const targetRef = useRef<EntryTarget | null>(null);
   const activeElRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -92,6 +95,10 @@ export const TouchKeypadProvider: React.FC<{
   useEffect(() => {
     enabledRef.current = enabled;
   }, [enabled]);
+
+  useEffect(() => {
+    onActiveElementChangeRef.current = onActiveElementChange;
+  }, [onActiveElementChange]);
 
   useEffect(() => () => {
     if (advanceTimerRef.current != null) {
@@ -117,6 +124,7 @@ export const TouchKeypadProvider: React.FC<{
     setPlus10(false);
     setNegative(false);
     setTarget(next);
+    onActiveElementChangeRef.current?.(el);
     placeFor(el);
   }, [placeFor]);
 
@@ -128,6 +136,7 @@ export const TouchKeypadProvider: React.FC<{
     setPlus10(false);
     setNegative(false);
     setTarget(next);
+    onActiveElementChangeRef.current?.(el);
     if (!suppressNextSyncMeasureRef.current) {
       placeFor(el);
     }
@@ -138,6 +147,7 @@ export const TouchKeypadProvider: React.FC<{
     activeElRef.current = null;
     setTarget(null);
     setActiveEl(null);
+    onActiveElementChangeRef.current?.(null);
   }, []);
 
   // Keep the panel off the active row while scrolling / resizing.
