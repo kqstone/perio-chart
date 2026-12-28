@@ -2,17 +2,18 @@ import React, { memo, useCallback, useEffect, useId, useMemo, useRef } from 'rea
 import { ToothRowCell, ToothTypePickerHost } from './ToothColumn';
 import { getArchRowSpecs, type ArchRowSpec } from './boardRows';
 import {
-  computeCursorColumnRect,
   computeCursorColumnSpan,
-  computeCursorFramePath,
-  computeCursorUnionPath,
   cursorOutlineCacheKey,
+  hideCursorOutline,
+  measureArchColumn,
+  paintCursorOutline,
   readArchRowMetas,
   resolveCursorTargetFromElement,
   shouldClearCursorOnFocusOut,
   type CursorBoxRect,
   type CursorColumnSpan,
 } from './cursorHighlight';
+import { CursorOutlineOverlay } from './CursorOutline';
 import { TouchKeypadProvider } from './TouchKeypad';
 import { EntryOrderProvider } from './EntryOrderContext';
 import type { EntryOrderConfig } from './entrySequence';
@@ -42,33 +43,6 @@ const LOWER_RIGHT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(0, 8);
 const LOWER_LEFT_TEETH = LOWER_TEETH_LEFT_TO_RIGHT.slice(8);
 
 const toPointsAttr = (pts: DepthPoint[]) => pts.map((p) => `${p.x},${p.y}`).join(' ');
-
-/**
- * Paint the union (active column ∪ active row) outline + outer shadow into
- * the arch overlay SVG. The shadow paths are the union shape blurred and
- * clipped to outside the union, so no shadow falls into the intersection or
- * inside the frame; the frame path is the union perimeter only.
- */
-const setUnionOutline = (
-  el: HTMLElement,
-  colRect: CursorBoxRect,
-  rowRect: CursorBoxRect,
-  archWidth: number,
-  archHeight: number,
-) => {
-  const d = computeCursorUnionPath(colRect, rowRect);
-  el.setAttribute('width', String(archWidth));
-  el.setAttribute('height', String(archHeight));
-  el.querySelectorAll('[data-cursor-shadow]').forEach((p) => p.setAttribute('d', d));
-  // Frame = column rect + row rect, so intersection edges stay visible;
-  // shadow/clip keep the union shape (no shadow in the intersection).
-  el.querySelector('[data-cursor-frame]')
-    ?.setAttribute('d', computeCursorFramePath(colRect, rowRect));
-  // Even-odd clip: huge rect minus the union = outside only.
-  el.querySelector('[data-cursor-clip]')
-    ?.setAttribute('d', `M-400,-400 H${archWidth + 400} V${archHeight + 400} H-400 Z ${d}`);
-  el.classList.add('is-visible');
-};
 
 const FURCATION_ROMAN: Record<1 | 2 | 3 | 4, string> = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV' };
 
@@ -271,7 +245,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
 }) => {
   const { messages } = usePerioI18n();
-  const cursorUid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const archRef = useRef<HTMLDivElement | null>(null);
   const archTeeth = useMemo(() => [...rightTeeth, ...leftTeeth], [rightTeeth, leftTeeth]);
   const rows = useMemo(
     () => getArchRowSpecs(isUpper, showCalRow, invertLingual, hideToothChart, visibleItems, chartOnly, messages),
@@ -286,8 +260,39 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
     return '#888';
   };
 
+  // Selected-tooth indicator (history / single-tooth compare): same
+  // frame + outer-shadow overlay as the entry cursor, column only.
+  useEffect(() => {
+    const archEl = archRef.current;
+    if (!archEl) return undefined;
+    const overlay = archEl.querySelector<HTMLElement>('[data-selected-outline="true"]');
+    const fdiCell = archEl.querySelector<HTMLElement>(
+      `.perio-arch-row[data-row-kind="fdi"] .perio-tooth-cell[data-fdi="${selectedTooth}"]`,
+    );
+    const paint = () => {
+      if (selectedTooth == null || !overlay || rows.length === 0) {
+        hideCursorOutline(overlay);
+        return;
+      }
+      const measured = measureArchColumn(archEl, selectedTooth, rows[0].key, rows[rows.length - 1].key);
+      if (!measured) {
+        hideCursorOutline(overlay);
+        return;
+      }
+      paintCursorOutline(overlay, measured.colRect, null, archEl.offsetWidth, archEl.offsetHeight);
+    };
+    paint();
+    fdiCell?.classList.add('perio-cursor-active-fdi');
+    window.addEventListener('resize', paint);
+    return () => {
+      window.removeEventListener('resize', paint);
+      hideCursorOutline(overlay);
+      fdiCell?.classList.remove('perio-cursor-active-fdi');
+    };
+  }, [selectedTooth, rows, hideRowLabels]);
+
   return (
-    <div className="perio-arch-block" data-arch={isUpper ? 'upper' : 'lower'} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
+    <div ref={archRef} className="perio-arch-block" data-arch={isUpper ? 'upper' : 'lower'} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
       {rows.map((spec) => (
         <div
           key={spec.key}
@@ -328,7 +333,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                 />
               ))}
             </div>
-            {leftTeeth.length > 0 && <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />}
+            {rightTeeth.length > 0 && leftTeeth.length > 0 && <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />}
             <div style={{ display: 'flex' }}>
               {leftTeeth.map((fdi) => (
                 <ToothRowCell
@@ -354,7 +359,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
                 teeth={archTeeth}
                 chartData={chartData}
                 side={spec.side}
-                midlineGap={leftTeeth.length > 0 ? 1 : 0}
+                midlineGap={rightTeeth.length > 0 && leftTeeth.length > 0 ? 1 : 0}
                 invertLingual={invertLingual}
                 visibleItems={visibleItems}
               />
@@ -362,42 +367,8 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
           </div>
         </div>
       ))}
-      {cursorEnabled && (
-        <svg
-          className="perio-cursor-union"
-          data-cursor-outline="true"
-          aria-hidden="true"
-        >
-          <defs>
-            <filter id={`perio-cursor-blur-soft-${cursorUid}`} filterUnits="userSpaceOnUse" x="-120" y="-120" width="4000" height="3000">
-              <feGaussianBlur stdDeviation="4.8" />
-            </filter>
-            <filter id={`perio-cursor-blur-tight-${cursorUid}`} filterUnits="userSpaceOnUse" x="-120" y="-120" width="4000" height="3000">
-              <feGaussianBlur stdDeviation="2" />
-            </filter>
-            <clipPath id={`perio-cursor-clip-${cursorUid}`}>
-              <path data-cursor-clip="true" clipRule="evenodd" d="" />
-            </clipPath>
-          </defs>
-          <g clipPath={`url(#perio-cursor-clip-${cursorUid})`}>
-            <path
-              data-cursor-shadow="soft"
-              className="perio-cursor-shadow-soft"
-              transform="translate(0,3.25)"
-              filter={`url(#perio-cursor-blur-soft-${cursorUid})`}
-              d=""
-            />
-            <path
-              data-cursor-shadow="tight"
-              className="perio-cursor-shadow-tight"
-              transform="translate(0,1.75)"
-              filter={`url(#perio-cursor-blur-tight-${cursorUid})`}
-              d=""
-            />
-          </g>
-          <path data-cursor-frame="true" className="perio-cursor-frame" d="" />
-        </svg>
-      )}
+      {cursorEnabled && <CursorOutlineOverlay dataAttr="data-cursor-outline" />}
+      {selectedTooth != null && <CursorOutlineOverlay dataAttr="data-selected-outline" />}
     </div>
   );
 });
@@ -596,24 +567,13 @@ export const PerioChartBoard: React.FC<{
       return;
     }
 
-    const startRow = archEl.querySelector<HTMLElement>(`.perio-arch-row[data-row-key="${span.startRowKey}"]`);
-    const endRow = archEl.querySelector<HTMLElement>(`.perio-arch-row[data-row-key="${span.endRowKey}"]`);
-    const teethEl = startRow?.querySelector<HTMLElement>('.perio-arch-row-teeth');
-    const colCell = teethEl?.querySelector<HTMLElement>(`.perio-tooth-cell[data-fdi="${target.fdi}"]`);
-    if (!startRow || !endRow || !teethEl || !colCell) {
+    const measured = measureArchColumn(archEl, target.fdi, span.startRowKey, span.endRowKey);
+    if (!measured) {
       nextOutlineEl.classList.remove('is-visible');
       st.outlineKey = null;
       return;
     }
-
-    const colRect = computeCursorColumnRect({
-      startRowTop: startRow.offsetTop,
-      endRowTop: endRow.offsetTop,
-      endRowHeight: endRow.offsetHeight,
-      teethOffsetLeft: teethEl.offsetLeft,
-      cellOffsetLeft: colCell.offsetLeft,
-      cellOffsetWidth: colCell.offsetWidth,
-    });
+    const { colRect, teethEl } = measured;
     const archWidth = archEl.offsetWidth;
     const rowRect: CursorBoxRect = {
       top: rowEl.offsetTop,
@@ -622,7 +582,7 @@ export const PerioChartBoard: React.FC<{
       width: teethEl.offsetLeft + teethEl.offsetWidth,
       height: rowEl.offsetHeight,
     };
-    setUnionOutline(nextOutlineEl, colRect, rowRect, archWidth, archEl.offsetHeight);
+    paintCursorOutline(nextOutlineEl, colRect, rowRect, archWidth, archEl.offsetHeight);
     st.outlineKey = nextOutlineKey;
   }, [clearCursor, cursorEnabled]);
 

@@ -578,6 +578,8 @@ const praInputsText = (r: StatsRow) =>
 export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: boolean }> = ({ rows, invertLingual }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedTooth, setSelectedTooth] = useState<number | null>(null);
+  const [trendsFull, setTrendsFull] = useState(false);
+  const [fullTable, setFullTable] = useState(false);
   const latest = rows[rows.length - 1];
   const prev = rows[rows.length - 2];
   const trends = useMemo(() => {
@@ -634,97 +636,90 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
   }, [latest, prev, rows]);
 
   if (rows.length === 0) return <Card><Empty description="暂无检查记录，先在检查表页新建检查" /></Card>;
-  const expanded = rows.find((r) => r.chartId === expandedId);
+  const expanded = rows.find((r) => r.chartId === expandedId) ?? latest;
+  const praTag = (r: StatsRow) => r.pra.overall ? (
+    <Tag color={r.pra.overall === 'low' ? 'green' : r.pra.overall === 'moderate' ? 'gold' : 'red'}>{RISK_LABELS[r.pra.overall]}风险</Tag>
+  ) : (<Tag>参数待补充</Tag>);
+  const trendCard = (t: (typeof trends)[number]) => (
+    <Card key={t.title} size="small" className="trend-card">
+      <p className="stat-k">{t.title}</p>
+      <p className="stat-v">{t.value}{t.delta ? <small className="trend-delta">{t.delta}</small> : null}</p>
+      <Sparkline values={t.values} color={t.color}
+        secondaryValues={'secondaryValues' in t ? t.secondaryValues : undefined}
+        secondaryColor={'secondaryColor' in t ? t.secondaryColor : undefined}
+        fixedMin={'fixedMin' in t ? t.fixedMin : undefined}
+        fixedMax={'fixedMax' in t ? t.fixedMax : undefined} />
+      {'detail' in t && t.detail ? <div className="trend-detail">{t.detail}</div> : null}
+      <div className="trend-dates"><span>{rows[0].chartDate}</span>{rows.length > 1 ? <span>{latest.chartDate}</span> : null}</div>
+    </Card>
+  );
   return (
     <>
-      <div className="trend-grid stats-trend-grid">
-        {trends.map((t) => (
-          <Card key={t.title} size="small" className="trend-card">
-            <p className="stat-k">{t.title}</p>
-            <p className="stat-v" style={{ fontSize: 21 }}>
-              {t.value}
-              {t.delta ? <small className="trend-delta">{t.delta}</small> : null}
-            </p>
-            <Sparkline
-              values={t.values}
-              color={t.color}
-              secondaryValues={'secondaryValues' in t ? t.secondaryValues : undefined}
-              secondaryColor={'secondaryColor' in t ? t.secondaryColor : undefined}
-              fixedMin={'fixedMin' in t ? t.fixedMin : undefined}
-              fixedMax={'fixedMax' in t ? t.fixedMax : undefined}
-            />
-            {'detail' in t && t.detail ? <div className="trend-detail">{t.detail}</div> : null}
-            <div className="trend-dates">
-              <span>{rows[0].chartDate}</span>
-              {rows.length > 1 ? <span>{latest.chartDate}</span> : null}
-            </div>
-          </Card>
-        ))}
+      <div className="mc-bar">
+        <b>趋势概览</b>
+        <span>
+          <button type="button" className="mc-btn" onClick={() => setTrendsFull(!trendsFull)}>{trendsFull ? '精简指标带' : '展开完整趋势'}</button>
+          <button type="button" className="mc-btn" onClick={() => setFullTable(!fullTable)}>{fullTable ? '双栏工作台' : '完整历次表'}</button>
+        </span>
       </div>
-      <Card size="small" title="历次检查">
-        <table className="stats-table">
-          <thead>
-            <tr><th>检查日期</th><th>缺失牙</th><th>BOP</th><th>SUP</th><th>PCR</th><th>PD 均值</th><th>KTW 均值</th><th>PRA 分层</th><th /></tr>
-          </thead>
-          <tbody>
-            {[...rows].reverse().map((r) => (
-              <tr
-                key={r.chartId}
-                className={`stats-history-row${expandedId === r.chartId ? ' sel' : ''}`}
-                onClick={() => setExpandedId(expandedId === r.chartId ? null : r.chartId)}
-              >
-                <td>
-                  <b>{r.chartDate}</b>
-                  {r.mergedSources && r.mergedSources.length >= 2 ? (
-                    <Tag color="cyan" style={{ marginLeft: 6, marginInlineEnd: 0 }}>
-                      合并·{r.mergedSources.length}
-                    </Tag>
-                  ) : null}
-                </td>
-                <td>{r.missingTeeth}</td>
-                <td>{r.bopPercent != null ? `${r.bopPercent}%` : '—'}</td>
+      {trendsFull ? (
+        <div className="trend-grid stats-trend-grid">{trends.map(trendCard)}</div>
+      ) : (
+        <>
+          <div className="mc-trend-row mc-trend-top">{trends.slice(0, 5).map(trendCard)}</div>
+          <div className="mc-trend-row mc-trend-bottom">{trends.slice(5).map(trendCard)}</div>
+        </>
+      )}
+      {fullTable ? (
+        <Card size="small" title="历次检查">
+          <div className="mc-full-wrap"><table className="stats-table">
+            <thead><tr><th>检查日期</th><th>缺失牙</th><th>BOP</th><th>SUP</th><th>PCR</th><th>PD 均值</th><th>KTW 均值</th><th>PRA 分层</th><th /></tr></thead>
+            <tbody>{[...rows].reverse().map((r) => (
+              <tr key={r.chartId} className={`stats-history-row${expanded.chartId === r.chartId ? ' sel' : ''}`}
+                onClick={() => { setExpandedId(r.chartId); setFullTable(false); }}>
+                <td><b>{r.chartDate}</b>{r.mergedSources && r.mergedSources.length >= 2 ? <Tag color="cyan" style={{ marginLeft: 6, marginInlineEnd: 0 }}>合并·{r.mergedSources.length}</Tag> : null}</td>
+                <td>{r.missingTeeth}</td><td>{r.bopPercent != null ? `${r.bopPercent}%` : '—'}</td>
                 <td>{r.sup.hasData ? `${r.sup.percent?.toFixed(1)}%` : '—'}</td>
-                <td>{r.plaquePercent != null ? `${r.plaquePercent}%` : '—'}</td>
-                <td>{r.pdMean}</td>
+                <td>{r.plaquePercent != null ? `${r.plaquePercent}%` : '—'}</td><td>{r.pdMean}</td>
                 <td>{r.ktw.mean != null ? `${r.ktw.mean}mm` : '—'}</td>
-                <td>
-                  {r.pra.overall ? (
-                    <Tag color={r.pra.overall === 'low' ? 'green' : r.pra.overall === 'moderate' ? 'gold' : 'red'}>
-                      {RISK_LABELS[r.pra.overall]}风险
-                    </Tag>
-                  ) : (
-                    <Tag>参数待补充</Tag>
-                  )}
-                  <div className="stats-muted">{praInputsText(r)}</div>
-                </td>
-                <td className="stats-view-link">{expandedId === r.chartId ? '收起' : '查看牙位图 ›'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {expanded ? (
-          <div className="stats-expanded">
-            <div className="stats-crumb">
-              指标变化 › <b>{expanded.chartDate} 检查</b>
+                <td>{praTag(r)}<div className="stats-muted">{praInputsText(r)}</div></td>
+                <td className="stats-view-link">查看牙位图 ›</td>
+              </tr>))}</tbody>
+          </table></div>
+        </Card>
+      ) : (
+        <div className="mc-workbench">
+          <div className="mc-rail"><div className="mc-rail-title">历次检查</div>
+            {[...rows].reverse().map((r) => (
+              <button key={r.chartId} type="button" className={`mc-exam${expanded.chartId === r.chartId ? ' is-sel' : ''}`} onClick={() => setExpandedId(r.chartId)}>
+                <span className="mc-exam-date">{r.chartDate}{r.mergedSources && r.mergedSources.length >= 2 ? <Tag color="cyan" style={{ marginLeft: 6, marginInlineEnd: 0 }}>合并·{r.mergedSources.length}</Tag> : null}</span>
+                <span>{praTag(r)}</span>
+                <span className="mc-exam-meta">BOP {r.bopPercent != null ? `${r.bopPercent}%` : '—'} · PD {r.pdMean} · 缺失 {r.missingTeeth}</span>
+              </button>))}
+          </div>
+          <div className="mc-detail">
+            <div className="mc-summary">
+              <b>{expanded.chartDate} 检查</b><span>缺失 {expanded.missingTeeth}</span>
+              <span>BOP {expanded.bopPercent != null ? `${expanded.bopPercent}%` : '—'}</span>
+              <span>SUP {expanded.sup.hasData ? `${expanded.sup.percent?.toFixed(1)}%` : '—'}</span>
+              <span>PCR {expanded.plaquePercent != null ? `${expanded.plaquePercent}%` : '—'}</span>
+              <span>PD 均值 {expanded.pdMean}</span>
+              <span>KTW {expanded.ktw.mean != null ? `${expanded.ktw.mean}mm` : '—'}</span>
+              <span>{praTag(expanded)}</span><span className="stats-muted">{praInputsText(expanded)}</span>
               <span className="stats-legend-inline">
-                <i style={{ background: PD_COLORS[0] }} />PD ≤4
-                <i style={{ background: PD_COLORS[1] }} />4 BOP+
-                <i style={{ background: PD_COLORS[2] }} />5
-                <i style={{ background: PD_COLORS[3] }} />≥6
-              </span>
+                <i style={{ background: PD_COLORS[0] }} />PD ≤4<i style={{ background: PD_COLORS[1] }} />4 BOP+
+                <i style={{ background: PD_COLORS[2] }} />5<i style={{ background: PD_COLORS[3] }} />≥6</span>
             </div>
-            <ReadOnlyArch data={expanded.data} selected={selectedTooth} invertLingual={invertLingual} onSelect={setSelectedTooth} />
-            {selectedTooth != null ? (
-              <>
+            <Card size="small"><ReadOnlyArch data={expanded.data} selected={selectedTooth} invertLingual={invertLingual} onSelect={setSelectedTooth} /></Card>
+            <div className="mc-compare">
+              {selectedTooth != null ? (<>
                 <h3 className="tooth-compare-title">单牙历次对比 · {selectedTooth}</h3>
                 <ToothCompare rows={rows} fdi={selectedTooth} invertLingual={invertLingual} />
-              </>
-            ) : (
-              <p className="stats-muted">点击牙齿查看该牙历次对比</p>
-            )}
+              </>) : <p className="stats-muted mc-compare-empty">点击牙齿查看该牙历次对比</p>}
+            </div>
           </div>
-        ) : null}
-      </Card>
+        </div>
+      )}
     </>
   );
 };
