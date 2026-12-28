@@ -4,6 +4,7 @@ import {
   computeCursorColumnRect,
   computeCursorColumnSpan,
   computeCursorFramePath,
+  computeCursorRectPath,
   computeCursorUnionPath,
   cursorOutlineCacheKey,
   resolveCursorTargetFromElement,
@@ -153,6 +154,11 @@ describe('computeCursorColumnRect & cursorOutlineCacheKey', () => {
     );
     // Column rect (incl. segments crossing the row) + full row rect.
     expect(d).toBe('M130,0 H180 V500 H130 Z M0,40 H880 V60 H0 Z');
+  });
+
+  it('rect path is the single column outline for the selected tooth', () => {
+    expect(computeCursorRectPath({ top: 0, left: 130, width: 50, height: 500 }))
+      .toBe('M130,0 H180 V500 H130 Z');
   });
 });
 

@@ -140,10 +140,13 @@ export function computeCursorUnionPath(col: CursorBoxRect, row: CursorBoxRect): 
  * internal edges). Shadow/clip still use computeCursorUnionPath, so no
  * shadow falls into the intersection.
  */
+/** SVG path for a single rectangle (selected-tooth column outline). */
+export function computeCursorRectPath(r: CursorBoxRect): string {
+  return `M${r.left},${r.top} H${r.left + r.width} V${r.top + r.height} H${r.left} Z`;
+}
+
 export function computeCursorFramePath(col: CursorBoxRect, row: CursorBoxRect): string {
-  const rect = (r: CursorBoxRect) =>
-    `M${r.left},${r.top} H${r.left + r.width} V${r.top + r.height} H${r.left} Z`;
-  return `${rect(col)} ${rect(row)}`;
+  return `${computeCursorRectPath(col)} ${computeCursorRectPath(row)}`;
 }
 
 /**
@@ -218,3 +221,63 @@ export function readArchRowMetas(archEl: Element): CursorRowMeta[] {
   }
   return metas;
 }
+
+/**
+ * Paint the outline into an overlay element. With a rowRect the shape is
+ * the column ∪ row cross (entry cursor): the frame draws both rectangles
+ * in full so intersection edges stay visible, while shadow/clip use the
+ * union perimeter so no shadow falls into the intersection. Without a
+ * rowRect the shape is the tooth column alone (selected-tooth indicator).
+ */
+export const paintCursorOutline = (
+  el: HTMLElement,
+  colRect: CursorBoxRect,
+  rowRect: CursorBoxRect | null,
+  archWidth: number,
+  archHeight: number,
+) => {
+  const d = rowRect ? computeCursorUnionPath(colRect, rowRect) : computeCursorRectPath(colRect);
+  el.setAttribute('width', String(archWidth));
+  el.setAttribute('height', String(archHeight));
+  el.querySelectorAll('[data-cursor-shadow]').forEach((p) => p.setAttribute('d', d));
+  el.querySelector('[data-cursor-frame]')
+    ?.setAttribute('d', rowRect ? computeCursorFramePath(colRect, rowRect) : d);
+  // Even-odd clip: huge rect minus the shape = outside only.
+  el.querySelector('[data-cursor-clip]')
+    ?.setAttribute('d', `M-400,-400 H${archWidth + 400} V${archHeight + 400} H-400 Z ${d}`);
+  el.classList.add('is-visible');
+};
+
+export const hideCursorOutline = (el: HTMLElement | null | undefined) => {
+  el?.classList.remove('is-visible');
+};
+
+/**
+ * Measure a tooth column rect within an arch block, spanning startRowKey
+ * → endRowKey (whole arch for both the entry cursor and the selected
+ * tooth). Returns the rect plus the teeth container (for row width), or
+ * null when the tooth/rows are not rendered in this arch.
+ */
+export const measureArchColumn = (
+  archEl: HTMLElement,
+  fdi: number,
+  startRowKey: string,
+  endRowKey: string,
+): { colRect: CursorBoxRect; teethEl: HTMLElement } | null => {
+  const startRow = archEl.querySelector<HTMLElement>(`.perio-arch-row[data-row-key="${startRowKey}"]`);
+  const endRow = archEl.querySelector<HTMLElement>(`.perio-arch-row[data-row-key="${endRowKey}"]`);
+  const teethEl = startRow?.querySelector<HTMLElement>('.perio-arch-row-teeth');
+  const colCell = teethEl?.querySelector<HTMLElement>(`.perio-tooth-cell[data-fdi="${fdi}"]`);
+  if (!startRow || !endRow || !teethEl || !colCell) return null;
+  return {
+    teethEl,
+    colRect: computeCursorColumnRect({
+      startRowTop: startRow.offsetTop,
+      endRowTop: endRow.offsetTop,
+      endRowHeight: endRow.offsetHeight,
+      teethOffsetLeft: teethEl.offsetLeft,
+      cellOffsetLeft: colCell.offsetLeft,
+      cellOffsetWidth: colCell.offsetWidth,
+    }),
+  };
+};
