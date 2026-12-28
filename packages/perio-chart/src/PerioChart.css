@@ -70,7 +70,7 @@
   left: 0;
   pointer-events: none;
   overflow: visible;
-  z-index: 2;
+  z-index: 3;
 }
 
 .depth-line-rec {
@@ -1239,4 +1239,142 @@
 @media print { .perio-tooth-type-picker { display: none; } }
 .perio-tooth-type-thumb .tooth-svg-missing-x {
   top: 50%; left: 50%; transform: translate(-50%, -50%);
+}
+
+/* ─── Entry cursor highlight (Scheme 1, cursor-only) ────────────────────────
+   One union (cross) outline: active tooth column (whole tooth, buccal and
+   lingual, square corners) ∪ active metric row. A single arch-level SVG
+   overlay paints the union perimeter frame and its floating shadow, so the
+   row shadow is never occluded by neighbouring rows' cells (the old per-row
+   box-shadow was painted under the following rows). The shadow is the union
+   shape blurred and clipped to outside the union: it falls only around the
+   cross silhouette — never into the row/column intersection and never
+   inside the frame, so PD/GM/KTW lines and BOP/SUP/PI dots stay crisp.
+   The frame draws the column and row rectangles in full, so the edges at
+   their intersection stay visible; only the shadow uses the union shape.
+   z-index: 3, later in DOM than the sticky row labels (also z-index: 3),
+   so labels never occlude the frame or its shadow; the active cell ring
+   (z-index: 4) and label tooltips (z-index: 20) stay above it. */
+.perio-arch-row-label-text {
+  display: inline-flex;
+  align-items: center;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.perio-cursor-union {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+}
+
+.perio-cursor-union.is-visible {
+  display: block;
+}
+
+.perio-cursor-shadow-soft {
+  fill: rgba(37, 99, 235, 0.42);
+}
+
+.perio-cursor-shadow-tight {
+  fill: rgba(15, 23, 42, 0.35);
+}
+
+.perio-cursor-frame {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 0.75;
+  stroke-linejoin: miter;
+}
+
+/* Active metric row: no light background band — frame and shadow come from
+   the union overlay above; only the label pill marks the row. */
+.perio-cursor-enabled .perio-arch-row.perio-cursor-active-row .perio-arch-row-label-text {
+  background: #2563eb;
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.perio-cursor-enabled .perio-tooth-cell.row-fdi.perio-cursor-active-fdi .tooth-fdi,
+.perio-cursor-enabled .perio-tooth-cell.row-fdi.perio-cursor-active-fdi .tooth-fdi-clickable:hover {
+  background: #2563eb;
+  color: #fff;
+  border-radius: 0;
+  padding: 0 6px;
+  display: inline-block;
+  min-width: 24px;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+/* Strong deep-blue ring for the active site cell; leaves interior values and
+   empty cells clearly visible and does not override clinical border colors. */
+.perio-cursor-enabled .three-cell-row input.perio-cursor-active-cell,
+.perio-cursor-enabled .three-cell-row .perio-num-cell.perio-cursor-active-cell,
+.perio-cursor-enabled .ktw-input.perio-cursor-active-cell,
+.perio-cursor-enabled .bleed-dot.perio-cursor-active-cell,
+.perio-cursor-enabled .sup-dot.perio-cursor-active-cell,
+.perio-cursor-enabled .plaque-dot.perio-cursor-active-cell,
+.perio-cursor-enabled .furcation-btn.perio-cursor-active-cell,
+.perio-cursor-enabled .mobility-input.perio-cursor-active-cell,
+.perio-cursor-enabled .three-cell-row input:focus,
+.perio-cursor-enabled .three-cell-row .perio-num-cell:focus,
+.perio-cursor-enabled .ktw-input:focus,
+.perio-cursor-enabled .bleed-dot:focus,
+.perio-cursor-enabled .sup-dot:focus,
+.perio-cursor-enabled .plaque-dot:focus,
+.perio-cursor-enabled .furcation-btn:focus,
+.perio-cursor-enabled .mobility-input:focus {
+  position: relative;
+  z-index: 4;
+  outline: none;
+  box-shadow: 0 0 0 1.5px #1d4ed8, 0 3px 8px rgba(29, 78, 216, 0.30);
+}
+
+@media print {
+  .perio-cursor-union {
+    display: none !important;
+  }
+  .perio-cursor-enabled .perio-arch-row.perio-cursor-active-row,
+  .perio-cursor-enabled .perio-arch-row.perio-cursor-active-row .perio-arch-row-label {
+    background: transparent !important;
+  }
+  .perio-cursor-enabled .perio-arch-row.perio-cursor-active-row .perio-arch-row-label-text {
+    background: transparent !important;
+    color: inherit !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
+  .perio-cursor-enabled .perio-tooth-cell.row-fdi.perio-cursor-active-fdi .tooth-fdi,
+  .perio-cursor-enabled .perio-tooth-cell.row-fdi.perio-cursor-active-fdi .tooth-fdi-clickable:hover {
+    background: transparent !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    min-width: 0 !important;
+  }
+  .perio-cursor-enabled .three-cell-row input.perio-cursor-active-cell,
+  .perio-cursor-enabled .three-cell-row .perio-num-cell.perio-cursor-active-cell,
+  .perio-cursor-enabled .ktw-input.perio-cursor-active-cell,
+  .perio-cursor-enabled .bleed-dot.perio-cursor-active-cell,
+  .perio-cursor-enabled .sup-dot.perio-cursor-active-cell,
+  .perio-cursor-enabled .plaque-dot.perio-cursor-active-cell,
+  .perio-cursor-enabled .furcation-btn.perio-cursor-active-cell,
+  .perio-cursor-enabled .mobility-input.perio-cursor-active-cell,
+  .perio-cursor-enabled .three-cell-row input:focus,
+  .perio-cursor-enabled .three-cell-row .perio-num-cell:focus,
+  .perio-cursor-enabled .ktw-input:focus,
+  .perio-cursor-enabled .bleed-dot:focus,
+  .perio-cursor-enabled .sup-dot:focus,
+  .perio-cursor-enabled .plaque-dot:focus,
+  .perio-cursor-enabled .furcation-btn:focus,
+  .perio-cursor-enabled .mobility-input:focus {
+    box-shadow: none !important;
+    outline: none !important;
+  }
 }
