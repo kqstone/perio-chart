@@ -14,6 +14,7 @@ import {
   VoicePreviewAligner,
   VoiceSessionEngine,
   createDefaultChartData,
+  normalizeVoiceTranscript,
   type ChartData,
   type ToothData,
   type ToothFieldValue,
@@ -496,7 +497,9 @@ function MobileWorkspace() {
         }
       }),
       SherpaAsr.addListener('partialResult', (ev) => {
-        if (voiceSessionRef.current?.recording) setPartialText(ev.text);
+        // Display calibrated text; the engine still receives the raw ASR
+        // transcript and calibrates internally for parsing.
+        if (voiceSessionRef.current?.recording) setPartialText(normalizeVoiceTranscript(ev.text));
         const engine = convEngineRef.current;
         if (convStateRef.current === 'active' && engine && ev.text.trim()) {
           // Recognized text: auxiliary auto-pause activity signal.
@@ -506,7 +509,7 @@ function MobileWorkspace() {
           if (alignerRef.current.feedPartial(seq, ev.text)) {
             setPreviewChart(engine.previewPartials(alignerRef.current.pendingPreviews()));
           }
-          setConvStatus(ev.text);
+          setConvStatus(normalizeVoiceTranscript(ev.text));
         }
       }),
       SherpaAsr.addListener('segmentResult', (ev) => {

@@ -219,6 +219,7 @@ export {
   extractVoiceNumbers,
   isWakeWord,
   normalizeVoiceText,
+  normalizeVoiceTranscript,
   parseToothRef,
   parseVoiceUtterance,
 } from './voice';

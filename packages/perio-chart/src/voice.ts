@@ -148,10 +148,14 @@ export function isResumeWord(raw: string): boolean {
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
-export function normalizeVoiceText(raw: string): string {
-  // SenseVoice ITN emits ASCII negatives (0-2-1); keep the sign before stripping punctuation.
-  let t = (raw || '').replace(/[-−](\d)/g, '负$1');
-  t = t.replace(/[\s，。,.、；;：:！!？?·…—\-~～]/g, '');
+/**
+ * Shared homophone / contextual corrections, used by both the parser
+ * (normalizeVoiceText, punctuation stripped) and the display layer
+ * (normalizeVoiceTranscript, punctuation kept) so what the user reads
+ * matches what the parser understood.
+ */
+function applyVoiceCorrections(input: string): string {
+  let t = input;
   for (const [wrong, right] of Object.entries(VOICE_HOMOPHONES)) t = t.split(wrong).join(right);
   // Contextual Bailian Paraformer corrections (2026-12-27 samples). Kept
   // narrow so ordinary words survive: each rule needs a charting context.
@@ -177,10 +181,30 @@ export function normalizeVoiceText(raw: string): string {
     .replace(/(报|录)一溢脓/g, '$1溢脓')
     .replace(/yong/gi, '溢脓')
     // Bare English digit tokens from Paraformer: Wu. = 五, Yi. = 一.
-    .replace(/^wu$/i, '五')
-    .replace(/^yi$/i, '一');
+    // Trailing punctuation tolerated for the display path.
+    .replace(/^wu([。.]?)$/i, '五$1')
+    .replace(/^yi([。.]?)$/i, '一$1');
+  return t;
+}
+
+/** Parser normalization: corrections + punctuation stripped + sign words. */
+export function normalizeVoiceText(raw: string): string {
+  // SenseVoice ITN emits ASCII negatives (0-2-1); keep the sign before stripping punctuation.
+  let t = (raw || '').replace(/[-−](\d)/g, '负$1');
+  t = t.replace(/[\s，。,.、；;：:！!？?·…—\-~～]/g, '');
+  t = applyVoiceCorrections(t);
   t = t.replace(/负号/g, '负').replace(/减/g, '负');
   return t;
+}
+
+/**
+ * Display calibration for streaming ASR text: same homophone/contextual
+ * corrections the parser applies, but punctuation, spacing and digits are
+ * kept readable （左上午的额侧。 -> 左上五的腭侧。). Display only — hosts
+ * still feed the raw transcript to the engine, which calibrates internally.
+ */
+export function normalizeVoiceTranscript(raw: string): string {
+  return applyVoiceCorrections((raw || '').trim());
 }
 
 /** Extract spoken numbers: 三二三->[3,2,3], 十一->[11], 负二->[-2], 一度->[1]. */

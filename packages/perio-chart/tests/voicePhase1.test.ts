@@ -7,6 +7,7 @@ import {
   capPreviewText,
   extractVoiceNumbers,
   normalizeVoiceText,
+  normalizeVoiceTranscript,
   parseVoiceUtterance,
 } from '../src/voice';
 import { ENTRY_ORDER_PRESETS, buildQuadrantRuns } from '../src/entrySequence';
@@ -1084,5 +1085,24 @@ describe('explicit list default sentences (2026-12-27 ruling)', () => {
     e2.feedFinal('其他牙零度');
     expect(e2.chart['11'].keratinized_tissue_width).toBeNull();
     expect(e2.chart['25'].keratinized_tissue_width).toBe(4);
+  });
+});
+
+describe('display calibration (normalizeVoiceTranscript)', () => {
+  it('calibrates homophones for display, keeping punctuation and digits', () => {
+    expect(normalizeVoiceTranscript('左上午的额侧远中。')).toBe('左上五的腭侧远中。');
+    expect(normalizeVoiceTranscript('右下四的夹侧中央')).toBe('右下四的颊侧中央');
+    expect(normalizeVoiceTranscript('右下五的颊侧镜中')).toBe('右下五的颊侧近中');
+    expect(normalizeVoiceTranscript('我直接报一溢脓的喂点吧')).toBe('我直接报溢脓的位点吧');
+    expect(normalizeVoiceTranscript('从右上期开始，3。3。2。')).toBe('从右上七开始，3。3。2。');
+    expect(normalizeVoiceTranscript('Wu.')).toBe('五.');
+  });
+  it('does not mangle ordinary words the parser-only rules would', () => {
+    expect(normalizeVoiceTranscript('减少一点')).toBe('减少一点');
+    expect(normalizeVoiceTranscript('牙龈炎')).toBe('牙龈炎');
+  });
+  it('matches parser calibration on the same utterance', () => {
+    const raw = '左上午颊侧近中，额侧远中';
+    expect(normalizeVoiceText(normalizeVoiceTranscript(raw))).toBe(normalizeVoiceText(raw));
   });
 });
