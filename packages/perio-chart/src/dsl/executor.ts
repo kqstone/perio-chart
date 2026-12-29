@@ -1,1614 +1,1522 @@
 import {
+  buildChartData,
   isMolar,
   isUpperMolar,
-  normalizeBoolTriple,
   normalizePlaque,
   type BoolTriple,
+  type ChartData,
   type PlaqueQuad,
   type ToothData,
+  type ToothType,
 } from '../types';
 import {
   ALL_FDI_TEETH,
   ALL_PERIO_DSL_FIELDS,
+  DEFAULT_DSL_LIMITS,
+  FURC_LIMITS,
   GM_SIGN_CONTRACT,
-  HEALTH_DEFAULTS,
   KTW_LIMITS,
+  MOB_LIMITS,
   NON_PROBABLE_TYPES,
+  NORMAL_DEFAULTS,
   PD_LIMITS,
-  VALID_FDI_SET,
+  normalizeGmValue,
   type DslWriteMode,
   type PerioDslField,
+  type PerioMetricField,
 } from './constants';
+import {
+  type BoolSideAssignValue,
+  type DefaultAssignment,
+  type FurcAssignValue,
+  type FurcTarget,
+  type MetricListStmtNode,
+  type PiAssignValue,
+  type SeqStmtNode,
+  type ToothAction,
+  type ToothStmtNode,
+} from './ast';
 import { cloneChartData, isToothEmpty, resetToothField } from './chartHelpers';
-import { parsePerioRuleDsl } from './parser';
+import { parsePerioDsl } from './parser';
 import type {
   ApplyDslOptions,
   ApplyDslResult,
+  ChartMeta,
   ChartPatchOp,
   DepthRuleValue,
-  DslCompareOp,
-  DslDefaultValue,
+  DslBlockedOp,
+  DslDefaultDepthValue,
   DslDiagnostic,
+  DslDiagnosticCode,
   DslExtension,
   DslWhereClause,
   DslWhereCondition,
-  FlagOp,
   SiteCoord,
 } from './types';
 
-function pushDiagnostic(
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  diag: DslDiagnostic,
-): void {
-  diagnostics.push(diag);
-  if (diag.severity === 'error' || diag.severity === 'warning') {
-    warnings.push(diag.message);
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  return false;
+}
+
+function getDepthArray(tooth: ToothData, field: 'PD' | 'GM', side: 'buccal' | 'lingual'): [number | null, number | null, number | null] {
+  if (field === 'PD') {
+    return side === 'buccal' ? tooth.probing_depth_buccal : tooth.probing_depth_lingual;
+  }
+  return side === 'buccal' ? tooth.recession_buccal : tooth.recession_lingual;
+}
+
+function getBoolSide(tooth: ToothData, field: 'BOP' | 'SUP', side: 'buccal' | 'lingual'): BoolTriple | null {
+  const val = field === 'BOP'
+    ? (side === 'buccal' ? tooth.bleeding_buccal : tooth.bleeding_lingual)
+    : (side === 'buccal' ? tooth.suppuration_buccal : tooth.suppuration_lingual);
+  return Array.isArray(val) ? val : null;
+}
+
+function setBoolSide(tooth: ToothData, field: 'BOP' | 'SUP', side: 'buccal' | 'lingual', val: BoolTriple | null): void {
+  const copy = val ? ([...val] as BoolTriple) : null;
+  if (field === 'BOP') {
+    if (side === 'buccal') tooth.bleeding_buccal = copy;
+    else tooth.bleeding_lingual = copy;
+  } else {
+    if (side === 'buccal') tooth.suppuration_buccal = copy;
+    else tooth.suppuration_lingual = copy;
   }
 }
 
-function compareNumber(actual: number, op: DslCompareOp, expected: number): boolean {
+function getFurcSide(tooth: ToothData, side: 'buccal' | 'lingual'): Array<number | null> | null {
+  const val = side === 'buccal' ? tooth.furcation_buccal : tooth.furcation_lingual;
+  return Array.isArray(val) ? val : null;
+}
+
+function ensureFurcArray(tooth: ToothData, fdi: number, side: 'buccal' | 'lingual'): Array<number | null> {
+  const expectedLen = side === 'lingual' && isUpperMolar(fdi) ? 2 : 1;
+  const cur = getFurcSide(tooth, side);
+  const next: Array<number | null> = cur ? [...cur] : [];
+  while (next.length < expectedLen) next.push(null);
+  return next.slice(0, expectedLen);
+}
+
+function clearToothAllMetrics(tooth: ToothData): boolean {
+  const hadData = !isToothEmpty(tooth);
+  tooth.mobility = null;
+  tooth.probing_depth_buccal = [null, null, null];
+  tooth.probing_depth_lingual = [null, null, null];
+  tooth.recession_buccal = [null, null, null];
+  tooth.recession_lingual = [null, null, null];
+  tooth.bleeding_buccal = null;
+  tooth.bleeding_lingual = null;
+  tooth.suppuration_buccal = null;
+  tooth.suppuration_lingual = null;
+  tooth.plaque = [null, null, null, null];
+  tooth.furcation_buccal = null;
+  tooth.furcation_lingual = null;
+  tooth.keratinized_tissue_width = null;
+  return hadData;
+}
+
+function compareValue(lhs: number | boolean, op: DslWhereCondition['op'], rhs: number | boolean): boolean {
   switch (op) {
-    case '>':
-      return actual > expected;
-    case '>=':
-      return actual >= expected;
-    case '<':
-      return actual < expected;
-    case '<=':
-      return actual <= expected;
-    case '==':
-      return actual === expected;
+    case '=':
+      return lhs === rhs;
     case '!=':
-      return actual !== expected;
+      return lhs !== rhs;
+    case '>':
+      return typeof lhs === 'number' && typeof rhs === 'number' && lhs > rhs;
+    case '>=':
+      return typeof lhs === 'number' && typeof rhs === 'number' && lhs >= rhs;
+    case '<':
+      return typeof lhs === 'number' && typeof rhs === 'number' && lhs < rhs;
+    case '<=':
+      return typeof lhs === 'number' && typeof rhs === 'number' && lhs <= rhs;
   }
 }
 
-function compareBool(actual: boolean, op: DslCompareOp, expected: boolean): boolean {
-  if (op === '!=') return actual !== expected;
-  return actual === expected;
-}
-
-function matchNumbers(vals: Array<number | null | undefined>, op: DslCompareOp, expected: number): boolean {
-  const present = vals.filter((v): v is number => v != null);
-  if (present.length === 0) return false;
-  return op === '!='
-    ? present.every((v) => compareNumber(v, op, expected))
-    : present.some((v) => compareNumber(v, op, expected));
-}
-
-function matchBools(vals: Array<boolean | null | undefined>, op: DslCompareOp, expected: boolean): boolean {
-  const present = vals.filter((v): v is boolean => v !== null && v !== undefined);
-  if (present.length === 0) return false;
-  return op === '!='
-    ? present.every((v) => compareBool(v, op, expected))
-    : present.some((v) => compareBool(v, op, expected));
-}
-
-function siteToPlaqueIndex(site: SiteCoord): 0 | 1 | 2 | 3 {
-  if (site.index === 0) return 0; // mesial
-  if (site.index === 2) return 2; // distal
-  return site.side === 'buccal' ? 1 : 3; // buccal mid / lingual mid
-}
-
-function plaqueIndexToSites(plqIdx: 0 | 1 | 2 | 3): SiteCoord[] {
-  if (plqIdx === 0) return [{ side: 'buccal', index: 0 }, { side: 'lingual', index: 0 }];
-  if (plqIdx === 1) return [{ side: 'buccal', index: 1 }];
-  if (plqIdx === 2) return [{ side: 'buccal', index: 2 }, { side: 'lingual', index: 2 }];
-  return [{ side: 'lingual', index: 1 }];
-}
-
-function evalConditionAtSite(
-  tooth: ToothData,
-  cond: DslWhereCondition,
-  site?: SiteCoord,
-): boolean {
+function toothMatchesCondition(tooth: ToothData, cond: DslWhereCondition, site?: SiteCoord): boolean {
   switch (cond.field) {
-    case 'PD': {
-      const vals = site
-        ? [site.side === 'buccal' ? tooth.probing_depth_buccal[site.index] : tooth.probing_depth_lingual[site.index]]
-        : [...tooth.probing_depth_buccal, ...tooth.probing_depth_lingual];
-      return matchNumbers(vals, cond.op, Number(cond.value));
-    }
+    case 'PD':
     case 'GM': {
-      const vals = site
-        ? [site.side === 'buccal' ? tooth.recession_buccal[site.index] : tooth.recession_lingual[site.index]]
-        : [...tooth.recession_buccal, ...tooth.recession_lingual];
-      return matchNumbers(vals, cond.op, Number(cond.value));
+      if (site) {
+        const v = getDepthArray(tooth, cond.field, site.side)[site.index];
+        return v != null && compareValue(v, cond.op, cond.value);
+      }
+      const all = [...getDepthArray(tooth, cond.field, 'buccal'), ...getDepthArray(tooth, cond.field, 'lingual')];
+      if (cond.op === '!=') return all.some((v) => v != null && v !== cond.value);
+      return all.some((v) => v != null && compareValue(v, cond.op, cond.value));
     }
     case 'KTW':
-      return tooth.keratinized_tissue_width != null && compareNumber(tooth.keratinized_tissue_width, cond.op, Number(cond.value));
+      return tooth.keratinized_tissue_width != null && compareValue(tooth.keratinized_tissue_width, cond.op, cond.value);
     case 'MOB':
-      return tooth.mobility != null && compareNumber(tooth.mobility, cond.op, Number(cond.value));
+      return tooth.mobility != null && compareValue(tooth.mobility, cond.op, cond.value);
     case 'FURC': {
-      let grades: Array<number | null | undefined>;
-      if (site) {
-        if (site.side === 'buccal') {
-          grades = tooth.furcation_buccal ?? [];
-        } else if (tooth.furcation_lingual && tooth.furcation_lingual.length === 2) {
-          if (site.index === 0) grades = [tooth.furcation_lingual[0]];
-          else if (site.index === 2) grades = [tooth.furcation_lingual[1]];
-          else grades = [];
-        } else {
-          grades = tooth.furcation_lingual ?? [];
-        }
-      } else {
-        grades = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
-      }
-      return matchNumbers(grades, cond.op, Number(cond.value));
+      const all = [...(tooth.furcation_buccal ?? []), ...(tooth.furcation_lingual ?? [])];
+      if (cond.op === '!=') return all.some((v) => v != null && v !== cond.value);
+      return all.some((v) => v != null && compareValue(v, cond.op, cond.value));
     }
-    case 'BOP': {
-      if (site) {
-        const arr = site.side === 'buccal' ? tooth.bleeding_buccal : tooth.bleeding_lingual;
-        if (!Array.isArray(arr)) return false;
-        return compareBool(Boolean(arr[site.index]), cond.op, Boolean(cond.value));
-      }
-      const all: boolean[] = [];
-      if (Array.isArray(tooth.bleeding_buccal)) all.push(...tooth.bleeding_buccal);
-      if (Array.isArray(tooth.bleeding_lingual)) all.push(...tooth.bleeding_lingual);
-      return matchBools(all, cond.op, Boolean(cond.value));
-    }
+    case 'BOP':
     case 'SUP': {
       if (site) {
-        const arr = site.side === 'buccal' ? tooth.suppuration_buccal : tooth.suppuration_lingual;
-        if (!Array.isArray(arr)) return false;
-        return compareBool(Boolean(arr[site.index]), cond.op, Boolean(cond.value));
+        const arr = getBoolSide(tooth, cond.field, site.side);
+        if (!arr) return false;
+        return compareValue(arr[site.index], cond.op, cond.value);
       }
-      const all: boolean[] = [];
-      if (Array.isArray(tooth.suppuration_buccal)) all.push(...tooth.suppuration_buccal);
-      if (Array.isArray(tooth.suppuration_lingual)) all.push(...tooth.suppuration_lingual);
-      return matchBools(all, cond.op, Boolean(cond.value));
+      const b = getBoolSide(tooth, cond.field, 'buccal');
+      const l = getBoolSide(tooth, cond.field, 'lingual');
+      const vals: boolean[] = [];
+      if (b) vals.push(...b);
+      if (l) vals.push(...l);
+      if (vals.length === 0) return false;
+      if (cond.op === '=') return vals.some((v) => v === cond.value);
+      return vals.every((v) => v !== cond.value);
     }
     case 'PI': {
       const plq = normalizePlaque(tooth.plaque);
       if (site) {
-        const v = plq[siteToPlaqueIndex(site)];
-        return v !== null && compareBool(v, cond.op, Boolean(cond.value));
+        const piIdx = site.side === 'buccal' ? site.index : site.index === 0 ? 0 : site.index === 2 ? 2 : 3;
+        const v = plq[piIdx];
+        if (v === null) return false;
+        return compareValue(v, cond.op, cond.value);
       }
-      return matchBools(plq, cond.op, Boolean(cond.value));
+      const examined = plq.filter((v): v is boolean => v !== null);
+      if (examined.length === 0) return false;
+      if (cond.op === '=') return examined.some((v) => v === cond.value);
+      return examined.every((v) => v !== cond.value);
     }
   }
 }
 
 function matchesWhere(tooth: ToothData, where: DslWhereClause | undefined, site?: SiteCoord): boolean {
   if (!where || where.conditions.length === 0) return true;
-  return where.conditions.every((cond) => evalConditionAtSite(tooth, cond, site));
+  return where.conditions.every((cond) => toothMatchesCondition(tooth, cond, site));
 }
 
-/** Resolve and apply periodontal DSL onto a base ChartData with clinical safety gates and patch IR. */
-export function applyPerioRuleDsl(rawText: string, options: ApplyDslOptions = {}): ApplyDslResult {
+function getBounds(field: 'PD' | 'GM' | 'KTW'): { min: number; max: number } {
+  if (field === 'PD') return { min: PD_LIMITS.minMm, max: PD_LIMITS.maxMm };
+  if (field === 'GM') return { min: GM_SIGN_CONTRACT.minMm, max: GM_SIGN_CONTRACT.maxMm };
+  return { min: KTW_LIMITS.minMm, max: KTW_LIMITS.maxMm };
+}
+
+function patchKey(fdi: number, field: keyof ToothData, index?: number): string {
+  return index === undefined ? `${fdi}.${field}` : `${fdi}.${field}.${index}`;
+}
+
+/**
+ * Deterministic 5-stage executor for PerioDSL 2.0.
+ * Zero eval; zero dynamic regex; zero RNG (extensions must be opt-in).
+ * Enforces `MODE_CONFLICT`, `SCOPE_CONFLICT`, hard numeric bounds (no clamping),
+ * single-side BOP/SUP unexamined state, tri-state PI, and atomic commit.
+ */
+export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): ApplyDslResult {
+  const mode = options.mode ?? 'strict';
+  const policy = options.policy ?? 'allow-ovr';
+  const atomic = options.atomic !== false;
+  const maxPatchOps = options.limits?.maxPatchOps ?? DEFAULT_DSL_LIMITS.maxPatchOps;
   const extensions = options.extensions ?? [];
-  const program = parsePerioRuleDsl(rawText, { extensions });
-  const diagnostics: DslDiagnostic[] = [...program.diagnostics];
-  const warnings: string[] = [...program.warnings];
-  const patches: ChartPatchOp[] = [];
 
   const extMap = new Map<string, DslExtension>();
-  const extStates = new Map<string, unknown>();
-  for (const ext of extensions) {
-    extMap.set(ext.id, ext);
-    if (ext.createExecutionState) {
-      extStates.set(
-        ext.id,
-        ext.createExecutionState({
-          rawText,
-          seed: options.seed,
-          baseChart: options.baseChart,
-        }),
+  for (const ext of extensions) extMap.set(ext.id, ext);
+
+  const baseChartSnapshot = buildChartData(options.baseChart, { legacyZeroBlank: false });
+  const chart = cloneChartData(baseChartSnapshot);
+  const baseMeta: ChartMeta = { ...(options.baseMeta ?? {}) };
+  const resultMeta: ChartMeta = { ...baseMeta };
+
+  const ast = parsePerioDsl(rawText, {
+    mode,
+    allowDecimalRounding: options.allowDecimalRounding,
+    extensions,
+    limits: options.limits,
+  });
+
+  const diagnostics: DslDiagnostic[] = [...ast.diagnostics];
+  const blockedOps: DslBlockedOp[] = [];
+  const lineByCell = new Map<string, number>();
+
+  const emit = (
+    diagCode: DslDiagnosticCode,
+    severity: 'error' | 'warning' | 'info',
+    line: number,
+    column: number,
+    message: string,
+    extra?: Partial<Pick<DslDiagnostic, 'tooth' | 'field' | 'expected' | 'actual' | 'fixSuggestion'>>,
+  ) => {
+    diagnostics.push({ code: diagCode, severity, line, column, message, ...extra });
+  };
+
+  // Validate optional host defaultPdValue strictly (NO clamping).
+  if (options.defaultPdValue !== undefined) {
+    if (!Number.isInteger(options.defaultPdValue) || options.defaultPdValue < PD_LIMITS.minMm || options.defaultPdValue > PD_LIMITS.maxMm) {
+      emit(
+        'VALUE_OUT_OF_RANGE',
+        'error',
+        1,
+        1,
+        `defaultPdValue (${options.defaultPdValue}) 超出 PD 合法范围 ${PD_LIMITS.minMm}..${PD_LIMITS.maxMm}`,
+        {
+          field: 'PD',
+          expected: `${PD_LIMITS.minMm}..${PD_LIMITS.maxMm} 整数`,
+          actual: String(options.defaultPdValue),
+        },
       );
     }
   }
 
-  const hasRandomCapableExt = extensions.some((ext) => typeof ext.resolveDepthValue === 'function');
+  // Initialize extension states per call.
+  const extStates = new Map<string, unknown>();
+  for (const ext of extensions) {
+    if (ext.createExecutionState) {
+      extStates.set(ext.id, ext.createExecutionState({ rawText, seed: options.seed, baseChart: baseChartSnapshot }));
+    }
+  }
 
-  const isIncrementalDefault =
-    options.defaultWriteMode ?? (options.baseChart && options.resetScopedFields === false ? 'keep' : 'ovr');
-  const resolveMode = (ruleMode?: DslWriteMode): DslWriteMode => ruleMode ?? isIncrementalDefault;
+  // =========================================================================
+  // Stage 1: Directives, MODE_CONFLICT, SCOPE_CONFLICT, SKIP
+  // =========================================================================
+  const uiTeeth = options.uiScopeTeeth && options.uiScopeTeeth.length > 0 ? new Set(options.uiScopeTeeth) : null;
+  const uiFields = options.uiScopeFields && options.uiScopeFields.length > 0 ? new Set(options.uiScopeFields) : null;
 
-  const effectiveTeethList =
-    options.uiScopeTeeth && options.uiScopeTeeth.length > 0
-      ? options.uiScopeTeeth.filter((fdi) => VALID_FDI_SET.has(fdi))
-      : program.scopeTeeth && program.scopeTeeth.length > 0
-        ? program.scopeTeeth
-        : [...ALL_FDI_TEETH];
+  let docMode: DslWriteMode = options.defaultWriteMode ?? 'keep';
+  let scopeTeethSet: Set<number> = uiTeeth ? new Set(uiTeeth) : new Set(ALL_FDI_TEETH);
+  let scopeFieldsSet: Set<PerioDslField> = uiFields ? new Set(uiFields) : new Set(ALL_PERIO_DSL_FIELDS);
 
-  const effectiveFieldsList: PerioDslField[] =
-    options.uiScopeFields && options.uiScopeFields.length > 0
-      ? options.uiScopeFields
-      : program.scopeFields && program.scopeFields.length > 0
-        ? program.scopeFields
-        : [...ALL_PERIO_DSL_FIELDS];
+  const skipMap = new Map<number, Set<PerioDslField>>();
+  const markSkip = (fdi: number, fields: readonly PerioDslField[]) => {
+    let set = skipMap.get(fdi);
+    if (!set) {
+      set = new Set();
+      skipMap.set(fdi, set);
+    }
+    for (const f of fields) set.add(f);
+  };
+  const isSkipped = (fdi: number, field: PerioDslField): boolean => skipMap.get(fdi)?.has(field) ?? false;
 
-  const scopeTeethSet = new Set(effectiveTeethList);
-  const scopeFieldsSet = new Set(effectiveFieldsList);
+  for (const stmt of ast.statements) {
+    if (stmt.kind === 'meta') {
+      Object.assign(resultMeta, stmt.patch);
+      continue;
+    }
+    if (stmt.kind === 'mode') {
+      if (policy === 'keep-only' && stmt.mode === 'ovr') {
+        const msg = '当前 UI 策略为「仅填空」，禁止文档级 @mode ovr 覆盖已有数据';
+        emit('MODE_CONFLICT', 'error', stmt.line, stmt.column, msg, {
+          expected: '@mode keep 或切换 UI 为允许覆盖',
+          actual: '@mode ovr',
+          fixSuggestion: '将 UI 切换为「允许覆盖」模式，或移除 @mode ovr',
+        });
+        blockedOps.push({ line: stmt.line, column: stmt.column, reason: 'MODE_CONFLICT', message: msg });
+        continue;
+      }
+      docMode = stmt.mode;
+      continue;
+    }
+    if (stmt.kind === 'scope') {
+      if (stmt.hasTeeth && stmt.teeth) {
+        if (uiTeeth) {
+          const outside = stmt.teeth.filter((t) => !uiTeeth.has(t));
+          if (outside.length > 0) {
+            const msg = `@scope teeth 包含超出宿主锁定范围的牙位：${outside.join(',')}`;
+            emit('SCOPE_CONFLICT', 'error', stmt.line, stmt.column, msg, {
+              expected: `仅限 ${[...uiTeeth].join(',')}`,
+              actual: stmt.teeth.join(','),
+              fixSuggestion: '移除超出锁定范围的牙位或调整宿主锁定范围',
+            });
+            blockedOps.push({ line: stmt.line, column: stmt.column, reason: 'SCOPE_CONFLICT', message: msg });
+          }
+          scopeTeethSet = new Set(stmt.teeth.filter((t) => uiTeeth.has(t)));
+        } else {
+          scopeTeethSet = new Set(stmt.teeth);
+        }
+      }
+      if (stmt.hasFields && stmt.fields) {
+        if (uiFields) {
+          const outside = stmt.fields.filter((f) => !uiFields.has(f));
+          if (outside.length > 0) {
+            const msg = `@scope fields 包含超出宿主锁定范围的指标：${outside.join(',')}`;
+            emit('SCOPE_CONFLICT', 'error', stmt.line, stmt.column, msg, {
+              expected: `仅限 ${[...uiFields].join(',')}`,
+              actual: stmt.fields.join(','),
+              fixSuggestion: '移除超出锁定范围的指标或调整宿主锁定范围',
+            });
+            blockedOps.push({ line: stmt.line, column: stmt.column, reason: 'SCOPE_CONFLICT', message: msg });
+          }
+          scopeFieldsSet = new Set(stmt.fields.filter((f) => uiFields.has(f)));
+        } else {
+          scopeFieldsSet = new Set(stmt.fields);
+        }
+      }
+      continue;
+    }
+    if (stmt.kind === 'skip') {
+      for (const fdi of stmt.teeth) markSkip(fdi, stmt.fields);
+      continue;
+    }
 
-  const chartData = options.baseChart ? cloneChartData(options.baseChart) : cloneChartData({});
+    // Check inline @ovr conflict against policy: 'keep-only'
+    if (
+      (stmt.kind === 'tooth' || stmt.kind === 'metric_list' || stmt.kind === 'seq')
+      && stmt.mode === 'ovr'
+      && policy === 'keep-only'
+    ) {
+      const msg = '当前 UI 策略为「仅填空」，行内 @ovr 与策略冲突，已阻断整份提交';
+      emit('MODE_CONFLICT', 'error', stmt.line, stmt.column, msg, {
+        expected: '仅填空模式禁止 @ovr',
+        actual: '@ovr',
+        fixSuggestion: '点击「切换为允许覆盖」或去掉 @ovr',
+      });
+      blockedOps.push({ line: stmt.line, column: stmt.column, reason: 'MODE_CONFLICT', message: msg });
+    }
+  }
 
-  if (options.resetScopedFields !== false) {
+  // Optional reset of scoped fields prior to rule application.
+  if (options.resetScopedFields) {
     for (const fdi of scopeTeethSet) {
-      const tooth = chartData[String(fdi)];
+      const tooth = chart[String(fdi)];
       if (!tooth) continue;
-      for (const field of scopeFieldsSet) resetToothField(tooth, field);
+      for (const field of scopeFieldsSet) {
+        resetToothField(tooth, field);
+        lineByCell.set(patchKey(fdi, field === 'TYPE' ? 'tooth_type' : 'mobility'), 1);
+      }
     }
   }
 
-  // Build SKIP set — enforced consistently on BOTH explicit rules and defaults/auto-fills.
-  const skippedFieldKeys = new Set<string>();
-  for (const rule of program.skipRules) {
-    for (const fdi of rule.teeth) {
-      if (!scopeTeethSet.has(fdi)) continue;
-      for (const f of rule.fields) skippedFieldKeys.add(`${fdi}.${f}`);
+  // Track assigned cells/sides so Stage 4 (default) and Stage 5 (preset normal)
+  // never refill explicitly assigned or explicitly cleared (`_`) positions.
+  const assigned = new Set<string>();
+  const mentionedTeeth = new Set<number>();
+  const touchedFields = new Set<PerioMetricField>();
+
+  const recordLine = (fdi: number, field: keyof ToothData, line: number, index?: number) => {
+    lineByCell.set(patchKey(fdi, field, index), line);
+  };
+
+  const checkInScope = (fdi: number, field: PerioDslField, line: number, col: number): boolean => {
+    if (!scopeTeethSet.has(fdi) || !scopeFieldsSet.has(field)) {
+      emit('OUT_OF_SCOPE', 'warning', line, col, `${fdi} 牙 ${field} 超出当前作用域，已跳过`, {
+        tooth: fdi,
+        field,
+      });
+      return false;
     }
-  }
-  const isSkipped = (fdi: number, field: PerioDslField): boolean => skippedFieldKeys.has(`${fdi}.${field}`);
-
-  const affectedTeethSet = new Set<number>();
-  let keepSkippedCount = 0;
-  let deltaAppliedSites = 0;
-  let deltaSkippedEmptySites = 0;
-
-  const recordPatch = (fdi: number, field: keyof ToothData, before: unknown, after: unknown, line: number, index?: number) => {
-    if (Object.is(before, after)) return;
-    if (Array.isArray(before) && Array.isArray(after) && before.length === after.length && before.every((v, i) => Object.is(v, after[i]))) {
-      return;
+    if (isSkipped(fdi, field)) {
+      emit('SKIP_BLOCKED', 'warning', line, col, `${fdi} 牙 ${field} 已被 skip 跳过`, {
+        tooth: fdi,
+        field,
+      });
+      return false;
     }
-    patches.push({ fdi, field, ...(index !== undefined ? { index } : {}), before, after, line });
-    affectedTeethSet.add(fdi);
+    return true;
   };
 
-  const noteKeepSkipped = (line: number, fdi: number, label: string) => {
-    keepSkippedCount += 1;
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'KEEP_SKIPPED',
-      severity: 'warning',
-      line,
-      tooth: fdi,
-      message: `${fdi} ${label} 已有记录，按 @KEEP 保留原值（如需覆盖请加 @OVR）`,
-    });
+  const resolveEffectiveMode = (stmtMode: DslWriteMode | undefined): DslWriteMode => {
+    if (stmtMode) return stmtMode;
+    return docMode;
   };
 
-  const noteSkipBlocked = (line: number, fdi: number, field: PerioDslField) => {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'SKIP_BLOCKED',
-      severity: 'warning',
-      line,
-      tooth: fdi,
-      message: `${fdi} 的 ${field} 已被 SKIP 标记，跳过写入`,
-    });
-  };
-
-  const resolveDefaultVal = (
-    def: DslDefaultValue,
+  const resolveExtDepth = (
+    val: Extract<DepthRuleValue | DslDefaultDepthValue, { kind: 'ext' }>,
     fdi: number,
-    field: 'PD' | 'REC',
+    field: 'PD' | 'GM',
     side: 'buccal' | 'lingual',
     siteIndex: 0 | 1 | 2,
-  ): number | null => {
-    if (def.kind === 'exact') return def.value;
-    if (def.kind === 'triple') return def.values[siteIndex];
-    if (def.kind === 'six') return side === 'buccal' ? def.buccal[siteIndex] : def.lingual[siteIndex];
-    const ext = extMap.get(def.extensionId);
-    if (!ext?.resolveDepthValue) return null;
+    purpose: 'explicit' | 'default',
+  ): number => {
+    const ext = extMap.get(val.extensionId);
+    if (!ext?.resolveDepthValue) return 0;
     return ext.resolveDepthValue({
-      value: def,
-      state: extStates.get(def.extensionId),
+      value: val,
+      state: extStates.get(val.extensionId),
       fdi,
       field,
       side,
       siteIndex,
-      purpose: 'default',
+      purpose,
     });
   };
 
-  // 1. Tooth types & missing teeth
-  if (scopeFieldsSet.has('TYPE')) {
-    const applyMissing = (fdi: number, mode: DslWriteMode, line: number) => {
-      if (isSkipped(fdi, 'TYPE')) {
-        noteSkipBlocked(line, fdi, 'TYPE');
-        return;
-      }
-      const current = chartData[String(fdi)];
-      if (!current) return;
-      if (mode === 'keep' && current.tooth_type !== 'missing' && (current.tooth_type !== 'natural' || !isToothEmpty(current))) {
-        noteKeepSkipped(line, fdi, '牙型/缺失');
-        return;
-      }
-      if (current.tooth_type === 'missing' && isToothEmpty(current)) return;
-      const hadData = !isToothEmpty(current);
-      const beforeType = current.tooth_type;
-      chartData[String(fdi)] = {
-        tooth_type: 'missing',
-        mobility: null,
-        probing_depth_buccal: [null, null, null],
-        bleeding_buccal: null,
-        recession_buccal: [null, null, null],
-        probing_depth_lingual: [null, null, null],
-        bleeding_lingual: null,
-        recession_lingual: [null, null, null],
-        furcation_buccal: null,
-        furcation_lingual: null,
-        plaque: [null, null, null, null],
-        keratinized_tissue_width: null,
-        suppuration_buccal: null,
-        suppuration_lingual: null,
-      };
-      recordPatch(fdi, 'tooth_type', beforeType, 'missing', line);
-      if (hadData) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'MISSING_CLEARED',
-          severity: 'info',
-          line,
+  const resolveExtDelta = (
+    val: Extract<DepthRuleValue, { kind: 'ext_delta' }>,
+    fdi: number,
+    field: 'PD' | 'GM',
+    side: 'buccal' | 'lingual',
+    siteIndex: 0 | 1 | 2,
+  ): number => {
+    const ext = extMap.get(val.extensionId);
+    if (!ext?.resolveDeltaMagnitude) return 0;
+    return ext.resolveDeltaMagnitude({
+      value: val,
+      state: extStates.get(val.extensionId),
+      fdi,
+      field,
+      side,
+      siteIndex,
+    });
+  };
+
+  // =========================================================================
+  // Stage 2: Tooth types (missing / implant / crown / bridge / removable / natural)
+  // =========================================================================
+  const applyToothType = (
+    fdi: number,
+    nextType: ToothType,
+    writeMode: DslWriteMode,
+    line: number,
+    col: number,
+  ) => {
+    if (!checkInScope(fdi, 'TYPE', line, col)) return;
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+
+    if (writeMode === 'keep' && baseTooth.tooth_type !== 'natural' && baseTooth.tooth_type !== nextType) {
+      emit('KEEP_SKIPPED', 'info', line, col, `${fdi} 牙已有牙型 "${baseTooth.tooth_type}"，@keep 保留`, {
+        tooth: fdi,
+        field: 'TYPE',
+      });
+      return;
+    }
+
+    if (nextType === 'missing') {
+      if (writeMode === 'keep' && !isToothEmpty(baseTooth)) {
+        emit('KEEP_SKIPPED', 'info', line, col, `${fdi} 牙已有测量记录，@keep 保留未标缺失`, {
           tooth: fdi,
-          message: `缺失牙 ${fdi} 已连带清空原检查记录`,
+          field: 'TYPE',
+        });
+        return;
+      }
+      const cleared = clearToothAllMetrics(tooth);
+      if (cleared) {
+        emit('MISSING_CLEARED', 'info', line, col, `${fdi} 牙标记为 missing，已清空全部指标为 null`, {
+          tooth: fdi,
+          field: 'TYPE',
         });
       }
-      affectedTeethSet.add(fdi);
+    } else if (nextType === 'implant') {
+      tooth.furcation_buccal = null;
+      tooth.furcation_lingual = null;
+    }
+
+    tooth.tooth_type = nextType;
+    recordLine(fdi, 'tooth_type', line);
+    mentionedTeeth.add(fdi);
+  };
+
+  // Execute non-WHERE tooth type changes in Stage 2 first.
+  for (const stmt of ast.statements) {
+    if (stmt.kind !== 'tooth' || stmt.where) continue;
+    const wm = resolveEffectiveMode(stmt.mode);
+    for (const act of stmt.actions) {
+      if (act.kind === 'tooth_type') {
+        for (const fdi of stmt.teeth) {
+          applyToothType(fdi, act.toothType, wm, act.line, act.column);
+        }
+      }
+    }
+  }
+
+  // Helper to apply a single metric action to a tooth
+  const applyDepthAction = (
+    fdi: number,
+    act: Extract<ToothAction, { kind: 'depth' }>,
+    writeMode: DslWriteMode,
+    where?: DslWhereClause,
+  ) => {
+    if (!checkInScope(fdi, act.field, act.line, act.column)) return;
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+    if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+      emit('NON_PROBABLE_IGNORED', 'warning', act.line, act.column, `${fdi} 牙为 ${tooth.tooth_type}（非探诊牙），已跳过 ${act.field}`, {
+        tooth: fdi,
+        field: act.field,
+      });
+      return;
+    }
+    mentionedTeeth.add(fdi);
+    touchedFields.add(act.field);
+    const bounds = getBounds(act.field);
+    const toothFieldKey = (side: 'buccal' | 'lingual'): keyof ToothData =>
+      act.field === 'PD'
+        ? (side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual')
+        : (side === 'buccal' ? 'recession_buccal' : 'recession_lingual');
+
+    const writeSite = (side: 'buccal' | 'lingual', index: 0 | 1 | 2, nextVal: number | null) => {
+      if (where && !matchesWhere(tooth, where, { side, index })) return;
+      const arr = getDepthArray(tooth, act.field, side);
+      const baseArr = getDepthArray(baseTooth, act.field, side);
+      const baseVal = options.resetScopedFields ? null : baseArr[index];
+      if (writeMode === 'keep' && baseVal != null && baseVal !== nextVal) {
+        emit('KEEP_SKIPPED', 'info', act.line, act.column, `${fdi} 牙 ${act.field} ${side}[${index}] 已有值 ${baseVal}，@keep 保留`, {
+          tooth: fdi,
+          field: act.field,
+        });
+        return;
+      }
+      arr[index] = nextVal;
+      assigned.add(`${fdi}:${act.field}:${side}:${index}`);
+      recordLine(fdi, toothFieldKey(side), act.line, index);
     };
 
-    for (const entry of program.missingTeeth) {
-      const mode = resolveMode(entry.mode);
-      const line = entry.line ?? 1;
-      for (const fdi of entry.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        applyMissing(fdi, mode, line);
-      }
+    const val = act.value;
+    if (val.kind === 'clear') {
+      for (const s of act.sites) writeSite(s.side, s.index, null);
+      return;
     }
-
-    for (const rule of program.toothTypes) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'TYPE')) {
-          noteSkipBlocked(line, fdi, 'TYPE');
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (mode === 'keep' && tooth.tooth_type !== 'natural' && tooth.tooth_type !== rule.toothType) {
-          noteKeepSkipped(line, fdi, '牙型');
-          continue;
-        }
-        if (rule.toothType === 'missing') {
-          applyMissing(fdi, mode, line);
-        } else {
-          const prevType = tooth.tooth_type;
-          tooth.tooth_type = rule.toothType;
-          recordPatch(fdi, 'tooth_type', prevType, rule.toothType, line);
-          if (rule.toothType === 'implant') {
-            const hadFi =
-              (tooth.furcation_buccal ?? []).some((v) => v != null) ||
-              (tooth.furcation_lingual ?? []).some((v) => v != null);
-            if (tooth.furcation_buccal !== null) {
-              recordPatch(fdi, 'furcation_buccal', tooth.furcation_buccal, null, line);
-              tooth.furcation_buccal = null;
-            }
-            if (tooth.furcation_lingual !== null) {
-              recordPatch(fdi, 'furcation_lingual', tooth.furcation_lingual, null, line);
-              tooth.furcation_lingual = null;
-            }
-            if (hadFi) {
-              pushDiagnostic(diagnostics, warnings, {
-                code: 'IMPLANT_FI_CLEARED',
-                severity: 'warning',
-                line,
-                tooth: fdi,
-                message: `种植体 ${fdi} 无根分叉，已清除原根分叉记录`,
-              });
-            }
-          }
-          affectedTeethSet.add(fdi);
-        }
-      }
+    if (val.kind === 'exact') {
+      for (const s of act.sites) writeSite(s.side, s.index, val.value);
+      return;
     }
-  } else if (program.missingTeeth.length > 0 || program.toothTypes.length > 0) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含牙型/缺失（TYPE），相关牙型指令已忽略',
-    });
-  }
-
-  // Track explicitly touched PD/GM sites and non-depth explicit clears so defaults/health/auto-fill never overwrite them.
-  const assignedPdSites = new Set<string>();
-  const assignedGmSites = new Set<string>();
-  const assignedBopSides = new Set<string>();
-  const assignedSupSides = new Set<string>();
-  const assignedPiSites = new Set<string>();
-  const assignedMobTeeth = new Set<number>();
-  const assignedFurcTargets = new Set<string>();
-  // Delta sites skipped for lacking a base value must NOT block explicit *_DEFAULT rules,
-  // but should still prevent automatic B/A fill from fabricating values into empty sites.
-  const deltaSkippedPdSites = new Set<string>();
-  const deltaSkippedGmSites = new Set<string>();
-
-  const writeDepthSite = (
-    tooth: ToothData,
-    fdi: number,
-    field: 'PD' | 'REC',
-    side: 'buccal' | 'lingual',
-    idx: 0 | 1 | 2,
-    val: number | null,
-    mode: DslWriteMode,
-    line: number,
-  ): boolean => {
-    const toothField: keyof ToothData =
-      field === 'PD'
-        ? side === 'buccal'
-          ? 'probing_depth_buccal'
-          : 'probing_depth_lingual'
-        : side === 'buccal'
-          ? 'recession_buccal'
-          : 'recession_lingual';
-    const arr = tooth[toothField] as [number | null, number | null, number | null];
-    const prev = arr[idx];
-
-    if (mode === 'keep' && prev != null) {
-      if (prev !== val) {
-        noteKeepSkipped(line, fdi, field === 'REC' ? 'GM' : 'PD');
-      }
-      return false;
-    }
-
-    arr[idx] = val;
-    recordPatch(fdi, toothField, prev, val, line, idx);
-    return true;
-  };
-
-  const applyDeltaSite = (
-    tooth: ToothData,
-    fdi: number,
-    field: 'PD' | 'REC',
-    site: SiteCoord,
-    value: Extract<DepthRuleValue, { kind: 'delta' | 'ext_delta' }>,
-    line: number,
-  ): boolean => {
-    const toothField: keyof ToothData =
-      field === 'PD'
-        ? site.side === 'buccal'
-          ? 'probing_depth_buccal'
-          : 'probing_depth_lingual'
-        : site.side === 'buccal'
-          ? 'recession_buccal'
-          : 'recession_lingual';
-    const arr = tooth[toothField] as [number | null, number | null, number | null];
-    const current = arr[site.index];
-    if (current == null) {
-      deltaSkippedEmptySites += 1;
-      return false;
-    }
-
-    let amount: number;
-    if (value.kind === 'delta') {
-      amount = value.amount;
-    } else {
-      const ext = extMap.get(value.extensionId);
-      if (!ext?.resolveDeltaMagnitude) return false;
-      amount = ext.resolveDeltaMagnitude({
-        value,
-        state: extStates.get(value.extensionId),
-        fdi,
-        field,
-        side: site.side,
-        siteIndex: site.index,
-      });
-    }
-
-    const minAllowed = field === 'REC' ? GM_SIGN_CONTRACT.minMm : PD_LIMITS.minMm;
-    const maxAllowed = field === 'REC' ? GM_SIGN_CONTRACT.maxMm : PD_LIMITS.maxMm;
-    const clamped = Math.min(maxAllowed, Math.max(minAllowed, current + value.sign * amount));
-    const next = clamped === 0 ? 0 : clamped;
-    arr[site.index] = next;
-    recordPatch(fdi, toothField, current, next, line, site.index);
-    deltaAppliedSites += 1;
-    return true;
-  };
-
-  const noteDeltaNoBase = (line: number, fdi: number, label: string) => {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'DELTA_NO_BASE',
-      severity: 'warning',
-      line,
-      tooth: fdi,
-      message: `${fdi} ${label} 无已录入位点，相对增减无原值可改，已跳过`,
-      hint: '先录入该牙数值，再说增加/减少；或直接改为具体数值',
-    });
-  };
-
-  const applyDepthRules = (
-    field: 'PD' | 'REC',
-    rules: Array<{
-      teeth: number[];
-      sites: SiteCoord[];
-      value: DepthRuleValue;
-      where?: DslWhereClause;
-      mode?: DslWriteMode;
-      line?: number;
-    }>,
-    assigned: Set<string>,
-    deltaSkipped: Set<string>,
-  ) => {
-    const label = field === 'REC' ? 'GM' : 'PD';
-    for (const rule of rules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, field)) {
-          noteSkipBlocked(line, fdi, field);
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (!tooth) continue;
-        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'NON_PROBABLE_IGNORED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 ${label} 指令`,
-          });
-          continue;
-        }
-
-        let changed = false;
-        if (rule.value.kind === 'delta' || rule.value.kind === 'ext_delta') {
-          let applied = 0;
-          for (const site of rule.sites) {
-            if (!matchesWhere(tooth, rule.where, site)) continue;
-            if (applyDeltaSite(tooth, fdi, field, site, rule.value, line)) {
-              applied += 1;
-              assigned.add(`${fdi}.${site.side}.${site.index}`);
-            } else {
-              deltaSkipped.add(`${fdi}.${site.side}.${site.index}`);
-            }
-          }
-          if (applied === 0 && !rule.where) noteDeltaNoBase(line, fdi, label);
-          changed = applied > 0;
-        } else if (rule.value.kind === 'clear') {
-          for (const site of rule.sites) {
-            if (!matchesWhere(tooth, rule.where, site)) continue;
-            if (writeDepthSite(tooth, fdi, field, site.side, site.index, null, mode, line)) {
-              changed = true;
-            }
-            assigned.add(`${fdi}.${site.side}.${site.index}`);
-          }
-        } else if (rule.value.kind === 'six') {
-          for (const idx of [0, 1, 2] as const) {
-            if (matchesWhere(tooth, rule.where, { side: 'buccal', index: idx })) {
-              if (writeDepthSite(tooth, fdi, field, 'buccal', idx, rule.value.buccal[idx], mode, line)) {
-                changed = true;
-              }
-              assigned.add(`${fdi}.buccal.${idx}`);
-            }
-            if (matchesWhere(tooth, rule.where, { side: 'lingual', index: idx })) {
-              if (writeDepthSite(tooth, fdi, field, 'lingual', idx, rule.value.lingual[idx], mode, line)) {
-                changed = true;
-              }
-              assigned.add(`${fdi}.lingual.${idx}`);
-            }
-          }
-        } else if (rule.value.kind === 'triple') {
-          for (const idx of [0, 1, 2] as const) {
-            if (!matchesWhere(tooth, rule.where, { side: rule.value.side, index: idx })) continue;
-            if (writeDepthSite(tooth, fdi, field, rule.value.side, idx, rule.value.values[idx], mode, line)) {
-              changed = true;
-            }
-            assigned.add(`${fdi}.${rule.value.side}.${idx}`);
-          }
-        } else {
-          for (const site of rule.sites) {
-            if (!matchesWhere(tooth, rule.where, site)) continue;
-            let val: number | null;
-            if (rule.value.kind === 'exact') {
-              val = rule.value.value;
-            } else {
-              const ext = extMap.get(rule.value.extensionId);
-              if (!ext?.resolveDepthValue) continue;
-              val = ext.resolveDepthValue({
-                value: rule.value,
-                state: extStates.get(rule.value.extensionId),
-                fdi,
-                field,
-                side: site.side,
-                siteIndex: site.index,
-                purpose: 'explicit',
-              });
-            }
-            if (writeDepthSite(tooth, fdi, field, site.side, site.index, val, mode, line)) {
-              changed = true;
-            }
-            assigned.add(`${fdi}.${site.side}.${site.index}`);
-          }
-        }
-        if (changed) affectedTeethSet.add(fdi);
-      }
-    }
-  };
-
-  // 2. PD & 3. REC / GM
-  if (scopeFieldsSet.has('PD')) {
-    applyDepthRules('PD', program.pdRules, assignedPdSites, deltaSkippedPdSites);
-  } else if (program.pdRules.length > 0 || program.defaults.pd !== null || program.health.pd !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 PD，探诊深度指令已忽略',
-    });
-  }
-
-  if (scopeFieldsSet.has('REC')) {
-    applyDepthRules('REC', program.recRules, assignedGmSites, deltaSkippedGmSites);
-  } else if (program.recRules.length > 0 || program.defaults.gm !== null || program.health.gm !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 GM，龈缘指令已忽略',
-    });
-  }
-
-  // 3b. SEQ shorthand rules (skips missing/non-probable and SKIPped teeth without consuming values).
-  for (const seq of program.seqRules) {
-    if (!scopeFieldsSet.has(seq.field)) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'OUT_OF_SCOPE',
-        severity: 'warning',
-        line: seq.line ?? 1,
-        message: `本次作用域未包含 ${seq.field === 'REC' ? 'GM' : 'PD'}，SEQ 指令已忽略`,
-      });
-      continue;
-    }
-    const mode = resolveMode(seq.mode);
-    const line = seq.line ?? 1;
-    const assigned = seq.field === 'REC' ? assignedGmSites : assignedPdSites;
-    let cursor = 0;
-    for (const fdi of seq.teeth) {
-      if (cursor >= seq.values.length) break;
-      if (!scopeTeethSet.has(fdi) || isSkipped(fdi, seq.field)) continue;
-      const tooth = chartData[String(fdi)];
-      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
-      const sides: Array<'buccal' | 'lingual'> =
-        seq.side === 'both' ? ['buccal', 'lingual'] : [seq.side];
-      for (const side of sides) {
+    if (val.kind === 'triple') {
+      // Group sites by side and write index 0, 1, 2 anatomically [M, C, D]
+      const sidesPresent = new Set(act.sites.map((s) => s.side));
+      for (const side of sidesPresent) {
         for (const idx of [0, 1, 2] as const) {
-          if (cursor >= seq.values.length) break;
-          const v = seq.values[cursor];
-          cursor += 1;
-          writeDepthSite(tooth, fdi, seq.field, side, idx, v, mode, line);
-          assigned.add(`${fdi}.${side}.${idx}`);
+          writeSite(side, idx, val.values[idx]);
         }
       }
+      return;
     }
-  }
-
-  // 4. BOP (strict per-side @KEEP protection for both true and false)
-  if (scopeFieldsSet.has('BOP')) {
-    for (const rule of program.bopRules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      const ops: FlagOp[] = rule.ops ?? [{ sites: rule.sites, plaque: [], value: true }];
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'BOP')) {
-          noteSkipBlocked(line, fdi, 'BOP');
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (!tooth) continue;
-        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'NON_PROBABLE_IGNORED',
-            severity: 'warning',
-            line,
+    if (val.kind === 'six') {
+      for (const idx of [0, 1, 2] as const) {
+        writeSite('buccal', idx, val.buccal[idx]);
+        writeSite('lingual', idx, val.lingual[idx]);
+      }
+      return;
+    }
+    if (val.kind === 'delta') {
+      for (const s of act.sites) {
+        if (where && !matchesWhere(tooth, where, s)) continue;
+        const arr = getDepthArray(tooth, act.field, s.side);
+        const cur = arr[s.index];
+        if (cur == null) {
+          emit('DELTA_NO_BASE', 'warning', act.line, act.column, `${fdi} 牙 ${act.field} ${s.side}[${s.index}] 未录，跳过相对增减`, {
             tooth: fdi,
-            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 BOP 指令`,
+            field: act.field,
           });
           continue;
         }
-        let changed = false;
-        for (const op of ops) {
-          if (op.isClear) {
-            const sidesToClear = new Set(op.sites.map((s) => s.side));
-            for (const s of sidesToClear) {
-              const field = s === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
-              if (mode === 'keep' && Array.isArray(tooth[field])) {
-                noteKeepSkipped(line, fdi, 'BOP');
-                continue;
-              }
-              assignedBopSides.add(`${fdi}.${s}`);
-              if (tooth[field] !== null) {
-                recordPatch(fdi, field, tooth[field], null, line);
-                tooth[field] = null;
-                changed = true;
-              }
-            }
-            continue;
+        const computed = cur + val.sign * val.amount;
+        if (computed < bounds.min || computed > bounds.max) {
+          emit('VALUE_OUT_OF_RANGE', 'error', act.line, act.column, `${fdi} 牙 ${act.field} 相对增减后为 ${computed}，超出允许范围 ${bounds.min}..${bounds.max}`, {
+            tooth: fdi,
+            field: act.field,
+            expected: `${bounds.min}..${bounds.max}`,
+            actual: String(computed),
+            fixSuggestion: '请减小增减幅度，核心引擎不做静默限幅',
+          });
+          continue;
+        }
+        arr[s.index] = act.field === 'GM' ? normalizeGmValue(computed) : computed;
+        assigned.add(`${fdi}:${act.field}:${s.side}:${s.index}`);
+        recordLine(fdi, toothFieldKey(s.side), act.line, s.index);
+      }
+      return;
+    }
+    if (val.kind === 'ext') {
+      for (const s of act.sites) {
+        const sampled = resolveExtDepth(val, fdi, act.field, s.side, s.index, 'explicit');
+        if (sampled < bounds.min || sampled > bounds.max) {
+          emit('VALUE_OUT_OF_RANGE', 'error', act.line, act.column, `扩展返回值 ${sampled} 超出 ${act.field} 范围`, {
+            tooth: fdi,
+            field: act.field,
+            actual: String(sampled),
+          });
+          continue;
+        }
+        writeSite(s.side, s.index, act.field === 'GM' ? normalizeGmValue(sampled) : sampled);
+      }
+      return;
+    }
+    if (val.kind === 'ext_delta') {
+      for (const s of act.sites) {
+        if (where && !matchesWhere(tooth, where, s)) continue;
+        const arr = getDepthArray(tooth, act.field, s.side);
+        const cur = arr[s.index];
+        if (cur == null) {
+          emit('DELTA_NO_BASE', 'warning', act.line, act.column, `${fdi} 牙 ${act.field} ${s.side}[${s.index}] 未录，跳过随机增减`, {
+            tooth: fdi,
+            field: act.field,
+          });
+          continue;
+        }
+        const mag = resolveExtDelta(val, fdi, act.field, s.side, s.index);
+        const computed = Math.min(bounds.max, Math.max(bounds.min, cur + val.sign * mag));
+        arr[s.index] = act.field === 'GM' ? normalizeGmValue(computed) : computed;
+        assigned.add(`${fdi}:${act.field}:${s.side}:${s.index}`);
+        recordLine(fdi, toothFieldKey(s.side), act.line, s.index);
+      }
+    }
+  };
+
+  const applyBoolSideFull = (
+    fdi: number,
+    field: 'BOP' | 'SUP',
+    side: 'buccal' | 'lingual',
+    nextSide: BoolTriple | null,
+    writeMode: DslWriteMode,
+    line: number,
+    col: number,
+  ) => {
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+    const baseSide = options.resetScopedFields ? null : getBoolSide(baseTooth, field, side);
+    const fk: keyof ToothData = field === 'BOP'
+      ? (side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual')
+      : (side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual');
+
+    if (writeMode === 'keep' && baseSide !== null && !valuesEqual(baseSide, nextSide)) {
+      emit('KEEP_SKIPPED', 'info', line, col, `${fdi} 牙 ${field}.${side === 'buccal' ? 'b' : 'l'} 已有检查结果，@keep 保留`, {
+        tooth: fdi,
+        field,
+      });
+      return;
+    }
+    setBoolSide(tooth, field, side, nextSide);
+    assigned.add(`${fdi}:${field}:${side}`);
+    for (const idx of [0, 1, 2]) assigned.add(`${fdi}:${field}:${side}:${idx}`);
+    recordLine(fdi, fk, line);
+  };
+
+  const applyBoolSiteSingle = (
+    fdi: number,
+    field: 'BOP' | 'SUP',
+    side: 'buccal' | 'lingual',
+    index: 0 | 1 | 2,
+    val: boolean,
+    writeMode: DslWriteMode,
+    line: number,
+    col: number,
+  ) => {
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+    const baseSide = options.resetScopedFields ? null : getBoolSide(baseTooth, field, side);
+    const fk: keyof ToothData = field === 'BOP'
+      ? (side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual')
+      : (side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual');
+
+    if (writeMode === 'keep' && baseSide !== null && baseSide[index] !== val) {
+      emit('KEEP_SKIPPED', 'info', line, col, `${fdi} 牙 ${field} ${side}[${index}] 已有检查结果，@keep 保留`, {
+        tooth: fdi,
+        field,
+      });
+      return;
+    }
+    // Single-side unexamined invariant: initialize ONLY this side; never touch the opposite side.
+    const curSide = getBoolSide(tooth, field, side);
+    const nextSide: BoolTriple = curSide ? [...curSide] : [false, false, false];
+    nextSide[index] = val;
+    setBoolSide(tooth, field, side, nextSide);
+    assigned.add(`${fdi}:${field}:${side}`);
+    assigned.add(`${fdi}:${field}:${side}:${index}`);
+    recordLine(fdi, fk, line, index);
+  };
+
+  const applyBoolSideAction = (
+    fdi: number,
+    act: Extract<ToothAction, { kind: 'bool_side' }>,
+    writeMode: DslWriteMode,
+    where?: DslWhereClause,
+  ) => {
+    if (!checkInScope(fdi, act.field, act.line, act.column)) return;
+    const tooth = chart[String(fdi)];
+    if (!tooth) return;
+    if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+      emit('NON_PROBABLE_IGNORED', 'warning', act.line, act.column, `${fdi} 牙为 ${tooth.tooth_type}（非探诊牙），已跳过 ${act.field}`, {
+        tooth: fdi,
+        field: act.field,
+      });
+      return;
+    }
+    mentionedTeeth.add(fdi);
+    touchedFields.add(act.field);
+    const val: BoolSideAssignValue = act.value;
+
+    if (val.kind === 'clear') {
+      if (act.sideSel === 'b') applyBoolSideFull(fdi, act.field, 'buccal', null, writeMode, act.line, act.column);
+      else if (act.sideSel === 'l') applyBoolSideFull(fdi, act.field, 'lingual', null, writeMode, act.line, act.column);
+      else {
+        applyBoolSideFull(fdi, act.field, 'buccal', null, writeMode, act.line, act.column);
+        applyBoolSideFull(fdi, act.field, 'lingual', null, writeMode, act.line, act.column);
+      }
+      return;
+    }
+
+    if (val.kind === 'pair') {
+      applyBoolSideFull(fdi, act.field, 'buccal', val.buccal, writeMode, act.line, act.column);
+      applyBoolSideFull(fdi, act.field, 'lingual', val.lingual, writeMode, act.line, act.column);
+      return;
+    }
+
+    if (val.kind === 'triple') {
+      const targetSide = act.sideSel === 'b' ? 'buccal' : 'lingual';
+      applyBoolSideFull(fdi, act.field, targetSide, val.values, writeMode, act.line, act.column);
+      return;
+    }
+
+    // val.kind === 'all'
+    if (where) {
+      for (const s of act.sites) {
+        if (matchesWhere(tooth, where, s)) {
+          applyBoolSiteSingle(fdi, act.field, s.side, s.index, val.value, writeMode, act.line, act.column);
+        }
+      }
+      return;
+    }
+
+    if (act.sideSel === 'all') {
+      const triple: BoolTriple = [val.value, val.value, val.value];
+      applyBoolSideFull(fdi, act.field, 'buccal', triple, writeMode, act.line, act.column);
+      applyBoolSideFull(fdi, act.field, 'lingual', triple, writeMode, act.line, act.column);
+    } else if (act.sideSel === 'b') {
+      applyBoolSideFull(fdi, act.field, 'buccal', [val.value, val.value, val.value], writeMode, act.line, act.column);
+    } else if (act.sideSel === 'l') {
+      applyBoolSideFull(fdi, act.field, 'lingual', [val.value, val.value, val.value], writeMode, act.line, act.column);
+    } else {
+      for (const s of act.sites) {
+        applyBoolSiteSingle(fdi, act.field, s.side, s.index, val.value, writeMode, act.line, act.column);
+      }
+    }
+  };
+
+  const applyPiAction = (
+    fdi: number,
+    act: Extract<ToothAction, { kind: 'pi' }>,
+    writeMode: DslWriteMode,
+    where?: DslWhereClause,
+  ) => {
+    if (!checkInScope(fdi, 'PI', act.line, act.column)) return;
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+    if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+      emit('NON_PROBABLE_IGNORED', 'warning', act.line, act.column, `${fdi} 牙为 ${tooth.tooth_type}（非探诊牙），已跳过 PI`, {
+        tooth: fdi,
+        field: 'PI',
+      });
+      return;
+    }
+    mentionedTeeth.add(fdi);
+    touchedFields.add('PI');
+    const cur = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
+    const basePlq = options.resetScopedFields ? ([null, null, null, null] as PlaqueQuad) : normalizePlaque(baseTooth.plaque);
+    const indices = act.indices ?? [0, 1, 2, 3];
+    const val: PiAssignValue = act.value;
+
+    const writePiIdx = (idx: 0 | 1 | 2 | 3, nextV: boolean | null) => {
+      if (where) {
+        // Map PI index [M,B,D,L] to corresponding PD/BOP site(s) for WHERE evaluation.
+        const matchingSites: SiteCoord[] =
+          idx === 0 ? [{ side: 'buccal', index: 0 }, { side: 'lingual', index: 0 }]
+            : idx === 1 ? [{ side: 'buccal', index: 1 }]
+              : idx === 2 ? [{ side: 'buccal', index: 2 }, { side: 'lingual', index: 2 }]
+                : [{ side: 'lingual', index: 1 }];
+        if (!matchingSites.some((s) => matchesWhere(tooth, where, s))) return;
+      }
+      if (writeMode === 'keep' && basePlq[idx] !== null && basePlq[idx] !== nextV) {
+        emit('KEEP_SKIPPED', 'info', act.line, act.column, `${fdi} 牙 PI[${idx}] 已有检查结果，@keep 保留`, {
+          tooth: fdi,
+          field: 'PI',
+        });
+        return;
+      }
+      cur[idx] = nextV;
+      assigned.add(`${fdi}:PI:${idx}`);
+      recordLine(fdi, 'plaque', act.line, idx);
+    };
+
+    if (val.kind === 'clear') {
+      for (const idx of indices) writePiIdx(idx, null);
+    } else if (val.kind === 'all') {
+      for (const idx of indices) writePiIdx(idx, val.value);
+    } else if (val.kind === 'quad') {
+      for (const idx of [0, 1, 2, 3] as const) writePiIdx(idx, val.values[idx]);
+    }
+    tooth.plaque = cur;
+  };
+
+  const applyFurcValue = (
+    fdi: number,
+    target: FurcTarget | null,
+    val: FurcAssignValue,
+    writeMode: DslWriteMode,
+    line: number,
+    col: number,
+  ) => {
+    if (!checkInScope(fdi, 'FURC', line, col)) return;
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+
+    if (tooth.tooth_type === 'implant') {
+      emit('IMPLANT_FURC_BLOCKED', 'error', line, col, `种植体 ${fdi} 无根分叉，禁止写入 FURC`, {
+        tooth: fdi,
+        field: 'FURC',
+        expected: '天然牙或冠修复磨牙',
+        actual: `${fdi} (implant)`,
+        fixSuggestion: `移除对种植体 ${fdi} 的 FURC 赋值`,
+      });
+      return;
+    }
+    if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+      emit('NON_PROBABLE_IGNORED', 'warning', line, col, `${fdi} 牙为 ${tooth.tooth_type}，已跳过 FURC`, {
+        tooth: fdi,
+        field: 'FURC',
+      });
+      return;
+    }
+    if (!isMolar(fdi)) {
+      emit('SINGLE_ROOT_FURC_BLOCKED', 'error', line, col, `${fdi} 牙为非磨牙，禁止写入 FURC`, {
+        tooth: fdi,
+        field: 'FURC',
+        expected: '磨牙（16-18, 26-28, 36-38, 46-48）',
+        actual: String(fdi),
+        fixSuggestion: `移除对非磨牙 ${fdi} 的 FURC 赋值`,
+      });
+      return;
+    }
+
+    const upper = isUpperMolar(fdi);
+    if (!upper && (target === 'ml' || target === 'dl' || (val.kind === 'pair' && val.lingual.length === 2))) {
+      emit('FURC_ENTRANCE_MISMATCH', 'error', line, col, `下颌磨牙 ${fdi} 舌侧仅 1 个入口（L），不支持 ML/DL 双入口`, {
+        tooth: fdi,
+        field: 'FURC',
+        expected: 'furc.l=<0..4> 或 furc=<b>/<l>',
+        actual: target ?? 'b/ml,dl',
+        fixSuggestion: '下颌磨牙请改用 furc.l=... 或 furc=<b>/<l>',
+      });
+      return;
+    }
+
+    mentionedTeeth.add(fdi);
+    touchedFields.add('FURC');
+
+    const writeEntry = (side: 'buccal' | 'lingual', index: number, nextV: number | null) => {
+      const baseArr = options.resetScopedFields ? null : getFurcSide(baseTooth, side);
+      const baseVal = baseArr?.[index] ?? null;
+      if (writeMode === 'keep' && baseVal != null && baseVal !== nextV) {
+        emit('KEEP_SKIPPED', 'info', line, col, `${fdi} 牙 FURC ${side}[${index}] 已有值 ${baseVal}，@keep 保留`, {
+          tooth: fdi,
+          field: 'FURC',
+        });
+        return;
+      }
+      const arr = ensureFurcArray(tooth, fdi, side);
+      arr[index] = nextV;
+      const allNull = arr.every((v) => v === null);
+      if (side === 'buccal') tooth.furcation_buccal = allNull ? null : arr;
+      else tooth.furcation_lingual = allNull ? null : arr;
+      assigned.add(`${fdi}:FURC:${side}:${index}`);
+      recordLine(fdi, side === 'buccal' ? 'furcation_buccal' : 'furcation_lingual', line, index);
+    };
+
+    if (val.kind === 'pair') {
+      writeEntry('buccal', 0, val.buccal);
+      if (upper) {
+        if (val.lingual.length === 2) {
+          writeEntry('lingual', 0, val.lingual[0]);
+          writeEntry('lingual', 1, val.lingual[1]);
+        } else {
+          writeEntry('lingual', 0, val.lingual[0]);
+          writeEntry('lingual', 1, val.lingual[0]);
+        }
+      } else {
+        writeEntry('lingual', 0, val.lingual[0]);
+      }
+      return;
+    }
+
+    const v = val.kind === 'clear' ? null : val.value;
+    if (target === 'b') {
+      writeEntry('buccal', 0, v);
+    } else if (target === 'ml') {
+      writeEntry('lingual', 0, v);
+    } else if (target === 'dl') {
+      writeEntry('lingual', 1, v);
+    } else if (target === 'l') {
+      writeEntry('lingual', 0, v);
+      if (upper) writeEntry('lingual', 1, v);
+    } else {
+      // null or 'all'
+      writeEntry('buccal', 0, v);
+      writeEntry('lingual', 0, v);
+      if (upper) writeEntry('lingual', 1, v);
+    }
+  };
+
+  const applyScalarAction = (
+    fdi: number,
+    act: Extract<ToothAction, { kind: 'mob' | 'ktw' }>,
+    writeMode: DslWriteMode,
+  ) => {
+    const field: PerioMetricField = act.kind === 'mob' ? 'MOB' : 'KTW';
+    if (!checkInScope(fdi, field, act.line, act.column)) return;
+    const tooth = chart[String(fdi)];
+    const baseTooth = baseChartSnapshot[String(fdi)];
+    if (!tooth || !baseTooth) return;
+    if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+      emit('NON_PROBABLE_IGNORED', 'warning', act.line, act.column, `${fdi} 牙为 ${tooth.tooth_type}，已跳过 ${field}`, {
+        tooth: fdi,
+        field,
+      });
+      return;
+    }
+    mentionedTeeth.add(fdi);
+    touchedFields.add(field);
+
+    const key: keyof ToothData = act.kind === 'mob' ? 'mobility' : 'keratinized_tissue_width';
+    const cur = (act.kind === 'mob' ? tooth.mobility : tooth.keratinized_tissue_width) ?? null;
+    const baseVal = options.resetScopedFields
+      ? null
+      : ((act.kind === 'mob' ? baseTooth.mobility : baseTooth.keratinized_tissue_width) ?? null);
+
+    let nextVal: number | null = act.value;
+    if (act.kind === 'ktw' && act.delta) {
+      if (cur == null) {
+        emit('DELTA_NO_BASE', 'warning', act.line, act.column, `${fdi} 牙 KTW 未录，跳过相对增减`, {
+          tooth: fdi,
+          field: 'KTW',
+        });
+        return;
+      }
+      const computed = cur + act.delta.sign * act.delta.amount;
+      if (computed < KTW_LIMITS.minMm || computed > KTW_LIMITS.maxMm) {
+        emit('VALUE_OUT_OF_RANGE', 'error', act.line, act.column, `${fdi} 牙 KTW 相对增减后为 ${computed}，超出 ${KTW_LIMITS.minMm}..${KTW_LIMITS.maxMm}`, {
+          tooth: fdi,
+          field: 'KTW',
+          expected: `${KTW_LIMITS.minMm}..${KTW_LIMITS.maxMm}`,
+          actual: String(computed),
+        });
+        return;
+      }
+      nextVal = computed;
+    }
+
+    if (writeMode === 'keep' && baseVal != null && baseVal !== nextVal) {
+      emit('KEEP_SKIPPED', 'info', act.line, act.column, `${fdi} 牙 ${field} 已有值 ${baseVal}，@keep 保留`, {
+        tooth: fdi,
+        field,
+      });
+      return;
+    }
+
+    if (act.kind === 'mob') tooth.mobility = nextVal;
+    else tooth.keratinized_tissue_width = nextVal;
+    assigned.add(`${fdi}:${field}`);
+    recordLine(fdi, key, act.line);
+  };
+
+  const executeToothStmt = (stmt: ToothStmtNode) => {
+    const wm = resolveEffectiveMode(stmt.mode);
+    for (const fdi of stmt.teeth) {
+      const tooth = chart[String(fdi)];
+      if (!tooth) continue;
+      if (stmt.where) {
+        // For tooth-level actions (mob, furc, ktw, tooth_type), evaluate whole-tooth match first.
+        const hasToothLevel = stmt.actions.some((a) => a.kind === 'mob' || a.kind === 'furc' || a.kind === 'ktw' || a.kind === 'tooth_type');
+        const toothMatched = hasToothLevel ? matchesWhere(tooth, stmt.where) : true;
+        for (const act of stmt.actions) {
+          if (act.kind === 'tooth_type') {
+            if (toothMatched) applyToothType(fdi, act.toothType, wm, act.line, act.column);
+          } else if (act.kind === 'depth') {
+            applyDepthAction(fdi, act, wm, stmt.where);
+          } else if (act.kind === 'bool_side') {
+            applyBoolSideAction(fdi, act, wm, stmt.where);
+          } else if (act.kind === 'pi') {
+            applyPiAction(fdi, act, wm, stmt.where);
+          } else if (act.kind === 'mob' || act.kind === 'ktw') {
+            if (toothMatched) applyScalarAction(fdi, act, wm);
+          } else if (act.kind === 'furc') {
+            if (toothMatched) applyFurcValue(fdi, act.target, act.value, wm, act.line, act.column);
           }
-          // For NONE across whole tooth/side, check each side independently under @KEEP.
-          const touchedBySide = new Map<'buccal' | 'lingual', SiteCoord[]>();
-          for (const site of op.sites) {
-            if (!matchesWhere(tooth, rule.where, site)) continue;
-            const list = touchedBySide.get(site.side) ?? [];
-            list.push(site);
-            touchedBySide.set(site.side, list);
-          }
-          for (const [side, sideSites] of touchedBySide) {
-            const field = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
-            const existing = normalizeBoolTriple(tooth[field]);
-            const before = existing ? ([...existing] as BoolTriple) : null;
-            if (existing && mode === 'keep') {
-              const wouldChange = sideSites.some((s) => existing[s.index] !== op.value);
-              if (wouldChange) noteKeepSkipped(line, fdi, 'BOP');
+        }
+      } else {
+        for (const act of stmt.actions) {
+          if (act.kind === 'tooth_type') continue; // already executed in Stage 2
+          if (act.kind === 'depth') applyDepthAction(fdi, act, wm);
+          else if (act.kind === 'bool_side') applyBoolSideAction(fdi, act, wm);
+          else if (act.kind === 'pi') applyPiAction(fdi, act, wm);
+          else if (act.kind === 'mob' || act.kind === 'ktw') applyScalarAction(fdi, act, wm);
+          else if (act.kind === 'furc') applyFurcValue(fdi, act.target, act.value, wm, act.line, act.column);
+        }
+      }
+    }
+  };
+
+  const executeMetricListStmt = (stmt: MetricListStmtNode) => {
+    const wm = resolveEffectiveMode(stmt.mode);
+    for (const entry of stmt.entries) {
+      if ('action' in entry) {
+        const act = entry.action;
+        if (act.kind === 'depth') applyDepthAction(entry.fdi, act, wm);
+        else if (act.kind === 'bool_side') applyBoolSideAction(entry.fdi, act, wm);
+        else if (act.kind === 'pi') applyPiAction(entry.fdi, act, wm);
+        else if (act.kind === 'mob' || act.kind === 'ktw') applyScalarAction(entry.fdi, act, wm);
+        else if (act.kind === 'furc') applyFurcValue(entry.fdi, act.target, act.value, wm, act.line, act.column);
+      } else {
+        if (!checkInScope(entry.fdi, stmt.metric, entry.line, entry.column)) continue;
+        const tooth = chart[String(entry.fdi)];
+        if (!tooth) continue;
+        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
+          emit('NON_PROBABLE_IGNORED', 'warning', entry.line, entry.column, `${entry.fdi} 牙为 ${tooth.tooth_type}，已跳过 ${stmt.metric}`, {
+            tooth: entry.fdi,
+            field: stmt.metric,
+          });
+          continue;
+        }
+        mentionedTeeth.add(entry.fdi);
+        touchedFields.add(stmt.metric);
+
+        if (stmt.metric === 'PI') {
+          const basePlq = options.resetScopedFields
+            ? ([null, null, null, null] as PlaqueQuad)
+            : normalizePlaque(baseChartSnapshot[String(entry.fdi)]?.plaque);
+          const cur = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
+          for (const idx of entry.plaqueIndices) {
+            if (wm === 'keep' && basePlq[idx] !== null && basePlq[idx] !== entry.value) {
+              emit('KEEP_SKIPPED', 'info', entry.line, entry.column, `${entry.fdi} 牙 PI[${idx}] 已有值，@keep 保留`, {
+                tooth: entry.fdi,
+                field: 'PI',
+              });
               continue;
             }
-            const arr = (existing ? [...existing] : [false, false, false]) as BoolTriple;
-            for (const site of sideSites) arr[site.index] = op.value;
-            tooth[field] = arr;
-            recordPatch(fdi, field, before, [...arr], line);
-            changed = true;
+            cur[idx] = entry.value;
+            assigned.add(`${entry.fdi}:PI:${idx}`);
+            recordLine(entry.fdi, 'plaque', entry.line, idx);
           }
-        }
-        if (changed) affectedTeethSet.add(fdi);
-      }
-    }
-  } else if (program.bopRules.length > 0 || program.defaults.bop !== null || program.health.bop !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 BOP，出血指令已忽略',
-    });
-  }
-
-  // 5. Plaque (PLQ / PI) — 4 independent tri-state sites [M, B, D, L]
-  if (scopeFieldsSet.has('PLQ')) {
-    for (const rule of program.plqRules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      const ops: FlagOp[] = rule.ops ?? [{ sites: [], plaque: rule.plaqueIndices, value: true }];
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'PLQ')) {
-          noteSkipBlocked(line, fdi, 'PLQ');
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (!tooth) continue;
-        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'NON_PROBABLE_IGNORED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 PI 指令`,
-          });
-          continue;
-        }
-        const before = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
-        const nextPlaque = [...before] as PlaqueQuad;
-        let changed = false;
-        for (const op of ops) {
-          for (const idx of op.plaque) {
-            if (!plaqueIndexToSites(idx).some((s) => matchesWhere(tooth, rule.where, s))) continue;
-            if (op.isClear) {
-              if (mode === 'keep' && nextPlaque[idx] !== null) {
-                noteKeepSkipped(line, fdi, 'PI');
-                continue;
-              }
-              assignedPiSites.add(`${fdi}.${idx}`);
-              nextPlaque[idx] = null;
-              changed = true;
-            } else if (mode === 'keep' && nextPlaque[idx] !== null) {
-              if (nextPlaque[idx] !== op.value) noteKeepSkipped(line, fdi, 'PI');
-            } else {
-              nextPlaque[idx] = op.value;
-              changed = true;
+          tooth.plaque = cur;
+        } else if (stmt.metric === 'BOP' || stmt.metric === 'SUP') {
+          if (entry.value === null) {
+            if (entry.isWholeSideBopSup === 'b') applyBoolSideFull(entry.fdi, stmt.metric, 'buccal', null, wm, entry.line, entry.column);
+            else if (entry.isWholeSideBopSup === 'l') applyBoolSideFull(entry.fdi, stmt.metric, 'lingual', null, wm, entry.line, entry.column);
+            else if (entry.isWholeSideBopSup === 'all') {
+              applyBoolSideFull(entry.fdi, stmt.metric, 'buccal', null, wm, entry.line, entry.column);
+              applyBoolSideFull(entry.fdi, stmt.metric, 'lingual', null, wm, entry.line, entry.column);
+            }
+          } else if (entry.isWholeSideBopSup === 'b') {
+            applyBoolSideFull(entry.fdi, stmt.metric, 'buccal', [entry.value, entry.value, entry.value], wm, entry.line, entry.column);
+          } else if (entry.isWholeSideBopSup === 'l') {
+            applyBoolSideFull(entry.fdi, stmt.metric, 'lingual', [entry.value, entry.value, entry.value], wm, entry.line, entry.column);
+          } else if (entry.isWholeSideBopSup === 'all') {
+            applyBoolSideFull(entry.fdi, stmt.metric, 'buccal', [entry.value, entry.value, entry.value], wm, entry.line, entry.column);
+            applyBoolSideFull(entry.fdi, stmt.metric, 'lingual', [entry.value, entry.value, entry.value], wm, entry.line, entry.column);
+          } else {
+            for (const s of entry.sites) {
+              applyBoolSiteSingle(entry.fdi, stmt.metric, s.side, s.index, entry.value, wm, entry.line, entry.column);
             }
           }
         }
-        tooth.plaque = nextPlaque;
-        recordPatch(fdi, 'plaque', before, [...nextPlaque], line);
-        if (changed) affectedTeethSet.add(fdi);
       }
     }
-  } else if (program.plqRules.length > 0 || program.defaults.pi !== null || program.health.pi !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 PI，菌斑指令已忽略',
+  };
+
+  const executeSeqStmt = (stmt: SeqStmtNode) => {
+    const wm = resolveEffectiveMode(stmt.mode);
+    const activeTeeth = stmt.teeth.filter((entry) => {
+      const tooth = chart[String(entry.fdi)];
+      if (!tooth) return false;
+      if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) return false;
+      if (stmt.metric === 'FURC' && (tooth.tooth_type === 'implant' || !isMolar(entry.fdi))) return false;
+      return true;
     });
+
+    const nTeeth = activeTeeth.length;
+    const nTokens = stmt.tokens.length;
+    if (nTokens < nTeeth) {
+      emit('SEQ_LENGTH_MISMATCH', 'warning', stmt.line, stmt.column, `seq ${stmt.metric} 提供 ${nTokens} 个值，少于可用牙数 ${nTeeth}`, {
+        field: stmt.metric,
+        expected: `${nTeeth} 个值`,
+        actual: `${nTokens} 个值`,
+      });
+    } else if (nTokens > nTeeth) {
+      emit(
+        'SEQ_LENGTH_MISMATCH',
+        mode === 'strict' ? 'error' : 'warning',
+        stmt.line,
+        stmt.column,
+        `seq ${stmt.metric} 提供 ${nTokens} 个值，超出可用牙数 ${nTeeth}`,
+        {
+          field: stmt.metric,
+          expected: `${nTeeth} 个值`,
+          actual: `${nTokens} 个值`,
+        },
+      );
+    }
+
+    const count = Math.min(nTeeth, nTokens);
+    for (let i = 0; i < count; i += 1) {
+      const entry = activeTeeth[i];
+      const fdi = entry.fdi;
+      const tok = stmt.tokens[i];
+      const order: readonly [0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2] =
+        stmt.direction === 'd2m'
+          ? [2, 1, 0]
+          : stmt.direction === 'flow' && entry.descending
+            ? [2, 1, 0]
+            : [0, 1, 2];
+
+      if (!checkInScope(fdi, stmt.metric, tok.line, tok.column)) continue;
+      const tooth = chart[String(fdi)];
+      const baseTooth = baseChartSnapshot[String(fdi)];
+      if (!tooth || !baseTooth) continue;
+      mentionedTeeth.add(fdi);
+      touchedFields.add(stmt.metric);
+
+      const tv = tok.value;
+      if (stmt.metric === 'PD' || stmt.metric === 'GM') {
+        const writeOrderedTriple = (side: 'buccal' | 'lingual', rawVals: readonly [number | null, number | null, number | null]) => {
+          const arr = getDepthArray(tooth, stmt.metric as 'PD' | 'GM', side);
+          const baseArr = getDepthArray(baseTooth, stmt.metric as 'PD' | 'GM', side);
+          const fk: keyof ToothData = stmt.metric === 'PD'
+            ? (side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual')
+            : (side === 'buccal' ? 'recession_buccal' : 'recession_lingual');
+          for (let pos = 0; pos < 3; pos += 1) {
+            const siteIdx = order[pos];
+            const nextV = rawVals[pos];
+            const baseV = options.resetScopedFields ? null : baseArr[siteIdx];
+            if (wm === 'keep' && baseV != null && baseV !== nextV) {
+              emit('KEEP_SKIPPED', 'info', tok.line, tok.column, `${fdi} 牙 ${stmt.metric} ${side}[${siteIdx}] 已有值，@keep 保留`, {
+                tooth: fdi,
+                field: stmt.metric,
+              });
+              continue;
+            }
+            arr[siteIdx] = nextV;
+            assigned.add(`${fdi}:${stmt.metric}:${side}:${siteIdx}`);
+            recordLine(fdi, fk, tok.line, siteIdx);
+          }
+        };
+        if (tv.kind === 'depth_triple') {
+          if (stmt.side === 'buccal' || stmt.side === 'both') writeOrderedTriple('buccal', tv.values);
+          if (stmt.side === 'lingual' || stmt.side === 'both') writeOrderedTriple('lingual', tv.values);
+        } else if (tv.kind === 'depth_six') {
+          writeOrderedTriple('buccal', tv.buccal);
+          writeOrderedTriple('lingual', tv.lingual);
+        } else if (tv.kind === 'depth_scalar') {
+          const triple: [number | null, number | null, number | null] = [tv.value, tv.value, tv.value];
+          if (stmt.side === 'buccal' || stmt.side === 'both') writeOrderedTriple('buccal', triple);
+          if (stmt.side === 'lingual' || stmt.side === 'both') writeOrderedTriple('lingual', triple);
+        }
+      } else if (stmt.metric === 'BOP' || stmt.metric === 'SUP') {
+        const mapOrderedBool = (rawMask: [boolean, boolean, boolean] | null): BoolTriple | null => {
+          if (rawMask === null) return null;
+          const out: BoolTriple = [false, false, false];
+          for (let pos = 0; pos < 3; pos += 1) {
+            out[order[pos]] = rawMask[pos];
+          }
+          return out;
+        };
+        if (tv.kind === 'bool_triple') {
+          const mapped = mapOrderedBool(tv.values);
+          if (stmt.side === 'buccal' || stmt.side === 'both') applyBoolSideFull(fdi, stmt.metric, 'buccal', mapped, wm, tok.line, tok.column);
+          if (stmt.side === 'lingual' || stmt.side === 'both') applyBoolSideFull(fdi, stmt.metric, 'lingual', mapped, wm, tok.line, tok.column);
+        } else if (tv.kind === 'bool_six') {
+          applyBoolSideFull(fdi, stmt.metric, 'buccal', mapOrderedBool(tv.buccal), wm, tok.line, tok.column);
+          applyBoolSideFull(fdi, stmt.metric, 'lingual', mapOrderedBool(tv.lingual), wm, tok.line, tok.column);
+        }
+      } else if (stmt.metric === 'PI' && tv.kind === 'pi_quad') {
+        const basePlq = options.resetScopedFields ? ([null, null, null, null] as PlaqueQuad) : normalizePlaque(baseTooth.plaque);
+        const cur = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
+        for (const idx of [0, 1, 2, 3] as const) {
+          if (wm === 'keep' && basePlq[idx] !== null && basePlq[idx] !== tv.values[idx]) {
+            emit('KEEP_SKIPPED', 'info', tok.line, tok.column, `${fdi} 牙 PI[${idx}] 已有值，@keep 保留`, {
+              tooth: fdi,
+              field: 'PI',
+            });
+            continue;
+          }
+          cur[idx] = tv.values[idx];
+          assigned.add(`${fdi}:PI:${idx}`);
+          recordLine(fdi, 'plaque', tok.line, idx);
+        }
+        tooth.plaque = cur;
+      } else if (stmt.metric === 'FURC' && tv.kind === 'furc') {
+        const target = stmt.side === 'buccal' ? 'b' : stmt.side === 'lingual' ? 'l' : null;
+        applyFurcValue(fdi, target, tv.value, wm, tok.line, tok.column);
+      } else if ((stmt.metric === 'MOB' || stmt.metric === 'KTW') && tv.kind === 'scalar') {
+        applyScalarAction(fdi, { kind: stmt.metric === 'MOB' ? 'mob' : 'ktw', value: tv.value, line: tok.line, column: tok.column }, wm);
+      }
+    }
+  };
+
+  // Execute Stage 3 in exact document order.
+  for (const stmt of ast.statements) {
+    if (stmt.kind === 'tooth') executeToothStmt(stmt);
+    else if (stmt.kind === 'metric_list') executeMetricListStmt(stmt);
+    else if (stmt.kind === 'seq') executeSeqStmt(stmt);
   }
 
-  // 6. Mobility (TM / MOB)
-  if (scopeFieldsSet.has('TM')) {
-    for (const rule of program.tmRules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'TM')) {
-          noteSkipBlocked(line, fdi, 'TM');
-          continue;
+  // =========================================================================
+  // Stage 4 & Stage 5 helpers: `default` then `preset normal`
+  // =========================================================================
+  const applyDefaultAssignment = (
+    targetTeeth: Iterable<number>,
+    asgn: DefaultAssignment,
+    isPresetNormal: boolean,
+  ) => {
+    for (const fdi of targetTeeth) {
+      if (!scopeTeethSet.has(fdi) || !scopeFieldsSet.has(asgn.field)) continue;
+      if (isSkipped(fdi, asgn.field)) continue;
+      const tooth = chart[String(fdi)];
+      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
+
+      if (asgn.field === 'PD' || asgn.field === 'GM') {
+        const sides: Array<'buccal' | 'lingual'> =
+          asgn.side === 'both' ? ['buccal', 'lingual'] : [asgn.side];
+        for (const side of sides) {
+          const arr = getDepthArray(tooth, asgn.field, side);
+          const fk: keyof ToothData = asgn.field === 'PD'
+            ? (side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual')
+            : (side === 'buccal' ? 'recession_buccal' : 'recession_lingual');
+          for (const idx of [0, 1, 2] as const) {
+            if (arr[idx] != null) continue;
+            if (assigned.has(`${fdi}:${asgn.field}:${side}:${idx}`)) continue;
+            let fillVal: number;
+            if (asgn.value.kind === 'exact') fillVal = asgn.value.value;
+            else if (asgn.value.kind === 'triple') fillVal = asgn.value.values[idx];
+            else if (asgn.value.kind === 'six') fillVal = side === 'buccal' ? asgn.value.buccal[idx] : asgn.value.lingual[idx];
+            else fillVal = resolveExtDepth(asgn.value, fdi, asgn.field, side, idx, 'default');
+            arr[idx] = asgn.field === 'GM' ? normalizeGmValue(fillVal) : fillVal;
+            recordLine(fdi, fk, asgn.line, idx);
+          }
         }
-        const tooth = chartData[String(fdi)];
-        if (!tooth || tooth.tooth_type === 'missing') {
-          if (tooth?.tooth_type === 'missing') {
-            pushDiagnostic(diagnostics, warnings, {
-              code: 'NON_PROBABLE_IGNORED',
-              severity: 'warning',
-              line,
-              tooth: fdi,
-              message: `缺失牙 ${fdi} 已忽略 MOB 指令`,
+      } else if (asgn.field === 'BOP' || asgn.field === 'SUP') {
+        const sides: Array<'buccal' | 'lingual'> =
+          asgn.side === 'both' ? ['buccal', 'lingual'] : [asgn.side];
+        for (const side of sides) {
+          if (getBoolSide(tooth, asgn.field, side) !== null) continue;
+          if (assigned.has(`${fdi}:${asgn.field}:${side}`)) continue;
+          setBoolSide(tooth, asgn.field, side, [asgn.value, asgn.value, asgn.value]);
+          const fk: keyof ToothData = asgn.field === 'BOP'
+            ? (side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual')
+            : (side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual');
+          recordLine(fdi, fk, asgn.line);
+        }
+      } else if (asgn.field === 'PI') {
+        const cur = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
+        let changed = false;
+        for (const idx of [0, 1, 2, 3] as const) {
+          if (cur[idx] !== null) continue;
+          if (assigned.has(`${fdi}:PI:${idx}`)) continue;
+          cur[idx] = asgn.value;
+          changed = true;
+          recordLine(fdi, 'plaque', asgn.line, idx);
+        }
+        if (changed) tooth.plaque = cur;
+      } else if (asgn.field === 'MOB') {
+        if (tooth.mobility != null || assigned.has(`${fdi}:MOB`)) continue;
+        tooth.mobility = asgn.value;
+        recordLine(fdi, 'mobility', asgn.line);
+      } else if (asgn.field === 'KTW') {
+        if (isPresetNormal) continue; // preset normal NEVER fills KTW
+        if (tooth.keratinized_tissue_width != null || assigned.has(`${fdi}:KTW`)) continue;
+        tooth.keratinized_tissue_width = asgn.value;
+        recordLine(fdi, 'keratinized_tissue_width', asgn.line);
+      } else if (asgn.field === 'FURC') {
+        if (tooth.tooth_type === 'implant' || !isMolar(fdi)) continue;
+        const bArr = ensureFurcArray(tooth, fdi, 'buccal');
+        if (bArr[0] == null && !assigned.has(`${fdi}:FURC:buccal:0`)) {
+          bArr[0] = asgn.value;
+          tooth.furcation_buccal = bArr;
+          recordLine(fdi, 'furcation_buccal', asgn.line, 0);
+        }
+        const lArr = ensureFurcArray(tooth, fdi, 'lingual');
+        let lChanged = false;
+        for (let i = 0; i < lArr.length; i += 1) {
+          if (lArr[i] == null && !assigned.has(`${fdi}:FURC:lingual:${i}`)) {
+            lArr[i] = asgn.value;
+            lChanged = true;
+            recordLine(fdi, 'furcation_lingual', asgn.line, i);
+          }
+        }
+        if (lChanged) tooth.furcation_lingual = lArr;
+      }
+    }
+  };
+
+  // Stage 4: explicit `default` statements
+  for (const stmt of ast.statements) {
+    if (stmt.kind !== 'default') continue;
+    const targets = stmt.teeth ?? ALL_FDI_TEETH;
+    for (const asgn of stmt.assignments) {
+      applyDefaultAssignment(targets, asgn, false);
+    }
+  }
+
+  // Stage 5: `preset normal` statements (lower priority than explicit & default; never fills KTW)
+  for (const stmt of ast.statements) {
+    if (stmt.kind !== 'preset_normal') continue;
+    const targets = stmt.teeth ?? ALL_FDI_TEETH;
+    const normalAssignments: DefaultAssignment[] = [
+      { field: 'PD', side: 'both', value: { kind: 'triple', values: [...NORMAL_DEFAULTS.pd] }, line: stmt.line, column: stmt.column },
+      { field: 'GM', side: 'both', value: { kind: 'triple', values: [...NORMAL_DEFAULTS.gm] }, line: stmt.line, column: stmt.column },
+      { field: 'BOP', side: 'both', value: NORMAL_DEFAULTS.bop, line: stmt.line, column: stmt.column },
+      { field: 'SUP', side: 'both', value: NORMAL_DEFAULTS.sup, line: stmt.line, column: stmt.column },
+      { field: 'PI', value: NORMAL_DEFAULTS.pi, line: stmt.line, column: stmt.column },
+      { field: 'MOB', value: NORMAL_DEFAULTS.mob, line: stmt.line, column: stmt.column },
+      { field: 'FURC', value: NORMAL_DEFAULTS.furc, line: stmt.line, column: stmt.column },
+    ];
+    // Apply overrides first so overridden fields take precedence within this preset.
+    const overridden = new Set<string>();
+    for (const ov of stmt.overrides) {
+      if (ov.field === 'PD' || ov.field === 'GM' || ov.field === 'BOP' || ov.field === 'SUP') {
+        if (ov.side === 'both') {
+          overridden.add(`${ov.field}:buccal`);
+          overridden.add(`${ov.field}:lingual`);
+        } else {
+          overridden.add(`${ov.field}:${ov.side}`);
+        }
+      } else {
+        overridden.add(ov.field);
+      }
+      applyDefaultAssignment(targets, ov, true);
+    }
+    for (const baseAsgn of normalAssignments) {
+      if (baseAsgn.field === 'PD' || baseAsgn.field === 'GM' || baseAsgn.field === 'BOP' || baseAsgn.field === 'SUP') {
+        if (overridden.has(`${baseAsgn.field}:buccal`) && overridden.has(`${baseAsgn.field}:lingual`)) continue;
+        if (overridden.has(`${baseAsgn.field}:buccal`)) {
+          applyDefaultAssignment(targets, { ...baseAsgn, side: 'lingual' }, true);
+        } else if (overridden.has(`${baseAsgn.field}:lingual`)) {
+          applyDefaultAssignment(targets, { ...baseAsgn, side: 'buccal' }, true);
+        } else {
+          applyDefaultAssignment(targets, baseAsgn, true);
+        }
+      } else if (!overridden.has(baseAsgn.field)) {
+        applyDefaultAssignment(targets, baseAsgn, true);
+      }
+    }
+  }
+
+  // Optional host A/B PD auto-fill (strictly deterministic unless random extension is mounted).
+  const hasAutoFillSource =
+    (options.defaultPdValue !== undefined && Number.isInteger(options.defaultPdValue) && options.defaultPdValue >= PD_LIMITS.minMm && options.defaultPdValue <= PD_LIMITS.maxMm)
+    || extensions.some((ext) => Boolean(ext.resolveDepthValue));
+  if (hasAutoFillSource && scopeFieldsSet.has('PD') && (options.autoFillMentionedSites || options.autoFillUnmentionedTeeth)) {
+    const autoFillExt = extensions.find((ext) => Boolean(ext.resolveDepthValue));
+    const fillPdForTooth = (fdi: number) => {
+      if (!scopeTeethSet.has(fdi) || isSkipped(fdi, 'PD')) return;
+      const tooth = chart[String(fdi)];
+      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) return;
+      for (const side of ['buccal', 'lingual'] as const) {
+        const arr = getDepthArray(tooth, 'PD', side);
+        const fk: keyof ToothData = side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual';
+        for (const idx of [0, 1, 2] as const) {
+          if (arr[idx] != null || assigned.has(`${fdi}:PD:${side}:${idx}`)) continue;
+          if (options.defaultPdValue !== undefined) {
+            arr[idx] = options.defaultPdValue;
+          } else if (autoFillExt?.resolveDepthValue) {
+            arr[idx] = autoFillExt.resolveDepthValue({
+              value: { kind: 'ext', extensionId: autoFillExt.id, payload: undefined },
+              state: extStates.get(autoFillExt.id),
+              fdi,
+              field: 'PD',
+              side,
+              siteIndex: idx,
+              purpose: 'default',
             });
           }
-          continue;
-        }
-        if (!matchesWhere(tooth, rule.where)) continue;
-        const prev = tooth.mobility ?? null;
-        if (rule.isClear) {
-          if (mode === 'keep' && prev != null) {
-            noteKeepSkipped(line, fdi, 'MOB');
-            continue;
-          }
-          assignedMobTeeth.add(fdi);
-          tooth.mobility = null;
-          recordPatch(fdi, 'mobility', prev, null, line);
-          continue;
-        }
-        if (mode === 'keep' && prev != null) {
-          if (prev !== rule.grade) noteKeepSkipped(line, fdi, 'MOB');
-          continue;
-        }
-        tooth.mobility = rule.grade;
-        recordPatch(fdi, 'mobility', prev, rule.grade, line);
-        affectedTeethSet.add(fdi);
-      }
-    }
-  } else if (program.tmRules.length > 0 || program.defaults.mob !== null || program.health.mob !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 MOB，松动度指令已忽略',
-    });
-  }
-
-  // 7. Furcation (FI / FURC) — grade 0..4 (supports IV degree)
-  if (scopeFieldsSet.has('FI')) {
-    for (const rule of program.fiRules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'FI')) {
-          noteSkipBlocked(line, fdi, 'FI');
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (!tooth) continue;
-        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'NON_PROBABLE_IGNORED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 FURC 指令`,
-          });
-          continue;
-        }
-        if (tooth.tooth_type === 'implant') {
-          if (tooth.furcation_buccal !== null) recordPatch(fdi, 'furcation_buccal', tooth.furcation_buccal, null, line);
-          if (tooth.furcation_lingual !== null) recordPatch(fdi, 'furcation_lingual', tooth.furcation_lingual, null, line);
-          tooth.furcation_buccal = null;
-          tooth.furcation_lingual = null;
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'IMPLANT_FI_CLEARED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `种植体 ${fdi} 无根分叉，已拦截并清空 FURC 指令`,
-          });
-          continue;
-        }
-        if (!isMolar(fdi)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'SINGLE_ROOT_FI_BLOCKED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `${fdi} 非磨牙，已拦截根分叉（FURC）指令`,
-            hint: '仅磨牙（6-8）记录根分叉',
-          });
-          continue;
-        }
-        if (!matchesWhere(tooth, rule.where)) continue;
-
-        const upper = isUpperMolar(fdi);
-        let changed = false;
-
-        const writeBuccalFi = (val: number | null) => {
-          const prevArr = tooth.furcation_buccal ? [...tooth.furcation_buccal] : null;
-          const cur = tooth.furcation_buccal?.[0] ?? null;
-          if (rule.isClear) {
-            if (mode === 'keep' && cur != null) {
-              noteKeepSkipped(line, fdi, 'FURC B');
-              return;
-            }
-            assignedFurcTargets.add(`${fdi}.B`);
-            tooth.furcation_buccal = null;
-            recordPatch(fdi, 'furcation_buccal', prevArr, null, line);
-            changed = true;
-            return;
-          }
-          if (mode === 'keep' && cur != null) {
-            if (cur !== val) noteKeepSkipped(line, fdi, 'FURC B');
-            return;
-          }
-          tooth.furcation_buccal = [val];
-          recordPatch(fdi, 'furcation_buccal', prevArr, [val], line);
-          changed = true;
-        };
-
-        const writeLingualFi = (idx: 0 | 1, val: number | null) => {
-          const prevArr = tooth.furcation_lingual ? [...tooth.furcation_lingual] : null;
-          const arr = tooth.furcation_lingual ? [...tooth.furcation_lingual] : upper ? [null, null] : [null];
-          const cur = arr[idx] ?? null;
-          if (rule.isClear) {
-            if (mode === 'keep' && cur != null) {
-              noteKeepSkipped(line, fdi, idx === 0 ? 'FURC ML/L' : 'FURC DL');
-              return;
-            }
-            assignedFurcTargets.add(`${fdi}.L.${idx}`);
-            arr[idx] = null;
-            const nextArr = arr.every((v) => v == null) ? null : arr;
-            tooth.furcation_lingual = nextArr;
-            recordPatch(fdi, 'furcation_lingual', prevArr, nextArr ? [...nextArr] : null, line);
-            changed = true;
-            return;
-          }
-          if (mode === 'keep' && cur != null) {
-            if (cur !== val) noteKeepSkipped(line, fdi, idx === 0 ? 'FURC ML/L' : 'FURC DL');
-            return;
-          }
-          arr[idx] = val;
-          tooth.furcation_lingual = arr;
-          recordPatch(fdi, 'furcation_lingual', prevArr, [...arr], line);
-          changed = true;
-        };
-
-        if (rule.target === 'B' || rule.target === 'ALL') writeBuccalFi(rule.grade);
-        if (rule.target === 'L' || rule.target === 'ALL') {
-          writeLingualFi(0, rule.grade);
-          if (upper) writeLingualFi(1, rule.grade);
-        }
-        if (rule.target === 'ML') writeLingualFi(0, rule.grade);
-        if (rule.target === 'DL' && upper) writeLingualFi(1, rule.grade);
-        if (changed) affectedTeethSet.add(fdi);
-      }
-    }
-  } else if (program.fiRules.length > 0 || program.defaults.furc !== null || program.health.furc !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 FURC，根分叉指令已忽略',
-    });
-  }
-
-  // 7b. KTW (0..15; supports delta += / -=; @KEEP ignores equal values)
-  if (scopeFieldsSet.has('KTW')) {
-    for (const rule of program.ktwRules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'KTW')) {
-          noteSkipBlocked(line, fdi, 'KTW');
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (!tooth) continue;
-        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'NON_PROBABLE_IGNORED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 KTW 指令`,
-          });
-          continue;
-        }
-        if (!matchesWhere(tooth, rule.where)) continue;
-        const prev = tooth.keratinized_tissue_width ?? null;
-        if (rule.delta) {
-          if (prev == null) {
-            deltaSkippedEmptySites += 1;
-            noteDeltaNoBase(line, fdi, 'KTW');
-            continue;
-          }
-          const next = Math.min(KTW_LIMITS.maxMm, Math.max(KTW_LIMITS.minMm, prev + rule.delta.sign * rule.delta.amount));
-          tooth.keratinized_tissue_width = next;
-          recordPatch(fdi, 'keratinized_tissue_width', prev, next, line);
-          deltaAppliedSites += 1;
-          affectedTeethSet.add(fdi);
-        } else if (rule.isClear) {
-          if (mode === 'keep' && prev != null) {
-            noteKeepSkipped(line, fdi, 'KTW');
-            continue;
-          }
-          tooth.keratinized_tissue_width = null;
-          recordPatch(fdi, 'keratinized_tissue_width', prev, null, line);
-          affectedTeethSet.add(fdi);
-        } else if (mode === 'keep' && prev != null) {
-          if (prev !== rule.value) noteKeepSkipped(line, fdi, 'KTW');
-        } else {
-          tooth.keratinized_tissue_width = rule.value;
-          recordPatch(fdi, 'keratinized_tissue_width', prev, rule.value, line);
-          affectedTeethSet.add(fdi);
+          recordLine(fdi, fk, 0, idx);
         }
       }
-    }
-  } else if (program.ktwRules.length > 0 || program.defaults.ktw !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 KTW，角化组织宽度指令已忽略',
-    });
-  }
-
-  // 7c. SUP (per-side @KEEP protection for NONE and individual sites)
-  if (scopeFieldsSet.has('SUP')) {
-    for (const rule of program.supRules) {
-      const mode = resolveMode(rule.mode);
-      const line = rule.line ?? 1;
-      for (const fdi of rule.teeth) {
-        if (!scopeTeethSet.has(fdi)) continue;
-        if (isSkipped(fdi, 'SUP')) {
-          noteSkipBlocked(line, fdi, 'SUP');
-          continue;
-        }
-        const tooth = chartData[String(fdi)];
-        if (!tooth) continue;
-        if (NON_PROBABLE_TYPES.has(tooth.tooth_type)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'NON_PROBABLE_IGNORED',
-            severity: 'warning',
-            line,
-            tooth: fdi,
-            message: `${fdi} 为不可探诊牙型（${tooth.tooth_type}），已忽略 SUP 指令`,
-          });
-          continue;
-        }
-        if (rule.isClear) {
-          const sidesToClear = new Set(rule.sites.map((s) => s.side));
-          for (const side of sidesToClear) {
-            const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
-            if (mode === 'keep' && Array.isArray(tooth[field])) {
-              noteKeepSkipped(line, fdi, 'SUP');
-              continue;
-            }
-            assignedSupSides.add(`${fdi}.${side}`);
-            if (tooth[field] !== null) {
-              recordPatch(fdi, field, tooth[field], null, line);
-              tooth[field] = null;
-              affectedTeethSet.add(fdi);
-            }
-          }
-          continue;
-        }
-        if (rule.isAllNegative) {
-          const sidesToApply = new Set(rule.sites.map((s) => s.side));
-          let changed = false;
-          for (const side of sidesToApply) {
-            if (
-              rule.where &&
-              ![0, 1, 2].some((idx) =>
-                matchesWhere(tooth, rule.where, { side, index: idx as 0 | 1 | 2 }),
-              )
-            ) {
-              continue;
-            }
-            const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
-            const existing = normalizeBoolTriple(tooth[field]);
-            if (existing && mode === 'keep') {
-              if (existing.some(Boolean)) noteKeepSkipped(line, fdi, 'SUP');
-              continue;
-            }
-            const next: BoolTriple = [false, false, false];
-            recordPatch(fdi, field, existing ? [...existing] : null, next, line);
-            tooth[field] = next;
-            changed = true;
-          }
-          if (changed) affectedTeethSet.add(fdi);
-          continue;
-        }
-
-        const ops: FlagOp[] = rule.ops ?? [{ sites: rule.sites, plaque: [], value: true }];
-        let changed = false;
-        for (const op of ops) {
-          const touchedBySide = new Map<'buccal' | 'lingual', SiteCoord[]>();
-          for (const site of op.sites) {
-            if (!matchesWhere(tooth, rule.where, site)) continue;
-            const list = touchedBySide.get(site.side) ?? [];
-            list.push(site);
-            touchedBySide.set(site.side, list);
-          }
-          for (const [side, sideSites] of touchedBySide) {
-            const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
-            const existing = normalizeBoolTriple(tooth[field]);
-            const before = existing ? ([...existing] as BoolTriple) : null;
-            if (existing && mode === 'keep') {
-              const wouldChange = sideSites.some((s) => existing[s.index] !== op.value);
-              if (wouldChange) noteKeepSkipped(line, fdi, 'SUP');
-              continue;
-            }
-            const arr = (existing ? [...existing] : [false, false, false]) as BoolTriple;
-            for (const site of sideSites) arr[site.index] = op.value;
-            tooth[field] = arr;
-            recordPatch(fdi, field, before, [...arr], line);
-            changed = true;
-          }
-        }
-        if (changed) affectedTeethSet.add(fdi);
-      }
-    }
-  } else if (program.supRules.length > 0 || program.defaults.sup !== null || program.health.sup !== null) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'OUT_OF_SCOPE',
-      severity: 'warning',
-      line: 1,
-      message: '本次作用域未包含 SUP，溢脓指令已忽略',
-    });
-  }
-
-  // 8. Default fills (*_DEFAULT commands -> auto-fill B -> auto-fill A)
-  const fillEmptyDepthSites = (
-    fdi: number,
-    field: 'PD' | 'REC',
-    def: DslDefaultValue,
-    assigned: Set<string>,
-  ): number => {
-    if (isSkipped(fdi, field)) return 0;
-    const tooth = chartData[String(fdi)];
-    if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) return 0;
-    let filled = 0;
-    for (const side of ['buccal', 'lingual'] as const) {
-      const toothField: keyof ToothData =
-        field === 'PD'
-          ? side === 'buccal'
-            ? 'probing_depth_buccal'
-            : 'probing_depth_lingual'
-          : side === 'buccal'
-            ? 'recession_buccal'
-            : 'recession_lingual';
-      const arr = tooth[toothField] as [number | null, number | null, number | null];
-      for (const idx of [0, 1, 2] as const) {
-        const key = `${fdi}.${side}.${idx}`;
-        if (assigned.has(key)) continue;
-        if (arr[idx] != null) continue;
-        const val = resolveDefaultVal(def, fdi, field, side, idx);
-        if (val == null) continue;
-        arr[idx] = val;
-        recordPatch(fdi, toothField, null, val, 0, idx);
-        assigned.add(key);
-        filled += 1;
-      }
-    }
-    return filled;
-  };
-
-  const applyNonDepthDefaultsToTooth = (
-    fdi: number,
-    values: {
-      bop: boolean | null;
-      sup: boolean | null;
-      pi: boolean | null;
-      mob: number | null;
-      furc: number | null;
-      ktw: number | null;
-    },
-  ): number => {
-    const tooth = chartData[String(fdi)];
-    if (!tooth || tooth.tooth_type === 'missing') return 0;
-    const isProbable = !NON_PROBABLE_TYPES.has(tooth.tooth_type);
-    let count = 0;
-
-    if (values.bop !== null && scopeFieldsSet.has('BOP') && isProbable && !isSkipped(fdi, 'BOP')) {
-      for (const [side, field] of [
-        ['buccal', 'bleeding_buccal'],
-        ['lingual', 'bleeding_lingual'],
-      ] as const) {
-        if (assignedBopSides.has(`${fdi}.${side}`)) continue;
-        if (!Array.isArray(tooth[field])) {
-          const val: BoolTriple = [values.bop, values.bop, values.bop];
-          tooth[field] = val;
-          recordPatch(fdi, field, null, [...val], 0);
-          assignedBopSides.add(`${fdi}.${side}`);
-          count += 1;
-        }
-      }
-    }
-    if (values.sup !== null && scopeFieldsSet.has('SUP') && isProbable && !isSkipped(fdi, 'SUP')) {
-      for (const [side, field] of [
-        ['buccal', 'suppuration_buccal'],
-        ['lingual', 'suppuration_lingual'],
-      ] as const) {
-        if (assignedSupSides.has(`${fdi}.${side}`)) continue;
-        if (!Array.isArray(tooth[field])) {
-          const val: BoolTriple = [values.sup, values.sup, values.sup];
-          tooth[field] = val;
-          recordPatch(fdi, field, null, [...val], 0);
-          assignedSupSides.add(`${fdi}.${side}`);
-          count += 1;
-        }
-      }
-    }
-    if (values.pi !== null && scopeFieldsSet.has('PLQ') && isProbable && !isSkipped(fdi, 'PLQ')) {
-      const before = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
-      const next = [...before] as PlaqueQuad;
-      let changed = false;
-      for (let i = 0; i < 4; i += 1) {
-        if (assignedPiSites.has(`${fdi}.${i}`)) continue;
-        if (next[i] === null) {
-          next[i] = values.pi;
-          assignedPiSites.add(`${fdi}.${i}`);
-          changed = true;
-        }
-      }
-      if (changed) {
-        tooth.plaque = next;
-        recordPatch(fdi, 'plaque', before, [...next], 0);
-        count += 1;
-      }
-    }
-    if (
-      values.mob !== null &&
-      scopeFieldsSet.has('TM') &&
-      !isSkipped(fdi, 'TM') &&
-      !assignedMobTeeth.has(fdi) &&
-      tooth.mobility == null
-    ) {
-      tooth.mobility = values.mob;
-      recordPatch(fdi, 'mobility', null, values.mob, 0);
-      assignedMobTeeth.add(fdi);
-      count += 1;
-    }
-    if (
-      values.furc !== null &&
-      scopeFieldsSet.has('FI') &&
-      isProbable &&
-      tooth.tooth_type !== 'implant' &&
-      isMolar(fdi) &&
-      !isSkipped(fdi, 'FI')
-    ) {
-      if (!assignedFurcTargets.has(`${fdi}.B`) && !tooth.furcation_buccal) {
-        tooth.furcation_buccal = [values.furc];
-        recordPatch(fdi, 'furcation_buccal', null, [values.furc], 0);
-        assignedFurcTargets.add(`${fdi}.B`);
-        count += 1;
-      }
-      const lingualBlocked = isUpperMolar(fdi)
-        ? assignedFurcTargets.has(`${fdi}.L.0`) || assignedFurcTargets.has(`${fdi}.L.1`)
-        : assignedFurcTargets.has(`${fdi}.L.0`);
-      if (!tooth.furcation_lingual && !lingualBlocked) {
-        const nextL = isUpperMolar(fdi) ? [values.furc, values.furc] : [values.furc];
-        tooth.furcation_lingual = nextL;
-        recordPatch(fdi, 'furcation_lingual', null, [...nextL], 0);
-        assignedFurcTargets.add(`${fdi}.L.0`);
-        if (isUpperMolar(fdi)) assignedFurcTargets.add(`${fdi}.L.1`);
-        count += 1;
-      }
-    }
-    if (
-      values.ktw !== null &&
-      scopeFieldsSet.has('KTW') &&
-      isProbable &&
-      !isSkipped(fdi, 'KTW') &&
-      tooth.keratinized_tissue_width == null
-    ) {
-      tooth.keratinized_tissue_width = values.ktw;
-      recordPatch(fdi, 'keratinized_tissue_width', null, values.ktw, 0);
-      count += 1;
-    }
-    return count;
-  };
-
-  const mentionedFieldsByTooth = new Map<number, Set<PerioDslField>>();
-  const noteMentioned = (teeth: number[], field: PerioDslField) => {
-    if (!scopeFieldsSet.has(field)) return;
-    for (const fdi of teeth) {
-      if (!scopeTeethSet.has(fdi)) continue;
-      let fields = mentionedFieldsByTooth.get(fdi);
-      if (!fields) {
-        fields = new Set();
-        mentionedFieldsByTooth.set(fdi, fields);
-      }
-      fields.add(field);
-    }
-  };
-  for (const r of program.pdRules) noteMentioned(r.teeth, 'PD');
-  for (const r of program.recRules) noteMentioned(r.teeth, 'REC');
-  for (const r of program.bopRules) noteMentioned(r.teeth, 'BOP');
-  for (const r of program.plqRules) noteMentioned(r.teeth, 'PLQ');
-  for (const r of program.tmRules) noteMentioned(r.teeth, 'TM');
-  for (const r of program.fiRules) noteMentioned(r.teeth, 'FI');
-  for (const r of program.ktwRules) noteMentioned(r.teeth, 'KTW');
-  for (const r of program.supRules) noteMentioned(r.teeth, 'SUP');
-  for (const r of program.seqRules) noteMentioned(r.teeth, r.field);
-
-  const involvedFields = new Set<PerioDslField>();
-  for (const fields of mentionedFieldsByTooth.values()) {
-    for (const f of fields) involvedFields.add(f);
-  }
-  if (program.defaults.pd && scopeFieldsSet.has('PD')) involvedFields.add('PD');
-  if (program.defaults.gm && scopeFieldsSet.has('REC')) involvedFields.add('REC');
-
-  // Explicit *_DEFAULT commands (deterministic values always allowed in clinical mode).
-  let pdDefaultFilledSites = 0;
-  let gmDefaultFilledSites = 0;
-  let otherDefaultFilledCount = 0;
-
-  if (program.defaults.pd && scopeFieldsSet.has('PD')) {
-    for (const fdi of scopeTeethSet) {
-      const filled = fillEmptyDepthSites(fdi, 'PD', program.defaults.pd, assignedPdSites);
-      if (filled > 0) {
-        pdDefaultFilledSites += filled;
-        affectedTeethSet.add(fdi);
-      }
-    }
-  }
-  if (program.defaults.gm && scopeFieldsSet.has('REC')) {
-    for (const fdi of scopeTeethSet) {
-      const filled = fillEmptyDepthSites(fdi, 'REC', program.defaults.gm, assignedGmSites);
-      if (filled > 0) {
-        gmDefaultFilledSites += filled;
-        affectedTeethSet.add(fdi);
-      }
-    }
-  }
-  for (const fdi of scopeTeethSet) {
-    const filled = applyNonDepthDefaultsToTooth(fdi, {
-      bop: program.defaults.bop,
-      sup: program.defaults.sup,
-      pi: program.defaults.pi,
-      mob: program.defaults.mob,
-      furc: program.defaults.furc,
-      ktw: program.defaults.ktw,
-    });
-    if (filled > 0) {
-      otherDefaultFilledCount += filled;
-      affectedTeethSet.add(fdi);
-    }
-  }
-
-  // 8b. HEALTH / *_HEALTH presets (lower priority than explicit rules and *_DEFAULT, higher than auto-fill B/A).
-  const healthTeethSet = program.health.teeth
-    ? new Set(program.health.teeth.filter((fdi) => scopeTeethSet.has(fdi)))
-    : null;
-  const hasHealthDirective =
-    healthTeethSet !== null ||
-    program.health.pd !== null ||
-    program.health.gm !== null ||
-    program.health.bop !== null ||
-    program.health.sup !== null ||
-    program.health.pi !== null ||
-    program.health.mob !== null ||
-    program.health.furc !== null;
-
-  let healthPdFilledSites = 0;
-  let healthGmFilledSites = 0;
-  let healthOtherFilledCount = 0;
-
-  if (hasHealthDirective) {
-    const getDeterministicVal = (
-      def: DslDefaultValue,
-      side: 'buccal' | 'lingual',
-      idx: 0 | 1 | 2,
-    ): number | null => {
-      if (def.kind === 'exact') return def.value;
-      if (def.kind === 'triple') return def.values[idx];
-      if (def.kind === 'six') return side === 'buccal' ? def.buccal[idx] : def.lingual[idx];
-      return null;
     };
-
-    const effectiveHealthPd: DslDefaultValue | null =
-      program.health.pd ??
-      (healthTeethSet ? { kind: 'triple', values: [...HEALTH_DEFAULTS.pd] } : null);
-    const effectiveHealthGm: DslDefaultValue | null =
-      program.health.gm ??
-      (healthTeethSet ? { kind: 'triple', values: [...HEALTH_DEFAULTS.gm] } : null);
-
-    // Warn if both PD_HEALTH and GM_HEALTH are active and produce negative CAL at any site.
-    if (
-      effectiveHealthPd &&
-      effectiveHealthGm &&
-      scopeFieldsSet.has('PD') &&
-      scopeFieldsSet.has('REC')
-    ) {
-      let hasNegCal = false;
-      for (const side of ['buccal', 'lingual'] as const) {
-        for (const idx of [0, 1, 2] as const) {
-          const pdVal = getDeterministicVal(effectiveHealthPd, side, idx);
-          const gmVal = getDeterministicVal(effectiveHealthGm, side, idx);
-          if (pdVal != null && gmVal != null && pdVal + gmVal < 0) {
-            hasNegCal = true;
-            break;
-          }
-        }
-        if (hasNegCal) break;
-      }
-      if (hasNegCal) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'HEALTH_CAL_NEGATIVE',
-          severity: 'warning',
-          line: 1,
-          message: 'PD_HEALTH 与 GM_HEALTH 组合存在 CAL < 0 的位点（PD + GM < 0），请确认两者是否匹配',
-          hint: '默认健康基准为 PD_HEALTH: 3,2,3 与 GM_HEALTH: -3,-2,-3（CAL = 0）',
-        });
-      }
+    if (options.autoFillMentionedSites && touchedFields.has('PD')) {
+      for (const fdi of mentionedTeeth) fillPdForTooth(fdi);
     }
-
-    for (const fdi of scopeTeethSet) {
-      const inHealthGroup = healthTeethSet?.has(fdi) ?? false;
-      const toothPd =
-        program.health.pd ??
-        (inHealthGroup ? ({ kind: 'triple', values: [...HEALTH_DEFAULTS.pd] } as DslDefaultValue) : null);
-      const toothGm =
-        program.health.gm ??
-        (inHealthGroup ? ({ kind: 'triple', values: [...HEALTH_DEFAULTS.gm] } as DslDefaultValue) : null);
-
-      if (toothPd && scopeFieldsSet.has('PD')) {
-        const filled = fillEmptyDepthSites(fdi, 'PD', toothPd, assignedPdSites);
-        if (filled > 0) {
-          healthPdFilledSites += filled;
-          affectedTeethSet.add(fdi);
-        }
-      }
-      if (toothGm && scopeFieldsSet.has('REC')) {
-        const filled = fillEmptyDepthSites(fdi, 'REC', toothGm, assignedGmSites);
-        if (filled > 0) {
-          healthGmFilledSites += filled;
-          affectedTeethSet.add(fdi);
-        }
-      }
-
-      const filledOther = applyNonDepthDefaultsToTooth(fdi, {
-        bop: program.health.bop ?? (inHealthGroup ? HEALTH_DEFAULTS.bop : null),
-        sup: program.health.sup ?? (inHealthGroup ? HEALTH_DEFAULTS.sup : null),
-        pi: program.health.pi ?? (inHealthGroup ? HEALTH_DEFAULTS.pi : null),
-        mob: program.health.mob ?? (inHealthGroup ? HEALTH_DEFAULTS.mob : null),
-        furc: program.health.furc ?? (inHealthGroup ? HEALTH_DEFAULTS.furc : null),
-        ktw: null,
-      });
-      if (filledOther > 0) {
-        healthOtherFilledCount += filledOther;
-        affectedTeethSet.add(fdi);
+    if (options.autoFillUnmentionedTeeth) {
+      for (const fdi of ALL_FDI_TEETH) {
+        if (!mentionedTeeth.has(fdi)) fillPdForTooth(fdi);
       }
     }
   }
 
-  // Fallback PD auto-fill source for B/A:
-  // - Deterministic `options.defaultPdValue` when provided (clinical-safe).
-  // - Extension-provided fallback only when a random-capable extension is explicitly attached.
-  const autoFillPdDefault: DslDefaultValue | null =
-    options.defaultPdValue != null
-      ? { kind: 'exact', value: Math.min(PD_LIMITS.maxMm, Math.max(PD_LIMITS.minMm, Math.round(options.defaultPdValue))) }
-      : hasRandomCapableExt
-        ? {
-            kind: 'ext',
-            extensionId: extensions.find((e) => typeof e.resolveDepthValue === 'function')!.id,
-            payload: undefined,
-          }
-        : null;
+  // Build ChartPatchOp[] diff
+  const patches: ChartPatchOp[] = [];
+  const affectedSet = new Set<number>();
 
-  const enableAutoFillB =
-    options.autoFillMentionedSites ?? hasRandomCapableExt;
+  const pushPatch = (fdi: number, field: keyof ToothData, before: unknown, after: unknown, index?: number) => {
+    if (valuesEqual(before, after)) return;
+    const line = lineByCell.get(patchKey(fdi, field, index)) ?? lineByCell.get(patchKey(fdi, field)) ?? 0;
+    patches.push({ fdi, field, ...(index !== undefined ? { index } : {}), before, after, line });
+    affectedSet.add(fdi);
+  };
 
-  const autoFillPdBlocked = new Set([...assignedPdSites, ...deltaSkippedPdSites]);
-  let mentionedSitesFilled = 0;
-  if (enableAutoFillB) {
-    for (const [fdi, fields] of mentionedFieldsByTooth) {
-      const tooth = chartData[String(fdi)];
-      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
-      let filled = 0;
-      if (fields.has('PD') && autoFillPdDefault) {
-        filled += fillEmptyDepthSites(fdi, 'PD', autoFillPdDefault, autoFillPdBlocked);
-      }
-      if (filled > 0) {
-        mentionedSitesFilled += filled;
-        affectedTeethSet.add(fdi);
-      }
+  for (const fdi of ALL_FDI_TEETH) {
+    const key = String(fdi);
+    const b = baseChartSnapshot[key];
+    const a = chart[key];
+    if (!b || !a) continue;
+    pushPatch(fdi, 'tooth_type', b.tooth_type, a.tooth_type);
+    pushPatch(fdi, 'mobility', b.mobility ?? null, a.mobility ?? null);
+    pushPatch(fdi, 'keratinized_tissue_width', b.keratinized_tissue_width ?? null, a.keratinized_tissue_width ?? null);
+    for (const f of ['probing_depth_buccal', 'probing_depth_lingual', 'recession_buccal', 'recession_lingual'] as const) {
+      for (let i = 0; i < 3; i += 1) pushPatch(fdi, f, b[f][i] ?? null, a[f][i] ?? null, i);
     }
+    for (const f of ['bleeding_buccal', 'bleeding_lingual', 'suppuration_buccal', 'suppuration_lingual'] as const) {
+      pushPatch(fdi, f, b[f] ?? null, a[f] ?? null);
+    }
+    const bp = normalizePlaque(b.plaque);
+    const ap = normalizePlaque(a.plaque);
+    for (let i = 0; i < 4; i += 1) pushPatch(fdi, 'plaque', bp[i], ap[i], i);
+    pushPatch(fdi, 'furcation_buccal', b.furcation_buccal ?? null, a.furcation_buccal ?? null);
+    pushPatch(fdi, 'furcation_lingual', b.furcation_lingual ?? null, a.furcation_lingual ?? null);
   }
 
-  let unmentionedTeethFilled = 0;
-  if (options.autoFillUnmentionedTeeth === true && involvedFields.size > 0) {
-    for (const fdi of scopeTeethSet) {
-      if (mentionedFieldsByTooth.has(fdi)) continue;
-      const tooth = chartData[String(fdi)];
-      if (!tooth || NON_PROBABLE_TYPES.has(tooth.tooth_type)) continue;
-      if (!isToothEmpty(tooth)) continue;
-      let filled = 0;
-      if (involvedFields.has('PD') && autoFillPdDefault) {
-        filled += fillEmptyDepthSites(fdi, 'PD', autoFillPdDefault, autoFillPdBlocked);
-      }
-      if (filled > 0) {
-        unmentionedTeethFilled += 1;
-        affectedTeethSet.add(fdi);
-      }
-    }
+  if (patches.length > maxPatchOps) {
+    emit('INPUT_LIMIT_EXCEEDED', 'error', 1, 1, `生成补丁数（${patches.length}）超过上限（${maxPatchOps}），已拒绝提交`, {
+      expected: `<= ${maxPatchOps} patches`,
+      actual: `${patches.length} patches`,
+      fixSuggestion: '请拆分批量指令',
+    });
   }
+
+  const hasErrors = diagnostics.some((d) => d.severity === 'error');
+  const warnings = diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message);
 
   const summaryLines: string[] = [];
-  if (effectiveTeethList.length < ALL_FDI_TEETH.length) {
-    summaryLines.push(`作用域牙位：${effectiveTeethList.join(', ')}`);
-  }
-  if (effectiveFieldsList.length < ALL_PERIO_DSL_FIELDS.length) {
-    summaryLines.push(`作用域指数：${effectiveFieldsList.join(', ')}`);
-  }
-  const missingInScope = program.missingTeeth.flatMap((m) => m.teeth).filter((t) => scopeTeethSet.has(t));
-  if (missingInScope.length > 0 && scopeFieldsSet.has('TYPE')) {
-    summaryLines.push(`缺失牙：${[...new Set(missingInScope)].join(', ')}`);
-  }
-  if (scopeFieldsSet.has('PD') && program.pdRules.length > 0) {
-    summaryLines.push(`PD 规则：${program.pdRules.length} 条`);
-  }
-  if (program.defaults.pd && pdDefaultFilledSites > 0) {
-    summaryLines.push(`余牙位点 PD 默认填入：${pdDefaultFilledSites} 个位点`);
-  }
-  if (program.defaults.gm && gmDefaultFilledSites > 0) {
-    summaryLines.push(`余牙位点 GM 默认填入：${gmDefaultFilledSites} 个位点`);
-  }
-  if (otherDefaultFilledCount > 0) {
-    summaryLines.push(`其余指标默认填入：${otherDefaultFilledCount} 项`);
-  }
-  if (healthPdFilledSites > 0) {
-    summaryLines.push(`健康预设 PD 填入：${healthPdFilledSites} 个位点`);
-  }
-  if (healthGmFilledSites > 0) {
-    summaryLines.push(`健康预设 GM 填入：${healthGmFilledSites} 个位点`);
-  }
-  if (healthOtherFilledCount > 0) {
-    summaryLines.push(`健康预设其他指标：${healthOtherFilledCount} 项`);
-  }
-  if (mentionedSitesFilled > 0) {
-    summaryLines.push(`提及牙未提及位点：补填 ${mentionedSitesFilled} 个位点`);
-  }
-  if (unmentionedTeethFilled > 0) {
-    summaryLines.push(`未提及牙：${unmentionedTeethFilled} 颗（${[...involvedFields].join('/')}）`);
-  }
-  if (deltaAppliedSites > 0) {
-    summaryLines.push(`相对增减已应用 ${deltaAppliedSites} 个位点`);
-  }
-  if (deltaSkippedEmptySites > 0 && deltaAppliedSites === 0) {
-    summaryLines.push(`相对增减跳过 ${deltaSkippedEmptySites} 个未录入位点（无原值）`);
-  }
-  if (keepSkippedCount > 0) {
-    summaryLines.push(`按 @KEEP 保留原值：${keepSkippedCount} 处`);
+  if (hasErrors && atomic) {
+    summaryLines.push(`发现 ${diagnostics.filter((d) => d.severity === 'error').length} 处错误，已原子阻断整份提交`);
+  } else {
+    summaryLines.push(`更新 ${affectedSet.size} 颗牙，共 ${patches.length} 处变更`);
   }
   for (const ext of extensions) {
-    if (ext.formatSummary) {
-      summaryLines.push(...ext.formatSummary(extStates.get(ext.id)));
-    }
+    if (ext.formatSummary) summaryLines.push(...ext.formatSummary(extStates.get(ext.id)));
   }
-  const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
-  if (errorCount > 0) {
-    summaryLines.push(`跳过异常行/子句：${errorCount} 处`);
+
+  if (hasErrors && atomic) {
+    return {
+      applied: false,
+      chartData: cloneChartData(baseChartSnapshot),
+      meta: baseMeta,
+      ast,
+      patches: [],
+      blockedOps,
+      affectedTeeth: [],
+      effectiveScopeTeeth: [...scopeTeethSet],
+      effectiveScopeFields: [...scopeFieldsSet],
+      summaryLines,
+      warnings,
+      diagnostics,
+    };
   }
 
   return {
-    chartData,
-    program: { ...program, warnings: [...warnings], diagnostics: [...diagnostics] },
+    applied: true,
+    chartData: chart,
+    meta: resultMeta,
+    ast,
     patches,
-    affectedTeeth: [...affectedTeethSet].sort((a, b) => a - b),
-    effectiveScopeTeeth: effectiveTeethList,
-    effectiveScopeFields: effectiveFieldsList,
+    blockedOps,
+    affectedTeeth: [...affectedSet].sort((x, y) => x - y),
+    effectiveScopeTeeth: [...scopeTeethSet],
+    effectiveScopeFields: [...scopeFieldsSet],
     summaryLines,
     warnings,
     diagnostics,
   };
 }
+
+/** Alias kept for ergonomic migration across packages. */
+export const applyPerioRuleDsl = applyPerioDsl;

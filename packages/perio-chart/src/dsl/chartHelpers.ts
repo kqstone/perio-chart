@@ -46,7 +46,7 @@ export function resetToothField(tooth: ToothData, field: PerioDslField): void {
       tooth.probing_depth_buccal = [null, null, null];
       tooth.probing_depth_lingual = [null, null, null];
       break;
-    case 'REC':
+    case 'GM':
       tooth.recession_buccal = [null, null, null];
       tooth.recession_lingual = [null, null, null];
       break;
@@ -54,13 +54,13 @@ export function resetToothField(tooth: ToothData, field: PerioDslField): void {
       tooth.bleeding_buccal = null;
       tooth.bleeding_lingual = null;
       break;
-    case 'PLQ':
+    case 'PI':
       tooth.plaque = [null, null, null, null];
       break;
-    case 'TM':
+    case 'MOB':
       tooth.mobility = null;
       break;
-    case 'FI':
+    case 'FURC':
       tooth.furcation_buccal = null;
       tooth.furcation_lingual = null;
       break;
@@ -99,7 +99,7 @@ export function isToothEmpty(tooth: ToothData): boolean {
 
 /** True when every tooth is still at its blank default state. */
 export function isChartEmpty(chartData: ChartData): boolean {
-  const normalized = buildChartData(chartData);
+  const normalized = buildChartData(chartData, { legacyZeroBlank: false });
   return ALL_FDI_TEETH.every((fdi) => {
     const tooth = normalized[String(fdi)];
     return !tooth || (tooth.tooth_type === 'natural' && isToothEmpty(tooth));
@@ -115,7 +115,7 @@ export function extractChartTypeSummary(chartData?: ChartData): ChartTypeSummary
     crown: [],
   };
   if (!chartData) return summary;
-  const normalized = buildChartData(chartData);
+  const normalized = buildChartData(chartData, { legacyZeroBlank: false });
   for (const fdi of ALL_FDI_TEETH) {
     const tooth = normalized[String(fdi)];
     if (!tooth) continue;

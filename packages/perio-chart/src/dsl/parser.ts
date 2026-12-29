@@ -1,2491 +1,2613 @@
-import type { ToothType } from '../types';
 import {
-  ALL_FDI_TEETH,
   ALL_PERIO_DSL_FIELDS,
-  FIELD_DISPLAY_NAME,
+  ALLOWED_META_KEYS,
+  DEFAULT_DSL_LIMITS,
+  DSL_MAJOR_VERSION,
+  FORBIDDEN_META_PII_KEYS,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
-  HEALTH_DEFAULTS,
   KTW_LIMITS,
+  LEGACY_FIELD_ALIASES,
   MOB_LIMITS,
+  NORMAL_DEFAULTS,
   PD_LIMITS,
   TOOTH_GROUPS,
+  UNPERSISTED_META_KEYS,
   VALID_FDI_SET,
+  VALID_TOOTH_TYPES,
   normalizeGmValue,
+  type DslSeqDirection,
   type DslWriteMode,
   type PerioDslField,
+  type PerioMetricField,
 } from './constants';
+import {
+  type BoolSideAssignValue,
+  type DefaultAssignment,
+  type DefaultStmtNode,
+  type DslStatement,
+  type FurcAssignValue,
+  type FurcTarget,
+  type MetaStmtNode,
+  type MetricListEntry,
+  type MetricListStmtNode,
+  type ModeStmtNode,
+  type PerioDslAst,
+  type PiAssignValue,
+  type PresetNormalStmtNode,
+  type ScopeStmtNode,
+  type SeqStmtNode,
+  type SeqTokenValue,
+  type SeqToothEntry,
+  type SkipStmtNode,
+  type ToothAction,
+  type ToothStmtNode,
+} from './ast';
+import { lexPerioDsl, type LexToken } from './lexer';
 import type {
-  DefaultRules,
+  ChartMeta,
   DepthRuleValue,
+  DepthTripleValue,
   DslCompareOp,
-  DslDefaultValue,
+  DslDefaultDepthValue,
   DslDiagnostic,
+  DslDiagnosticCode,
   DslExtension,
+  DslParseMode,
   DslWhereClause,
   DslWhereCondition,
-  FlagOp,
-  HealthRules,
   ParseDslOptions,
-  ParsedDslProgram,
   SiteCoord,
 } from './types';
+import { ALL_PERIO_ITEMS, type PerioItem } from '../visibleItems';
 
-function pushDiagnostic(
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  diag: DslDiagnostic,
-): void {
-  diagnostics.push(diag);
-  if (diag.severity === 'error' || diag.severity === 'warning') {
-    warnings.push(diag.message);
-  }
-}
+const VALID_PERIO_ITEM_SET = new Set<string>(ALL_PERIO_ITEMS);
+const METRIC_FIELDS_SET = new Set<string>(['PD', 'GM', 'BOP', 'SUP', 'PI', 'MOB', 'FURC', 'KTW']);
+const DIRECTIONAL_SEQ_METRICS = new Set<PerioMetricField>(['PD', 'GM', 'BOP', 'SUP']);
 
-interface PreprocessedLine {
-  line: number;
-  text: string;
-}
-
-function preprocessLines(raw: string): PreprocessedLine[] {
-  const out: PreprocessedLine[] = [];
-  const rawLines = raw.split(/\r?\n/);
-
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const trimmedFence = rawLines[i].trim();
-    if (trimmedFence.startsWith('```')) continue;
-
-    const normalized = rawLines[i]
-      .replace(/[：]/g, ':')
-      .replace(/[，、]/g, ',')
-      .replace(/[；]/g, ';')
-      .replace(/[！]/g, '!')
-      .replace(/[＝]/g, '=')
-      .replace(/[＋]/g, '+')
-      .replace(/[－]/g, '-')
-      // Only convert range tildes between digits so ~s/~t/~adj stay intact.
-      .replace(/(\d)\s*[～~]\s*(?=-?\d)/g, '$1-')
-      .replace(/\s+#.*$/, '')
-      .trim();
-
-    if (normalized) {
-      out.push({ line: i + 1, text: normalized });
-    }
-  }
-  return out;
-}
-
-export const FIELD_ALIAS: Readonly<Record<string, PerioDslField>> = {
-  PD: 'PD',
-  PROBING: 'PD',
-  PROBING_DEPTH: 'PD',
-  REC: 'REC',
-  GM: 'REC',
-  GINGIVAL_MARGIN: 'REC',
-  RECESSION: 'REC',
-  BOP: 'BOP',
-  BLEEDING: 'BOP',
-  PLQ: 'PLQ',
-  PI: 'PLQ',
-  PLAQUE: 'PLQ',
-  PCR: 'PLQ',
-  TM: 'TM',
-  MOB: 'TM',
-  MOBILITY: 'TM',
-  FI: 'FI',
-  FURC: 'FI',
-  FURCATION: 'FI',
-  KTW: 'KTW',
-  KMW: 'KTW',
-  KERATINIZED: 'KTW',
-  SUP: 'SUP',
-  SUPPURATION: 'SUP',
-  TYPE: 'TYPE',
-  MISSING: 'TYPE',
+/** Canonical 6-site selector map (buccal [MB,BC,DB], lingual/palatal [ML,LC,DL]). */
+export const SITE_MAP: Readonly<Record<string, SiteCoord[]>> = {
+  MB: [{ side: 'buccal', index: 0 }],
+  BC: [{ side: 'buccal', index: 1 }],
+  DB: [{ side: 'buccal', index: 2 }],
+  ML: [{ side: 'lingual', index: 0 }],
+  MP: [{ side: 'lingual', index: 0 }],
+  LC: [{ side: 'lingual', index: 1 }],
+  PC: [{ side: 'lingual', index: 1 }],
+  DL: [{ side: 'lingual', index: 2 }],
+  DP: [{ side: 'lingual', index: 2 }],
+  B: [
+    { side: 'buccal', index: 0 },
+    { side: 'buccal', index: 1 },
+    { side: 'buccal', index: 2 },
+  ],
+  L: [
+    { side: 'lingual', index: 0 },
+    { side: 'lingual', index: 1 },
+    { side: 'lingual', index: 2 },
+  ],
+  P: [
+    { side: 'lingual', index: 0 },
+    { side: 'lingual', index: 1 },
+    { side: 'lingual', index: 2 },
+  ],
+  M: [
+    { side: 'buccal', index: 0 },
+    { side: 'lingual', index: 0 },
+  ],
+  D: [
+    { side: 'buccal', index: 2 },
+    { side: 'lingual', index: 2 },
+  ],
+  C: [
+    { side: 'buccal', index: 1 },
+    { side: 'lingual', index: 1 },
+  ],
+  MID: [
+    { side: 'buccal', index: 1 },
+    { side: 'lingual', index: 1 },
+  ],
+  PROX: [
+    { side: 'buccal', index: 0 },
+    { side: 'buccal', index: 2 },
+    { side: 'lingual', index: 0 },
+    { side: 'lingual', index: 2 },
+  ],
+  ALL: [
+    { side: 'buccal', index: 0 },
+    { side: 'buccal', index: 1 },
+    { side: 'buccal', index: 2 },
+    { side: 'lingual', index: 0 },
+    { side: 'lingual', index: 1 },
+    { side: 'lingual', index: 2 },
+  ],
 };
 
-const TOOTH_TYPE_MAP: Readonly<Record<string, ToothType>> = {
-  NATURAL: 'natural',
-  IMPLANT: 'implant',
-  CROWN: 'crown',
-  BRIDGE: 'bridge',
-  REMOVABLE: 'removable',
-  MISSING: 'missing',
-};
-
-const TOP_LEVEL_COMMANDS = new Set<string>([
-  'SCOPE_TEETH',
-  'SCOPE_FIELDS',
-  'MISSING',
-  'TYPE',
-  'PD_DEFAULT',
-  'GM_DEFAULT',
-  'REC_DEFAULT',
-  'BOP_DEFAULT',
-  'SUP_DEFAULT',
-  'PI_DEFAULT',
-  'PLQ_DEFAULT',
-  'MOB_DEFAULT',
-  'TM_DEFAULT',
-  'FURC_DEFAULT',
-  'FI_DEFAULT',
-  'KTW_DEFAULT',
-  'HEALTH',
-  'PD_HEALTH',
-  'GM_HEALTH',
-  'REC_HEALTH',
-  'BOP_HEALTH',
-  'SUP_HEALTH',
-  'PI_HEALTH',
-  'PLQ_HEALTH',
-  'MOB_HEALTH',
-  'TM_HEALTH',
-  'FURC_HEALTH',
-  'FI_HEALTH',
-  'SEQ',
-  'PD',
-  'REC',
-  'GM',
-  'BOP',
-  'PLQ',
-  'PI',
-  'PLAQUE',
-  'TM',
-  'MOB',
-  'FI',
-  'FURC',
-  'KTW',
-  'KMW',
-  'SUP',
-  'SUPPURATION',
-  'SKIP',
-]);
-
-const CLEAR_TOKENS = new Set<string>(['_', 'CLR', 'CLEAR', 'NULL']);
-
-function isClearToken(raw: string): boolean {
-  return CLEAR_TOKENS.has(raw.trim().toUpperCase());
-}
-
-function hasCmUnit(raw: string): boolean {
-  return /(?:cm|厘米|公分)/i.test(raw);
-}
-
-function looksLikeRandomOrRange(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (/~\s*(?:adj|s|t)\s*$/i.test(trimmed)) return true;
-  const withoutUnit = trimmed.replace(/~\s*(?:adj|s|t)\s*$/i, '').replace(/mm$/i, '').trim();
-  return /^-?\d+(?:\.\d+)?\s*-\s*-?\d+(?:\.\d+)?$/.test(withoutUnit);
-}
-
-function expandToothAtom(
-  atom: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  add: (fdi: number) => void,
-): void {
-  const token = atom.trim().toUpperCase();
-  if (!token) return;
-  if (token === '全口') {
-    ALL_FDI_TEETH.forEach(add);
-    return;
-  }
-  const group = TOOTH_GROUPS[token];
-  if (group) {
-    group.forEach(add);
-    return;
-  }
-  const rangeMatch = token.match(/^(\d{2})-(\d{2})$/);
-  if (rangeMatch) {
-    const start = Number(rangeMatch[1]);
-    const end = Number(rangeMatch[2]);
-    if (!VALID_FDI_SET.has(start) || !VALID_FDI_SET.has(end)) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'INVALID_TOOTH',
-        severity: 'error',
-        line,
-        message: `忽略无效牙位区间: ${token}`,
-        hint: 'FDI 牙位范围为 11-18, 21-28, 31-38, 41-48',
-      });
-      return;
-    }
-    const qStart = Math.floor(start / 10);
-    const qEnd = Math.floor(end / 10);
-    if (qStart !== qEnd) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'CROSS_QUADRANT_RANGE',
-        severity: 'error',
-        line,
-        message: `跨象限区间不可自动展开，已忽略: ${token}`,
-        hint: '请拆分为同象限区间，例如 11-17, 21-22',
-      });
-      return;
-    }
-    // Preserve direction for SEQ when user writes e.g. 18-11; normal sets iterate ascending.
-    const step = start <= end ? 1 : -1;
-    for (let fdi = start; step > 0 ? fdi <= end : fdi >= end; fdi += step) {
-      add(fdi);
-    }
-    return;
-  }
-  if (/^\d{2}$/.test(token)) {
-    const fdi = Number(token);
-    if (!VALID_FDI_SET.has(fdi)) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'INVALID_TOOTH',
-        severity: 'error',
-        line,
-        tooth: fdi,
-        message: `忽略无效牙位编号: ${fdi}`,
-        hint: 'FDI 牙位范围为 11-18, 21-28, 31-38, 41-48',
-      });
-      return;
-    }
-    add(fdi);
-    return;
-  }
-  pushDiagnostic(diagnostics, warnings, {
-    code: 'INVALID_TOOTH',
-    severity: 'error',
-    line,
-    message: `无法识别的牙位表达式: ${token}`,
-    hint: '可使用 FDI 牙位、同象限区间或语义组（如 ALL!WISDOM、MOLARS）',
-  });
-}
-
-function parseToothSpecInternal(
-  spec: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-): number[] {
-  const trimmed = spec.trim().toUpperCase();
-  if (!trimmed) return [];
-  if (trimmed === 'ALL' || trimmed === '全口') {
-    return [...ALL_FDI_TEETH];
-  }
-
-  const normalized = trimmed.replace(/\s*!\s*/g, '!');
-  const parts = normalized.split(/[\s/]+/).filter(Boolean);
-
-  const out: number[] = [];
-  const outSet = new Set<number>();
-  const addIncluded = (fdi: number) => {
-    if (!outSet.has(fdi)) {
-      outSet.add(fdi);
-      out.push(fdi);
-    }
-  };
-  const removeExcluded = (fdi: number) => {
-    if (outSet.has(fdi)) {
-      outSet.delete(fdi);
-      const idx = out.indexOf(fdi);
-      if (idx !== -1) out.splice(idx, 1);
-    }
-  };
-
-  let hadExclusion = false;
-
-  for (const part of parts) {
-    const cleanedPart = part.replace(/^,+|,+$/g, '');
-    if (!cleanedPart) continue;
-
-    if (cleanedPart.startsWith('!')) {
-      hadExclusion = true;
-      const exclSegments = cleanedPart.slice(1).split('!').filter(Boolean);
-      for (const seg of exclSegments) {
-        const inner = seg.replace(/^\(|\)$/g, '');
-        for (const atom of inner.split(',').filter(Boolean)) {
-          expandToothAtom(atom, diagnostics, warnings, line, removeExcluded);
-        }
-      }
-      continue;
-    }
-
-    if (cleanedPart.includes('!')) {
-      hadExclusion = true;
-      const [baseExpr, ...exclExprs] = cleanedPart.split('!');
-      const localList: number[] = [];
-      const localSet = new Set<number>();
-      for (const atom of baseExpr.split(',').filter(Boolean)) {
-        expandToothAtom(atom, diagnostics, warnings, line, (fdi) => {
-          if (!localSet.has(fdi)) {
-            localSet.add(fdi);
-            localList.push(fdi);
-          }
-        });
-      }
-      for (const excl of exclExprs) {
-        const inner = excl.replace(/^\(|\)$/g, '');
-        for (const atom of inner.split(',').filter(Boolean)) {
-          expandToothAtom(atom, diagnostics, warnings, line, (fdi) => {
-            localSet.delete(fdi);
-          });
-        }
-      }
-      for (const fdi of localList) {
-        if (localSet.has(fdi)) addIncluded(fdi);
-      }
-      continue;
-    }
-
-    for (const atom of cleanedPart.split(',').filter(Boolean)) {
-      expandToothAtom(atom, diagnostics, warnings, line, addIncluded);
-    }
-  }
-
-  if (hadExclusion && out.length === 0) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'EMPTY_TOOTH_SET',
-      severity: 'warning',
-      line,
-      message: `牙位表达式排除后为空: ${spec.trim()}`,
-    });
-  }
-
-  return out;
-}
-
-export function parseToothSpec(spec: string, warnings: string[]): number[] {
-  const diagnostics: DslDiagnostic[] = [];
-  return parseToothSpecInternal(spec, diagnostics, warnings, 1);
-}
-
-function parseFieldScopeSpecInternal(
-  spec: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-): PerioDslField[] {
-  const upper = spec.trim().toUpperCase();
-  if (!upper || upper === 'ALL' || upper === '全部') {
-    return [...ALL_PERIO_DSL_FIELDS];
-  }
-  const fields: PerioDslField[] = [];
-  const seen = new Set<PerioDslField>();
-  for (const token of upper.split(/[\s,/]+/).filter(Boolean)) {
-    const mapped = FIELD_ALIAS[token];
-    if (!mapped) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'UNKNOWN_FIELD',
-        severity: 'warning',
-        line,
-        message: `忽略未知指数作用域: ${token}`,
-        hint: `允许值: ${ALL_PERIO_DSL_FIELDS.map((f) => FIELD_DISPLAY_NAME[f]).join(', ')}`,
-      });
-      continue;
-    }
-    if (!seen.has(mapped)) {
-      seen.add(mapped);
-      fields.push(mapped);
-    }
-  }
-  return fields;
-}
-
-export function parseFieldScopeSpec(spec: string, warnings: string[]): PerioDslField[] {
-  const diagnostics: DslDiagnostic[] = [];
-  return parseFieldScopeSpecInternal(spec, diagnostics, warnings, 1);
-}
-
-export const SITE_MAP: Readonly<Record<string, { sites: SiteCoord[]; plaque: Array<0 | 1 | 2 | 3> }>> = {
-  PROX: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'buccal', index: 2 },
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [0, 2],
-  },
-  PROXIMAL: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'buccal', index: 2 },
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [0, 2],
-  },
-  ALL: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'buccal', index: 1 },
-      { side: 'buccal', index: 2 },
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 1 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [0, 1, 2, 3],
-  },
-  B: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'buccal', index: 1 },
-      { side: 'buccal', index: 2 },
-    ],
-    plaque: [0, 1, 2],
-  },
-  BUCCAL: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'buccal', index: 1 },
-      { side: 'buccal', index: 2 },
-    ],
-    plaque: [0, 1, 2],
-  },
-  L: {
-    sites: [
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 1 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [3],
-  },
-  P: {
-    sites: [
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 1 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [3],
-  },
-  LINGUAL: {
-    sites: [
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 1 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [3],
-  },
-  PALATAL: {
-    sites: [
-      { side: 'lingual', index: 0 },
-      { side: 'lingual', index: 1 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [3],
-  },
-  M: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'lingual', index: 0 },
-    ],
-    plaque: [0],
-  },
-  MESIAL: {
-    sites: [
-      { side: 'buccal', index: 0 },
-      { side: 'lingual', index: 0 },
-    ],
-    plaque: [0],
-  },
-  D: {
-    sites: [
-      { side: 'buccal', index: 2 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [2],
-  },
-  DISTAL: {
-    sites: [
-      { side: 'buccal', index: 2 },
-      { side: 'lingual', index: 2 },
-    ],
-    plaque: [2],
-  },
-  MID: {
-    sites: [
-      { side: 'buccal', index: 1 },
-      { side: 'lingual', index: 1 },
-    ],
-    plaque: [1, 3],
-  },
-  MB: { sites: [{ side: 'buccal', index: 0 }], plaque: [0] },
-  BM: { sites: [{ side: 'buccal', index: 0 }], plaque: [0] },
-  B_MID: { sites: [{ side: 'buccal', index: 1 }], plaque: [1] },
-  BMID: { sites: [{ side: 'buccal', index: 1 }], plaque: [1] },
-  DB: { sites: [{ side: 'buccal', index: 2 }], plaque: [2] },
-  BD: { sites: [{ side: 'buccal', index: 2 }], plaque: [2] },
-  ML: { sites: [{ side: 'lingual', index: 0 }], plaque: [0] },
-  LM: { sites: [{ side: 'lingual', index: 0 }], plaque: [0] },
-  MP: { sites: [{ side: 'lingual', index: 0 }], plaque: [0] },
-  L_MID: { sites: [{ side: 'lingual', index: 1 }], plaque: [3] },
-  LMID: { sites: [{ side: 'lingual', index: 1 }], plaque: [3] },
-  P_MID: { sites: [{ side: 'lingual', index: 1 }], plaque: [3] },
-  DL: { sites: [{ side: 'lingual', index: 2 }], plaque: [2] },
-  LD: { sites: [{ side: 'lingual', index: 2 }], plaque: [2] },
-  DP: { sites: [{ side: 'lingual', index: 2 }], plaque: [2] },
-};
-
-function parseSiteSpecInternal(
-  spec: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): { sites: SiteCoord[]; plaque: Array<0 | 1 | 2 | 3>; validCount: number } {
-  const upper = spec.trim().toUpperCase();
-  if (!upper) {
-    return { ...SITE_MAP.ALL, validCount: 1 };
-  }
-  const sites: SiteCoord[] = [];
-  const siteSeen = new Set<string>();
-  const plaque = new Set<0 | 1 | 2 | 3>();
-  let validCount = 0;
-
-  for (const token of upper.split(/[\s,]+/).filter(Boolean)) {
-    const entry = SITE_MAP[token];
-    if (!entry) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'UNKNOWN_SITE',
-        severity: 'warning',
-        line,
-        tooth,
-        message: `未识别位点关键词 "${token}"，已跳过`,
-        hint: '常用位点: ALL, PROX, B, L, M, D, MB, B_MID, DB, ML, L_MID, DL',
-      });
-      continue;
-    }
-    validCount += 1;
-    for (const s of entry.sites) {
-      const key = `${s.side}.${s.index}`;
-      if (!siteSeen.has(key)) {
-        siteSeen.add(key);
-        sites.push(s);
-      }
-    }
-    for (const p of entry.plaque) plaque.add(p);
-  }
-
-  return {
-    sites: sites.length > 0 ? sites : SITE_MAP.ALL.sites,
-    plaque: plaque.size > 0 ? [...plaque] : SITE_MAP.ALL.plaque,
-    validCount,
-  };
-}
-
-function parseValidatedMmNumber(
-  rawToken: string,
-  field: 'PD' | 'REC',
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): number | null {
-  const trimmed = rawToken.trim();
-  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `无法解析数值 "${rawToken}"`,
-    });
-    return null;
-  }
-
-  const rawNum = Number(trimmed);
-  if (!Number.isFinite(rawNum)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `无效数值 "${rawToken}"`,
-    });
-    return null;
-  }
-
-  const isDecimal = trimmed.includes('.');
-  const rounded = isDecimal ? Math.round(rawNum) : rawNum;
-  const val = rounded === 0 ? 0 : rounded;
-
-  const minAllowed = field === 'REC' ? GM_SIGN_CONTRACT.minMm : PD_LIMITS.minMm;
-  const maxAllowed = field === 'REC' ? GM_SIGN_CONTRACT.maxMm : PD_LIMITS.maxMm;
-
-  // Per-field glued digits guard (e.g. "34" or "345" for PD/GM > maxAllowed).
-  if (/^\d{2,}$/.test(trimmed) && rawNum > maxAllowed) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'GLUED_DIGITS_BLOCKED',
-      severity: 'error',
-      line,
-      tooth,
-      message: `${field === 'REC' ? 'GM' : 'PD'} 数值 ${trimmed} 超出合理范围，疑似数字粘连已拦截`,
-      hint: '若是多位点连续数值（如 3,4），请用逗号分隔',
-    });
-    return null;
-  }
-
-  if (val < minAllowed || val > maxAllowed) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'VALUE_OUT_OF_RANGE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `${field === 'REC' ? 'GM' : 'PD'} 数值 ${trimmed} 超出允许范围 [${minAllowed}, ${maxAllowed}]，已拦截`,
-      hint: `请输入 ${minAllowed} 至 ${maxAllowed} mm 之间的数值`,
-    });
-    return null;
-  }
-
-  if (isDecimal) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'DECIMAL_ROUNDED',
-      severity: 'warning',
-      line,
-      tooth,
-      message: `小数 ${trimmed} 已四舍五入为 ${val}`,
-    });
-  }
-
-  return field === 'REC' ? normalizeGmValue(val) : val;
-}
-
-function parseValidatedGrade(
-  rawValue: string,
-  cmdLabel: 'TM' | 'FI',
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): { kind: 'clear' } | { kind: 'grade'; grade: number } | null {
-  const trimmed = rawValue.trim();
-  if (isClearToken(trimmed)) return { kind: 'clear' };
-  if (hasCmUnit(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'CM_SCALE_BLOCKED',
-      severity: 'error',
-      line,
-      tooth,
-      message: `${cmdLabel} 不接受厘米单位 "${trimmed}"，已拦截`,
-    });
-    return null;
-  }
-  const limits = cmdLabel === 'FI' ? FURC_LIMITS : MOB_LIMITS;
-  if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `无法解析 ${cmdLabel} 分度 "${trimmed}"`,
-      hint: `允许值: ${limits.min}~${limits.max} 或 _ / CLR 置空`,
-    });
-    return null;
-  }
-  const rawNum = Number(trimmed);
-  const isDecimal = trimmed.includes('.');
-  const grade = isDecimal ? Math.round(rawNum) : rawNum;
-  if (grade < limits.min || grade > limits.max) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'VALUE_OUT_OF_RANGE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `${cmdLabel} 分度 ${trimmed} 超出允许范围 [${limits.min}, ${limits.max}]，已拦截`,
-    });
-    return null;
-  }
-  if (isDecimal) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'DECIMAL_ROUNDED',
-      severity: 'warning',
-      line,
-      tooth,
-      message: `${cmdLabel} 小数 ${trimmed} 已四舍五入为 ${grade}`,
-    });
-  }
-  return { kind: 'grade', grade: grade === 0 ? 0 : grade };
-}
-
-function parseBoolDefault(raw: string): boolean | null {
-  const u = raw.trim().toUpperCase();
-  if (u === '+' || u === 'TRUE' || u === '1' || u === 'POS' || u === 'YES') return true;
-  if (u === '-' || u === 'FALSE' || u === '0' || u === 'NEG' || u === 'NONE' || u === 'NO') return false;
-  return null;
-}
-
-function parseSequenceItem(
-  token: string,
-  field: 'PD' | 'REC',
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): { ok: true; value: number | null } | { ok: false } {
-  const cleaned = token.trim().replace(/mm$/i, '').trim();
-  if (isClearToken(cleaned)) return { ok: true, value: null };
-  const num = parseValidatedMmNumber(cleaned, field, diagnostics, warnings, line, tooth);
-  if (num == null) return { ok: false };
-  return { ok: true, value: num };
-}
-
-function emitRandomDisabled(
-  raw: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): void {
-  pushDiagnostic(diagnostics, warnings, {
-    code: 'RANDOM_DISABLED_IN_CLINICAL',
-    severity: 'error',
-    line,
-    tooth,
-    message: `临床模式禁用区间随机与 ~s/~t/~adj: "${raw.trim()}"`,
-    hint: '请输入确定数值（如 3 或 PD_DEFAULT: 2）；如需随机功能请显式接入 random 扩展',
-  });
-}
-
-function parseDepthValue(
-  rawValue: string,
-  siteToken: string,
-  field: 'PD' | 'REC',
-  extensions: readonly DslExtension[],
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): DepthRuleValue | null {
-  const trimmed = rawValue.trim();
-  if (isClearToken(trimmed)) return { kind: 'clear' };
-  if (hasCmUnit(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'CM_SCALE_BLOCKED',
-      severity: 'error',
-      line,
-      tooth,
-      message: `${field === 'REC' ? 'GM' : 'PD'} 检测到厘米单位 "${trimmed}"，已拦截`,
-      hint: '牙周检查单位为毫米（mm），请确认是否误写为厘米',
-    });
-    return null;
-  }
-
-  // Allow opt-in extensions (e.g. random range / ~s / ~t / ~adj) to claim the value.
-  for (const ext of extensions) {
-    if (!ext.parseDepthValue) continue;
-    const res = ext.parseDepthValue({
-      raw: trimmed,
-      field,
-      line,
-      tooth,
-      emitDiagnostic: (d) => pushDiagnostic(diagnostics, warnings, d),
-    });
-    if (res.handled) return res.value;
-  }
-
-  // Clinical mode: reject ranges and random suffixes explicitly.
-  if (looksLikeRandomOrRange(trimmed)) {
-    emitRandomDisabled(trimmed, diagnostics, warnings, line, tooth);
-    return null;
-  }
-
-  const cleaned = trimmed.replace(/mm$/i, '').trim();
-
-  // Six-site sequence: "6,3,5/5,3,6" or "4,_,5/3,0,_"
-  if (cleaned.includes('/')) {
-    const halves = cleaned.split('/').map((part) => part.trim());
-    if (halves.length === 2) {
-      const bParts = halves[0].split(/[\s,]+/).filter(Boolean);
-      const lParts = halves[1].split(/[\s,]+/).filter(Boolean);
-      if (bParts.length === 3 && lParts.length === 3) {
-        const buccal: Array<number | null> = [];
-        const lingual: Array<number | null> = [];
-        for (const p of bParts) {
-          const parsed = parseSequenceItem(p, field, diagnostics, warnings, line, tooth);
-          if (!parsed.ok) return null;
-          buccal.push(parsed.value);
-        }
-        for (const p of lParts) {
-          const parsed = parseSequenceItem(p, field, diagnostics, warnings, line, tooth);
-          if (!parsed.ok) return null;
-          lingual.push(parsed.value);
-        }
-        return {
-          kind: 'six',
-          buccal: buccal as [number | null, number | null, number | null],
-          lingual: lingual as [number | null, number | null, number | null],
-        };
-      }
-    }
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `无法解析六位点序列 "${rawValue}"`,
-      hint: '六位点格式为 颊3点/舌3点，例如 4,3,5/5,3,4',
-    });
-    return null;
-  }
-
-  // Three-site sequence for B or L
-  const tripleParts = cleaned.split(/[\s,]+/).filter(Boolean);
-  if (tripleParts.length === 3 && tripleParts.every((p) => isClearToken(p) || /^-?\d+(?:\.\d+)?$/.test(p))) {
-    const sideUpper = siteToken.trim().toUpperCase();
-    const side: 'buccal' | 'lingual' =
-      sideUpper === 'L' || sideUpper === 'P' || sideUpper === 'LINGUAL' || sideUpper === 'PALATAL'
-        ? 'lingual'
-        : 'buccal';
-    const values: Array<number | null> = [];
-    for (const p of tripleParts) {
-      const parsed = parseSequenceItem(p, field, diagnostics, warnings, line, tooth);
-      if (!parsed.ok) return null;
-      values.push(parsed.value);
-    }
-    return {
-      kind: 'triple',
-      side,
-      values: values as [number | null, number | null, number | null],
-    };
-  }
-
-  if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
-    const val = parseValidatedMmNumber(cleaned, field, diagnostics, warnings, line, tooth);
-    if (val == null) return null;
-    return { kind: 'exact', value: val };
-  }
-
-  pushDiagnostic(diagnostics, warnings, {
-    code: 'INVALID_VALUE',
-    severity: 'error',
-    line,
-    tooth,
-    message: `无法解析数值 "${rawValue}"`,
-    hint: '临床模式支持单值、3/6位点序列或 _ / CLR 置空',
-  });
-  return null;
-}
-
-function parseDeltaValue(
-  rawValue: string,
-  sign: 1 | -1,
-  field: 'PD' | 'REC',
-  extensions: readonly DslExtension[],
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-): DepthRuleValue | null {
-  const trimmed = rawValue.trim();
-  if (hasCmUnit(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'CM_SCALE_BLOCKED',
-      severity: 'error',
-      line,
-      tooth,
-      message: `${field === 'REC' ? 'GM' : 'PD'} 检测到厘米单位 "${trimmed}"，已拦截`,
-      hint: '牙周检查单位为毫米（mm），请确认是否误写为厘米',
-    });
-    return null;
-  }
-
-  for (const ext of extensions) {
-    if (!ext.parseDeltaValue) continue;
-    const res = ext.parseDeltaValue({
-      raw: trimmed,
-      sign,
-      field,
-      line,
-      tooth,
-      emitDiagnostic: (d) => pushDiagnostic(diagnostics, warnings, d),
-    });
-    if (res.handled) return res.value;
-  }
-
-  if (looksLikeRandomOrRange(trimmed)) {
-    emitRandomDisabled(trimmed, diagnostics, warnings, line, tooth);
-    return null;
-  }
-
-  const cleaned = trimmed.replace(/mm$/i, '').trim();
-  if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `无法解析相对增减量 "${trimmed}"`,
-      hint: '示例: PD: 11 ALL -= 1 或 PD: 11 ALL += 2',
-    });
-    return null;
-  }
-  const num = parseValidatedMmNumber(cleaned, field, diagnostics, warnings, line, tooth);
-  if (num == null) return null;
-  if (num < 0) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      tooth,
-      message: `相对增减量不能为负数 "${trimmed}"，方向由 += / -= 决定`,
-      hint: '示例: PD: 11 ALL -= 1',
-    });
-    return null;
-  }
-  return { kind: 'delta', sign, amount: num };
-}
-
-function parseDefaultDepthValue(
-  rawValue: string,
-  field: 'PD' | 'REC',
-  extensions: readonly DslExtension[],
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-): DslDefaultValue | null {
-  const trimmed = rawValue.trim();
-  if (hasCmUnit(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'CM_SCALE_BLOCKED',
-      severity: 'error',
-      line,
-      message: `${field === 'REC' ? 'GM' : 'PD'}_DEFAULT 检测到厘米单位 "${trimmed}"，已拦截`,
-      hint: '牙周检查单位为毫米（mm）',
-    });
-    return null;
-  }
-
-  for (const ext of extensions) {
-    if (!ext.parseDefaultRange) continue;
-    const res = ext.parseDefaultRange({
-      raw: trimmed,
-      field,
-      line,
-      emitDiagnostic: (d) => pushDiagnostic(diagnostics, warnings, d),
-    });
-    if (res.handled) return res.value;
-  }
-
-  if (looksLikeRandomOrRange(trimmed)) {
-    emitRandomDisabled(trimmed, diagnostics, warnings, line);
-    return null;
-  }
-
-  const cleaned = trimmed.replace(/mm$/i, '').trim();
-  if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
-    const val = parseValidatedMmNumber(cleaned, field, diagnostics, warnings, line);
-    if (val == null) return null;
-    return { kind: 'exact', value: val };
-  }
-
-  pushDiagnostic(diagnostics, warnings, {
-    code: 'INVALID_VALUE',
-    severity: 'error',
-    line,
-    message: `无效的 ${field === 'REC' ? 'GM' : 'PD'}_DEFAULT 值: ${rawValue}`,
-    hint: `临床模式支持确定性整数，如 ${field === 'REC' ? 'GM_DEFAULT: 0' : 'PD_DEFAULT: 2'}`,
-  });
-  return null;
-}
-
-function parseHealthDepthValue(
-  rawValue: string,
-  field: 'PD' | 'REC',
-  extensions: readonly DslExtension[],
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-): DslDefaultValue | null {
-  const trimmed = rawValue.trim();
-  if (!trimmed) {
-    return {
-      kind: 'triple',
-      values: field === 'REC' ? [...HEALTH_DEFAULTS.gm] : [...HEALTH_DEFAULTS.pd],
-    };
-  }
-  const label = field === 'REC' ? 'GM_HEALTH' : 'PD_HEALTH';
-  if (hasCmUnit(trimmed)) {
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'CM_SCALE_BLOCKED',
-      severity: 'error',
-      line,
-      message: `${label} 检测到厘米单位 "${trimmed}"，已拦截`,
-      hint: '牙周检查单位为毫米（mm）',
-    });
-    return null;
-  }
-
-  const cleaned = trimmed.replace(/mm$/i, '').trim();
-
-  // Six-site form: "3,2,3/3,2,3" or "-3,-2,-3/-3,-2,-3"
-  if (cleaned.includes('/')) {
-    const halves = cleaned.split('/').map((part) => part.trim());
-    if (halves.length === 2) {
-      const bParts = halves[0].split(/[\s,]+/).filter(Boolean);
-      const lParts = halves[1].split(/[\s,]+/).filter(Boolean);
-      if (bParts.length === 3 && lParts.length === 3) {
-        const buccal: number[] = [];
-        const lingual: number[] = [];
-        for (const p of bParts) {
-          if (isClearToken(p)) {
-            pushDiagnostic(diagnostics, warnings, {
-              code: 'INVALID_VALUE',
-              severity: 'error',
-              line,
-              message: `${label} 不支持置空符 "${p}"`,
-              hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3' : '3,2,3'}`,
-            });
-            return null;
-          }
-          const num = parseValidatedMmNumber(p, field, diagnostics, warnings, line);
-          if (num == null) return null;
-          buccal.push(num);
-        }
-        for (const p of lParts) {
-          if (isClearToken(p)) {
-            pushDiagnostic(diagnostics, warnings, {
-              code: 'INVALID_VALUE',
-              severity: 'error',
-              line,
-              message: `${label} 不支持置空符 "${p}"`,
-              hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3' : '3,2,3'}`,
-            });
-            return null;
-          }
-          const num = parseValidatedMmNumber(p, field, diagnostics, warnings, line);
-          if (num == null) return null;
-          lingual.push(num);
-        }
-        return {
-          kind: 'six',
-          buccal: buccal as [number, number, number],
-          lingual: lingual as [number, number, number],
-        };
-      }
-    }
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
-      severity: 'error',
-      line,
-      message: `无法解析 ${label} 六位点序列 "${rawValue}"`,
-      hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3/-3,-2,-3' : '3,2,3/3,2,3'}`,
-    });
-    return null;
-  }
-
-  // Three-site triple: "3,2,3" or "-3,-2,-3"
-  const tripleParts = cleaned.split(/[\s,]+/).filter(Boolean);
-  if (tripleParts.length === 3 && !looksLikeRandomOrRange(cleaned)) {
-    const values: number[] = [];
-    for (const p of tripleParts) {
-      if (isClearToken(p)) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'INVALID_VALUE',
-          severity: 'error',
-          line,
-          message: `${label} 不支持置空符 "${p}"`,
-          hint: `示例: ${label}: ${field === 'REC' ? '-3,-2,-3' : '3,2,3'}`,
-        });
-        return null;
-      }
-      const num = parseValidatedMmNumber(p, field, diagnostics, warnings, line);
-      if (num == null) return null;
-      values.push(num);
-    }
-    return {
-      kind: 'triple',
-      values: values as [number, number, number],
-    };
-  }
-
-  return parseDefaultDepthValue(rawValue, field, extensions, diagnostics, warnings, line);
-}
-
-function splitDeltaOperator(text: string): { lhs: string; sign: 1 | -1; rhs: string } | null {
-  const match = text.match(/^(.*?)\s*(\+=|-=)\s*(.+)$/);
-  if (!match) return null;
-  return { lhs: match[1].trim(), sign: match[2] === '+=' ? 1 : -1, rhs: match[3].trim() };
-}
-
-function extractWhereClause(
-  text: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-): { body: string; where?: DslWhereClause } {
-  const whereMatch = text.match(/^(.*?)\s+WHERE\s+(.+)$/i);
-  if (!whereMatch) return { body: text };
-  // Handle `PD: ALL WHERE PD>=4 = +` vs `PD: ALL = 5 WHERE PD>=4`
-  const before = whereMatch[1].trim();
-  const afterWhere = whereMatch[2].trim();
-
-  // If `=` follows the condition (e.g. `BOP: ALL WHERE PD>=4 = +`), keep RHS outside WHERE.
-  let condPart = afterWhere;
-  let trailingRhs = '';
-  const eqAfterMatch = afterWhere.match(/^(.+?)\s+(?<![<>!=])(\+=|-=|=(?!=))\s*(.+)$/);
-  if (eqAfterMatch) {
-    condPart = eqAfterMatch[1].trim();
-    trailingRhs = ` ${eqAfterMatch[2]} ${eqAfterMatch[3].trim()}`;
-  }
-
-  const rawConds = condPart
-    .split(/\s+(?:AND|&&)\s+/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const conditions: DslWhereCondition[] = [];
-
-  for (const cond of rawConds) {
-    const m = cond.match(/^(PD|GM|REC|KTW|KMW|MOB|TM|FURC|FI|BOP|SUP|PI|PLQ)\s*(>=|<=|!=|==|=|>|<)\s*(.+)$/i);
-    if (!m) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'WHERE_INVALID',
-        severity: 'error',
-        line,
-        message: `无法解析 WHERE 条件: "${cond}"`,
-        hint: '示例: WHERE PD>=4 或 WHERE PD>=5 AND BOP==+',
-      });
-      return { body: `${before}${trailingRhs}` };
-    }
-    const rawField = m[1].toUpperCase();
-    const mappedField =
-      rawField === 'REC'
-        ? 'GM'
-        : rawField === 'KMW'
-          ? 'KTW'
-          : rawField === 'TM'
-            ? 'MOB'
-            : rawField === 'FI'
-              ? 'FURC'
-              : rawField === 'PLQ'
-                ? 'PI'
-                : (rawField as DslWhereCondition['field']);
-    const op: DslCompareOp = m[2] === '=' ? '==' : (m[2] as DslCompareOp);
-    const valStr = m[3].trim();
-
-    if (mappedField === 'BOP' || mappedField === 'SUP' || mappedField === 'PI') {
-      const boolVal = parseBoolDefault(valStr);
-      if (boolVal === null) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'WHERE_INVALID',
-          severity: 'error',
-          line,
-          message: `WHERE 布尔字段 ${mappedField} 值无效: "${valStr}"`,
-        });
-        return { body: `${before}${trailingRhs}` };
-      }
-      conditions.push({ field: mappedField, op, value: boolVal });
-    } else {
-      if (!/^-?\d+(?:\.\d+)?$/.test(valStr)) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'WHERE_INVALID',
-          severity: 'error',
-          line,
-          message: `WHERE 数值字段 ${mappedField} 值无效: "${valStr}"`,
-        });
-        return { body: `${before}${trailingRhs}` };
-      }
-      conditions.push({ field: mappedField, op, value: Number(valStr) });
-    }
-  }
-
-  return {
-    body: `${before}${trailingRhs}`,
-    where: conditions.length > 0 ? { conditions } : undefined,
-  };
-}
-
-function splitTargetAndSites(lhs: string): { toothSpec: string; siteSpec: string } {
-  const tokens = lhs.trim().split(/\s+/).filter(Boolean);
-  if (tokens.length <= 1) return { toothSpec: lhs.trim(), siteSpec: 'ALL' };
-  const last = tokens[tokens.length - 1].toUpperCase();
-  const isSiteList = last.split(',').every((part) => Boolean(SITE_MAP[part]));
-  if (isSiteList) {
-    return {
-      toothSpec: tokens.slice(0, -1).join(' '),
-      siteSpec: last,
-    };
-  }
-  return { toothSpec: lhs.trim(), siteSpec: 'ALL' };
-}
-
-const PLAQUE_SIGNED_MAP: Readonly<Record<string, Array<0 | 1 | 2 | 3>>> = {
+const PI_SITE_MAP: Readonly<Record<string, Array<0 | 1 | 2 | 3>>> = {
   M: [0],
-  MESIAL: [0],
   B: [1],
-  BUCCAL: [1],
-  B_MID: [1],
-  BMID: [1],
   D: [2],
-  DISTAL: [2],
   L: [3],
   P: [3],
-  LINGUAL: [3],
-  PALATAL: [3],
-  L_MID: [3],
-  LMID: [3],
-  P_MID: [3],
-  MB: [0],
-  BM: [0],
-  ML: [0],
-  LM: [0],
-  MP: [0],
-  DB: [2],
-  BD: [2],
-  DL: [2],
-  LD: [2],
-  DP: [2],
   PROX: [0, 2],
-  PROXIMAL: [0, 2],
-  MID: [1, 3],
   ALL: [0, 1, 2, 3],
 };
 
-function parseSignedFlagTokens(
-  spec: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-  line: number,
-  tooth?: number,
-  isPlaque = false,
-): FlagOp[] | null {
-  const trimmed = spec.trim();
-  if (!trimmed) return null;
-  const upper = trimmed.toUpperCase();
+const SINGLE_SITE_6 = new Set(['MB', 'BC', 'DB', 'ML', 'MP', 'LC', 'PC', 'DL', 'DP']);
+const CM_UNIT_RE = /(?:cm|厘米|公分)/i;
+const RANGE_OR_RANDOM_RE = /^(?:-?\d+(?:\.\d+)?\s*-\s*-?\d+(?:\.\d+)?(?:\s*~\s*(?:adj|s|t))?|-?\d+(?:\.\d+)?\s*~\s*(?:adj|s|t))$/i;
+const SIGNED_NUM_RE = /^-?\d+(?:\.\d+)?$/;
+const UINT_RE = /^\d+$/;
+const COMPACT_TRIPLE_RE = /^[0-9_]{3}$/;
+const BOOL3_MASK_RE = /^[+-]{3}$/;
+const PI4_MASK_RE = /^[+-_]{4}$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-  if (upper === '+' || upper === 'POS') {
-    return [{ sites: SITE_MAP.ALL.sites, plaque: SITE_MAP.ALL.plaque, value: true }];
-  }
-  if (upper === 'NONE' || upper === 'NEG' || upper === '-') {
-    return [{ sites: SITE_MAP.ALL.sites, plaque: SITE_MAP.ALL.plaque, value: false }];
-  }
-  if (isClearToken(upper)) {
-    return [{ sites: SITE_MAP.ALL.sites, plaque: SITE_MAP.ALL.plaque, value: false, isClear: true }];
-  }
-
-  const tokens = upper.split(/[\s,]+/).filter(Boolean);
-  if (tokens.length === 0) return null;
-  const hasSigned = tokens.some((t) => t.startsWith('+') || t.startsWith('-'));
-  if (!hasSigned) return null;
-
-  const ops: FlagOp[] = [];
-  for (const tok of tokens) {
-    const sign = tok[0];
-    if (sign !== '+' && sign !== '-') {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'UNKNOWN_SITE',
-        severity: 'error',
-        line,
-        tooth,
-        message: `混合位点标记缺少 +/- 前缀: "${tok}"`,
-        hint: '示例: +MB,-DB',
-      });
-      continue;
-    }
-    const siteKey = tok.slice(1).trim();
-    const entry = SITE_MAP[siteKey];
-    if (!entry) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'UNKNOWN_SITE',
-        severity: 'error',
-        line,
-        tooth,
-        message: `未识别位点关键词 "${siteKey}"，已跳过`,
-      });
-      continue;
-    }
-    const plaqueIndices = isPlaque ? (PLAQUE_SIGNED_MAP[siteKey] ?? entry.plaque) : entry.plaque;
-    ops.push({ sites: entry.sites, plaque: plaqueIndices, value: sign === '+' });
-  }
-  return ops.length > 0 ? ops : null;
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function parseFlagCommandBody(
-  body: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
+function getLegacyReplacement(name: string): PerioMetricField | null {
+  const upper = name.toUpperCase();
+  return hasOwn(LEGACY_FIELD_ALIASES, upper) ? LEGACY_FIELD_ALIASES[upper] : null;
+}
+
+function isValidIsoCalendarDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const parts = value.split('-').map(Number);
+  const [y, m, d] = parts;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function findEqualOperator(text: string): { idx: number; op: '=' | '+=' | '-=' } | null {
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if ((ch === '+' || ch === '-') && text[i + 1] === '=') {
+      return { idx: i, op: ch === '+' ? '+=' : '-=' };
+    }
+    if (ch === '=') {
+      return { idx: i, op: '=' };
+    }
+  }
+  return null;
+}
+
+function isIntInRange(n: number, min: number, max: number): boolean {
+  return Number.isInteger(n) && n >= min && n <= max;
+}
+
+function getBounds(field: PerioMetricField): { min: number; max: number; label: string } {
+  switch (field) {
+    case 'PD':
+      return { min: PD_LIMITS.minMm, max: PD_LIMITS.maxMm, label: 'PD' };
+    case 'GM':
+      return { min: GM_SIGN_CONTRACT.minMm, max: GM_SIGN_CONTRACT.maxMm, label: 'GM' };
+    case 'MOB':
+      return { min: MOB_LIMITS.min, max: MOB_LIMITS.max, label: 'MOB' };
+    case 'FURC':
+      return { min: FURC_LIMITS.min, max: FURC_LIMITS.max, label: 'FURC' };
+    case 'KTW':
+      return { min: KTW_LIMITS.minMm, max: KTW_LIMITS.maxMm, label: 'KTW' };
+    default:
+      return { min: 0, max: 0, label: field };
+  }
+}
+
+interface ParserCtx {
+  mode: DslParseMode;
+  allowDecimalRounding: boolean;
+  extensions: readonly DslExtension[];
+  diagnostics: DslDiagnostic[];
+}
+
+function emit(
+  ctx: ParserCtx,
+  code: DslDiagnosticCode,
+  severity: 'error' | 'warning' | 'info',
   line: number,
-  isPlaque = false,
-): { teeth: number[]; ops: FlagOp[]; sites: SiteCoord[]; plaque: Array<0 | 1 | 2 | 3> } | null {
-  const eqIdx = body.indexOf('=');
-  if (eqIdx !== -1) {
-    const lhs = body.slice(0, eqIdx).trim();
-    const rhs = body.slice(eqIdx + 1).trim();
-    const { toothSpec, siteSpec } = splitTargetAndSites(lhs);
-    const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
-    if (teeth.length === 0) return null;
-    const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
+  column: number,
+  message: string,
+  extra?: Partial<Pick<DslDiagnostic, 'endColumn' | 'tooth' | 'field' | 'expected' | 'actual' | 'fixSuggestion'>>,
+): void {
+  ctx.diagnostics.push({
+    code,
+    severity,
+    line,
+    column,
+    message,
+    ...extra,
+  });
+}
 
-    const rhsUpper = rhs.toUpperCase();
-    if (rhsUpper === '+' || rhsUpper === 'POS') {
-      const parsedSites = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-      return {
-        teeth,
-        sites: parsedSites.sites,
-        plaque: parsedSites.plaque,
-        ops: [{ sites: parsedSites.sites, plaque: parsedSites.plaque, value: true }],
-      };
+function emitLegacyAlias(
+  ctx: ParserCtx,
+  rawName: string,
+  replacement: PerioMetricField,
+  line: number,
+  column: number,
+  endColumn?: number,
+): void {
+  emit(
+    ctx,
+    'LEGACY_ALIAS_REJECTED',
+    'error',
+    line,
+    column,
+    `旧指标名 "${rawName}" 已在 PerioDSL 2.0 移除，请改用规范名 "${replacement}"`,
+    {
+      endColumn,
+      field: replacement,
+      expected: replacement,
+      actual: rawName,
+      fixSuggestion: `将 "${rawName}" 替换为 "${replacement}"`,
+    },
+  );
+}
+
+function parseFieldName(
+  ctx: ParserCtx,
+  raw: string,
+  line: number,
+  column: number,
+  allowType: boolean,
+): PerioDslField | null {
+  const upper = raw.trim().toUpperCase();
+  const legacy = getLegacyReplacement(upper);
+  if (legacy) {
+    emitLegacyAlias(ctx, raw.trim(), legacy, line, column, column + raw.trim().length);
+    return null;
+  }
+  if (upper === 'TYPE' && allowType) return 'TYPE';
+  if (METRIC_FIELDS_SET.has(upper)) return upper as PerioMetricField;
+  emit(ctx, 'UNKNOWN_FIELD', 'error', line, column, `未知指标名 "${raw.trim()}"`, {
+    endColumn: column + raw.trim().length,
+    expected: allowType ? 'pd | gm | bop | sup | pi | mob | furc | ktw | type' : 'pd | gm | bop | sup | pi | mob | furc | ktw',
+    actual: raw.trim(),
+    fixSuggestion: '使用规范小写指标名：pd、gm、bop、sup、pi、mob、furc、ktw',
+  });
+  return null;
+}
+
+function parseToothAtomList(
+  rawSpec: string,
+  line: number,
+  column: number,
+  preserveOrder: boolean,
+  onDiag: (diag: DslDiagnostic) => void,
+): { entries: SeqToothEntry[]; hasDescendingRange: boolean; hadError: boolean } {
+  const entries: SeqToothEntry[] = [];
+  const seen = new Set<number>();
+  let hasDescendingRange = false;
+  let hadError = false;
+
+  const pushTooth = (fdi: number, descending: boolean) => {
+    if (preserveOrder) {
+      entries.push({ fdi, descending });
+    } else if (!seen.has(fdi)) {
+      seen.add(fdi);
+      entries.push({ fdi, descending });
     }
-    if (rhsUpper === '-' || rhsUpper === 'NONE' || rhsUpper === 'NEG' || isClearToken(rhsUpper)) {
-      const parsedSites = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-      const isClear = isClearToken(rhsUpper);
-      return {
-        teeth,
-        sites: parsedSites.sites,
-        plaque: parsedSites.plaque,
-        ops: [{ sites: parsedSites.sites, plaque: parsedSites.plaque, value: false, isClear }],
-      };
+  };
+
+  const parts = rawSpec.split(',');
+  let offset = 0;
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    const partCol = column + offset + (rawPart.length - rawPart.trimStart().length);
+    offset += rawPart.length + 1;
+    if (!part) continue;
+
+    const upper = part.toUpperCase();
+    if (hasOwn(TOOTH_GROUPS, upper)) {
+      for (const fdi of TOOTH_GROUPS[upper]) pushTooth(fdi, false);
+      continue;
     }
 
-    const signedOps = parseSignedFlagTokens(rhs, diagnostics, warnings, line, singleTooth, isPlaque);
-    if (signedOps) {
-      return {
-        teeth,
-        sites: signedOps.flatMap((o) => o.sites),
-        plaque: [...new Set(signedOps.flatMap((o) => o.plaque))],
-        ops: signedOps,
-      };
+    const dashIdx = part.indexOf('-');
+    if (dashIdx > 0) {
+      const leftStr = part.slice(0, dashIdx).trim();
+      const rightStr = part.slice(dashIdx + 1).trim();
+      if (!UINT_RE.test(leftStr) || !UINT_RE.test(rightStr)) {
+        hadError = true;
+        onDiag({
+          code: 'INVALID_TOOTH',
+          severity: 'error',
+          line,
+          column: partCol,
+          endColumn: partCol + part.length,
+          expected: 'FDI 牙位区间（如 11-16 或 18-11）',
+          actual: part,
+          message: `无效牙位区间 "${part}"`,
+          fixSuggestion: '同象限区间格式为 11-16 或 18-11',
+        });
+        continue;
+      }
+      const start = Number(leftStr);
+      const end = Number(rightStr);
+      if (!VALID_FDI_SET.has(start) || !VALID_FDI_SET.has(end)) {
+        hadError = true;
+        onDiag({
+          code: 'INVALID_TOOTH',
+          severity: 'error',
+          line,
+          column: partCol,
+          endColumn: partCol + part.length,
+          expected: '合法 FDI 恒牙编号（11-18, 21-28, 31-38, 41-48）',
+          actual: part,
+          message: `牙位区间 "${part}" 含非法 FDI 编号`,
+          fixSuggestion: '请使用合法恒牙 FDI 编号（11-18、21-28、31-38、41-48）',
+        });
+        continue;
+      }
+      if (Math.floor(start / 10) !== Math.floor(end / 10)) {
+        hadError = true;
+        onDiag({
+          code: 'CROSS_QUADRANT_RANGE',
+          severity: 'error',
+          line,
+          column: partCol,
+          endColumn: partCol + part.length,
+          expected: '同象限牙位区间',
+          actual: part,
+          message: `禁止跨象限牙位区间 "${part}"`,
+          fixSuggestion: '请按象限拆分为逗号分隔的两段（如 11-14,21-24）',
+        });
+        continue;
+      }
+      const step = start <= end ? 1 : -1;
+      const descending = step === -1;
+      if (descending) hasDescendingRange = true;
+      for (let fdi = start; step > 0 ? fdi <= end : fdi >= end; fdi += step) {
+        if (VALID_FDI_SET.has(fdi)) pushTooth(fdi, descending);
+      }
+      continue;
     }
 
-    const unsignedParts = rhsUpper.split(/[\s,]+/).filter(Boolean);
-    if (unsignedParts.length > 0 && unsignedParts.every((p) => Boolean(SITE_MAP[p]))) {
-      const parsedSites = parseSiteSpecInternal(rhs, diagnostics, warnings, line, singleTooth);
-      const plaqueIndices = isPlaque
-        ? [...new Set(unsignedParts.flatMap((p) => PLAQUE_SIGNED_MAP[p] ?? SITE_MAP[p].plaque))]
-        : parsedSites.plaque;
-      return {
-        teeth,
-        sites: parsedSites.sites,
-        plaque: plaqueIndices,
-        ops: [{ sites: parsedSites.sites, plaque: plaqueIndices, value: true }],
-      };
+    if (UINT_RE.test(part)) {
+      const fdi = Number(part);
+      if (!VALID_FDI_SET.has(fdi)) {
+        hadError = true;
+        onDiag({
+          code: 'INVALID_TOOTH',
+          severity: 'error',
+          line,
+          column: partCol,
+          endColumn: partCol + part.length,
+          tooth: fdi,
+          expected: '合法 FDI 恒牙编号（11-18, 21-28, 31-38, 41-48）',
+          actual: part,
+          message: `非法牙位编号 "${part}"`,
+          fixSuggestion: '请使用合法恒牙 FDI 编号（11-18、21-28、31-38、41-48）',
+        });
+        continue;
+      }
+      // Detect descending consecutive single-tooth pair within same quadrant (e.g. `18,17`).
+      if (preserveOrder && entries.length > 0) {
+        const prev = entries[entries.length - 1];
+        if (Math.floor(prev.fdi / 10) === Math.floor(fdi / 10) && prev.fdi > fdi) {
+          hasDescendingRange = true;
+          prev.descending = true;
+          pushTooth(fdi, true);
+          continue;
+        }
+      }
+      pushTooth(fdi, false);
+      continue;
     }
 
-    pushDiagnostic(diagnostics, warnings, {
-      code: 'INVALID_VALUE',
+    hadError = true;
+    onDiag({
+      code: 'INVALID_TOOTH',
       severity: 'error',
       line,
-      tooth: singleTooth,
-      message: `无法解析阴阳性位点表达式 "${rhs}"`,
-      hint: '支持 +MB,-DB / + / - / NONE / _ / CLR',
+      column: partCol,
+      endColumn: partCol + part.length,
+      expected: 'FDI 牙位、区间或牙位组（如 all, upper, q1, molars）',
+      actual: part,
+      message: `无法识别的牙位表达式 "${part}"`,
+      fixSuggestion: '使用 FDI 牙位（16）、区间（11-16）或语义组（all/upper/lower/molars/anterior/wisdom）',
     });
-    return null;
   }
 
-  const tokens = body.trim().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return null;
-
-  const firstFlagIdx = tokens.findIndex((tok) => {
-    const u = tok.toUpperCase();
-    return (
-      u === 'NONE' ||
-      u === 'NEG' ||
-      isClearToken(u) ||
-      u.startsWith('+') ||
-      u.startsWith('-') ||
-      u.split(',').every((p) => p.startsWith('+') || p.startsWith('-'))
-    );
-  });
-
-  if (firstFlagIdx > 0) {
-    const beforeFlag = tokens.slice(0, firstFlagIdx).join(' ');
-    const flagPart = tokens.slice(firstFlagIdx).join(' ');
-    const { toothSpec, siteSpec } = splitTargetAndSites(beforeFlag);
-    const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
-    if (teeth.length === 0) return null;
-    const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-
-    const upperFlag = flagPart.trim().toUpperCase();
-    if (upperFlag === 'NONE' || upperFlag === 'NEG' || upperFlag === '-' || isClearToken(upperFlag)) {
-      const parsedSites = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-      return {
-        teeth,
-        sites: parsedSites.sites,
-        plaque: parsedSites.plaque,
-        ops: [
-          {
-            sites: parsedSites.sites,
-            plaque: parsedSites.plaque,
-            value: false,
-            isClear: isClearToken(upperFlag),
-          },
-        ],
-      };
-    }
-
-    const signedOps = parseSignedFlagTokens(flagPart, diagnostics, warnings, line, singleTooth, isPlaque);
-    if (signedOps) {
-      return {
-        teeth,
-        sites: signedOps.flatMap((o) => o.sites),
-        plaque: [...new Set(signedOps.flatMap((o) => o.plaque))],
-        ops: signedOps,
-      };
-    }
-    return null;
-  }
-
-  const { toothSpec, siteSpec } = splitTargetAndSites(body);
-  const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
-  if (teeth.length === 0) return null;
-  const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-  const parsedSites = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-  return {
-    teeth,
-    sites: parsedSites.sites,
-    plaque: parsedSites.plaque,
-    ops: [{ sites: parsedSites.sites, plaque: parsedSites.plaque, value: true }],
-  };
+  return { entries, hasDescendingRange, hadError };
 }
 
-function peelModePrefix(text: string): { mode?: DslWriteMode; rest: string } {
-  const match = text.match(/^@(OVR|KEEP)(?:\s+|$)(.*)$/i);
-  if (!match) return { rest: text };
-  return {
-    mode: match[1].toUpperCase() === 'OVR' ? 'ovr' : 'keep',
-    rest: match[2].trim(),
-  };
-}
-
-function isCompoundLineCandidate(
-  text: string,
-): { toothPrefix: string; tail: string; leadingMode?: DslWriteMode } | null {
-  const { mode: leadingMode, rest } = peelModePrefix(text);
-  if (!rest) return null;
-
-  const firstWordMatch = rest.match(/^([A-Z_]+)\s*:/i);
-  if (firstWordMatch && TOP_LEVEL_COMMANDS.has(firstWordMatch[1].toUpperCase())) {
-    return null;
-  }
-
-  // Matches `:` / `=` / `+=` / `-=` on the first compound clause (fixes bug #3).
-  const match = rest.match(
-    /^([^\s:;]+(?:\s+[^\s:;]+)*?)\s+((?:@(?:OVR|KEEP)\s+)?(?:(?:PD|REC|GM|BOP|PLQ|PI|PLAQUE|TM|MOB|FI|FURC|KTW|KMW|SUP|SUPPURATION|TYPE)\s*(?:\+=|-=|[:=])|SKIP(?:\s*:|\s*;|\s*$)).*)$/i,
-  );
-  if (!match) return null;
-
-  const toothPrefix = match[1].trim();
-  const tail = match[2].trim();
-  if (/^@(?:OVR|KEEP)$/i.test(toothPrefix)) return null;
-  return { toothPrefix, tail, leadingMode };
-}
-
-function parseSkipFields(
-  rawFields: string,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
+function parseToothExprInternal(
+  rawExpr: string,
   line: number,
-  tooth?: number,
-): PerioDslField[] {
-  const upper = rawFields.trim().toUpperCase();
-  if (!upper || upper === 'ALL') return [...ALL_PERIO_DSL_FIELDS];
-  const fields: PerioDslField[] = [];
-  const seen = new Set<PerioDslField>();
-  for (const tok of upper.split(/[\s,/]+/).filter(Boolean)) {
-    const mapped = FIELD_ALIAS[tok];
-    if (!mapped) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'UNKNOWN_FIELD',
-        severity: 'warning',
-        line,
-        tooth,
-        message: `SKIP 忽略未知指数: ${tok}`,
-      });
-      continue;
-    }
-    if (!seen.has(mapped)) {
-      seen.add(mapped);
-      fields.push(mapped);
-    }
-  }
-  return fields.length > 0 ? fields : [...ALL_PERIO_DSL_FIELDS];
-}
-
-function parseKtwRhs(
-  valRaw: string,
-  sep: string,
-  teeth: number[],
-  mode: DslWriteMode | undefined,
-  where: DslWhereClause | undefined,
-  line: number,
-  program: ParsedDslProgram,
-  diagnostics: DslDiagnostic[],
-  warnings: string[],
-): void {
-  const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-  const trimmed = valRaw.trim();
-  if (sep === '+=' || sep === '-=') {
-    if (!/^\d+$/.test(trimmed)) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'INVALID_VALUE',
-        severity: 'error',
-        line,
-        tooth: singleTooth,
-        message: `KTW 相对增减量须为非负整数: ${trimmed}`,
-      });
-      return;
-    }
-    program.ktwRules.push({
-      teeth,
-      value: null,
-      delta: { sign: sep === '+=' ? 1 : -1, amount: Number(trimmed) },
-      where,
-      mode,
+  column: number,
+  onDiag: (diag: DslDiagnostic) => void,
+): { teeth: number[]; hadError: boolean } {
+  const parts = rawExpr.split('!');
+  const includeRaw = parts[0]?.trim() ?? '';
+  if (!includeRaw) {
+    onDiag({
+      code: 'INVALID_TOOTH',
+      severity: 'error',
       line,
+      column,
+      expected: '牙位表达式',
+      actual: rawExpr,
+      message: `缺少牙位主体："${rawExpr}"`,
+      fixSuggestion: '示例：16、11-16 或 all!wisdom',
     });
-    return;
+    return { teeth: [], hadError: true };
   }
 
-  const valUpper = trimmed.toUpperCase();
-  if (trimmed === '-' || isClearToken(valUpper)) {
-    program.ktwRules.push({ teeth, value: null, isClear: true, where, mode, line });
-    return;
+  const inc = parseToothAtomList(includeRaw, line, column, false, onDiag);
+  let result = inc.entries.map((e) => e.fdi);
+  let hadError = inc.hadError;
+
+  let exclOffset = (parts[0]?.length ?? 0) + 1;
+  for (let i = 1; i < parts.length; i += 1) {
+    const exclRaw = parts[i].trim();
+    const exclCol = column + exclOffset + (parts[i].length - parts[i].trimStart().length);
+    exclOffset += parts[i].length + 1;
+    if (!exclRaw) continue;
+    const exc = parseToothAtomList(exclRaw, line, exclCol, false, onDiag);
+    hadError = hadError || exc.hadError;
+    const excSet = new Set(exc.entries.map((e) => e.fdi));
+    result = result.filter((fdi) => !excSet.has(fdi));
   }
-  if (/^\d+$/.test(trimmed)) {
-    const num = Number(trimmed);
-    if (num < KTW_LIMITS.minMm || num > KTW_LIMITS.maxMm) {
-      pushDiagnostic(diagnostics, warnings, {
-        code: 'VALUE_OUT_OF_RANGE',
-        severity: 'error',
-        line,
-        tooth: singleTooth,
-        message: `KTW 值超出 ${KTW_LIMITS.minMm}–${KTW_LIMITS.maxMm} mm 范围: ${trimmed}`,
-      });
-      return;
+
+  if (result.length === 0 && !hadError) {
+    onDiag({
+      code: 'EMPTY_TOOTH_SET',
+      severity: 'warning',
+      line,
+      column,
+      expected: '非空牙位集合',
+      actual: rawExpr,
+      message: `牙位表达式 "${rawExpr}" 排除后为空`,
+      fixSuggestion: '请检查 ! 排除条件',
+    });
+  }
+
+  return { teeth: result, hadError };
+}
+
+/** Public helper for parsing a tooth expression (with optional warning collector). */
+export function parseToothSpec(spec: string, warnings?: string[]): number[] {
+  const { teeth } = parseToothExprInternal(spec.trim(), 1, 1, (d) => {
+    if (warnings && (d.severity === 'error' || d.severity === 'warning')) {
+      warnings.push(d.message);
     }
-    program.ktwRules.push({ teeth, value: num, where, mode, line });
-    return;
-  }
-  pushDiagnostic(diagnostics, warnings, {
-    code: 'INVALID_VALUE',
-    severity: 'error',
-    line,
-    tooth: singleTooth,
-    message: `KTW 须为 ${KTW_LIMITS.minMm}–${KTW_LIMITS.maxMm} 的整数或清空符(_/CLR/-): ${trimmed}`,
   });
+  return teeth;
 }
 
-function emptyDefaults(): DefaultRules {
-  return {
-    pd: null,
-    gm: null,
-    bop: null,
-    sup: null,
-    pi: null,
-    mob: null,
-    furc: null,
-    ktw: null,
+/** Public helper for parsing a field scope list (`all` or comma-separated canonical fields). */
+export function parseFieldScopeSpec(spec: string, warnings?: string[]): PerioDslField[] {
+  const trimmed = spec.trim();
+  if (!trimmed) return [];
+  if (trimmed.toUpperCase() === 'ALL') return [...ALL_PERIO_DSL_FIELDS];
+  const out: PerioDslField[] = [];
+  const ctx: ParserCtx = {
+    mode: 'strict',
+    allowDecimalRounding: false,
+    extensions: [],
+    diagnostics: [],
   };
-}
-
-function emptyHealthRules(): HealthRules {
-  return {
-    teeth: null,
-    pd: null,
-    gm: null,
-    bop: null,
-    sup: null,
-    pi: null,
-    mob: null,
-    furc: null,
-  };
-}
-
-function mergeHealthTeeth(health: HealthRules, teeth: number[]): void {
-  if (teeth.length === 0) return;
-  if (!health.teeth) {
-    health.teeth = [...new Set(teeth)];
-    return;
+  for (const part of trimmed.split(',')) {
+    const p = part.trim();
+    if (!p) continue;
+    const f = parseFieldName(ctx, p, 1, 1, true);
+    if (f && !out.includes(f)) out.push(f);
   }
-  const merged = new Set(health.teeth);
-  for (const fdi of teeth) merged.add(fdi);
-  health.teeth = [...merged];
+  if (warnings) {
+    for (const d of ctx.diagnostics) warnings.push(d.message);
+  }
+  return out;
 }
 
-/** Parse compact periodontal DSL text into a structured AST. Pure & extension-gated. */
-export function parsePerioRuleDsl(rawText: string, options: ParseDslOptions = {}): ParsedDslProgram {
-  const extensions = options.extensions ?? [];
-  const preprocessed = preprocessLines(rawText);
-  const warnings: string[] = [];
-  const diagnostics: DslDiagnostic[] = [];
+function parseValidatedInt(
+  ctx: ParserCtx,
+  rawToken: string,
+  field: PerioMetricField,
+  line: number,
+  column: number,
+  tooth?: number,
+): number | null {
+  let token = rawToken.trim();
+  if (CM_UNIT_RE.test(token)) {
+    emit(
+      ctx,
+      'CM_SCALE_BLOCKED',
+      'error',
+      line,
+      column,
+      `${field} 检测到厘米单位 "${token}"，已拦截`,
+      {
+        endColumn: column + token.length,
+        tooth,
+        field,
+        expected: '毫米整数（无单位）',
+        actual: token,
+        fixSuggestion: '牙周检查单位为毫米（mm），请去掉 cm 并确认数值',
+      },
+    );
+    return null;
+  }
 
-  const program: ParsedDslProgram = {
-    rawText,
-    normalizedLines: preprocessed.map((l) => l.text),
-    scopeTeeth: null,
-    scopeFields: null,
-    defaults: emptyDefaults(),
-    health: emptyHealthRules(),
-    missingTeeth: [],
-    toothTypes: [],
-    skipRules: [],
-    pdRules: [],
-    recRules: [],
-    bopRules: [],
-    plqRules: [],
-    tmRules: [],
-    fiRules: [],
-    ktwRules: [],
-    supRules: [],
-    seqRules: [],
-    warnings,
-    diagnostics,
-  };
-
-  let stickyMode: DslWriteMode | undefined;
-
-  const parseCompoundLine = (
-    toothPrefix: string,
-    tail: string,
-    leadingMode: DslWriteMode | undefined,
-    line: number,
-  ) => {
-    const peeled = peelModePrefix(toothPrefix);
-    const toothSpec = peeled.mode ? peeled.rest : toothPrefix;
-    const teethTokens = toothSpec.split(/\s+/).filter(Boolean);
-    let afterToothMode: DslWriteMode | undefined;
-    if (teethTokens.length > 1 && /^@(?:OVR|KEEP)$/i.test(teethTokens[teethTokens.length - 1])) {
-      afterToothMode = teethTokens.pop()!.toUpperCase() === '@OVR' ? 'ovr' : 'keep';
+  if (/mm$/i.test(token)) {
+    if (ctx.mode === 'strict') {
+      emit(
+        ctx,
+        'INVALID_VALUE',
+        'error',
+        line,
+        column,
+        `${field} 数值不应包含单位后缀 "${token}"`,
+        {
+          endColumn: column + token.length,
+          tooth,
+          field,
+          expected: '纯整数（不带 mm）',
+          actual: token,
+          fixSuggestion: `去掉 mm 后缀，改写为 "${token.replace(/mm$/i, '')}"`,
+        },
+      );
+      return null;
     }
-    const teeth = parseToothSpecInternal(teethTokens.join(' '), diagnostics, warnings, line);
-    if (teeth.length === 0) return;
+    const stripped = token.slice(0, -2).trim();
+    emit(ctx, 'INVALID_VALUE', 'info', line, column, `已自动去除单位后缀 "${token}" -> "${stripped}"`, {
+      tooth,
+      field,
+      actual: token,
+      expected: stripped,
+    });
+    token = stripped;
+  }
 
-    const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-    const baseMode = leadingMode ?? afterToothMode ?? peeled.mode ?? stickyMode;
-    const clauses = tail.split(';').map((c) => c.trim()).filter(Boolean);
+  if (!SIGNED_NUM_RE.test(token)) {
+    emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 无效数值 "${rawToken.trim()}"`, {
+      endColumn: column + rawToken.trim().length,
+      tooth,
+      field,
+      expected: (() => {
+        const b = getBounds(field);
+        return `整数 ${b.min}..${b.max} 或 _`;
+      })(),
+      actual: rawToken.trim(),
+      fixSuggestion: '请输入合法整数或 _（未录）',
+    });
+    return null;
+  }
 
-    for (const rawClause of clauses) {
-      const { mode: clauseMode, rest: clause } = peelModePrefix(rawClause);
-      const mode = clauseMode ?? baseMode;
-      if (!clause) continue;
+  const isDecimal = token.includes('.');
+  const rawNum = Number(token);
+  if (!Number.isFinite(rawNum)) {
+    emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 数值非法 "${token}"`, {
+      tooth,
+      field,
+      actual: token,
+    });
+    return null;
+  }
 
-      if (/^SKIP$/i.test(clause)) {
-        program.skipRules.push({ teeth, fields: [...ALL_PERIO_DSL_FIELDS], line });
-        continue;
-      }
-      const skipMatch = clause.match(/^SKIP\s*:\s*(.+)$/i);
-      if (skipMatch) {
-        const fields = parseSkipFields(skipMatch[1], diagnostics, warnings, line, singleTooth);
-        program.skipRules.push({ teeth, fields, line });
-        continue;
-      }
+  let val = rawNum;
+  if (isDecimal) {
+    if (ctx.mode === 'lenient' && ctx.allowDecimalRounding) {
+      val = Math.round(rawNum);
+      if (val === 0) val = 0;
+      emit(ctx, 'DECIMAL_ROUNDED', 'warning', line, column, `小数 "${token}" 已四舍五入为 ${val}`, {
+        tooth,
+        field,
+        expected: '整数',
+        actual: token,
+        fixSuggestion: `直接写整数 ${val}`,
+      });
+    } else {
+      emit(ctx, 'NON_INTEGER_VALUE', 'error', line, column, `${field} 不接受小数 "${token}"`, {
+        endColumn: column + token.length,
+        tooth,
+        field,
+        expected: '整数（不接受小数）',
+        actual: token,
+        fixSuggestion: `请改为整数（例如 ${Math.round(rawNum) === 0 ? 0 : Math.round(rawNum)}）`,
+      });
+      return null;
+    }
+  }
 
-      const sepMatch = clause.match(/^([A-Z_]+)\s*(\+=|-=|[:=])\s*(.*)$/i);
-      if (!sepMatch) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'INVALID_LINE',
-          severity: 'error',
+  if (val === 0) val = 0;
+  const { min, max, label } = getBounds(field);
+  if (!isIntInRange(val, min, max)) {
+    emit(
+      ctx,
+      'VALUE_OUT_OF_RANGE',
+      'error',
+      line,
+      column,
+      `${label} 数值 "${token}" 超出允许范围（${min}..${max}）`,
+      {
+        endColumn: column + token.length,
+        tooth,
+        field,
+        expected: `${min}..${max} 整数或 _`,
+        actual: token,
+        fixSuggestion: `使用 ${min}..${max} 之间的整数；若为多位点请用逗号分隔或 3 字符紧凑串`,
+      },
+    );
+    return null;
+  }
+
+  return field === 'GM' ? normalizeGmValue(val) : val;
+}
+
+function tryExtensionDepth(
+  ctx: ParserCtx,
+  raw: string,
+  field: 'PD' | 'GM',
+  line: number,
+  column: number,
+  tooth: number | undefined,
+  purpose: 'depth' | 'default',
+): { handled: boolean; value: Extract<DepthRuleValue, { kind: 'ext' }> | null } {
+  for (const ext of ctx.extensions) {
+    const res = purpose === 'default'
+      ? ext.parseDefaultRange?.({
+          raw,
+          field,
           line,
-          tooth: singleTooth,
-          message: `复合行子句无法识别: "${clause}"`,
-          hint: '示例: 16 PD:B=4,3,5;GM:B=1,0,2;BOP:+DB;MOB:1;FURC:B=2',
-        });
-        continue;
-      }
-
-      const cmd = sepMatch[1].toUpperCase();
-      const sep = sepMatch[2];
-      const rhsRaw = sepMatch[3].trim();
-
-      switch (cmd) {
-        case 'TYPE': {
-          const kind = TOOTH_TYPE_MAP[rhsRaw.toUpperCase()];
-          if (!kind) {
-            pushDiagnostic(diagnostics, warnings, {
-              code: 'UNKNOWN_TOOTH_TYPE',
-              severity: 'error',
-              line,
-              tooth: singleTooth,
-              message: `不支持的牙型: ${rhsRaw}`,
-            });
-          } else {
-            program.toothTypes.push({ teeth, toothType: kind, mode, line });
-          }
-          break;
-        }
-        case 'PD':
-        case 'REC':
-        case 'GM': {
-          const isRec = cmd === 'REC' || cmd === 'GM';
-          const fieldKey = isRec ? 'REC' : 'PD';
-          let siteSpec = 'ALL';
-          let valStr = rhsRaw;
-          let deltaSign: 1 | -1 | null = sep === '+=' ? 1 : sep === '-=' ? -1 : null;
-          if (sep === ':') {
-            const delta = splitDeltaOperator(rhsRaw);
-            if (delta) {
-              siteSpec = delta.lhs || 'ALL';
-              valStr = delta.rhs;
-              deltaSign = delta.sign;
-            } else {
-              const eqIdx = rhsRaw.indexOf('=');
-              if (eqIdx !== -1) {
-                siteSpec = rhsRaw.slice(0, eqIdx).trim() || 'ALL';
-                valStr = rhsRaw.slice(eqIdx + 1).trim();
-              }
-            }
-          }
-          const parsedSites = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-          const val =
-            deltaSign !== null
-              ? parseDeltaValue(valStr, deltaSign, fieldKey, extensions, diagnostics, warnings, line, singleTooth)
-              : parseDepthValue(valStr, siteSpec, fieldKey, extensions, diagnostics, warnings, line, singleTooth);
-          if (val) {
-            if (isRec) {
-              program.recRules.push({ teeth, sites: parsedSites.sites, value: val, mode, line });
-            } else {
-              program.pdRules.push({ teeth, siteSpec, sites: parsedSites.sites, value: val, mode, line });
-            }
-          }
-          break;
-        }
-        case 'BOP':
-        case 'PLQ':
-        case 'PI':
-        case 'PLAQUE': {
-          const isBop = cmd === 'BOP';
-          const eqIdx = rhsRaw.indexOf('=');
-          let ops: FlagOp[] | null = null;
-          let sites: SiteCoord[] = SITE_MAP.ALL.sites;
-          let plaque: Array<0 | 1 | 2 | 3> = SITE_MAP.ALL.plaque;
-
-          if (sep === ':' && eqIdx !== -1) {
-            const sPart = rhsRaw.slice(0, eqIdx).trim() || 'ALL';
-            const vPart = rhsRaw.slice(eqIdx + 1).trim();
-            const vUpper = vPart.toUpperCase();
-            if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '-' || isClearToken(vUpper)) {
-              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
-              sites = p.sites;
-              plaque = p.plaque;
-              ops = [{ sites: p.sites, plaque: p.plaque, value: false, isClear: isClearToken(vUpper) }];
-            } else if (vUpper === '+' || vUpper === 'POS') {
-              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
-              sites = p.sites;
-              plaque = p.plaque;
-              ops = [{ sites: p.sites, plaque: p.plaque, value: true }];
-            } else {
-              ops = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, !isBop);
-            }
-          } else {
-            const signed = parseSignedFlagTokens(rhsRaw, diagnostics, warnings, line, singleTooth, !isBop);
-            if (signed) {
-              ops = signed;
-              sites = signed.flatMap((o) => o.sites);
-              plaque = [...new Set(signed.flatMap((o) => o.plaque))];
-            } else if (rhsRaw) {
-              const p = parseSiteSpecInternal(rhsRaw, diagnostics, warnings, line, singleTooth);
-              if (p.validCount > 0) {
-                sites = p.sites;
-                plaque = p.plaque;
-                ops = [{ sites: p.sites, plaque: p.plaque, value: true }];
-              }
-            }
-          }
-
-          if (ops) {
-            if (isBop) program.bopRules.push({ teeth, sites, ops, mode, line });
-            else program.plqRules.push({ teeth, plaqueIndices: plaque, ops, mode, line });
-          }
-          break;
-        }
-        case 'KTW':
-        case 'KMW': {
-          let effectiveSep = sep;
-          let ktwVal = rhsRaw;
-          if (sep === ':') {
-            const delta = splitDeltaOperator(rhsRaw);
-            if (delta) {
-              effectiveSep = delta.sign === 1 ? '+=' : '-=';
-              ktwVal = delta.rhs;
-            }
-          }
-          parseKtwRhs(ktwVal, effectiveSep, teeth, mode, undefined, line, program, diagnostics, warnings);
-          break;
-        }
-        case 'SUP':
-        case 'SUPPURATION': {
-          const eqIdx = rhsRaw.indexOf('=');
-          if (sep === ':' && eqIdx !== -1) {
-            const sPart = rhsRaw.slice(0, eqIdx).trim() || 'ALL';
-            const vPart = rhsRaw.slice(eqIdx + 1).trim();
-            const vUpper = vPart.toUpperCase();
-            if (isClearToken(vUpper)) {
-              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
-              if (p.validCount > 0) {
-                program.supRules.push({ teeth, sites: p.sites, isClear: true, mode, line });
-              }
-            } else if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '0' || vUpper === '-') {
-              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
-              if (p.validCount > 0) {
-                program.supRules.push({
-                  teeth,
-                  sites: p.sites,
-                  isAllNegative: true,
-                  ops: [{ sites: p.sites, plaque: [], value: false }],
-                  mode,
-                  line,
-                });
-              }
-            } else if (vUpper === '+' || vUpper === 'POS') {
-              const p = parseSiteSpecInternal(sPart, diagnostics, warnings, line, singleTooth);
-              if (p.validCount > 0) {
-                program.supRules.push({
-                  teeth,
-                  sites: p.sites,
-                  ops: [{ sites: p.sites, plaque: [], value: true }],
-                  mode,
-                  line,
-                });
-              }
-            } else {
-              const signed = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, false);
-              if (signed) {
-                program.supRules.push({
-                  teeth,
-                  sites: signed.flatMap((o) => o.sites),
-                  ops: signed,
-                  mode,
-                  line,
-                });
-              } else if (vPart) {
-                const p = parseSiteSpecInternal(vPart, diagnostics, warnings, line, singleTooth);
-                if (p.validCount > 0) {
-                  program.supRules.push({
-                    teeth,
-                    sites: p.sites,
-                    ops: [{ sites: p.sites, plaque: [], value: true }],
-                    mode,
-                    line,
-                  });
-                }
-              }
-            }
-          } else {
-            const vPart = rhsRaw.trim();
-            const vUpper = vPart.toUpperCase();
-            if (isClearToken(vUpper)) {
-              program.supRules.push({ teeth, sites: SITE_MAP.ALL.sites, isClear: true, mode, line });
-            } else if (vUpper === 'NONE' || vUpper === 'NEG' || vUpper === '0' || vUpper === '-') {
-              program.supRules.push({
-                teeth,
-                sites: SITE_MAP.ALL.sites,
-                isAllNegative: true,
-                ops: [{ sites: SITE_MAP.ALL.sites, plaque: [], value: false }],
-                mode,
-                line,
-              });
-            } else {
-              let ops: FlagOp[] | null = null;
-              let sites: SiteCoord[] = SITE_MAP.ALL.sites;
-              const signed = parseSignedFlagTokens(vPart, diagnostics, warnings, line, singleTooth, false);
-              if (signed) {
-                ops = signed;
-                sites = signed.flatMap((o) => o.sites);
-              } else if (vPart) {
-                const p = parseSiteSpecInternal(vPart, diagnostics, warnings, line, singleTooth);
-                if (p.validCount > 0) {
-                  sites = p.sites;
-                  ops = [{ sites: p.sites, plaque: [], value: true }];
-                }
-              }
-              if (ops) program.supRules.push({ teeth, sites, ops, mode, line });
-            }
-          }
-          break;
-        }
-        case 'TM':
-        case 'MOB': {
-          const parsed = parseValidatedGrade(rhsRaw, 'TM', diagnostics, warnings, line, singleTooth);
-          if (parsed) {
-            program.tmRules.push(
-              parsed.kind === 'clear'
-                ? { teeth, grade: null, isClear: true, mode, line }
-                : { teeth, grade: parsed.grade, mode, line },
-            );
-          }
-          break;
-        }
-        case 'FI':
-        case 'FURC': {
-          let target: 'B' | 'L' | 'ML' | 'DL' | 'ALL' = 'ALL';
-          let gradeStr = rhsRaw;
-          if (sep === ':') {
-            const eqIdx = rhsRaw.indexOf('=');
-            if (eqIdx !== -1) {
-              const candTarget = rhsRaw.slice(0, eqIdx).trim().toUpperCase();
-              if (candTarget === 'B' || candTarget === 'L' || candTarget === 'ML' || candTarget === 'DL' || candTarget === 'ALL') {
-                target = candTarget;
-              } else {
-                pushDiagnostic(diagnostics, warnings, {
-                  code: 'UNKNOWN_SITE',
-                  severity: 'warning',
-                  line,
-                  tooth: singleTooth,
-                  message: `根分叉位点 "${candTarget}" 不可识别，已按 ALL 解析`,
-                });
-              }
-              gradeStr = rhsRaw.slice(eqIdx + 1).trim();
-            }
-          }
-          const parsed = parseValidatedGrade(gradeStr, 'FI', diagnostics, warnings, line, singleTooth);
-          if (parsed) {
-            program.fiRules.push(
-              parsed.kind === 'clear'
-                ? { teeth, target, grade: null, isClear: true, mode, line }
-                : { teeth, target, grade: parsed.grade, mode, line },
-            );
-          }
-          break;
-        }
-        default:
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'UNKNOWN_COMMAND',
-            severity: 'error',
-            line,
-            tooth: singleTooth,
-            message: `复合行未知指令 "${cmd}" 已忽略`,
-          });
-      }
-    }
-  };
-
-  const parseStandaloneStatement = (rawStmt: string, line: number) => {
-    const trimmed = rawStmt.trim();
-    if (!trimmed) return;
-
-    if (/^@(?:OVR|KEEP)$/i.test(trimmed)) {
-      stickyMode = trimmed.toUpperCase() === '@OVR' ? 'ovr' : 'keep';
-      return;
-    }
-
-    const { mode: prefixMode, rest: stmt } = peelModePrefix(trimmed);
-    const mode = prefixMode ?? stickyMode;
-    if (!stmt) return;
-
-    const typeCmdMatch = stmt.match(/^TYPE\s*:\s*([A-Z_]+)\s*:\s*(.+)$/i);
-    if (typeCmdMatch) {
-      const kind = TOOTH_TYPE_MAP[typeCmdMatch[1].trim().toUpperCase()];
-      const teeth = parseToothSpecInternal(typeCmdMatch[2], diagnostics, warnings, line);
-      if (!kind) {
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'UNKNOWN_TOOTH_TYPE',
-          severity: 'error',
+          column,
+          emitDiagnostic: (d) => ctx.diagnostics.push({ ...d, column: d.column ?? column }),
+        })
+      : ext.parseDepthValue?.({
+          raw,
+          field,
           line,
-          message: `不支持的牙型: ${typeCmdMatch[1]}`,
+          column,
+          tooth,
+          emitDiagnostic: (d) => ctx.diagnostics.push({ ...d, column: d.column ?? column }),
         });
-      } else if (teeth.length > 0) {
-        program.toothTypes.push({ teeth, toothType: kind, mode, line });
-      }
-      return;
+    if (res?.handled) {
+      return { handled: true, value: res.value };
     }
+  }
+  return { handled: false, value: null };
+}
 
-    // SEQ shorthand: `SEQ PD 18-11 B: 323 434 ...` or `SEQ GM 16,17 B: 0,1,0 1,0,0`
-    const seqMatch = stmt.match(/^SEQ\s+(PD|GM|REC)\s+([^:]+?)\s*:\s*(.+)$/i);
-    if (seqMatch) {
-      const field = seqMatch[1].toUpperCase() === 'PD' ? 'PD' : 'REC';
-      const targetTokens = seqMatch[2].trim().split(/\s+/).filter(Boolean);
-      let side: 'buccal' | 'lingual' | 'both' = 'both';
-      let toothSpec = seqMatch[2].trim();
-      const last = targetTokens[targetTokens.length - 1]?.toUpperCase();
-      if (last === 'B' || last === 'BUCCAL') {
-        side = 'buccal';
-        toothSpec = targetTokens.slice(0, -1).join(' ');
-      } else if (last === 'L' || last === 'P' || last === 'LINGUAL' || last === 'PALATAL') {
-        side = 'lingual';
-        toothSpec = targetTokens.slice(0, -1).join(' ');
-      }
-      const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
-      if (teeth.length === 0) return;
-
-      const rawGroups = seqMatch[3].trim().split(/\s+/).filter(Boolean);
-      const values: Array<number | null> = [];
-      let badToken = false;
-      for (const grp of rawGroups) {
-        if (grp.includes(',') || grp.includes('/')) {
-          const items = grp.split(/[,/]/).filter((s) => s.length > 0);
-          for (const item of items) {
-            const parsed = parseSequenceItem(item, field, diagnostics, warnings, line);
-            if (!parsed.ok) badToken = true;
-            else values.push(parsed.value);
-          }
-        } else if (isClearToken(grp)) {
-          values.push(null);
-        } else if (/^[0-9_]+$/.test(grp) && grp.length % 3 === 0) {
-          // Compact digit triplets like `323 434 2_3` for PD/GM 0..9
-          for (const ch of grp) {
-            if (ch === '_') values.push(null);
-            else {
-              const num = parseValidatedMmNumber(ch, field, diagnostics, warnings, line);
-              if (num == null) badToken = true;
-              else values.push(num);
-            }
-          }
-        } else {
-          const parsed = parseSequenceItem(grp, field, diagnostics, warnings, line);
-          if (!parsed.ok) badToken = true;
-          else values.push(parsed.value);
-        }
-      }
-      if (!badToken && values.length > 0) {
-        const expected = teeth.length * (side === 'both' ? 6 : 3);
-        if (values.length !== expected) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'SEQ_LENGTH_MISMATCH',
-            severity: 'warning',
-            line,
-            message: `SEQ 位点数量 (${values.length}) 与目标牙位期望 (${expected}) 不一致，按实际位点数依次填入`,
-          });
-        }
-        program.seqRules.push({ field, teeth, side, values, mode, line });
-      }
-      return;
+function tryExtensionDelta(
+  ctx: ParserCtx,
+  raw: string,
+  sign: 1 | -1,
+  field: 'PD' | 'GM',
+  line: number,
+  column: number,
+  tooth?: number,
+): { handled: boolean; value: Extract<DepthRuleValue, { kind: 'ext_delta' }> | null } {
+  for (const ext of ctx.extensions) {
+    if (!ext.parseDeltaValue) continue;
+    const res = ext.parseDeltaValue({
+      raw,
+      sign,
+      field,
+      line,
+      column,
+      tooth,
+      emitDiagnostic: (d) => ctx.diagnostics.push({ ...d, column: d.column ?? column }),
+    });
+    if (res.handled) {
+      return { handled: true, value: res.value };
     }
+  }
+  return { handled: false, value: null };
+}
 
-    const colonIdx = stmt.indexOf(':');
-    if (colonIdx === -1) {
-      const bareCmd = stmt.toUpperCase();
-      switch (bareCmd) {
-        case 'HEALTH':
-          mergeHealthTeeth(program.health, [...ALL_FDI_TEETH]);
-          return;
-        case 'PD_HEALTH':
-          program.health.pd = { kind: 'triple', values: [...HEALTH_DEFAULTS.pd] };
-          return;
-        case 'GM_HEALTH':
-        case 'REC_HEALTH':
-          program.health.gm = { kind: 'triple', values: [...HEALTH_DEFAULTS.gm] };
-          return;
-        case 'BOP_HEALTH':
-          program.health.bop = HEALTH_DEFAULTS.bop;
-          return;
-        case 'SUP_HEALTH':
-          program.health.sup = HEALTH_DEFAULTS.sup;
-          return;
-        case 'PI_HEALTH':
-        case 'PLQ_HEALTH':
-          program.health.pi = HEALTH_DEFAULTS.pi;
-          return;
-        case 'MOB_HEALTH':
-        case 'TM_HEALTH':
-          program.health.mob = HEALTH_DEFAULTS.mob;
-          return;
-        case 'FURC_HEALTH':
-        case 'FI_HEALTH':
-          program.health.furc = HEALTH_DEFAULTS.furc;
-          return;
-        default:
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'INVALID_LINE',
-            severity: 'error',
-            line,
-            message: `忽略非指令行: ${stmt}`,
-            hint: '指令格式例如 PD: 16 B = 5、HEALTH 或复合行 16 PD:B=4,3,5;MOB:1',
+function looksLikeRandomSyntax(raw: string): boolean {
+  const cleaned = raw.trim().replace(/mm$/i, '').trim();
+  if (RANGE_OR_RANDOM_RE.test(cleaned)) return true;
+  if (/~\s*(?:adj|s|t)\s*$/i.test(cleaned)) return true;
+  return false;
+}
+
+function emitRandomDisabled(
+  ctx: ParserCtx,
+  raw: string,
+  field: PerioMetricField,
+  line: number,
+  column: number,
+  tooth?: number,
+): void {
+  emit(
+    ctx,
+    'RANDOM_DISABLED_IN_CLINICAL',
+    'error',
+    line,
+    column,
+    `临床确定性模式已硬禁用随机区间/后缀 "${raw}"`,
+    {
+      endColumn: column + raw.length,
+      tooth,
+      field,
+      expected: '确定性整数、三元组或 _',
+      actual: raw,
+      fixSuggestion: '请输入确定性整数；随机区间仅限演示场景显式挂载 @kqstone/perio-chart/dsl-random',
+    },
+  );
+}
+
+function parseDepthTriple(
+  ctx: ParserCtx,
+  raw: string,
+  field: 'PD' | 'GM',
+  line: number,
+  column: number,
+  allowBlank: boolean,
+  tooth?: number,
+): DepthTripleValue | null {
+  const s = raw.trim();
+  if (s.includes(',')) {
+    const parts = s.split(',');
+    if (parts.length !== 3) {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 逗号位点组须恰好包含 3 个值："${s}"`, {
+        endColumn: column + s.length,
+        tooth,
+        field,
+        expected: 'v1,v2,v3（3 个位点）',
+        actual: s,
+        fixSuggestion: '颊/舌侧每侧恰好 3 个位点 [M,C,D]，如 5,3,6 或 -2,-1,-2',
+      });
+      return null;
+    }
+    const vals: DepthTripleValue = [null, null, null];
+    let ok = true;
+    let offset = 0;
+    for (let i = 0; i < 3; i += 1) {
+      const part = parts[i].trim();
+      const partCol = column + offset + (parts[i].length - parts[i].trimStart().length);
+      offset += parts[i].length + 1;
+      if (part === '_') {
+        if (!allowBlank) {
+          emit(ctx, 'INVALID_VALUE', 'error', line, partCol, `${field} 默认值/预设中不允许使用 "_"`, {
+            tooth,
+            field,
+            expected: '确定性整数',
+            actual: '_',
+            fixSuggestion: '请填写具体整数',
           });
-          return;
+          ok = false;
+        } else {
+          vals[i] = null;
+        }
+      } else {
+        const v = parseValidatedInt(ctx, part, field, line, partCol, tooth);
+        if (v == null) ok = false;
+        else vals[i] = v;
       }
     }
+    return ok ? vals : null;
+  }
 
-    const cmd = stmt.slice(0, colonIdx).trim().toUpperCase();
-    const rawBody = stmt.slice(colonIdx + 1).trim();
+  if (COMPACT_TRIPLE_RE.test(s)) {
+    const vals: DepthTripleValue = [null, null, null];
+    let ok = true;
+    for (let i = 0; i < 3; i += 1) {
+      const ch = s[i];
+      if (ch === '_') {
+        if (!allowBlank) {
+          emit(ctx, 'INVALID_VALUE', 'error', line, column + i, `${field} 默认值/预设中不允许使用 "_"`, {
+            tooth,
+            field,
+            expected: '0..9 数字',
+            actual: '_',
+            fixSuggestion: '请填写具体数字',
+          });
+          ok = false;
+        } else {
+          vals[i] = null;
+        }
+      } else {
+        const v = parseValidatedInt(ctx, ch, field, line, column + i, tooth);
+        if (v == null) ok = false;
+        else vals[i] = v;
+      }
+    }
+    return ok ? vals : null;
+  }
 
-    switch (cmd) {
-      case 'SCOPE_TEETH': {
-        const parsed = parseToothSpecInternal(rawBody, diagnostics, warnings, line);
-        if (parsed.length > 0) program.scopeTeeth = parsed;
-        break;
-      }
-      case 'SCOPE_FIELDS': {
-        const parsed = parseFieldScopeSpecInternal(rawBody, diagnostics, warnings, line);
-        if (parsed.length > 0) program.scopeFields = parsed;
-        break;
-      }
-      case 'MISSING': {
-        const teeth = parseToothSpecInternal(rawBody, diagnostics, warnings, line);
-        if (teeth.length > 0) program.missingTeeth.push({ teeth, mode, line });
-        break;
-      }
-      case 'SKIP': {
-        const tokens = rawBody.split(/\s+/).filter(Boolean);
-        let fieldPart = '';
-        let toothPart = rawBody;
-        if (tokens.length > 1) {
-          const last = tokens[tokens.length - 1].toUpperCase();
-          if (last.split(',').every((p) => Boolean(FIELD_ALIAS[p]) || p === 'ALL')) {
-            fieldPart = last;
-            toothPart = tokens.slice(0, -1).join(' ');
-          }
-        }
-        const teeth = parseToothSpecInternal(toothPart, diagnostics, warnings, line);
-        if (teeth.length > 0) {
-          const fields = fieldPart
-            ? parseSkipFields(fieldPart, diagnostics, warnings, line, teeth.length === 1 ? teeth[0] : undefined)
-            : [...ALL_PERIO_DSL_FIELDS];
-          program.skipRules.push({ teeth, fields, line });
-        }
-        break;
-      }
-      case 'PD_DEFAULT': {
-        const val = parseDefaultDepthValue(rawBody, 'PD', extensions, diagnostics, warnings, line);
-        if (val) program.defaults.pd = val;
-        break;
-      }
-      case 'GM_DEFAULT':
-      case 'REC_DEFAULT': {
-        const val = parseDefaultDepthValue(rawBody, 'REC', extensions, diagnostics, warnings, line);
-        if (val) program.defaults.gm = val;
-        break;
-      }
-      case 'BOP_DEFAULT':
-      case 'SUP_DEFAULT':
-      case 'PI_DEFAULT':
-      case 'PLQ_DEFAULT': {
-        const val = parseBoolDefault(rawBody);
-        if (val === null) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'INVALID_VALUE',
-            severity: 'error',
-            line,
-            message: `无效的 ${cmd} 值: ${rawBody}`,
-            hint: '允许值: + / - / NONE / TRUE / FALSE',
-          });
-        } else if (cmd === 'BOP_DEFAULT') program.defaults.bop = val;
-        else if (cmd === 'SUP_DEFAULT') program.defaults.sup = val;
-        else program.defaults.pi = val;
-        break;
-      }
-      case 'MOB_DEFAULT':
-      case 'TM_DEFAULT': {
-        const parsed = parseValidatedGrade(rawBody, 'TM', diagnostics, warnings, line);
-        if (parsed && parsed.kind === 'grade') program.defaults.mob = parsed.grade;
-        break;
-      }
-      case 'FURC_DEFAULT':
-      case 'FI_DEFAULT': {
-        const parsed = parseValidatedGrade(rawBody, 'FI', diagnostics, warnings, line);
-        if (parsed && parsed.kind === 'grade') program.defaults.furc = parsed.grade;
-        break;
-      }
-      case 'KTW_DEFAULT': {
-        const trimmedVal = rawBody.trim().replace(/mm$/i, '').trim();
-        if (!/^\d+$/.test(trimmedVal)) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'INVALID_VALUE',
-            severity: 'error',
-            line,
-            message: `KTW_DEFAULT 须为 ${KTW_LIMITS.minMm}–${KTW_LIMITS.maxMm} 整数: ${rawBody}`,
-          });
-        } else {
-          const n = Number(trimmedVal);
-          if (n < KTW_LIMITS.minMm || n > KTW_LIMITS.maxMm) {
-            pushDiagnostic(diagnostics, warnings, {
-              code: 'VALUE_OUT_OF_RANGE',
-              severity: 'error',
-              line,
-              message: `KTW_DEFAULT 超出 ${KTW_LIMITS.minMm}–${KTW_LIMITS.maxMm} 范围: ${rawBody}`,
-            });
-          } else {
-            program.defaults.ktw = n;
-          }
-        }
-        break;
-      }
-      case 'HEALTH': {
-        if (!rawBody) {
-          mergeHealthTeeth(program.health, [...ALL_FDI_TEETH]);
-        } else {
-          const teeth = parseToothSpecInternal(rawBody, diagnostics, warnings, line);
-          if (teeth.length > 0) mergeHealthTeeth(program.health, teeth);
-        }
-        break;
-      }
-      case 'PD_HEALTH': {
-        const val = parseHealthDepthValue(rawBody, 'PD', extensions, diagnostics, warnings, line);
-        if (val) program.health.pd = val;
-        break;
-      }
-      case 'GM_HEALTH':
-      case 'REC_HEALTH': {
-        const val = parseHealthDepthValue(rawBody, 'REC', extensions, diagnostics, warnings, line);
-        if (val) program.health.gm = val;
-        break;
-      }
-      case 'BOP_HEALTH':
-      case 'SUP_HEALTH':
-      case 'PI_HEALTH':
-      case 'PLQ_HEALTH': {
-        const defaultVal =
-          cmd === 'BOP_HEALTH'
-            ? HEALTH_DEFAULTS.bop
-            : cmd === 'SUP_HEALTH'
-              ? HEALTH_DEFAULTS.sup
-              : HEALTH_DEFAULTS.pi;
-        const val = rawBody ? parseBoolDefault(rawBody) : defaultVal;
-        if (val === null) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'INVALID_VALUE',
-            severity: 'error',
-            line,
-            message: `无效的 ${cmd} 值: ${rawBody}`,
-            hint: '允许值: + / - / NONE / TRUE / FALSE',
-          });
-        } else if (cmd === 'BOP_HEALTH') program.health.bop = val;
-        else if (cmd === 'SUP_HEALTH') program.health.sup = val;
-        else program.health.pi = val;
-        break;
-      }
-      case 'MOB_HEALTH':
-      case 'TM_HEALTH': {
-        if (!rawBody) {
-          program.health.mob = HEALTH_DEFAULTS.mob;
-        } else {
-          const parsed = parseValidatedGrade(rawBody, 'TM', diagnostics, warnings, line);
-          if (parsed && parsed.kind === 'grade') program.health.mob = parsed.grade;
-        }
-        break;
-      }
-      case 'FURC_HEALTH':
-      case 'FI_HEALTH': {
-        if (!rawBody) {
-          program.health.furc = HEALTH_DEFAULTS.furc;
-        } else {
-          const parsed = parseValidatedGrade(rawBody, 'FI', diagnostics, warnings, line);
-          if (parsed && parsed.kind === 'grade') program.health.furc = parsed.grade;
-        }
-        break;
-      }
-      case 'PD':
-      case 'REC':
-      case 'GM': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const delta = splitDeltaOperator(body);
-        const eqIdx = body.indexOf('=');
-        if (!delta && eqIdx === -1) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'MISSING_EQUALS',
-            severity: 'error',
-            line,
-            message: `${cmd} 指令缺少 "=": ${stmt}`,
-            hint: `示例: ${cmd}: 16 PROX = 5；相对增减: ${cmd}: 11 ALL -= 1`,
-          });
-          break;
-        }
-        const lhs = delta ? delta.lhs : body.slice(0, eqIdx).trim();
-        const rhs = delta ? delta.rhs : body.slice(eqIdx + 1).trim();
-        const { toothSpec, siteSpec } = splitTargetAndSites(lhs);
-        const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
-        const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-        const { sites } = parseSiteSpecInternal(siteSpec, diagnostics, warnings, line, singleTooth);
-        const isRec = cmd === 'REC' || cmd === 'GM';
-        const val = delta
-          ? parseDeltaValue(rhs, delta.sign, isRec ? 'REC' : 'PD', extensions, diagnostics, warnings, line, singleTooth)
-          : parseDepthValue(rhs, siteSpec, isRec ? 'REC' : 'PD', extensions, diagnostics, warnings, line, singleTooth);
-        if (teeth.length > 0 && val) {
-          if (isRec) program.recRules.push({ teeth, sites, value: val, where, mode, line });
-          else program.pdRules.push({ teeth, siteSpec, sites, value: val, where, mode, line });
-        }
-        break;
-      }
-      case 'BOP': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const parsed = parseFlagCommandBody(body, diagnostics, warnings, line);
-        if (parsed) {
-          program.bopRules.push({ teeth: parsed.teeth, sites: parsed.sites, ops: parsed.ops, where, mode, line });
-        }
-        break;
-      }
-      case 'PLQ':
-      case 'PI':
-      case 'PLAQUE': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const parsed = parseFlagCommandBody(body, diagnostics, warnings, line, true);
-        if (parsed) {
-          program.plqRules.push({
-            teeth: parsed.teeth,
-            plaqueIndices: parsed.plaque,
-            ops: parsed.ops,
-            where,
-            mode,
-            line,
-          });
-        }
-        break;
-      }
-      case 'KTW':
-      case 'KMW': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const delta = splitDeltaOperator(body);
-        const eqIdx = body.indexOf('=');
-        if (!delta && eqIdx === -1) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'MISSING_EQUALS',
-            severity: 'error',
-            line,
-            message: `${cmd} 指令缺少 "=": ${stmt}`,
-            hint: `示例: ${cmd}: 16 = 3 或 ${cmd}: 16 += 1`,
-          });
-          break;
-        }
-        const lhs = delta ? delta.lhs : body.slice(0, eqIdx);
-        const rhs = delta ? delta.rhs : body.slice(eqIdx + 1);
-        const teeth = parseToothSpecInternal(lhs, diagnostics, warnings, line);
-        if (teeth.length > 0) {
-          parseKtwRhs(rhs, delta ? (delta.sign === 1 ? '+=' : '-=') : '=', teeth, mode, where, line, program, diagnostics, warnings);
-        }
-        break;
-      }
-      case 'SUP':
-      case 'SUPPURATION': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const eqIdx = body.indexOf('=');
-        let teethPart: string;
-        let sitePart: string;
-        let valPart: string;
-        if (eqIdx !== -1) {
-          const lhs = body.slice(0, eqIdx).trim();
-          const split = splitTargetAndSites(lhs);
-          teethPart = split.toothSpec;
-          sitePart = split.siteSpec;
-          valPart = body.slice(eqIdx + 1).trim();
-        } else {
-          teethPart = body.trim().split(/\s+/)[0] ?? '';
-          sitePart = '';
-          valPart = body.trim().slice(teethPart.length).trim();
-        }
-        const valUpper = valPart.toUpperCase();
-        const teeth = parseToothSpecInternal(teethPart, diagnostics, warnings, line);
-        const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-        if (teeth.length > 0) {
-          if (isClearToken(valUpper)) {
-            const p = sitePart
-              ? parseSiteSpecInternal(sitePart, diagnostics, warnings, line, singleTooth)
-              : { sites: SITE_MAP.ALL.sites, validCount: 1 };
-            if (p.validCount > 0) {
-              program.supRules.push({ teeth, sites: p.sites, isClear: true, where, mode, line });
-            }
-          } else if (valUpper === 'NONE' || valUpper === 'NEG' || valUpper === '0' || valUpper === '-') {
-            const p = sitePart
-              ? parseSiteSpecInternal(sitePart, diagnostics, warnings, line, singleTooth)
-              : { sites: SITE_MAP.ALL.sites, validCount: 1 };
-            if (p.validCount > 0) {
-              program.supRules.push({
-                teeth,
-                sites: p.sites,
-                isAllNegative: true,
-                ops: [{ sites: p.sites, plaque: [], value: false }],
-                where,
-                mode,
-                line,
-              });
-            }
-          } else if (valUpper === '+' || valUpper === 'POS') {
-            const p = sitePart
-              ? parseSiteSpecInternal(sitePart, diagnostics, warnings, line, singleTooth)
-              : { sites: SITE_MAP.ALL.sites, validCount: 1 };
-            if (p.validCount > 0) {
-              program.supRules.push({
-                teeth,
-                sites: p.sites,
-                ops: [{ sites: p.sites, plaque: [], value: true }],
-                where,
-                mode,
-                line,
-              });
-            }
-          } else {
-            const signed = parseSignedFlagTokens(valPart, diagnostics, warnings, line, singleTooth, false);
-            if (signed) {
-              program.supRules.push({ teeth, sites: signed.flatMap((o) => o.sites), ops: signed, where, mode, line });
-            } else if (valPart) {
-              const p = parseSiteSpecInternal(valPart, diagnostics, warnings, line, singleTooth);
-              if (p.validCount > 0) {
-                program.supRules.push({
-                  teeth,
-                  sites: p.sites,
-                  ops: [{ sites: p.sites, plaque: [], value: true }],
-                  where,
-                  mode,
-                  line,
-                });
-              }
-            }
-          }
-        }
-        break;
-      }
-      case 'TM':
-      case 'MOB': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const eqIdx = body.indexOf('=');
-        if (eqIdx === -1) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'MISSING_EQUALS',
-            severity: 'error',
-            line,
-            message: `${cmd} 指令缺少 "=": ${stmt}`,
-            hint: `示例: ${cmd}: 46 = 1`,
-          });
-          break;
-        }
-        const teeth = parseToothSpecInternal(body.slice(0, eqIdx), diagnostics, warnings, line);
-        const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-        const parsed = parseValidatedGrade(body.slice(eqIdx + 1), 'TM', diagnostics, warnings, line, singleTooth);
-        if (teeth.length > 0 && parsed) {
-          program.tmRules.push(
-            parsed.kind === 'clear'
-              ? { teeth, grade: null, isClear: true, where, mode, line }
-              : { teeth, grade: parsed.grade, where, mode, line },
-          );
-        }
-        break;
-      }
-      case 'FI':
-      case 'FURC': {
-        const { body, where } = extractWhereClause(rawBody, diagnostics, warnings, line);
-        const eqIdx = body.indexOf('=');
-        if (eqIdx === -1) {
-          pushDiagnostic(diagnostics, warnings, {
-            code: 'MISSING_EQUALS',
-            severity: 'error',
-            line,
-            message: `${cmd} 指令缺少 "=": ${stmt}`,
-            hint: `示例: ${cmd}: 46 B = 2`,
-          });
-          break;
-        }
-        const lhs = body.slice(0, eqIdx).trim();
-        const tokens = lhs.split(/\s+/).filter(Boolean);
-        let target: 'B' | 'L' | 'ML' | 'DL' | 'ALL' = 'ALL';
-        let toothSpec = lhs;
-        const last = tokens[tokens.length - 1]?.toUpperCase();
-        if (last === 'B' || last === 'L' || last === 'ML' || last === 'DL' || last === 'ALL') {
-          target = last;
-          toothSpec = tokens.slice(0, -1).join(' ');
-        }
-        const teeth = parseToothSpecInternal(toothSpec, diagnostics, warnings, line);
-        const singleTooth = teeth.length === 1 ? teeth[0] : undefined;
-        const parsed = parseValidatedGrade(body.slice(eqIdx + 1), 'FI', diagnostics, warnings, line, singleTooth);
-        if (teeth.length > 0 && parsed) {
-          program.fiRules.push(
-            parsed.kind === 'clear'
-              ? { teeth, target, grade: null, isClear: true, where, mode, line }
-              : { teeth, target, grade: parsed.grade, where, mode, line },
-          );
-        }
-        break;
-      }
-      default:
-        pushDiagnostic(diagnostics, warnings, {
-          code: 'UNKNOWN_COMMAND',
-          severity: 'error',
-          line,
-          message: `未知指令 "${cmd}" 已忽略`,
+  return null;
+}
+
+function parseDepthRuleValue(
+  ctx: ParserCtx,
+  rawRhs: string,
+  op: '=' | '+=' | '-=',
+  field: 'PD' | 'GM',
+  siteSel: string | null,
+  line: number,
+  column: number,
+  tooth?: number,
+): DepthRuleValue | null {
+  const rhs = rawRhs.trim();
+  if (!rhs) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', line, column, `${field} 缺少赋值右侧内容`, {
+      tooth,
+      field,
+      expected: '整数 | 三元组 | 六元组 | _',
+      actual: '',
+    });
+    return null;
+  }
+
+  if (CM_UNIT_RE.test(rhs)) {
+    emit(ctx, 'CM_SCALE_BLOCKED', 'error', line, column, `${field} 检测到厘米单位 "${rhs}"，已拦截`, {
+      endColumn: column + rhs.length,
+      tooth,
+      field,
+      expected: '毫米整数（无单位）',
+      actual: rhs,
+      fixSuggestion: '牙周检查单位为毫米（mm），请去掉 cm',
+    });
+    return null;
+  }
+
+  if (op === '+=' || op === '-=') {
+    const sign: 1 | -1 = op === '+=' ? 1 : -1;
+    if (looksLikeRandomSyntax(rhs)) {
+      const ext = tryExtensionDelta(ctx, rhs, sign, field, line, column, tooth);
+      if (ext.handled) return ext.value;
+      emitRandomDisabled(ctx, rhs, field, line, column, tooth);
+      return null;
+    }
+    const stripped = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+    if (!UINT_RE.test(stripped)) {
+      const vCheck = parseValidatedInt(ctx, rhs, field, line, column, tooth);
+      if (vCheck != null && vCheck < 0) {
+        emit(ctx, 'INVALID_VALUE', 'error', line, column, `相对增减量不能为负数 "${rhs}"`, {
+          tooth,
+          field,
+          expected: '非负整数',
+          actual: rhs,
+          fixSuggestion: '方向由 += 或 -= 决定，请使用正整数',
         });
+      }
+      return null;
     }
-  };
+    const amount = parseValidatedInt(ctx, rhs, field, line, column, tooth);
+    if (amount == null) return null;
+    return { kind: 'delta', sign, amount };
+  }
 
-  for (const { line, text } of preprocessed) {
-    const compound = isCompoundLineCandidate(text);
-    if (compound) {
-      parseCompoundLine(compound.toothPrefix, compound.tail, compound.leadingMode, line);
+  if (rhs === '_') {
+    return { kind: 'clear' };
+  }
+
+  // Random range / suffix check before interpreting as depth value.
+  if (looksLikeRandomSyntax(rhs)) {
+    const ext = tryExtensionDepth(ctx, rhs, field, line, column, tooth, 'depth');
+    if (ext.handled) return ext.value;
+    emitRandomDisabled(ctx, rhs, field, line, column, tooth);
+    return null;
+  }
+
+  // Six-site value: <triple|_>/<triple|_>
+  const slashIdx = rhs.indexOf('/');
+  if (slashIdx >= 0) {
+    if (rhs.indexOf('/', slashIdx + 1) >= 0) {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 六位点语法只能包含一个 "/"`, {
+        endColumn: column + rhs.length,
+        tooth,
+        field,
+        expected: '<颊3>/<舌3>',
+        actual: rhs,
+        fixSuggestion: '示例：pd=536/435 或 pd=3_4/_',
+      });
+      return null;
+    }
+    if (siteSel && siteSel !== 'ALL') {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field}.${siteSel.toLowerCase()} 不能使用双侧 "/" 值`, {
+        endColumn: column + rhs.length,
+        tooth,
+        field,
+        expected: '单值或对应侧三元组',
+        actual: rhs,
+        fixSuggestion: `改用 ${field.toLowerCase()}=${rhs} 或只填写当前位点值`,
+      });
+      return null;
+    }
+    const bRaw = rhs.slice(0, slashIdx).trim();
+    const lRaw = rhs.slice(slashIdx + 1).trim();
+    const buccal: DepthTripleValue | null =
+      bRaw === '_' ? [null, null, null] : parseDepthTriple(ctx, bRaw, field, line, column, true, tooth);
+    const lingual: DepthTripleValue | null =
+      lRaw === '_' ? [null, null, null] : parseDepthTriple(ctx, lRaw, field, line, column + slashIdx + 1, true, tooth);
+    if (!buccal || !lingual) {
+      if (bRaw !== '_' && !bRaw.includes(',') && !COMPACT_TRIPLE_RE.test(bRaw)) {
+        emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 颊侧三元组无效 "${bRaw}"`, {
+          tooth,
+          field,
+          expected: '3 字符紧凑串（如 536）或逗号三元组（如 10,4,6）或 _',
+          actual: bRaw,
+        });
+      }
+      if (lRaw !== '_' && !lRaw.includes(',') && !COMPACT_TRIPLE_RE.test(lRaw)) {
+        emit(ctx, 'INVALID_VALUE', 'error', line, column + slashIdx + 1, `${field} 舌侧三元组无效 "${lRaw}"`, {
+          tooth,
+          field,
+          expected: '3 字符紧凑串（如 435）或逗号三元组（如 -2,-1,-2）或 _',
+          actual: lRaw,
+        });
+      }
+      return null;
+    }
+    return { kind: 'six', buccal, lingual };
+  }
+
+  // Triple: compact_3 or csv_3
+  if (rhs.includes(',') || COMPACT_TRIPLE_RE.test(rhs)) {
+    if (siteSel && SINGLE_SITE_6.has(siteSel)) {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `单位点 ${field}.${siteSel.toLowerCase()} 不接受三元组 "${rhs}"`, {
+        endColumn: column + rhs.length,
+        tooth,
+        field,
+        expected: '单个整数或 _',
+        actual: rhs,
+        fixSuggestion: `改用 ${field.toLowerCase()}.b=${rhs} 或填写单个整数`,
+      });
+      return null;
+    }
+    const triple = parseDepthTriple(ctx, rhs, field, line, column, true, tooth);
+    if (!triple) return null;
+    return { kind: 'triple', values: triple };
+  }
+
+  // Single scalar value
+  const scalar = parseValidatedInt(ctx, rhs, field, line, column, tooth);
+  if (scalar == null) return null;
+  return { kind: 'exact', value: scalar };
+}
+
+function parseDefaultDepthValue(
+  ctx: ParserCtx,
+  rawRhs: string,
+  field: 'PD' | 'GM',
+  line: number,
+  column: number,
+): DslDefaultDepthValue | null {
+  const rhs = rawRhs.trim();
+  if (rhs === '_') {
+    emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 默认值/预设不允许为 "_"`, {
+      field,
+      expected: '确定性整数或三元组',
+      actual: '_',
+      fixSuggestion: '请填写具体整数值',
+    });
+    return null;
+  }
+  if (looksLikeRandomSyntax(rhs)) {
+    const ext = tryExtensionDepth(ctx, rhs, field, line, column, undefined, 'default');
+    if (ext.handled) return ext.value;
+    emitRandomDisabled(ctx, rhs, field, line, column);
+    return null;
+  }
+  if (rhs.includes('/')) {
+    const parts = rhs.split('/');
+    if (parts.length !== 2) {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 双侧默认格式无效 "${rhs}"`, {
+        field,
+        expected: '<颊3>/<舌3>',
+        actual: rhs,
+      });
+      return null;
+    }
+    const b = parseDepthTriple(ctx, parts[0], field, line, column, false);
+    const l = parseDepthTriple(ctx, parts[1], field, line, column + parts[0].length + 1, false);
+    if (!b || !l) return null;
+    return {
+      kind: 'six',
+      buccal: b as [number, number, number],
+      lingual: l as [number, number, number],
+    };
+  }
+  if (rhs.includes(',') || COMPACT_TRIPLE_RE.test(rhs)) {
+    const triple = parseDepthTriple(ctx, rhs, field, line, column, false);
+    if (!triple) return null;
+    return { kind: 'triple', values: triple as [number, number, number] };
+  }
+  const scalar = parseValidatedInt(ctx, rhs, field, line, column);
+  if (scalar == null) return null;
+  return { kind: 'exact', value: scalar };
+}
+
+function parseBool3Mask(raw: string): [boolean, boolean, boolean] | null {
+  if (raw === '+') return [true, true, true];
+  if (raw === '-') return [false, false, false];
+  if (BOOL3_MASK_RE.test(raw)) {
+    return [raw[0] === '+', raw[1] === '+', raw[2] === '+'];
+  }
+  return null;
+}
+
+function parseBoolSideValue(
+  ctx: ParserCtx,
+  rawRhs: string,
+  field: 'BOP' | 'SUP',
+  sideSel: 'all' | 'b' | 'l' | 'sites',
+  line: number,
+  column: number,
+): BoolSideAssignValue | null {
+  const rhs = rawRhs.trim();
+  if (sideSel === 'all') {
+    if (rhs === '_') return { kind: 'clear' };
+    if (rhs === '+') return { kind: 'all', value: true };
+    if (rhs === '-') return { kind: 'all', value: false };
+    const slashIdx = rhs.indexOf('/');
+    if (slashIdx >= 0 && rhs.indexOf('/', slashIdx + 1) < 0) {
+      const bStr = rhs.slice(0, slashIdx).trim();
+      const lStr = rhs.slice(slashIdx + 1).trim();
+      const b = bStr === '_' ? null : parseBool3Mask(bStr);
+      const l = lStr === '_' ? null : parseBool3Mask(lStr);
+      if ((bStr !== '_' && !b) || (lStr !== '_' && !l)) {
+        emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 双侧掩码格式无效 "${rhs}"`, {
+          endColumn: column + rhs.length,
+          field,
+          expected: '<颊掩码>/<舌掩码>（每侧为 +, -, _ 或 3 字符 +/-）',
+          actual: rhs,
+          fixSuggestion: `示例：${field.toLowerCase()}=+-+/- 或 ${field.toLowerCase()}=+-+/_`,
+        });
+        return null;
+      }
+      return { kind: 'pair', buccal: b, lingual: l };
+    }
+    emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 整牙赋值无效 "${rhs}"`, {
+      endColumn: column + rhs.length,
+      field,
+      expected: '+ | - | _ | <颊3>/<舌3>',
+      actual: rhs,
+      fixSuggestion: `双侧请用 "/" 分隔（如 ${field.toLowerCase()}=+-+/-）；单侧请用 ${field.toLowerCase()}.b=+-+`,
+    });
+    return null;
+  }
+
+  if (sideSel === 'b' || sideSel === 'l') {
+    if (rhs === '_') return { kind: 'clear' };
+    const mask = parseBool3Mask(rhs);
+    if (!mask) {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field}.${sideSel} 掩码无效 "${rhs}"`, {
+        endColumn: column + rhs.length,
+        field,
+        expected: '+ | - | _ | 3 字符 +/-（如 +-+）',
+        actual: rhs,
+        fixSuggestion: `示例：${field.toLowerCase()}.${sideSel}=+-+ 或 ${field.toLowerCase()}.${sideSel}=_`,
+      });
+      return null;
+    }
+    return { kind: 'triple', values: mask };
+  }
+
+  // Single site / site group: only + or - allowed; _ is side-level only.
+  if (rhs === '_') {
+    emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 单点不支持置空 "_"，未查态为单侧级`, {
+      endColumn: column + 1,
+      field,
+      expected: '+ | -',
+      actual: '_',
+      fixSuggestion: `若需将整侧退回未查态，请使用 ${field.toLowerCase()}.b=_ 或 ${field.toLowerCase()}.l=_`,
+    });
+    return null;
+  }
+  if (rhs === '+') return { kind: 'all', value: true };
+  if (rhs === '-') return { kind: 'all', value: false };
+  emit(ctx, 'INVALID_VALUE', 'error', line, column, `${field} 单位点赋值无效 "${rhs}"`, {
+    endColumn: column + rhs.length,
+    field,
+    expected: '+ | -',
+    actual: rhs,
+    fixSuggestion: `示例：${field.toLowerCase()}.db=+`,
+  });
+  return null;
+}
+
+function parsePiValue(
+  ctx: ParserCtx,
+  rawRhs: string,
+  hasSiteSel: boolean,
+  line: number,
+  column: number,
+): PiAssignValue | null {
+  const rhs = rawRhs.trim();
+  if (rhs === '_') return { kind: 'clear' };
+  if (rhs === '+') return { kind: 'all', value: true };
+  if (rhs === '-') return { kind: 'all', value: false };
+  if (!hasSiteSel && PI4_MASK_RE.test(rhs)) {
+    const quad = [...rhs].map((ch) => (ch === '+' ? true : ch === '-' ? false : null)) as [
+      boolean | null,
+      boolean | null,
+      boolean | null,
+      boolean | null,
+    ];
+    return { kind: 'quad', values: quad };
+  }
+  emit(ctx, 'INVALID_VALUE', 'error', line, column, `PI 赋值无效 "${rhs}"`, {
+    endColumn: column + rhs.length,
+    field: 'PI',
+    expected: hasSiteSel ? '+ | - | _' : '+ | - | _ | 4 字符 [+-_] 掩码（[M,B,D,L]）',
+    actual: rhs,
+    fixSuggestion: hasSiteSel ? '示例：pi.m=+' : '示例：pi=+-_-（4 位点 [M,B,D,L]）',
+  });
+  return null;
+}
+
+function parseFurcValue(
+  ctx: ParserCtx,
+  rawRhs: string,
+  target: FurcTarget | null,
+  line: number,
+  column: number,
+): FurcAssignValue | null {
+  const rhs = rawRhs.trim();
+  if (rhs === '_') return { kind: 'clear' };
+
+  const slashIdx = rhs.indexOf('/');
+  if (slashIdx >= 0) {
+    if (target && target !== 'all') {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `furc.${target} 不接受双侧 "/" 值 "${rhs}"`, {
+        endColumn: column + rhs.length,
+        field: 'FURC',
+        expected: '0..4 或 _',
+        actual: rhs,
+      });
+      return null;
+    }
+    if (rhs.indexOf('/', slashIdx + 1) >= 0) {
+      emit(ctx, 'INVALID_VALUE', 'error', line, column, `FURC 双侧语法只能包含一个 "/"："${rhs}"`, {
+        endColumn: column + rhs.length,
+        field: 'FURC',
+        expected: 'b/l 或 b/ml,dl',
+        actual: rhs,
+      });
+      return null;
+    }
+    const bRaw = rhs.slice(0, slashIdx).trim();
+    const lRaw = rhs.slice(slashIdx + 1).trim();
+    let bVal: number | null = null;
+    if (bRaw !== '_') {
+      const v = parseValidatedInt(ctx, bRaw, 'FURC', line, column);
+      if (v == null) return null;
+      bVal = v;
+    }
+    if (lRaw.includes(',')) {
+      const lParts = lRaw.split(',');
+      if (lParts.length !== 2) {
+        emit(ctx, 'INVALID_VALUE', 'error', line, column + slashIdx + 1, `FURC 上颌舌侧双入口须恰好 2 个值："${lRaw}"`, {
+          field: 'FURC',
+          expected: 'ml,dl（0..4 或 _）',
+          actual: lRaw,
+        });
+        return null;
+      }
+      const lPair: [number | null, number | null] = [null, null];
+      let offset = slashIdx + 1;
+      for (let i = 0; i < 2; i += 1) {
+        const p = lParts[i].trim();
+        if (p === '_') lPair[i] = null;
+        else {
+          const v = parseValidatedInt(ctx, p, 'FURC', line, column + offset);
+          if (v == null) return null;
+          lPair[i] = v;
+        }
+        offset += lParts[i].length + 1;
+      }
+      return { kind: 'pair', buccal: bVal, lingual: lPair };
+    }
+    let lVal: number | null = null;
+    if (lRaw !== '_') {
+      const v = parseValidatedInt(ctx, lRaw, 'FURC', line, column + slashIdx + 1);
+      if (v == null) return null;
+      lVal = v;
+    }
+    return { kind: 'pair', buccal: bVal, lingual: [lVal] };
+  }
+
+  const scalar = parseValidatedInt(ctx, rhs, 'FURC', line, column);
+  if (scalar == null) return null;
+  return { kind: 'scalar', value: scalar };
+}
+
+function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
+  const head = tokens[0];
+  const patch: ChartMeta = {};
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const eq = findEqualOperator(tok.text);
+    if (!eq || eq.op !== '=') {
+      emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column, `@meta 参数须为 key=value 格式："${tok.text}"`, {
+        endColumn: tok.endColumn,
+        expected: 'date=... | bl=... | smoking=... | systemic=... | items=...',
+        actual: tok.text,
+      });
       continue;
     }
-    const parts = text.split(';').map((s) => s.trim()).filter(Boolean);
-    for (const part of parts) {
-      parseStandaloneStatement(part, line);
+    const key = tok.text.slice(0, eq.idx).trim().toLowerCase();
+    const val = tok.text.slice(eq.idx + 1).trim();
+    const valCol = tok.column + eq.idx + 1;
+
+    if (
+      key === '__proto__'
+      || key === 'constructor'
+      || key === 'prototype'
+      || FORBIDDEN_META_PII_KEYS.has(key)
+    ) {
+      emit(ctx, 'PII_FIELD_FORBIDDEN', 'error', tok.line, tok.column, `@meta 禁止包含隐私/非法键 "${key}"`, {
+        endColumn: tok.column + key.length,
+        expected: '仅允许非隐私临床表元信息（date, bl, smoking, systemic, items）',
+        actual: key,
+        fixSuggestion: `移除 @meta 中的 ${key}=...`,
+      });
+      continue;
+    }
+    if (UNPERSISTED_META_KEYS.has(key)) {
+      emit(ctx, 'META_KEY_UNPERSISTED', 'info', tok.line, tok.column, `@meta 键 "${key}" 当前后端尚未持久化，已忽略`, {
+        actual: key,
+      });
+      continue;
+    }
+    if (!ALLOWED_META_KEYS.has(key)) {
+      emit(ctx, 'UNKNOWN_META_KEY', 'error', tok.line, tok.column, `@meta 未知键 "${key}"`, {
+        endColumn: tok.column + key.length,
+        expected: 'date | bl | smoking | systemic | items',
+        actual: key,
+        fixSuggestion: '仅允许 @meta date=... bl=... smoking=... systemic=... items=...',
+      });
+      continue;
+    }
+
+    switch (key) {
+      case 'date':
+        if (val === '_') {
+          patch.date = null;
+        } else if (!isValidIsoCalendarDate(val)) {
+          emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta date 日期格式无效 "${val}"`, {
+            expected: 'YYYY-MM-DD',
+            actual: val,
+            fixSuggestion: '使用合法 ISO 日期，如 date=2026-12-30',
+          });
+        } else {
+          patch.date = val;
+        }
+        break;
+      case 'bl':
+        if (val === '_') {
+          patch.bl = null;
+        } else {
+          const num = Number(val);
+          if (!Number.isFinite(num) || num < 0 || num > 100) {
+            emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta bl 骨吸收百分比超出 0..100："${val}"`, {
+              expected: '0..100 数值或 _',
+              actual: val,
+            });
+          } else {
+            patch.bl = num;
+          }
+        }
+        break;
+      case 'smoking': {
+        const lower = val.toLowerCase();
+        if (lower === '_') patch.smoking = '';
+        else if (lower === 'none' || lower === 'light' || lower === 'heavy') patch.smoking = lower;
+        else {
+          emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta smoking 值无效 "${val}"`, {
+            expected: 'none | light | heavy | _',
+            actual: val,
+          });
+        }
+        break;
+      }
+      case 'systemic': {
+        const lower = val.toLowerCase();
+        if (lower === '_') patch.systemic = '';
+        else if (lower === 'none' || lower === 'present') patch.systemic = lower;
+        else {
+          emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta systemic 值无效 "${val}"`, {
+            expected: 'none | present | _',
+            actual: val,
+          });
+        }
+        break;
+      }
+      case 'items': {
+        const items: PerioItem[] = [];
+        let ok = true;
+        for (const rawItem of val.split(',')) {
+          const itemTrim = rawItem.trim();
+          const legacy = getLegacyReplacement(itemTrim);
+          if (legacy) {
+            emitLegacyAlias(ctx, itemTrim, legacy, tok.line, valCol);
+            ok = false;
+            continue;
+          }
+          const lower = itemTrim.toLowerCase();
+          if (!VALID_PERIO_ITEM_SET.has(lower)) {
+            emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta items 含未知指标 "${itemTrim}"`, {
+              expected: 'pd,gm,bop,pi,mob,furc,ktw,sup',
+              actual: itemTrim,
+            });
+            ok = false;
+            continue;
+          }
+          if (!items.includes(lower as PerioItem)) items.push(lower as PerioItem);
+        }
+        if (ok && items.length > 0) patch.items = items;
+        break;
+      }
+    }
+  }
+  return {
+    kind: 'meta',
+    patch,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
+}
+
+function parseScopeStmt(ctx: ParserCtx, tokens: LexToken[]): ScopeStmtNode {
+  const head = tokens[0];
+  let teeth: number[] | null = null;
+  let fields: PerioDslField[] | null = null;
+  let hasTeeth = false;
+  let hasFields = false;
+
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const eq = findEqualOperator(tok.text);
+    if (!eq || eq.op !== '=') {
+      emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column, `@scope 参数须为 teeth=... 或 fields=...："${tok.text}"`, {
+        endColumn: tok.endColumn,
+        expected: 'teeth=<牙位表达式> | fields=<指标列表>',
+        actual: tok.text,
+      });
+      continue;
+    }
+    const key = tok.text.slice(0, eq.idx).trim().toLowerCase();
+    const val = tok.text.slice(eq.idx + 1).trim();
+    const valCol = tok.column + eq.idx + 1;
+    if (key === 'teeth') {
+      hasTeeth = true;
+      teeth = parseToothExprInternal(val, tok.line, valCol, (d) => ctx.diagnostics.push(d)).teeth;
+    } else if (key === 'fields') {
+      hasFields = true;
+      if (val.toUpperCase() === 'ALL') {
+        fields = [...ALL_PERIO_DSL_FIELDS];
+      } else {
+        const list: PerioDslField[] = [];
+        for (const p of val.split(',')) {
+          const t = p.trim();
+          if (!t) continue;
+          const f = parseFieldName(ctx, t, tok.line, valCol, true);
+          if (f && !list.includes(f)) list.push(f);
+        }
+        fields = list;
+      }
+    } else {
+      emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column, `@scope 未知参数 "${key}"`, {
+        expected: 'teeth | fields',
+        actual: key,
+      });
     }
   }
 
-  return program;
+  return {
+    kind: 'scope',
+    teeth,
+    fields,
+    hasTeeth,
+    hasFields,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
 }
+
+function parseModeStmt(ctx: ParserCtx, tokens: LexToken[]): ModeStmtNode | null {
+  const head = tokens[0];
+  if (tokens.length !== 2) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, '@mode 语法错误，应为 "@mode keep" 或 "@mode ovr"', {
+      expected: '@mode keep | @mode ovr',
+      actual: tokens.map((t) => t.text).join(' '),
+    });
+    return null;
+  }
+  const m = tokens[1].text.toLowerCase();
+  if (m !== 'keep' && m !== 'ovr') {
+    emit(ctx, 'INVALID_VALUE', 'error', tokens[1].line, tokens[1].column, `未知写模式 "${tokens[1].text}"`, {
+      expected: 'keep | ovr',
+      actual: tokens[1].text,
+      fixSuggestion: '使用 "@mode keep" 或 "@mode ovr"',
+    });
+    return null;
+  }
+  return {
+    kind: 'mode',
+    mode: m,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[1].endColumn,
+  };
+}
+
+function parseSkipStmt(ctx: ParserCtx, tokens: LexToken[]): SkipStmtNode | null {
+  const head = tokens[0];
+  if (tokens.length < 2) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, 'skip 缺少牙位表达式', {
+      expected: 'skip <牙位表达式> [指标列表]',
+      actual: head.text,
+    });
+    return null;
+  }
+  const teethRes = parseToothExprInternal(tokens[1].text, tokens[1].line, tokens[1].column, (d) =>
+    ctx.diagnostics.push(d),
+  );
+  let fields: PerioDslField[] = [...ALL_PERIO_DSL_FIELDS];
+  if (tokens.length >= 3) {
+    const rawFields = tokens[2].text;
+    if (rawFields.toUpperCase() !== 'ALL') {
+      fields = [];
+      let offset = 0;
+      for (const part of rawFields.split(',')) {
+        const p = part.trim();
+        if (p) {
+          const f = parseFieldName(ctx, p, tokens[2].line, tokens[2].column + offset, true);
+          if (f && !fields.includes(f)) fields.push(f);
+        }
+        offset += part.length + 1;
+      }
+    }
+  }
+  if (teethRes.hadError && teethRes.teeth.length === 0) return null;
+  return {
+    kind: 'skip',
+    teeth: teethRes.teeth,
+    fields,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
+}
+
+function parseDefaultKv(
+  ctx: ParserCtx,
+  tok: LexToken,
+  forbidKtw: boolean,
+): DefaultAssignment | null {
+  const eq = findEqualOperator(tok.text);
+  if (!eq || eq.op !== '=') {
+    emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column, `默认赋值须为 key=value 格式："${tok.text}"`, {
+      endColumn: tok.endColumn,
+      expected: 'pd=... | gm=... | bop=+|- | sup=+|- | pi=+|- | mob=0..3 | furc=0..4',
+      actual: tok.text,
+    });
+    return null;
+  }
+  const lhs = tok.text.slice(0, eq.idx).trim();
+  const rhs = tok.text.slice(eq.idx + 1).trim();
+  const rhsCol = tok.column + eq.idx + 1;
+  const dotIdx = lhs.indexOf('.');
+  const rawMetric = dotIdx >= 0 ? lhs.slice(0, dotIdx) : lhs;
+  const rawSide = dotIdx >= 0 ? lhs.slice(dotIdx + 1).toLowerCase() : '';
+
+  const field = parseFieldName(ctx, rawMetric, tok.line, tok.column, false);
+  if (!field) return null;
+
+  if (field === 'KTW' && forbidKtw) {
+    emit(ctx, 'INVALID_VALUE', 'error', tok.line, tok.column, 'preset normal 不包含 KTW 默认值', {
+      field: 'KTW',
+      expected: '不含 ktw 的 preset normal 覆写',
+      actual: tok.text,
+      fixSuggestion: `将 "${tok.text}" 移至独立的 "default ${tok.text}" 行`,
+    });
+    return null;
+  }
+
+  let side: 'both' | 'buccal' | 'lingual' = 'both';
+  if (rawSide) {
+    if (rawSide === 'b') side = 'buccal';
+    else if (rawSide === 'l' || rawSide === 'p') side = 'lingual';
+    else {
+      emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, `default/preset 侧别选择符无效 ".${rawSide}"`, {
+        field,
+        expected: 'b | l | p',
+        actual: rawSide,
+      });
+      return null;
+    }
+  }
+
+  if (field === 'PD' || field === 'GM') {
+    const val = parseDefaultDepthValue(ctx, rhs, field, tok.line, rhsCol);
+    if (!val) return null;
+    return { field, side, value: val, line: tok.line, column: tok.column };
+  }
+  if (field === 'BOP' || field === 'SUP') {
+    if (rhs !== '+' && rhs !== '-') {
+      emit(ctx, 'INVALID_VALUE', 'error', tok.line, rhsCol, `${field} 默认值须为 "+" 或 "-"`, {
+        field,
+        expected: '+ | -',
+        actual: rhs,
+      });
+      return null;
+    }
+    return { field, side, value: rhs === '+', line: tok.line, column: tok.column };
+  }
+  if (field === 'PI') {
+    if (rawSide) {
+      emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, 'default pi 不支持侧别限定符', {
+        field: 'PI',
+        actual: rawSide,
+      });
+      return null;
+    }
+    if (rhs !== '+' && rhs !== '-') {
+      emit(ctx, 'INVALID_VALUE', 'error', tok.line, rhsCol, 'PI 默认值须为 "+" 或 "-"', {
+        field: 'PI',
+        expected: '+ | -',
+        actual: rhs,
+      });
+      return null;
+    }
+    return { field: 'PI', value: rhs === '+', line: tok.line, column: tok.column };
+  }
+  if (field === 'MOB' || field === 'FURC' || field === 'KTW') {
+    const v = parseValidatedInt(ctx, rhs, field, tok.line, rhsCol);
+    if (v == null) return null;
+    return { field, value: v, line: tok.line, column: tok.column };
+  }
+  return null;
+}
+
+function expandDefaultDepthTriple(
+  val: DslDefaultDepthValue,
+  side: 'buccal' | 'lingual',
+): [number, number, number] | null {
+  if (val.kind === 'exact') return [val.value, val.value, val.value];
+  if (val.kind === 'triple') return val.values;
+  if (val.kind === 'six') return side === 'buccal' ? val.buccal : val.lingual;
+  return null;
+}
+
+function parseDefaultStmt(ctx: ParserCtx, tokens: LexToken[]): DefaultStmtNode | null {
+  const head = tokens[0];
+  if (tokens.length < 2) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, 'default 缺少默认赋值项', {
+      expected: 'default [牙位表达式] <key=val>+',
+      actual: head.text,
+    });
+    return null;
+  }
+
+  let idx = 1;
+  let teeth: number[] | null = null;
+  if (!findEqualOperator(tokens[1].text)) {
+    const teethRes = parseToothExprInternal(tokens[1].text, tokens[1].line, tokens[1].column, (d) =>
+      ctx.diagnostics.push(d),
+    );
+    teeth = teethRes.teeth;
+    idx = 2;
+  }
+
+  const assignments: DefaultAssignment[] = [];
+  for (; idx < tokens.length; idx += 1) {
+    const kv = parseDefaultKv(ctx, tokens[idx], false);
+    if (kv) assignments.push(kv);
+  }
+  if (assignments.length === 0) {
+    if (idx === 2) {
+      emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, 'default 缺少默认赋值项', {
+        expected: 'default [牙位表达式] <key=val>+',
+      });
+    }
+    return null;
+  }
+  return {
+    kind: 'default',
+    teeth,
+    assignments,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
+}
+
+function parsePresetStmt(ctx: ParserCtx, tokens: LexToken[]): PresetNormalStmtNode | null {
+  const head = tokens[0];
+  if (tokens.length < 2) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, 'preset 缺少预设名', {
+      expected: 'preset normal [牙位表达式] [覆写项]',
+      actual: head.text,
+      fixSuggestion: '使用 "preset normal"',
+    });
+    return null;
+  }
+  const presetName = tokens[1].text.toLowerCase();
+  if (presetName !== 'normal') {
+    emit(ctx, 'UNKNOWN_PRESET', 'error', tokens[1].line, tokens[1].column, `未知预设 "${tokens[1].text}"，PerioDSL 2.0 仅支持 "normal"`, {
+      endColumn: tokens[1].endColumn,
+      expected: 'normal',
+      actual: tokens[1].text,
+      fixSuggestion: '将 preset 名替换为 "preset normal"（默认 pd=323 gm=-2,-1,-2）',
+    });
+    return null;
+  }
+
+  let idx = 2;
+  let teeth: number[] | null = null;
+  if (idx < tokens.length && !findEqualOperator(tokens[idx].text)) {
+    teeth = parseToothExprInternal(tokens[idx].text, tokens[idx].line, tokens[idx].column, (d) =>
+      ctx.diagnostics.push(d),
+    ).teeth;
+    idx += 1;
+  }
+
+  const overrides: DefaultAssignment[] = [];
+  for (; idx < tokens.length; idx += 1) {
+    const kv = parseDefaultKv(ctx, tokens[idx], true);
+    if (kv) overrides.push(kv);
+  }
+
+  // Check CAL = PD + GM >= 0 on resulting normal preset triples.
+  const effPdB = [...NORMAL_DEFAULTS.pd] as [number, number, number];
+  const effPdL = [...NORMAL_DEFAULTS.pd] as [number, number, number];
+  const effGmB = [...NORMAL_DEFAULTS.gm] as [number, number, number];
+  const effGmL = [...NORMAL_DEFAULTS.gm] as [number, number, number];
+  let checkCal = true;
+
+  for (const ov of overrides) {
+    if (ov.field === 'PD') {
+      const tb = ov.side !== 'lingual' ? expandDefaultDepthTriple(ov.value, 'buccal') : null;
+      const tl = ov.side !== 'buccal' ? expandDefaultDepthTriple(ov.value, 'lingual') : null;
+      if (ov.value.kind === 'ext') checkCal = false;
+      if (tb) effPdB.splice(0, 3, ...tb);
+      if (tl) effPdL.splice(0, 3, ...tl);
+    } else if (ov.field === 'GM') {
+      const tb = ov.side !== 'lingual' ? expandDefaultDepthTriple(ov.value, 'buccal') : null;
+      const tl = ov.side !== 'buccal' ? expandDefaultDepthTriple(ov.value, 'lingual') : null;
+      if (ov.value.kind === 'ext') checkCal = false;
+      if (tb) effGmB.splice(0, 3, ...tb);
+      if (tl) effGmL.splice(0, 3, ...tl);
+    }
+  }
+
+  if (checkCal) {
+    let negCal: number | null = null;
+    for (let i = 0; i < 3; i += 1) {
+      if (effPdB[i] + effGmB[i] < 0) negCal = effPdB[i] + effGmB[i];
+      if (effPdL[i] + effGmL[i] < 0) negCal = effPdL[i] + effGmL[i];
+    }
+    if (negCal !== null) {
+      emit(ctx, 'NORMAL_CAL_NEGATIVE', 'warning', head.line, head.column, `preset normal 自定义值导致 CAL = PD + GM < 0（${negCal}mm）`, {
+        expected: 'CAL = PD + GM >= 0',
+        actual: String(negCal),
+        fixSuggestion: '请核对自定义 pd 与 gm 组合',
+      });
+    }
+  }
+
+  return {
+    kind: 'preset_normal',
+    teeth,
+    overrides,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
+}
+
+function parseWhereClause(
+  ctx: ParserCtx,
+  tokens: LexToken[],
+  startIdx: number,
+): { clause: DslWhereClause | undefined; nextIdx: number } {
+  let idx = startIdx + 1; // skip `where`
+  const conditions: DslWhereCondition[] = [];
+
+  while (idx < tokens.length) {
+    const t = tokens[idx];
+    // Try single-token condition e.g. `pd>=4`
+    let matched = false;
+    const ops: Array<{ opStr: string; op: DslCompareOp }> = [
+      { opStr: '>=', op: '>=' },
+      { opStr: '<=', op: '<=' },
+      { opStr: '!=', op: '!=' },
+      { opStr: '==', op: '=' },
+      { opStr: '>', op: '>' },
+      { opStr: '<', op: '<' },
+      { opStr: '=', op: '=' },
+    ];
+
+    for (const candidate of ops) {
+      const pos = t.text.indexOf(candidate.opStr);
+      if (pos > 0) {
+        const rawField = t.text.slice(0, pos);
+        const rawVal = t.text.slice(pos + candidate.opStr.length);
+        if (candidate.opStr === '==' && ctx.mode === 'strict') {
+          emit(ctx, 'WHERE_INVALID', 'error', t.line, t.column + pos, 'WHERE 条件比较符请使用 "=" 而非 "=="', {
+            expected: '>= | <= | != | = | > | <',
+            actual: '==',
+            fixSuggestion: `改用 "${rawField}=${rawVal}"`,
+          });
+          matched = true;
+          idx += 1;
+          break;
+        }
+        const f = parseFieldName(ctx, rawField, t.line, t.column, false);
+        if (!f || f === 'TYPE') {
+          matched = true;
+          idx += 1;
+          break;
+        }
+        const cond = buildWhereCondition(ctx, f, candidate.op, rawVal, t.line, t.column + pos + candidate.opStr.length);
+        if (cond) conditions.push(cond);
+        matched = true;
+        idx += 1;
+        break;
+      }
+    }
+
+    if (!matched && idx + 2 < tokens.length) {
+      const opTok = tokens[idx + 1];
+      const opMatch = ops.find((c) => c.opStr === opTok.text);
+      if (opMatch) {
+        if (opMatch.opStr === '==' && ctx.mode === 'strict') {
+          emit(ctx, 'WHERE_INVALID', 'error', opTok.line, opTok.column, 'WHERE 条件比较符请使用 "=" 而非 "=="', {
+            expected: '=',
+            actual: '==',
+            fixSuggestion: '将 "==" 替换为 "="',
+          });
+        } else {
+          const f = parseFieldName(ctx, t.text, t.line, t.column, false);
+          if (f && f !== 'TYPE') {
+            const cond = buildWhereCondition(ctx, f, opMatch.op, tokens[idx + 2].text, tokens[idx + 2].line, tokens[idx + 2].column);
+            if (cond) conditions.push(cond);
+          }
+        }
+        idx += 3;
+        matched = true;
+      }
+    }
+
+    if (!matched) {
+      emit(ctx, 'WHERE_INVALID', 'error', t.line, t.column, `WHERE 条件语法错误："${t.text}"`, {
+        expected: 'pd>=4 | bop=+ | mob!=0',
+        actual: t.text,
+      });
+      idx += 1;
+      break;
+    }
+
+    if (idx < tokens.length && tokens[idx].text.toLowerCase() === 'and') {
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+
+  return {
+    clause: conditions.length > 0 ? { conditions } : undefined,
+    nextIdx: idx,
+  };
+}
+
+function buildWhereCondition(
+  ctx: ParserCtx,
+  field: PerioMetricField,
+  op: DslCompareOp,
+  rawVal: string,
+  line: number,
+  column: number,
+): DslWhereCondition | null {
+  if (field === 'BOP' || field === 'SUP' || field === 'PI') {
+    if (op !== '=' && op !== '!=') {
+      emit(ctx, 'WHERE_INVALID', 'error', line, column, `${field} 条件仅支持 "=" 或 "!="`, {
+        field,
+        expected: '= | !=',
+        actual: op,
+      });
+      return null;
+    }
+    if (rawVal === '+') return { field, op, value: true };
+    if (rawVal === '-') return { field, op, value: false };
+    emit(ctx, 'WHERE_INVALID', 'error', line, column, `${field} 条件值须为 "+" 或 "-"`, {
+      field,
+      expected: '+ | -',
+      actual: rawVal,
+    });
+    return null;
+  }
+  const num = parseValidatedInt(ctx, rawVal, field, line, column);
+  if (num == null) return null;
+  return { field, op, value: num };
+}
+
+function parseToothActionToken(
+  ctx: ParserCtx,
+  tok: LexToken,
+  toothHint?: number,
+): ToothAction | null {
+  const eq = findEqualOperator(tok.text);
+  const lowerFull = tok.text.toLowerCase();
+
+  // Bare tooth type keyword: missing / implant / crown / bridge / removable / natural
+  if (!eq && VALID_TOOTH_TYPES.has(lowerFull as never)) {
+    return {
+      kind: 'tooth_type',
+      toothType: lowerFull as ToothAction extends { kind: 'tooth_type'; toothType: infer T } ? T : never,
+      line: tok.line,
+      column: tok.column,
+    };
+  }
+
+  if (!eq) {
+    // Check if it's a legacy alias or unknown action.
+    const maybeName = tok.text.split(/[.:]/)[0];
+    const legacy = getLegacyReplacement(maybeName);
+    if (legacy) {
+      emitLegacyAlias(ctx, maybeName, legacy, tok.line, tok.column, tok.column + maybeName.length);
+      return null;
+    }
+    emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column, `无法识别的牙位动作 "${tok.text}"`, {
+      endColumn: tok.endColumn,
+      tooth: toothHint,
+      expected: 'tooth_type 或 <metric>[.<site>]=<value>',
+      actual: tok.text,
+      fixSuggestion: '示例：pd=536/435、bop.b=+-+、mob=1、ktw=2、missing',
+    });
+    return null;
+  }
+
+  const lhs = tok.text.slice(0, eq.idx).trim();
+  const rhs = tok.text.slice(eq.idx + eq.op.length).trim();
+  const rhsCol = tok.column + eq.idx + eq.op.length;
+  const dotIdx = lhs.indexOf('.');
+  const rawMetric = dotIdx >= 0 ? lhs.slice(0, dotIdx) : lhs;
+  const rawSel = dotIdx >= 0 ? lhs.slice(dotIdx + 1).toUpperCase() : '';
+
+  if (rawMetric.toLowerCase() === 'type') {
+    const tType = rhs.toLowerCase();
+    if (!VALID_TOOTH_TYPES.has(tType as never)) {
+      emit(ctx, 'UNKNOWN_TOOTH_TYPE', 'error', tok.line, rhsCol, `未知牙型 "${rhs}"`, {
+        tooth: toothHint,
+        field: 'TYPE',
+        expected: 'natural | implant | crown | bridge | removable | missing',
+        actual: rhs,
+      });
+      return null;
+    }
+    return {
+      kind: 'tooth_type',
+      toothType: tType as ToothAction extends { kind: 'tooth_type'; toothType: infer T } ? T : never,
+      line: tok.line,
+      column: tok.column,
+    };
+  }
+
+  const field = parseFieldName(ctx, rawMetric, tok.line, tok.column, false);
+  if (!field || field === 'TYPE') return null;
+
+  if (field === 'PD' || field === 'GM') {
+    let sites = SITE_MAP.ALL;
+    if (rawSel) {
+      if (!hasOwn(SITE_MAP, rawSel)) {
+        emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, `未知位点选择符 ".${rawSel.toLowerCase()}"`, {
+          tooth: toothHint,
+          field,
+          expected: 'mb|bc|db|ml|lc|dl|b|l|p|m|d|c|prox|all',
+          actual: rawSel.toLowerCase(),
+        });
+        return null;
+      }
+      sites = SITE_MAP[rawSel];
+    }
+    const value = parseDepthRuleValue(ctx, rhs, eq.op, field, rawSel || null, tok.line, rhsCol, toothHint);
+    if (!value) return null;
+    return { kind: 'depth', field, siteSel: rawSel || null, sites, value, line: tok.line, column: tok.column };
+  }
+
+  if (eq.op !== '=' && field !== 'KTW') {
+    emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column + eq.idx, `${field} 不支持 "${eq.op}" 操作符`, {
+      tooth: toothHint,
+      field,
+      expected: '=',
+      actual: eq.op,
+    });
+    return null;
+  }
+
+  if (field === 'BOP' || field === 'SUP') {
+    let sideSel: 'all' | 'b' | 'l' | 'sites' = 'all';
+    let sites = SITE_MAP.ALL;
+    if (rawSel) {
+      if (rawSel === 'B') {
+        sideSel = 'b';
+        sites = SITE_MAP.B;
+      } else if (rawSel === 'L' || rawSel === 'P') {
+        sideSel = 'l';
+        sites = SITE_MAP.L;
+      } else if (rawSel === 'ALL') {
+        sideSel = 'all';
+        sites = SITE_MAP.ALL;
+      } else if (hasOwn(SITE_MAP, rawSel)) {
+        sideSel = 'sites';
+        sites = SITE_MAP[rawSel];
+      } else {
+        emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, `未知位点选择符 ".${rawSel.toLowerCase()}"`, {
+          tooth: toothHint,
+          field,
+          expected: 'mb|bc|db|ml|lc|dl|b|l|p|m|d|c|prox|all',
+          actual: rawSel.toLowerCase(),
+        });
+        return null;
+      }
+    }
+    const value = parseBoolSideValue(ctx, rhs, field, sideSel, tok.line, rhsCol);
+    if (!value) return null;
+    return { kind: 'bool_side', field, sideSel, sites, value, line: tok.line, column: tok.column };
+  }
+
+  if (field === 'PI') {
+    let indices: Array<0 | 1 | 2 | 3> | null = null;
+    if (rawSel) {
+      if (!hasOwn(PI_SITE_MAP, rawSel)) {
+        emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, `PI 未知位点 ".${rawSel.toLowerCase()}"`, {
+          tooth: toothHint,
+          field: 'PI',
+          expected: 'm | b | d | l | p | prox | all',
+          actual: rawSel.toLowerCase(),
+        });
+        return null;
+      }
+      indices = PI_SITE_MAP[rawSel];
+    }
+    const value = parsePiValue(ctx, rhs, Boolean(rawSel && rawSel !== 'ALL'), tok.line, rhsCol);
+    if (!value) return null;
+    return { kind: 'pi', indices, value, line: tok.line, column: tok.column };
+  }
+
+  if (field === 'MOB') {
+    if (rawSel) {
+      emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, 'MOB 不支持位点限定符', {
+        tooth: toothHint,
+        field: 'MOB',
+        actual: rawSel.toLowerCase(),
+      });
+      return null;
+    }
+    if (rhs === '_') return { kind: 'mob', value: null, line: tok.line, column: tok.column };
+    const v = parseValidatedInt(ctx, rhs, 'MOB', tok.line, rhsCol, toothHint);
+    if (v == null) return null;
+    return { kind: 'mob', value: v, line: tok.line, column: tok.column };
+  }
+
+  if (field === 'FURC') {
+    let target: FurcTarget | null = null;
+    if (rawSel) {
+      if (rawSel === 'B') target = 'b';
+      else if (rawSel === 'L' || rawSel === 'P') target = 'l';
+      else if (rawSel === 'ML' || rawSel === 'MP') target = 'ml';
+      else if (rawSel === 'DL' || rawSel === 'DP') target = 'dl';
+      else if (rawSel === 'ALL') target = 'all';
+      else {
+        emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, `FURC 未知入口 ".${rawSel.toLowerCase()}"`, {
+          tooth: toothHint,
+          field: 'FURC',
+          expected: 'b | l | p | ml | dl | all',
+          actual: rawSel.toLowerCase(),
+        });
+        return null;
+      }
+    }
+    const value = parseFurcValue(ctx, rhs, target, tok.line, rhsCol);
+    if (!value) return null;
+    return { kind: 'furc', target, value, line: tok.line, column: tok.column };
+  }
+
+  if (field === 'KTW') {
+    if (rawSel) {
+      emit(ctx, 'UNKNOWN_SITE', 'error', tok.line, tok.column + dotIdx + 1, 'KTW 不支持位点限定符', {
+        tooth: toothHint,
+        field: 'KTW',
+        actual: rawSel.toLowerCase(),
+      });
+      return null;
+    }
+    if (eq.op === '+=' || eq.op === '-=') {
+      const sign: 1 | -1 = eq.op === '+=' ? 1 : -1;
+      const amt = parseValidatedInt(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
+      if (amt == null) return null;
+      return { kind: 'ktw', value: null, delta: { sign, amount: amt }, line: tok.line, column: tok.column };
+    }
+    if (rhs === '_') return { kind: 'ktw', value: null, line: tok.line, column: tok.column };
+    const v = parseValidatedInt(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
+    if (v == null) return null;
+    return { kind: 'ktw', value: v, line: tok.line, column: tok.column };
+  }
+
+  return null;
+}
+
+function parseMetricListStmt(
+  ctx: ParserCtx,
+  tokens: LexToken[],
+  startIdx: number,
+  metric: PerioMetricField,
+  rowMode: DslWriteMode | undefined,
+): MetricListStmtNode | null {
+  const head = tokens[startIdx];
+  const entries: MetricListEntry[] = [];
+
+  if (metric === 'BOP' || metric === 'SUP' || metric === 'PI') {
+    if (startIdx + 2 >= tokens.length) {
+      emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, `${metric} 例外清单缺少符号或牙位`, {
+        field: metric,
+        expected: `${metric.toLowerCase()} +|-|_ <fdi>[.<site>,...]`,
+        actual: tokens.slice(startIdx).map((t) => t.text).join(' '),
+      });
+      return null;
+    }
+    const signTok = tokens[startIdx + 1];
+    if (signTok.text !== '+' && signTok.text !== '-' && signTok.text !== '_') {
+      emit(ctx, 'SYNTAX_ERROR', 'error', signTok.line, signTok.column, `${metric} 例外清单须紧跟 +、- 或 _`, {
+        field: metric,
+        expected: '+ | - | _',
+        actual: signTok.text,
+      });
+      return null;
+    }
+    const flagVal: boolean | null = signTok.text === '_' ? null : signTok.text === '+';
+
+    for (let i = startIdx + 2; i < tokens.length; i += 1) {
+      const refTok = tokens[i];
+      const dotIdx = refTok.text.indexOf('.');
+      const toothStr = dotIdx >= 0 ? refTok.text.slice(0, dotIdx) : refTok.text;
+      const selStr = dotIdx >= 0 ? refTok.text.slice(dotIdx + 1) : '';
+      if (!UINT_RE.test(toothStr) || !VALID_FDI_SET.has(Number(toothStr))) {
+        emit(ctx, 'INVALID_TOOTH', 'error', refTok.line, refTok.column, `例外清单无效牙位 "${toothStr}"`, {
+          field: metric,
+          expected: '合法 FDI 牙位号（如 16 或 16.mb,db）',
+          actual: refTok.text,
+        });
+        continue;
+      }
+      const fdi = Number(toothStr);
+      if (metric === 'PI') {
+        const plaqueIndices: Array<0 | 1 | 2 | 3> = [];
+        if (!selStr) {
+          plaqueIndices.push(0, 1, 2, 3);
+        } else {
+          for (const part of selStr.split(',')) {
+            const key = part.trim().toUpperCase();
+            if (!hasOwn(PI_SITE_MAP, key)) {
+              emit(ctx, 'UNKNOWN_SITE', 'error', refTok.line, refTok.column + dotIdx + 1, `PI 未知位点 "${part}"`, {
+                tooth: fdi,
+                field: 'PI',
+                expected: 'm | b | d | l | p | prox | all',
+                actual: part,
+              });
+              continue;
+            }
+            for (const idx of PI_SITE_MAP[key]) {
+              if (!plaqueIndices.includes(idx)) plaqueIndices.push(idx);
+            }
+          }
+        }
+        if (plaqueIndices.length > 0) {
+          entries.push({ fdi, sites: [], plaqueIndices, value: flagVal, line: refTok.line, column: refTok.column });
+        }
+      } else {
+        let isWholeSideBopSup: 'b' | 'l' | 'all' | undefined;
+        const sites: SiteCoord[] = [];
+        if (!selStr) {
+          isWholeSideBopSup = 'all';
+          sites.push(...SITE_MAP.ALL);
+        } else {
+          const parts = selStr.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+          if (parts.length === 1 && parts[0] === 'B') isWholeSideBopSup = 'b';
+          else if (parts.length === 1 && (parts[0] === 'L' || parts[0] === 'P')) isWholeSideBopSup = 'l';
+          else if (parts.length === 1 && parts[0] === 'ALL') isWholeSideBopSup = 'all';
+
+          if (flagVal === null && !isWholeSideBopSup) {
+            emit(ctx, 'INVALID_VALUE', 'error', refTok.line, refTok.column, `${metric} 单点不支持置空 "_"`, {
+              tooth: fdi,
+              field: metric,
+              expected: `${metric.toLowerCase()} _ ${fdi}.b 或 ${fdi}.l`,
+              actual: refTok.text,
+              fixSuggestion: `BOP/SUP 未查态为单侧级，请改用 ${metric.toLowerCase()} _ ${fdi}.b`,
+            });
+            continue;
+          }
+
+          for (const key of parts) {
+            if (!hasOwn(SITE_MAP, key)) {
+              emit(ctx, 'UNKNOWN_SITE', 'error', refTok.line, refTok.column + dotIdx + 1, `未知位点 "${key.toLowerCase()}"`, {
+                tooth: fdi,
+                field: metric,
+                expected: 'mb|bc|db|ml|lc|dl|b|l|p|m|d|c|prox|all',
+                actual: key.toLowerCase(),
+              });
+              continue;
+            }
+            sites.push(...SITE_MAP[key]);
+          }
+        }
+        if (sites.length > 0) {
+          entries.push({ fdi, sites, plaqueIndices: [], value: flagVal, isWholeSideBopSup, line: refTok.line, column: refTok.column });
+        }
+      }
+    }
+  } else {
+    // Value exception list: e.g. `mob 16=1 46=2` or `pd 16.db=6 26.b=536`
+    for (let i = startIdx + 1; i < tokens.length; i += 1) {
+      const refTok = tokens[i];
+      const eq = findEqualOperator(refTok.text);
+      if (!eq) {
+        emit(ctx, 'SYNTAX_ERROR', 'error', refTok.line, refTok.column, `${metric} 清单项缺少 "="："${refTok.text}"`, {
+          field: metric,
+          expected: '<fdi>[.<site>]=<value>',
+          actual: refTok.text,
+        });
+        continue;
+      }
+      const lhs = refTok.text.slice(0, eq.idx);
+      const rhsPart = refTok.text.slice(eq.idx);
+      const dotIdx = lhs.indexOf('.');
+      const toothStr = dotIdx >= 0 ? lhs.slice(0, dotIdx) : lhs;
+      const selStr = dotIdx >= 0 ? lhs.slice(dotIdx) : '';
+      if (!UINT_RE.test(toothStr) || !VALID_FDI_SET.has(Number(toothStr))) {
+        emit(ctx, 'INVALID_TOOTH', 'error', refTok.line, refTok.column, `例外清单无效牙位 "${toothStr}"`, {
+          field: metric,
+          expected: '合法 FDI 牙位号',
+          actual: toothStr,
+        });
+        continue;
+      }
+      const fdi = Number(toothStr);
+      const synthToken: LexToken = {
+        text: `${metric.toLowerCase()}${selStr}${rhsPart}`,
+        line: refTok.line,
+        column: refTok.column,
+        endColumn: refTok.endColumn,
+      };
+      const action = parseToothActionToken(ctx, synthToken, fdi);
+      if (action && action.kind !== 'tooth_type') {
+        entries.push({ fdi, action, line: refTok.line, column: refTok.column });
+      }
+    }
+  }
+
+  return {
+    kind: 'metric_list',
+    mode: rowMode,
+    metric,
+    entries,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
+}
+
+function parseSeqStmt(
+  ctx: ParserCtx,
+  tokens: LexToken[],
+  startIdx: number,
+  rowMode: DslWriteMode | undefined,
+): SeqStmtNode | null {
+  const head = tokens[startIdx];
+  const colonIdx = tokens.findIndex((t, i) => i > startIdx && t.text === ':');
+  if (colonIdx < 0) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, 'seq 语句缺少 ":" 分隔符', {
+      expected: 'seq <item> <teeth> [b|l|p|both] [@m2d|@d2m|@flow]: <tokens...>',
+      actual: tokens.slice(startIdx).map((t) => t.text).join(' '),
+    });
+    return null;
+  }
+
+  const headerTokens = tokens.slice(startIdx + 1, colonIdx);
+  const valueTokens = tokens.slice(colonIdx + 1);
+  if (headerTokens.length < 2) {
+    emit(ctx, 'SYNTAX_ERROR', 'error', head.line, head.column, 'seq 缺少指标或牙位序列', {
+      expected: 'seq <item> <teeth> [b|l|p|both] [@m2d|@d2m|@flow]: <tokens...>',
+    });
+    return null;
+  }
+
+  const metric = parseFieldName(ctx, headerTokens[0].text, headerTokens[0].line, headerTokens[0].column, false);
+  if (!metric || metric === 'TYPE') return null;
+
+  const teethTok = headerTokens[1];
+  const teethRes = parseToothAtomList(teethTok.text, teethTok.line, teethTok.column, true, (d) =>
+    ctx.diagnostics.push(d),
+  );
+
+  let side: 'buccal' | 'lingual' | 'both' = 'both';
+  let sideExplicit = false;
+  let direction: DslSeqDirection = 'm2d';
+  let directionExplicit = false;
+
+  for (let i = 2; i < headerTokens.length; i += 1) {
+    const t = headerTokens[i];
+    const lower = t.text.toLowerCase();
+    if (lower === 'b') {
+      side = 'buccal';
+      sideExplicit = true;
+    } else if (lower === 'l' || lower === 'p') {
+      side = 'lingual';
+      sideExplicit = true;
+    } else if (lower === 'both') {
+      side = 'both';
+      sideExplicit = true;
+    } else if (lower === '@m2d') {
+      direction = 'm2d';
+      directionExplicit = true;
+    } else if (lower === '@d2m') {
+      direction = 'd2m';
+      directionExplicit = true;
+    } else if (lower === '@flow') {
+      direction = 'flow';
+      directionExplicit = true;
+    } else {
+      emit(ctx, 'SYNTAX_ERROR', 'error', t.line, t.column, `seq 头部未知修饰符 "${t.text}"`, {
+        expected: 'b | l | p | both | @m2d | @d2m | @flow',
+        actual: t.text,
+      });
+    }
+  }
+
+  // Decision 6A: omitted direction defaults to @m2d, but descending tooth
+  // range on directional metrics errors in strict mode and warns in lenient mode.
+  if (
+    !directionExplicit
+    && teethRes.hasDescendingRange
+    && DIRECTIONAL_SEQ_METRICS.has(metric)
+  ) {
+    if (ctx.mode === 'strict') {
+      emit(
+        ctx,
+        'SEQ_DIRECTION_REQUIRED',
+        'error',
+        teethTok.line,
+        teethTok.column,
+        `降序牙段 "${teethTok.text}" 的 seq ${metric.toLowerCase()} 必须显式指定方向（@d2m / @m2d / @flow）`,
+        {
+          endColumn: teethTok.endColumn,
+          field: metric,
+          expected: '@d2m | @m2d | @flow',
+          actual: '(省略方向)',
+          fixSuggestion: `例如改为 "seq ${metric.toLowerCase()} ${teethTok.text}${sideExplicit ? ` ${side === 'buccal' ? 'b' : side === 'lingual' ? 'l' : 'both'}` : ''} @d2m: ..."`,
+        },
+      );
+    } else {
+      emit(
+        ctx,
+        'SEQ_DIRECTION_IMPLICIT',
+        'warning',
+        teethTok.line,
+        teethTok.column,
+        `降序牙段 "${teethTok.text}" 未指定方向，宽容模式按默认 @m2d（近中→远中）解析，请确认是否应为 @d2m`,
+        {
+          field: metric,
+          expected: '@d2m | @m2d | @flow',
+          actual: '(省略方向)',
+          fixSuggestion: `建议显式添加 @d2m 或 @m2d`,
+        },
+      );
+    }
+  }
+
+  const parsedTokens: SeqStmtNode['tokens'] = [];
+  for (const vt of valueTokens) {
+    const raw = vt.text;
+    let parsed: SeqTokenValue | null = null;
+
+    if (metric === 'PD' || metric === 'GM') {
+      if (raw === '_') {
+        parsed = side === 'both' ? { kind: 'depth_six', buccal: [null, null, null], lingual: [null, null, null] } : { kind: 'depth_triple', values: [null, null, null] };
+      } else if (raw.includes('/')) {
+        const dv = parseDepthRuleValue(ctx, raw, '=', metric, null, vt.line, vt.column);
+        if (dv && dv.kind === 'six') {
+          parsed = { kind: 'depth_six', buccal: dv.buccal, lingual: dv.lingual };
+        }
+      } else if (raw.includes(',') || COMPACT_TRIPLE_RE.test(raw)) {
+        const tr = parseDepthTriple(ctx, raw, metric, vt.line, vt.column, true);
+        if (tr) parsed = { kind: 'depth_triple', values: tr };
+      } else {
+        const s = parseValidatedInt(ctx, raw, metric, vt.line, vt.column);
+        if (s != null) parsed = { kind: 'depth_scalar', value: s };
+      }
+    } else if (metric === 'BOP' || metric === 'SUP') {
+      if (raw === '_') {
+        parsed = side === 'both'
+          ? { kind: 'bool_six', buccal: null, lingual: null }
+          : { kind: 'bool_triple', values: null };
+      } else if (raw.includes('/')) {
+        const bv = parseBoolSideValue(ctx, raw, metric, 'all', vt.line, vt.column);
+        if (bv && bv.kind === 'pair') {
+          parsed = { kind: 'bool_six', buccal: bv.buccal, lingual: bv.lingual };
+        }
+      } else {
+        const mask = parseBool3Mask(raw);
+        if (!mask) {
+          emit(ctx, 'INVALID_VALUE', 'error', vt.line, vt.column, `seq ${metric} 令牌无效 "${raw}"`, {
+            field: metric,
+            expected: '+ | - | _ | 3 字符 +/- | <bMask>/<lMask>',
+            actual: raw,
+          });
+        } else {
+          parsed = { kind: 'bool_triple', values: mask };
+        }
+      }
+    } else if (metric === 'PI') {
+      const pv = parsePiValue(ctx, raw, false, vt.line, vt.column);
+      if (pv) {
+        if (pv.kind === 'clear') parsed = { kind: 'pi_quad', values: [null, null, null, null] };
+        else if (pv.kind === 'all') parsed = { kind: 'pi_quad', values: [pv.value, pv.value, pv.value, pv.value] };
+        else parsed = { kind: 'pi_quad', values: pv.values };
+      }
+    } else if (metric === 'FURC') {
+      const fv = parseFurcValue(ctx, raw, side === 'buccal' ? 'b' : side === 'lingual' ? 'l' : null, vt.line, vt.column);
+      if (fv) parsed = { kind: 'furc', value: fv };
+    } else if (metric === 'MOB' || metric === 'KTW') {
+      if (raw === '_') {
+        parsed = { kind: 'scalar', value: null };
+      } else {
+        const v = parseValidatedInt(ctx, raw, metric, vt.line, vt.column);
+        if (v != null) parsed = { kind: 'scalar', value: v };
+      }
+    }
+
+    if (parsed) parsedTokens.push({ value: parsed, line: vt.line, column: vt.column });
+  }
+
+  return {
+    kind: 'seq',
+    mode: rowMode,
+    metric,
+    teeth: teethRes.entries,
+    side,
+    direction,
+    directionExplicit,
+    hasDescendingRange: teethRes.hasDescendingRange,
+    tokens: parsedTokens,
+    line: head.line,
+    column: head.column,
+    endColumn: tokens[tokens.length - 1].endColumn,
+  };
+}
+
+/**
+ * Recursive-descent parser for PerioDSL 2.0.
+ * Zero v1 compatibility layer; zero dynamic regex; zero RNG.
+ */
+export function parsePerioDsl(rawText: string, options: ParseDslOptions = {}): PerioDslAst {
+  const mode: DslParseMode = options.mode ?? 'strict';
+  const maxStatements = options.limits?.maxStatements ?? DEFAULT_DSL_LIMITS.maxStatements;
+  const ctx: ParserCtx = {
+    mode,
+    allowDecimalRounding: options.allowDecimalRounding === true,
+    extensions: options.extensions ?? [],
+    diagnostics: [],
+  };
+
+  const lexed = lexPerioDsl(rawText, { mode, limits: options.limits });
+  ctx.diagnostics.push(...lexed.diagnostics);
+
+  const ast: PerioDslAst = {
+    version: DSL_MAJOR_VERSION,
+    rawText,
+    meta: {},
+    statements: [],
+    diagnostics: ctx.diagnostics,
+  };
+
+  if (lexed.limitExceeded) return ast;
+
+  let seenFirstStmt = false;
+  let stmtCount = 0;
+
+  for (const lexLine of lexed.lines) {
+    const tokens = lexLine.tokens;
+    if (tokens.length === 0) continue;
+
+    // Optional `@perio <version>` header must appear as the first non-comment line.
+    if (tokens[0].text.toLowerCase() === '@perio') {
+      if (seenFirstStmt) {
+        emit(ctx, 'SYNTAX_ERROR', 'error', tokens[0].line, tokens[0].column, '@perio 版本头必须位于首行', {
+          expected: '首行声明 @perio 2',
+          actual: tokens.map((t) => t.text).join(' '),
+        });
+        continue;
+      }
+      seenFirstStmt = true;
+      const verTok = tokens[1];
+      if (!verTok || !/^2(?:\.\d+)?$/.test(verTok.text)) {
+        emit(
+          ctx,
+          'UNSUPPORTED_DSL_VERSION',
+          'error',
+          tokens[0].line,
+          verTok?.column ?? tokens[0].endColumn,
+          `不支持的 PerioDSL 版本 "${verTok?.text ?? '(空)'}"，当前引擎仅支持 PerioDSL 2.x`,
+          {
+            expected: '2 | 2.x',
+            actual: verTok?.text ?? '',
+            fixSuggestion: '将首行版本头改为 "@perio 2"',
+          },
+        );
+      }
+      continue;
+    }
+
+    seenFirstStmt = true;
+    stmtCount += 1;
+    if (stmtCount > maxStatements) {
+      emit(
+        ctx,
+        'INPUT_LIMIT_EXCEEDED',
+        'error',
+        tokens[0].line,
+        tokens[0].column,
+        `DSL 语句数超过上限（${maxStatements} 条），已停止解析`,
+        {
+          expected: `<= ${maxStatements} statements`,
+          actual: `>= ${stmtCount} statements`,
+          fixSuggestion: '请合并牙位或拆分批次提交',
+        },
+      );
+      break;
+    }
+
+    const headLower = tokens[0].text.toLowerCase();
+
+    // Document directives
+    if (headLower === '@meta') {
+      const node = parseMetaStmt(ctx, tokens);
+      Object.assign(ast.meta, node.patch);
+      ast.statements.push(node);
+      continue;
+    }
+    if (headLower === '@scope') {
+      ast.statements.push(parseScopeStmt(ctx, tokens));
+      continue;
+    }
+    if (headLower === '@mode') {
+      const node = parseModeStmt(ctx, tokens);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+    if (headLower === 'skip') {
+      const node = parseSkipStmt(ctx, tokens);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+    if (headLower === 'default') {
+      const node = parseDefaultStmt(ctx, tokens);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+    if (headLower === 'preset') {
+      const node = parsePresetStmt(ctx, tokens);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+
+    // Check explicit v1 syntax patterns for clear migration diagnostics.
+    if (headLower === 'health' || headLower.endsWith('_health') || headLower.endsWith('_default')) {
+      emit(ctx, 'SYNTAX_ERROR', 'error', tokens[0].line, tokens[0].column, `PerioDSL 2.0 已移除旧指令 "${tokens[0].text}"`, {
+        endColumn: tokens[0].endColumn,
+        expected: 'preset normal | default <metric>=<val>',
+        actual: tokens[0].text,
+        fixSuggestion: headLower.includes('health')
+          ? '改用 "preset normal"'
+          : '改用 "default pd=2" 等 PerioDSL 2.0 语法',
+      });
+      continue;
+    }
+
+    // Optional inline row write mode (@keep / @ovr)
+    let idx = 0;
+    let rowMode: DslWriteMode | undefined;
+    if (headLower === '@keep' || headLower === '@ovr') {
+      rowMode = headLower === '@ovr' ? 'ovr' : 'keep';
+      idx = 1;
+      if (idx >= tokens.length) {
+        emit(ctx, 'SYNTAX_ERROR', 'error', tokens[0].line, tokens[0].column, `"${tokens[0].text}" 后缺少语句主体`, {
+          expected: `${tokens[0].text} <牙位或 seq 或例外清单>`,
+          actual: tokens[0].text,
+        });
+        continue;
+      }
+    }
+
+    const firstTok = tokens[idx];
+    const firstUpper = firstTok.text.toUpperCase();
+
+    // Detect legacy alias at statement head (`rec ...`, `tm ...`, `fi ...`, `plq ...`, `kmw ...`)
+    const headLegacy = getLegacyReplacement(firstUpper.replace(/:$/, ''));
+    if (headLegacy) {
+      emitLegacyAlias(ctx, firstTok.text, headLegacy, firstTok.line, firstTok.column, firstTok.endColumn);
+      continue;
+    }
+
+    // Reject removed v1 colon-headed commands (`PD: ...`, `MISSING: ...`, `TYPE:IMPLANT: ...`)
+    if (
+      firstUpper.startsWith('TYPE:')
+      || (idx + 1 < tokens.length && tokens[idx + 1].text === ':' && (METRIC_FIELDS_SET.has(firstUpper) || firstUpper === 'MISSING'))
+    ) {
+      emit(ctx, 'SYNTAX_ERROR', 'error', firstTok.line, firstTok.column, `PerioDSL 2.0 已移除旧式冒号语法 "${firstTok.text}"`, {
+        endColumn: firstTok.endColumn,
+        expected: '牙位主体句（如 16 pd=536/435 或 18 missing 或 26 implant）',
+        actual: tokens.slice(idx).map((t) => t.text).join(' '),
+        fixSuggestion: firstUpper === 'MISSING'
+          ? '改用 "18,28 missing"'
+          : firstUpper.startsWith('TYPE:')
+            ? '改用 "26 implant"'
+            : '改用 "<fdi> <metric>=<value>" 或 "<metric> + <fdi>.<site>"',
+      });
+      continue;
+    }
+
+    // Sequence statement: `seq <item> <teeth> [side] [dir]: <tokens...>`
+    if (firstUpper === 'SEQ') {
+      const node = parseSeqStmt(ctx, tokens, idx, rowMode);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+
+    // Metric-first exception list statement: `bop + ...` / `mob 16=1 ...`
+    if (METRIC_FIELDS_SET.has(firstUpper)) {
+      const node = parseMetricListStmt(ctx, tokens, idx, firstUpper as PerioMetricField, rowMode);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+
+    // Otherwise: tooth subject statement `<tooth_expr> [where <clause>] <actions>+`
+    const teethRes = parseToothExprInternal(firstTok.text, firstTok.line, firstTok.column, (d) =>
+      ctx.diagnostics.push(d),
+    );
+    let cursor = idx + 1;
+    let where: DslWhereClause | undefined;
+    if (cursor < tokens.length && tokens[cursor].text.toLowerCase() === 'where') {
+      const w = parseWhereClause(ctx, tokens, cursor);
+      where = w.clause;
+      cursor = w.nextIdx;
+    }
+
+    const actions: ToothAction[] = [];
+    const singleToothHint = teethRes.teeth.length === 1 ? teethRes.teeth[0] : undefined;
+    for (; cursor < tokens.length; cursor += 1) {
+      const act = parseToothActionToken(ctx, tokens[cursor], singleToothHint);
+      if (act) actions.push(act);
+    }
+
+    if (actions.length === 0) {
+      if (!teethRes.hadError) {
+        emit(ctx, 'SYNTAX_ERROR', 'error', firstTok.line, firstTok.column, `牙位句 "${firstTok.text}" 缺少动作/赋值`, {
+          endColumn: tokens[tokens.length - 1].endColumn,
+          expected: 'tooth_type 或 <metric>=<value>',
+          actual: tokens.slice(idx).map((t) => t.text).join(' '),
+          fixSuggestion: '示例：16 pd=536/435 或 18 missing',
+        });
+      }
+      continue;
+    }
+
+    const node: ToothStmtNode = {
+      kind: 'tooth',
+      mode: rowMode,
+      teeth: teethRes.teeth,
+      where,
+      actions,
+      line: tokens[0].line,
+      column: tokens[0].column,
+      endColumn: tokens[tokens.length - 1].endColumn,
+    };
+    ast.statements.push(node);
+  }
+
+  return ast;
+}
+
+/** Alias kept for ergonomic migration across packages. */
+export const parsePerioRuleDsl = parsePerioDsl;

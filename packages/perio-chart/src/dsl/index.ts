@@ -1,40 +1,81 @@
 /**
- * Pure clinical-safe periodontal DSL core (`@kqstone/perio-chart/dsl`).
- * Zero React, DOM, Antd, LLM, ASR, or RNG dependencies.
+ * Pure clinical-safe PerioDSL 2.0 core (`@kqstone/perio-chart/dsl`).
+ * Zero React, DOM, Antd, LLM, ASR, eval, or RNG dependencies.
  * Random ranges and `~s`/`~t`/`~adj` are shipped separately via
  * `@kqstone/perio-chart/dsl-random` and opt-in through `options.extensions`.
  */
 export {
   ALL_FDI_TEETH,
+  ALL_METRIC_FIELDS,
   ALL_PERIO_DSL_FIELDS,
+  ALLOWED_META_KEYS,
+  COMPACT_DEFAULT_MIN_FRACTION,
+  DEFAULT_DSL_LIMITS,
+  DSL_MAJOR_VERSION,
+  FDI_DISPLAY_INDEX,
+  FDI_DISPLAY_ORDER,
   FIELD_DISPLAY_NAME,
+  FORBIDDEN_META_PII_KEYS,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
-  HEALTH_DEFAULTS,
   KTW_LIMITS,
+  LEGACY_FIELD_ALIASES,
   MOB_LIMITS,
   NON_PROBABLE_TYPES,
+  NORMAL_DEFAULTS,
   PD_LIMITS,
   SITE_ORDER_SPEC,
   TOOTH_GROUPS,
+  UNPERSISTED_META_KEYS,
   VALID_FDI_SET,
+  VALID_TOOTH_TYPES,
   formatGmSignPromptRule,
   normalizeGmValue,
 } from './constants';
-export type { DslRandomMode, DslWriteMode, PerioDslField } from './constants';
+export type {
+  DslRandomMode,
+  DslSeqDirection,
+  DslWriteMode,
+  PerioDslField,
+  PerioMetricField,
+} from './constants';
 
-export {
-  formatDiagnosticsForRepair,
-} from './types';
+export type {
+  AstSpan,
+  BoolSideAssignValue,
+  DefaultAssignment,
+  DefaultStmtNode,
+  DslStatement,
+  FurcAssignValue,
+  FurcTarget,
+  MetaStmtNode,
+  MetricListEntry,
+  MetricListStmtNode,
+  ModeStmtNode,
+  PerioDslAst,
+  PiAssignValue,
+  PresetNormalStmtNode,
+  ScopeStmtNode,
+  SeqStmtNode,
+  SeqTokenValue,
+  SeqToothEntry,
+  SkipStmtNode,
+  ToothAction,
+  ToothStmtNode,
+} from './ast';
+
+export { formatDiagnosticsForRepair } from './types';
 export type {
   ApplyDslOptions,
   ApplyDslResult,
+  ChartMeta,
   ChartPatchOp,
   ChartTypeSummary,
-  DefaultRules,
   DepthRuleValue,
+  DepthTripleValue,
+  DslBlockedOp,
   DslCompareOp,
-  DslDefaultValue,
+  DslDefaultDepthValue,
   DslDeltaExtValue,
   DslDepthExtValue,
   DslDiagnostic,
@@ -42,26 +83,29 @@ export type {
   DslDiagnosticSeverity,
   DslExtension,
   DslExtensionContext,
+  DslLimits,
+  DslParseMode,
   DslWhereClause,
   DslWhereCondition,
-  FlagOp,
-  HealthRules,
+  DslWritePolicy,
   IntRange,
   ParseDslOptions,
-  ParsedDslProgram,
-  ParsedSeqRule,
+  SerializeDslOptions,
   SiteCoord,
 } from './types';
 
+export { lexPerioDsl } from './lexer';
+export type { LexLine, LexResult, LexToken } from './lexer';
+
 export {
-  FIELD_ALIAS,
   SITE_MAP,
   parseFieldScopeSpec,
+  parsePerioDsl,
   parsePerioRuleDsl,
   parseToothSpec,
 } from './parser';
 
-export { applyPerioRuleDsl } from './executor';
+export { applyPerioDsl, applyPerioRuleDsl } from './executor';
 
 export {
   cloneChartData,
@@ -73,6 +117,7 @@ export {
 } from './chartHelpers';
 
 export {
+  compressTeethDisplayOrder,
   serializeChartToDsl,
   serializeKtwSupToDsl,
 } from './serializer';

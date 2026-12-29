@@ -85,8 +85,9 @@ function extractRandomSuffix(raw: string): { cleaned: string; randomMode?: DslRa
 
 function validateBound(
   rawToken: string,
-  field: 'PD' | 'REC',
+  field: 'PD' | 'GM',
   line: number,
+  column: number,
   tooth: number | undefined,
   emitDiagnostic: (diag: DslDiagnostic) => void,
 ): number | null {
@@ -94,53 +95,50 @@ function validateBound(
   if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const rawNum = Number(trimmed);
   if (!Number.isFinite(rawNum)) return null;
-  const isDecimal = trimmed.includes('.');
-  const rounded = isDecimal ? Math.round(rawNum) : rawNum;
-  const val = rounded === 0 ? 0 : rounded;
-  const minAllowed = field === 'REC' ? GM_SIGN_CONTRACT.minMm : PD_LIMITS.minMm;
-  const maxAllowed = field === 'REC' ? GM_SIGN_CONTRACT.maxMm : PD_LIMITS.maxMm;
+  const minAllowed = field === 'GM' ? GM_SIGN_CONTRACT.minMm : PD_LIMITS.minMm;
+  const maxAllowed = field === 'GM' ? GM_SIGN_CONTRACT.maxMm : PD_LIMITS.maxMm;
 
-  if (/^\d{2,}$/.test(trimmed) && rawNum > maxAllowed) {
+  if (trimmed.includes('.')) {
     emitDiagnostic({
-      code: 'GLUED_DIGITS_BLOCKED',
+      code: 'NON_INTEGER_VALUE',
       severity: 'error',
       line,
+      column,
       tooth,
-      message: `${field === 'REC' ? 'GM' : 'PD'} 数值 ${trimmed} 超出合理范围，疑似数字粘连已拦截`,
-      hint: '若是多位点连续数值（如 3,4），请用逗号分隔',
+      field,
+      expected: '整数边界',
+      actual: trimmed,
+      message: `${field} 区间边界不接受小数 "${trimmed}"`,
+      fixSuggestion: `改用整数 ${Math.round(rawNum)}`,
     });
     return null;
   }
 
+  const val = rawNum === 0 ? 0 : rawNum;
   if (val < minAllowed || val > maxAllowed) {
     emitDiagnostic({
       code: 'VALUE_OUT_OF_RANGE',
       severity: 'error',
       line,
+      column,
       tooth,
-      message: `${field === 'REC' ? 'GM' : 'PD'} 数值 ${trimmed} 超出允许范围 [${minAllowed}, ${maxAllowed}]，已拦截`,
-      hint: `请输入 ${minAllowed} 至 ${maxAllowed} mm 之间的数值`,
+      field,
+      expected: `${minAllowed}..${maxAllowed} 整数`,
+      actual: trimmed,
+      message: `${field} 数值 "${trimmed}" 超出允许范围 [${minAllowed}, ${maxAllowed}]，已拦截`,
+      fixSuggestion: `请输入 ${minAllowed} 至 ${maxAllowed} mm 之间的整数`,
     });
     return null;
   }
 
-  if (isDecimal) {
-    emitDiagnostic({
-      code: 'DECIMAL_ROUNDED',
-      severity: 'warning',
-      line,
-      tooth,
-      message: `小数 ${trimmed} 已四舍五入为 ${val}`,
-    });
-  }
-
-  return field === 'REC' ? normalizeGmValue(val) : val;
+  return field === 'GM' ? normalizeGmValue(val) : val;
 }
 
 function parseRandomRange(
   raw: string,
-  field: 'PD' | 'REC',
+  field: 'PD' | 'GM',
   line: number,
+  column: number,
   tooth: number | undefined,
   emitDiagnostic: (diag: DslDiagnostic) => void,
 ): { matched: false } | { matched: true; range: IntRange | null } {
@@ -156,14 +154,18 @@ function parseRandomRange(
         code: 'CM_SCALE_BLOCKED',
         severity: 'error',
         line,
+        column,
         tooth,
-        message: `${field === 'REC' ? 'GM' : 'PD'} 检测到厘米单位 "${raw.trim()}"，已拦截`,
-        hint: '牙周检查单位为毫米（mm），请确认是否误写为厘米',
+        field,
+        expected: '毫米整数',
+        actual: raw.trim(),
+        message: `${field} 检测到厘米单位 "${raw.trim()}"，已拦截`,
+        fixSuggestion: '牙周检查单位为毫米（mm），请确认是否误写为厘米',
       });
       return { matched: true, range: null };
     }
-    const a = validateBound(rangeMatch[1], field, line, tooth, emitDiagnostic);
-    const b = validateBound(rangeMatch[2], field, line, tooth, emitDiagnostic);
+    const a = validateBound(rangeMatch[1], field, line, column, tooth, emitDiagnostic);
+    const b = validateBound(rangeMatch[2], field, line, column, tooth, emitDiagnostic);
     if (a == null || b == null) return { matched: true, range: null };
     return {
       matched: true,
@@ -174,7 +176,7 @@ function parseRandomRange(
   }
 
   if (finalMode && /^-?\d+(?:\.\d+)?$/.test(innerCleaned)) {
-    const v = validateBound(innerCleaned, field, line, tooth, emitDiagnostic);
+    const v = validateBound(innerCleaned, field, line, column, tooth, emitDiagnostic);
     if (v == null) return { matched: true, range: null };
     return { matched: true, range: { min: v, max: v, randomMode: finalMode } };
   }
@@ -228,7 +230,7 @@ function sampleRangeValue(
 }
 
 export interface RandomDslExtensionOptions {
-  /** Optional fallback range for A/B auto-fill when PD_DEFAULT is omitted. Default: 1-3mm. */
+  /** Optional fallback range for A/B auto-fill when default pd is omitted. Default: 1-3mm. */
   defaultAutoFillRange?: IntRange;
 }
 
@@ -253,8 +255,8 @@ export function createRandomDslExtension(options: RandomDslExtensionOptions = {}
       };
       return state;
     },
-    parseDepthValue({ raw, field, line, tooth, emitDiagnostic }) {
-      const parsed = parseRandomRange(raw, field, line, tooth, emitDiagnostic);
+    parseDepthValue({ raw, field, line, column = 1, tooth, emitDiagnostic }) {
+      const parsed = parseRandomRange(raw, field, line, column, tooth, emitDiagnostic);
       if (!parsed.matched) return { handled: false };
       if (!parsed.range) return { handled: true, value: null };
       const node: DslDepthExtValue = {
@@ -264,8 +266,8 @@ export function createRandomDslExtension(options: RandomDslExtensionOptions = {}
       };
       return { handled: true, value: node };
     },
-    parseDeltaValue({ raw, sign, field, line, tooth, emitDiagnostic }) {
-      const parsed = parseRandomRange(raw, field, line, tooth, emitDiagnostic);
+    parseDeltaValue({ raw, sign, field, line, column = 1, tooth, emitDiagnostic }) {
+      const parsed = parseRandomRange(raw, field, line, column, tooth, emitDiagnostic);
       if (!parsed.matched) return { handled: false };
       if (!parsed.range) return { handled: true, value: null };
       if (parsed.range.min < 0) {
@@ -273,9 +275,13 @@ export function createRandomDslExtension(options: RandomDslExtensionOptions = {}
           code: 'INVALID_VALUE',
           severity: 'error',
           line,
+          column,
           tooth,
+          field,
+          expected: '非负区间（如 1-4~s）',
+          actual: raw.trim(),
           message: `相对增减量不能为负数 "${raw.trim()}"，方向由 += / -= 决定`,
-          hint: '示例: PD: 11 ALL -= 1-4~s',
+          fixSuggestion: '示例: @ovr 11 pd-=1-4~s',
         });
         return { handled: true, value: null };
       }
@@ -287,8 +293,8 @@ export function createRandomDslExtension(options: RandomDslExtensionOptions = {}
       };
       return { handled: true, value: node };
     },
-    parseDefaultRange({ raw, field, line, emitDiagnostic }) {
-      const parsed = parseRandomRange(raw, field, line, undefined, emitDiagnostic);
+    parseDefaultRange({ raw, field, line, column = 1, emitDiagnostic }) {
+      const parsed = parseRandomRange(raw, field, line, column, undefined, emitDiagnostic);
       if (!parsed.matched) return { handled: false };
       if (!parsed.range) return { handled: true, value: null };
       const node: DslDepthExtValue = {
@@ -301,13 +307,13 @@ export function createRandomDslExtension(options: RandomDslExtensionOptions = {}
     resolveDepthValue({ value, state, fdi, field, side, siteIndex, purpose }) {
       const execState = state as RandomExecState;
       const range = (value.payload as IntRange | undefined) ?? autoFillFallback;
-      const fieldTag = purpose === 'default' ? (field === 'REC' ? 4 : 3) : field === 'REC' ? 2 : 1;
+      const fieldTag = purpose === 'default' ? (field === 'GM' ? 4 : 3) : field === 'GM' ? 2 : 1;
       return sampleRangeValue(range, execState, fdi, side, siteIndex, fieldTag);
     },
     resolveDeltaMagnitude({ value, state, fdi, field, side, siteIndex }) {
       const execState = state as RandomExecState;
       const range = value.payload as IntRange;
-      const fieldTag = field === 'REC' ? 2 : 1;
+      const fieldTag = field === 'GM' ? 2 : 1;
       return sampleRangeValue(range, execState, fdi, side, siteIndex, fieldTag);
     },
     formatSummary(state) {

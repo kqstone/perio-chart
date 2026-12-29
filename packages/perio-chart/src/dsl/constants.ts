@@ -14,33 +14,62 @@ import {
   type ToothType,
 } from '../types';
 
-export type PerioDslField = 'PD' | 'REC' | 'BOP' | 'PLQ' | 'TM' | 'FI' | 'KTW' | 'SUP' | 'TYPE';
+export type PerioDslField = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP' | 'TYPE';
+export type PerioMetricField = Exclude<PerioDslField, 'TYPE'>;
 export type DslWriteMode = 'keep' | 'ovr';
 export type DslRandomMode = 's' | 't' | 'adj';
+export type DslSeqDirection = 'm2d' | 'd2m' | 'flow';
+
+export const DSL_MAJOR_VERSION = 2;
 
 export const ALL_PERIO_DSL_FIELDS: readonly PerioDslField[] = [
   'PD',
-  'REC',
+  'GM',
   'BOP',
-  'PLQ',
-  'TM',
-  'FI',
+  'PI',
+  'MOB',
+  'FURC',
   'KTW',
   'SUP',
   'TYPE',
 ];
 
-/** Display names used in UI/prompts; internal field keys remain stable. */
+export const ALL_METRIC_FIELDS: readonly PerioMetricField[] = [
+  'PD',
+  'GM',
+  'BOP',
+  'SUP',
+  'PI',
+  'MOB',
+  'FURC',
+  'KTW',
+];
+
+/** Display names (canonical PerioDSL 2.0 uppercase identifiers). */
 export const FIELD_DISPLAY_NAME: Readonly<Record<PerioDslField, string>> = {
   PD: 'PD',
-  REC: 'GM',
+  GM: 'GM',
   BOP: 'BOP',
-  PLQ: 'PI',
-  TM: 'MOB',
-  FI: 'FURC',
+  PI: 'PI',
+  MOB: 'MOB',
+  FURC: 'FURC',
   KTW: 'KTW',
   SUP: 'SUP',
   TYPE: 'TYPE',
+};
+
+/**
+ * Legacy field aliases removed in PerioDSL 2.0 (Decision 2B).
+ * Rejected in BOTH strict and lenient modes with replacement suggestions.
+ */
+export const LEGACY_FIELD_ALIASES: Readonly<Record<string, PerioMetricField>> = {
+  REC: 'GM',
+  PLQ: 'PI',
+  PCR: 'PI',
+  PLAQUE: 'PI',
+  TM: 'MOB',
+  FI: 'FURC',
+  KMW: 'KTW',
 };
 
 export const ALL_FDI_TEETH: readonly number[] = [
@@ -48,11 +77,70 @@ export const ALL_FDI_TEETH: readonly number[] = [
   ...LOWER_TEETH_LEFT_TO_RIGHT,
 ];
 
+/** Deterministic FDI display order used by both Flat and Compact serializers. */
+export const FDI_DISPLAY_ORDER: readonly number[] = ALL_FDI_TEETH;
+
+export const FDI_DISPLAY_INDEX: ReadonlyMap<number, number> = new Map(
+  FDI_DISPLAY_ORDER.map((fdi, index) => [fdi, index]),
+);
+
 export const VALID_FDI_SET = new Set<number>(ALL_FDI_TEETH);
 export const NON_PROBABLE_TYPES = new Set<ToothType>(['missing', 'bridge', 'removable']);
+export const VALID_TOOTH_TYPES = new Set<ToothType>([
+  'natural',
+  'implant',
+  'crown',
+  'bridge',
+  'removable',
+  'missing',
+]);
 
 /**
- * Single source of truth for REC / GM sign semantics, aligned with
+ * Compact Canonical default-extraction threshold:
+ * a field is extracted to `default ...` only when zero eligible teeth have
+ * any `null` value AND the mode strictly exceeds 50% (count >= 2, eligible >= 2).
+ */
+export const COMPACT_DEFAULT_MIN_FRACTION = 0.5;
+
+/** Hard security bounds enforced before/during parsing and execution. */
+export const DEFAULT_DSL_LIMITS = {
+  maxBytes: 65536,
+  maxLines: 1000,
+  maxStatements: 2000,
+  maxPatchOps: 5000,
+} as const;
+
+export const ALLOWED_META_KEYS = new Set<string>(['date', 'bl', 'smoking', 'systemic', 'items']);
+export const UNPERSISTED_META_KEYS = new Set<string>(['examiner']);
+export const FORBIDDEN_META_PII_KEYS = new Set<string>([
+  'name',
+  'patient',
+  'patient_name',
+  'record_no',
+  'id_card',
+  'phone',
+  'mobile',
+  'tel',
+  'birth',
+  'birth_date',
+  'dob',
+  'age',
+  'gender',
+  'sex',
+  'address',
+  'email',
+  'ssn',
+  'id',
+  '身份证',
+  '姓名',
+  '病历号',
+  '电话',
+  '手机',
+  '出生日期',
+]);
+
+/**
+ * Single source of truth for GM sign semantics, aligned with
  * `@kqstone/perio-chart` (`CAL = PD + GM`, stored in `recession_*`).
  */
 export const GM_SIGN_CONTRACT = {
@@ -85,13 +173,13 @@ export const KTW_LIMITS = {
 } as const;
 
 /**
- * Clinical healthy baseline defaults used by `HEALTH` and `*_HEALTH` DSL
- * commands. Aligns with `CAL = PD + GM` so `[3,2,3] + [-3,-2,-3] = [0,0,0]`.
- * KTW is intentionally excluded because it has no universal fixed healthy value.
+ * Clinical normal baseline defaults used by `preset normal`.
+ * Aligns with `CAL = PD + GM` so `[3,2,3] + [-2,-1,-2] = [1,1,1]`.
+ * KTW is intentionally excluded because it has no universal fixed normal value.
  */
-export const HEALTH_DEFAULTS = {
+export const NORMAL_DEFAULTS = {
   pd: [3, 2, 3] as const,
-  gm: [-3, -2, -3] as const,
+  gm: [-2, -1, -2] as const,
   bop: false,
   sup: false,
   pi: false,
@@ -100,8 +188,8 @@ export const HEALTH_DEFAULTS = {
 } as const;
 
 export const SITE_ORDER_SPEC = {
-  buccal: ['MB', 'B_MID', 'DB'] as const,
-  lingual: ['ML', 'L_MID', 'DL'] as const,
+  buccal: ['MB', 'BC', 'DB'] as const,
+  lingual: ['ML', 'LC', 'DL'] as const,
   plaque: ['M', 'B', 'D', 'L'] as const,
   furcationUpperLingual: ['ML', 'DL'] as const,
   furcationLowerLingual: ['L'] as const,
@@ -141,7 +229,7 @@ export const TOOTH_GROUPS: Readonly<Record<string, readonly number[]>> = {
   LOWER_POSTERIOR: [34, 35, 36, 37, 38, 44, 45, 46, 47, 48],
 };
 
-/** Single-source helper describing REC/GM sign rules for prompts. */
+/** Single-source helper describing GM sign rules for prompts. */
 export function formatGmSignPromptRule(): string {
   return `GM 符号契约（${GM_SIGN_CONTRACT.formula}）：${GM_SIGN_CONTRACT.positiveLabel}；${GM_SIGN_CONTRACT.negativeLabel}；${GM_SIGN_CONTRACT.zeroLabel}；范围 ${GM_SIGN_CONTRACT.minMm}~${GM_SIGN_CONTRACT.maxMm}mm`;
 }

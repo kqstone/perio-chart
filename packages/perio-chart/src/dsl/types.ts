@@ -1,44 +1,87 @@
-import type { ChartData, ToothData, ToothType } from '../types';
+import type { ChartData, ToothData } from '../types';
+import type { PerioItem } from '../visibleItems';
 import type { DslRandomMode, DslWriteMode, PerioDslField } from './constants';
+import type { PerioDslAst } from './ast';
 
 export type DslDiagnosticSeverity = 'error' | 'warning' | 'info';
+export type DslParseMode = 'strict' | 'lenient';
+export type DslWritePolicy = 'allow-ovr' | 'keep-only';
 
 export type DslDiagnosticCode =
-  | 'INVALID_LINE'
-  | 'UNKNOWN_COMMAND'
-  | 'MISSING_EQUALS'
+  | 'INPUT_LIMIT_EXCEEDED'
+  | 'UNSUPPORTED_DSL_VERSION'
+  | 'SYNTAX_ERROR'
+  | 'LEGACY_ALIAS_REJECTED'
+  | 'PII_FIELD_FORBIDDEN'
+  | 'UNKNOWN_META_KEY'
+  | 'META_KEY_UNPERSISTED'
+  | 'INVALID_META_VALUE'
   | 'INVALID_TOOTH'
   | 'CROSS_QUADRANT_RANGE'
   | 'EMPTY_TOOTH_SET'
   | 'UNKNOWN_SITE'
   | 'UNKNOWN_FIELD'
   | 'UNKNOWN_TOOTH_TYPE'
+  | 'UNKNOWN_PRESET'
   | 'INVALID_VALUE'
   | 'VALUE_OUT_OF_RANGE'
+  | 'NON_INTEGER_VALUE'
   | 'DECIMAL_ROUNDED'
   | 'CM_SCALE_BLOCKED'
-  | 'GLUED_DIGITS_BLOCKED'
   | 'RANDOM_DISABLED_IN_CLINICAL'
-  | 'IMPLANT_FI_CLEARED'
-  | 'SINGLE_ROOT_FI_BLOCKED'
+  | 'IMPLANT_FURC_BLOCKED'
+  | 'SINGLE_ROOT_FURC_BLOCKED'
+  | 'FURC_ENTRANCE_MISMATCH'
   | 'NON_PROBABLE_IGNORED'
   | 'OUT_OF_SCOPE'
+  | 'SCOPE_CONFLICT'
+  | 'MODE_CONFLICT'
   | 'SKIP_BLOCKED'
   | 'KEEP_SKIPPED'
   | 'MISSING_CLEARED'
   | 'DELTA_NO_BASE'
   | 'WHERE_INVALID'
+  | 'SEQ_DIRECTION_REQUIRED'
+  | 'SEQ_DIRECTION_IMPLICIT'
   | 'SEQ_LENGTH_MISMATCH'
-  | 'HEALTH_CAL_NEGATIVE';
+  | 'NORMAL_CAL_NEGATIVE';
 
 export interface DslDiagnostic {
   code: DslDiagnosticCode;
   severity: DslDiagnosticSeverity;
   line: number;
-  column?: number;
+  /** 1-based start column. */
+  column: number;
+  /** 1-based exclusive/inclusive end column for editor highlighting. */
+  endColumn?: number;
   tooth?: number;
+  field?: PerioDslField;
+  expected?: string;
+  actual?: string;
   message: string;
-  hint?: string;
+  fixSuggestion?: string;
+}
+
+export interface DslLimits {
+  maxBytes?: number;
+  maxLines?: number;
+  maxStatements?: number;
+  maxPatchOps?: number;
+}
+
+export interface ChartMeta {
+  date?: string | null;
+  bl?: number | null;
+  smoking?: 'none' | 'light' | 'heavy' | '' | null;
+  systemic?: 'none' | 'present' | '' | null;
+  items?: readonly PerioItem[] | null;
+}
+
+export interface DslBlockedOp {
+  line: number;
+  column: number;
+  reason: 'MODE_CONFLICT' | 'SCOPE_CONFLICT';
+  message: string;
 }
 
 export interface SiteCoord {
@@ -65,42 +108,24 @@ export interface DslDeltaExtValue {
   payload: unknown;
 }
 
+export type DepthTripleValue = [number | null, number | null, number | null];
+
 export type DepthRuleValue =
   | { kind: 'exact'; value: number }
-  | { kind: 'triple'; side: 'buccal' | 'lingual'; values: [number | null, number | null, number | null] }
-  | {
-      kind: 'six';
-      buccal: [number | null, number | null, number | null];
-      lingual: [number | null, number | null, number | null];
-    }
+  | { kind: 'triple'; values: DepthTripleValue }
+  | { kind: 'six'; buccal: DepthTripleValue; lingual: DepthTripleValue }
   | { kind: 'clear' }
-  | {
-      kind: 'delta';
-      /** +1 = increase existing values, -1 = decrease existing values. */
-      sign: 1 | -1;
-      amount: number;
-    }
+  | { kind: 'delta'; sign: 1 | -1; amount: number }
   | DslDepthExtValue
   | DslDeltaExtValue;
 
-export type DslDefaultValue =
+export type DslDefaultDepthValue =
   | { kind: 'exact'; value: number }
   | { kind: 'triple'; values: [number, number, number] }
-  | {
-      kind: 'six';
-      buccal: [number, number, number];
-      lingual: [number, number, number];
-    }
+  | { kind: 'six'; buccal: [number, number, number]; lingual: [number, number, number] }
   | DslDepthExtValue;
 
-export interface FlagOp {
-  sites: SiteCoord[];
-  plaque: Array<0 | 1 | 2 | 3>;
-  value: boolean;
-  isClear?: boolean;
-}
-
-export type DslCompareOp = '>' | '>=' | '<' | '<=' | '==' | '!=';
+export type DslCompareOp = '>' | '>=' | '<' | '<=' | '=' | '!=';
 
 export interface DslWhereCondition {
   field: 'PD' | 'GM' | 'KTW' | 'MOB' | 'FURC' | 'BOP' | 'SUP' | 'PI';
@@ -132,30 +157,33 @@ export interface DslExtension {
   createExecutionState?(ctx: DslExtensionContext): unknown;
   parseDepthValue?(input: {
     raw: string;
-    field: 'PD' | 'REC';
+    field: 'PD' | 'GM';
     line: number;
+    column?: number;
     tooth?: number;
     emitDiagnostic: (diag: DslDiagnostic) => void;
   }): { handled: false } | { handled: true; value: DslDepthExtValue | null };
   parseDeltaValue?(input: {
     raw: string;
     sign: 1 | -1;
-    field: 'PD' | 'REC';
+    field: 'PD' | 'GM';
     line: number;
+    column?: number;
     tooth?: number;
     emitDiagnostic: (diag: DslDiagnostic) => void;
   }): { handled: false } | { handled: true; value: DslDeltaExtValue | null };
   parseDefaultRange?(input: {
     raw: string;
-    field: 'PD' | 'REC';
+    field: 'PD' | 'GM';
     line: number;
+    column?: number;
     emitDiagnostic: (diag: DslDiagnostic) => void;
   }): { handled: false } | { handled: true; value: DslDepthExtValue | null };
   resolveDepthValue?(input: {
     value: DslDepthExtValue;
     state: unknown;
     fdi: number;
-    field: 'PD' | 'REC';
+    field: 'PD' | 'GM';
     side: 'buccal' | 'lingual';
     siteIndex: 0 | 1 | 2;
     purpose: 'explicit' | 'default';
@@ -164,7 +192,7 @@ export interface DslExtension {
     value: DslDeltaExtValue;
     state: unknown;
     fdi: number;
-    field: 'PD' | 'REC';
+    field: 'PD' | 'GM';
     side: 'buccal' | 'lingual';
     siteIndex: 0 | 1 | 2;
   }): number;
@@ -172,162 +200,63 @@ export interface DslExtension {
 }
 
 export interface ParseDslOptions {
+  /** strict (default) for clinical/CI/serialization; lenient for LLM/manual input. */
+  mode?: DslParseMode;
+  /** Only honored when mode === 'lenient'. Default false. */
+  allowDecimalRounding?: boolean;
   /** Explicit per-call DSL extensions (no global registry). Default: clinical mode ([]). */
   extensions?: readonly DslExtension[];
-}
-
-export interface DefaultRules {
-  pd: DslDefaultValue | null;
-  gm: DslDefaultValue | null;
-  bop: boolean | null;
-  sup: boolean | null;
-  pi: boolean | null;
-  mob: number | null;
-  furc: number | null;
-  ktw: number | null;
-}
-
-export interface HealthRules {
-  /** When non-null, `HEALTH` enables all 7 healthy defaults on these teeth. */
-  teeth: number[] | null;
-  pd: DslDefaultValue | null;
-  gm: DslDefaultValue | null;
-  bop: boolean | null;
-  sup: boolean | null;
-  pi: boolean | null;
-  mob: number | null;
-  furc: number | null;
-}
-
-export interface ParsedSeqRule {
-  field: 'PD' | 'REC';
-  teeth: number[];
-  side: 'buccal' | 'lingual' | 'both';
-  /** Raw site triples in traversal order (one triple per side per tooth). */
-  values: Array<number | null>;
-  mode?: DslWriteMode;
-  line?: number;
-}
-
-export interface ParsedDslProgram {
-  rawText: string;
-  normalizedLines: string[];
-  scopeTeeth: number[] | null;
-  scopeFields: PerioDslField[] | null;
-  defaults: DefaultRules;
-  health: HealthRules;
-  missingTeeth: Array<{ teeth: number[]; mode?: DslWriteMode; line?: number }>;
-  toothTypes: Array<{ teeth: number[]; toothType: ToothType; mode?: DslWriteMode; line?: number }>;
-  skipRules: Array<{ teeth: number[]; fields: PerioDslField[]; line?: number }>;
-  pdRules: Array<{
-    teeth: number[];
-    siteSpec: string;
-    sites: SiteCoord[];
-    value: DepthRuleValue;
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  recRules: Array<{
-    teeth: number[];
-    sites: SiteCoord[];
-    value: DepthRuleValue;
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  bopRules: Array<{
-    teeth: number[];
-    sites: SiteCoord[];
-    ops?: FlagOp[];
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  plqRules: Array<{
-    teeth: number[];
-    plaqueIndices: Array<0 | 1 | 2 | 3>;
-    ops?: FlagOp[];
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  tmRules: Array<{
-    teeth: number[];
-    grade: number | null;
-    isClear?: boolean;
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  fiRules: Array<{
-    teeth: number[];
-    target: 'B' | 'L' | 'ML' | 'DL' | 'ALL';
-    grade: number | null;
-    isClear?: boolean;
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  ktwRules: Array<{
-    teeth: number[];
-    value: number | null;
-    delta?: { sign: 1 | -1; amount: number };
-    isClear?: boolean;
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  supRules: Array<{
-    teeth: number[];
-    sites: SiteCoord[];
-    ops?: FlagOp[];
-    isAllNegative?: boolean;
-    isClear?: boolean;
-    where?: DslWhereClause;
-    mode?: DslWriteMode;
-    line?: number;
-  }>;
-  seqRules: ParsedSeqRule[];
-  warnings: string[];
-  diagnostics: DslDiagnostic[];
+  /** Override input/statement/patch safety limits. */
+  limits?: DslLimits;
 }
 
 export interface ApplyDslOptions extends ParseDslOptions {
   baseChart?: ChartData;
-  /**
-   * A: fill unmentioned empty teeth using defaultPdValue (or random extension default).
-   * Default false. Never fabricates random values in clinical mode without extension.
-   */
-  autoFillUnmentionedTeeth?: boolean;
-  /**
-   * B: fill unmentioned empty sites on mentioned teeth using defaultPdValue
-   * (or random extension default). Default false in clinical mode when neither
-   * defaultPdValue nor a random extension is supplied.
-   */
-  autoFillMentionedSites?: boolean;
-  /** Deterministic PD value used by A/B auto-fill in clinical mode (e.g. 2). */
-  defaultPdValue?: number;
-  uiScopeTeeth?: number[] | null;
-  uiScopeFields?: PerioDslField[] | null;
-  /** When true (default), resets in-scope fields on in-scope teeth before applying rules. */
-  resetScopedFields?: boolean;
-  /** Default write mode when a line omits @KEEP / @OVR. */
+  baseMeta?: ChartMeta;
+  /** Write policy enforced by host UI. Default 'allow-ovr'. */
+  policy?: DslWritePolicy;
+  /** When true (default), any error diagnostic aborts committing the entire program. */
+  atomic?: boolean;
+  /** Default write mode when neither @mode nor inline @keep/@ovr is specified. */
   defaultWriteMode?: DslWriteMode;
+  /** When true, resets in-scope fields on in-scope teeth before applying rules. Default false. */
+  resetScopedFields?: boolean;
+  /** Host-locked tooth scope (cannot be widened by @scope). */
+  uiScopeTeeth?: number[] | null;
+  /** Host-locked field scope (cannot be widened by @scope). */
+  uiScopeFields?: PerioDslField[] | null;
+  /** Optional A auto-fill (unmentioned empty teeth). Default false. */
+  autoFillUnmentionedTeeth?: boolean;
+  /** Optional B auto-fill (mentioned teeth empty sites). Default false. */
+  autoFillMentionedSites?: boolean;
+  /** Deterministic PD value for A/B auto-fill in clinical mode (0..19, never clamped). */
+  defaultPdValue?: number;
   /** Optional integer seed passed to extensions (e.g. random extension). */
   seed?: number;
 }
 
 export interface ApplyDslResult {
+  applied: boolean;
   chartData: ChartData;
-  program: ParsedDslProgram;
+  meta: ChartMeta;
+  ast: PerioDslAst;
   patches: ChartPatchOp[];
+  blockedOps: DslBlockedOp[];
   affectedTeeth: number[];
   effectiveScopeTeeth: number[];
   effectiveScopeFields: PerioDslField[];
   summaryLines: string[];
   warnings: string[];
   diagnostics: DslDiagnostic[];
+}
+
+export interface SerializeDslOptions {
+  /** Compact Canonical (zero-null default extraction + same-signature tooth merging). Default false. */
+  compact?: boolean;
+  /** Include non-PII chart-level @meta header when present. */
+  meta?: ChartMeta;
+  /** Include `@perio 2` version header. Default true. */
+  includeHeader?: boolean;
 }
 
 export interface ChartTypeSummary {
@@ -342,8 +271,11 @@ export function formatDiagnosticsForRepair(diagnostics: readonly DslDiagnostic[]
   return diagnostics
     .map((d) => {
       const toothPart = d.tooth != null ? ` tooth=${d.tooth}` : '';
-      const hintPart = d.hint ? `（建议：${d.hint}）` : '';
-      return `[L${d.line} ${d.severity.toUpperCase()} ${d.code}${toothPart}] ${d.message}${hintPart}`;
+      const fieldPart = d.field ? ` field=${d.field}` : '';
+      const actualPart = d.actual !== undefined ? ` actual=${JSON.stringify(d.actual)}` : '';
+      const expectedPart = d.expected !== undefined ? ` expected=${JSON.stringify(d.expected)}` : '';
+      const fixPart = d.fixSuggestion ? ` fix=${JSON.stringify(d.fixSuggestion)}` : '';
+      return `[L${d.line}:${d.column} ${d.severity.toUpperCase()} ${d.code}${toothPart}${fieldPart}]${actualPart}${expectedPart}${fixPart} — ${d.message}`;
     })
     .join('\n');
 }
