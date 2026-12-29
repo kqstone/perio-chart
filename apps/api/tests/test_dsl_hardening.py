@@ -95,13 +95,20 @@ async def test_dsl_audit_flushes_buffer_and_saves_pre_dsl_snapshot(client):
     )
     assert r1.status_code == 200, r1.text
 
-    # Then a DSL apply
+    # Then a DSL apply with v2 audit metadata
+    digest = "a" * 64
     r2 = await client.put(
         f"/api/charts/{cid}",
         json={
             "data": {"16": _tooth([5, 6, 7])},
             "lock_holder_id": "tab-dsl",
             "audit_source": "dsl",
+            "dsl_meta": {
+                "dsl_version": 2,
+                "dsl_source": "manual",
+                "patch_count": 3,
+                "dsl_sha256": digest.upper(),
+            },
         },
         headers=headers,
     )
@@ -113,6 +120,10 @@ async def test_dsl_audit_flushes_buffer_and_saves_pre_dsl_snapshot(client):
     assert "chart.dsl_apply" in actions
     dsl_event = next(e for e in audit if e["action"] == "chart.dsl_apply")
     assert dsl_event["metadata"]["source"] == "dsl"
+    assert dsl_event["metadata"]["dsl_version"] == 2
+    assert dsl_event["metadata"]["dsl_source"] == "manual"
+    assert dsl_event["metadata"]["patch_count"] == 3
+    assert dsl_event["metadata"]["dsl_sha256"] == digest
 
     import uuid as _uuid
     from sqlalchemy import select as _select
@@ -126,3 +137,16 @@ async def test_dsl_audit_flushes_buffer_and_saves_pre_dsl_snapshot(client):
             .all()
         )
     assert "pre_dsl" in reasons
+
+
+def test_rejects_invalid_dsl_meta():
+    with pytest.raises(ValidationError):
+        ChartUpdatePayload(
+            data={"16": _tooth()},
+            dsl_meta={"dsl_version": 2, "patient_name": "PII"},
+        )
+    with pytest.raises(ValidationError):
+        ChartUpdatePayload(
+            data={"16": _tooth()},
+            dsl_meta={"dsl_version": 2, "dsl_sha256": "not-hex"},
+        )

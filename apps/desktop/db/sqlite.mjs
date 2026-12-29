@@ -37,6 +37,55 @@ const FURC_MAX = 4;
 const KTW_MIN = 0;
 const KTW_MAX = 15;
 
+const DSL_SOURCES = new Set(['manual', 'llm', 'voice']);
+const DSL_AUDIT_SOURCES = new Set(['dsl', 'llm_dsl', 'voice_dsl']);
+const DSL_META_KEYS = new Set(['dsl_version', 'dsl_source', 'patch_count', 'dsl_sha256']);
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+
+function normalizeDslAuditMeta(rawMeta, auditSource) {
+  const inferredSource =
+    auditSource === 'llm_dsl' ? 'llm' : auditSource === 'voice_dsl' ? 'voice' : 'manual';
+  const meta = {
+    source: auditSource,
+    dsl_version: 2,
+    dsl_source: inferredSource,
+  };
+  if (rawMeta === undefined || rawMeta === null) return meta;
+  if (typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+    throw new Error('dsl_meta 须为对象');
+  }
+  for (const key of Object.keys(rawMeta)) {
+    if (!DSL_META_KEYS.has(key)) {
+      throw new Error(`dsl_meta 含未知/禁止字段: ${key}`);
+    }
+  }
+  if (rawMeta.dsl_version !== undefined) {
+    if (!isStrictInt(rawMeta.dsl_version) || rawMeta.dsl_version < 1 || rawMeta.dsl_version > 99) {
+      throw new Error('dsl_meta.dsl_version 须为 1-99 整数');
+    }
+    meta.dsl_version = rawMeta.dsl_version;
+  }
+  if (rawMeta.dsl_source !== undefined) {
+    if (typeof rawMeta.dsl_source !== 'string' || !DSL_SOURCES.has(rawMeta.dsl_source)) {
+      throw new Error(`dsl_meta.dsl_source 不合法: ${rawMeta.dsl_source}`);
+    }
+    meta.dsl_source = rawMeta.dsl_source;
+  }
+  if (rawMeta.patch_count !== undefined && rawMeta.patch_count !== null) {
+    if (!isStrictInt(rawMeta.patch_count) || rawMeta.patch_count < 0 || rawMeta.patch_count > 100000) {
+      throw new Error('dsl_meta.patch_count 须为 0-100000 整数');
+    }
+    meta.patch_count = rawMeta.patch_count;
+  }
+  if (rawMeta.dsl_sha256 !== undefined && rawMeta.dsl_sha256 !== null) {
+    if (typeof rawMeta.dsl_sha256 !== 'string' || !SHA256_HEX_RE.test(rawMeta.dsl_sha256)) {
+      throw new Error('dsl_meta.dsl_sha256 须为 64 位十六进制 SHA-256');
+    }
+    meta.dsl_sha256 = rawMeta.dsl_sha256.toLowerCase();
+  }
+  return meta;
+}
+
 function isStrictInt(val) {
   return typeof val === 'number' && Number.isInteger(val);
 }
@@ -1461,6 +1510,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       if (payload.data !== undefined) {
         validateChartDataMetrics(payload.data);
       }
+      const dslAuditMeta = DSL_AUDIT_SOURCES.has(payload.audit_source)
+        ? normalizeDslAuditMeta(payload.dsl_meta, payload.audit_source)
+        : null;
       const before = chartState(row);
       const baseVersion = Number(row.version ?? 1);
       const next = {
@@ -1504,7 +1556,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             action: 'chart.force_overwrite', changes,
             baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
           });
-        } else if (payload.audit_source === 'dsl') {
+        } else if (dslAuditMeta) {
           flushBuffer(id);
           const changes = diffChartStates(before, after);
           if (changes.length) {
@@ -1513,7 +1565,7 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
               patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
               action: 'chart.dsl_apply', changes,
               summary: summarize('chart.dsl_apply', changes),
-              metadata: { source: 'dsl' },
+              metadata: dslAuditMeta,
               baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
             });
           }

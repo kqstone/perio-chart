@@ -5,7 +5,7 @@ import uuid
 from datetime import date
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Gender = Literal["male", "female", ""]
 Smoking = Literal["", "none", "light", "heavy"]
@@ -211,6 +211,17 @@ class PatientUpdatePayload(BaseModel):
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
 
+class DslAuditMeta(BaseModel):
+    """Non-PII audit metadata attached to PerioDSL chart writes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dsl_version: int = Field(default=2, ge=1, le=99)
+    dsl_source: Literal["manual", "llm", "voice"] = "manual"
+    patch_count: Optional[int] = Field(default=None, ge=0, le=100000)
+    dsl_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+
+
 class ChartCreatePayload(BaseModel):
     chart_date: Optional[date] = None
     data: dict[str, Any] = Field(default_factory=dict)
@@ -222,6 +233,7 @@ class ChartCreatePayload(BaseModel):
     visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
     # Audit provenance, e.g. "qr_scan" for QR-code import.
     audit_source: Optional[str] = Field(default=None, max_length=32)
+    dsl_meta: Optional[DslAuditMeta] = None
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
     @field_validator("data")
@@ -244,6 +256,7 @@ class ChartUpdatePayload(BaseModel):
     # while a different holder's lease is live.
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
     audit_source: Optional[str] = Field(default=None, max_length=32)
+    dsl_meta: Optional[DslAuditMeta] = None
     # True when the user chose "force overwrite" after a version conflict.
     force_overwrite: bool = False
 

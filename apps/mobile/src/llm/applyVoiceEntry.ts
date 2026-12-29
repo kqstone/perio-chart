@@ -1,8 +1,9 @@
 import type { ChartData } from '@kqstone/perio-chart';
 import {
-  applyPerioRuleDsl,
+  applyPerioDsl,
   formatDiagnosticsForRepair,
   isChartEmpty,
+  serializeChartToDsl,
   type ApplyDslResult,
   type DslExtension,
   type PerioDslField,
@@ -18,16 +19,6 @@ import {
   type PreviousRound,
 } from './entryContext';
 
-/**
- * Entry semantics shared by the main screen (hold-to-talk, release to fill
- * directly) and the voice/text panel:
- * - Empty chart: first fill, full generation (reset, then auto-fills).
- * - Non-empty chart: incremental entry on the same chart. Rules default to
- *   @KEEP (fill blanks only, never overwrite existing non-null records unless
- *   explicitly prefixed with @OVR); no reset, unmentioned-teeth fill (A) is
- *   forced off while mentioned-sites fill (B) follows config/extension, and
- *   *_DEFAULT lines are honoured only when the dictation explicitly mentions 余.
- */
 export interface AutoFillOptions {
   /** A: unmentioned empty teeth get healthy defaults. Default off. */
   autoFillUnmentionedTeeth: boolean;
@@ -50,17 +41,14 @@ export function resolveEntryMode(currentChart: ChartData, autoFill: AutoFillOpti
   };
 }
 
-const DEFAULT_CMD_RE =
-  /^\s*(?:@(?:OVR|KEEP)\s+)?(?:PD|GM|REC|BOP|SUP|PI|PLQ|MOB|TM|FURC|FI|KTW)_DEFAULT\s*:/i;
-
-const HEALTH_CMD_RE =
-  /^\s*(?:@(?:OVR|KEEP)\s+)?(?:HEALTH(?:\s*:|$)|(?:PD|GM|REC|BOP|SUP|PI|PLQ|MOB|TM|FURC|FI)_HEALTH(?:\s*:|$))/i;
-
-const HEALTH_CUE_RE = /余|健康|正常/;
+const DEFAULT_CMD_RE = /^\s*(?:@(?:ovr|keep)\s+)?default\b/i;
+const PRESET_CMD_RE = /^\s*(?:@(?:ovr|keep)\s+)?preset\s+normal\b/i;
+const NORMAL_CUE_RE = /余|健康|正常/;
 
 /**
- * Drop `*_DEFAULT:` lines in incremental entry unless the input explicitly mentions 余,
- * and drop `HEALTH` / `*_HEALTH` lines unless the input explicitly mentions 余/健康/正常.
+ * Drop PerioDSL 2.0 `default ...` lines in incremental entry unless the input
+ * explicitly mentions 余, and drop `preset normal ...` unless the input
+ * explicitly mentions 余/健康/正常.
  */
 export function guardDefaultCommands(
   dslText: string,
@@ -71,14 +59,14 @@ export function guardDefaultCommands(
     return { dslText, stripped: false };
   }
   const allowDefaults = inputText.includes('余');
-  const allowHealth = HEALTH_CUE_RE.test(inputText);
-  if (allowDefaults && allowHealth) {
+  const allowNormal = NORMAL_CUE_RE.test(inputText);
+  if (allowDefaults && allowNormal) {
     return { dslText, stripped: false };
   }
   const lines = dslText.split('\n');
   const kept = lines.filter((line) => {
     if (!allowDefaults && DEFAULT_CMD_RE.test(line)) return false;
-    if (!allowHealth && HEALTH_CMD_RE.test(line)) return false;
+    if (!allowNormal && PRESET_CMD_RE.test(line)) return false;
     return true;
   });
   return { dslText: kept.join('\n'), stripped: kept.length !== lines.length };
@@ -97,6 +85,8 @@ export interface GenerateAndApplyOptions {
   defaultPdValue?: number;
   /** Enable `@kqstone/perio-chart/dsl-random` extension (ranges & ~s/~t/~adj). Default false. */
   enableRandom?: boolean;
+  /** Serialization format for chart read context. Default 'compact' (Decision 7A). */
+  serializeFormat?: 'compact' | 'flat';
   /** Explicit override for DSL extensions. */
   extensions?: readonly DslExtension[];
   uiScopeTeeth?: number[] | null;
@@ -116,12 +106,13 @@ export interface GenerateAndApplyResult {
   repairSucceeded?: boolean;
 }
 
-/** LLM-generate compact DSL rules from dictation/text and apply them via @kqstone/perio-chart/dsl. */
+/** LLM-generate PerioDSL 2.0 rules from dictation/text and apply via `@kqstone/perio-chart/dsl`. */
 export async function generateAndApplyEntry(
   options: GenerateAndApplyOptions,
 ): Promise<GenerateAndApplyResult> {
   const mode = resolveEntryMode(options.currentChart, options);
   const enableRandom = options.enableRandom === true;
+  const serializeFormat = options.serializeFormat ?? 'compact';
   const extensions = options.extensions ?? (enableRandom ? [createRandomDslExtension()] : []);
   const convert = options.convertFn ?? convertTextToPerioDsl;
   const stableSeed = hashStringToSeed(options.inputText);
@@ -130,6 +121,9 @@ export async function generateAndApplyEntry(
   const carriedOver = Boolean(candidatePreviousRound) && hasContinuationCue(options.inputText);
   const carriedPreviousRound = carriedOver ? candidatePreviousRound : undefined;
   const chartStructureSummary = buildChartStructureSummary(options.currentChart);
+  const chartDslSnapshot = isChartEmpty(options.currentChart)
+    ? null
+    : serializeChartToDsl(options.currentChart, { compact: serializeFormat !== 'flat' });
 
   const rawDsl = await convert({
     inputText: options.inputText,
@@ -139,13 +133,18 @@ export async function generateAndApplyEntry(
     currentChart: options.currentChart,
     incremental: mode.incremental,
     enableRandom,
+    serializeFormat,
     previousRound: carriedPreviousRound ?? undefined,
     chartStructureSummary,
+    chartDslSnapshot,
   });
 
   const applyWithGuard = (candidateRaw: string) => {
     const guarded = guardDefaultCommands(candidateRaw, options.inputText, mode.incremental);
-    const applied = applyPerioRuleDsl(guarded.dslText, {
+    const applied = applyPerioDsl(guarded.dslText, {
+      mode: 'lenient',
+      atomic: true,
+      policy: 'allow-ovr',
       baseChart: options.currentChart,
       autoFillUnmentionedTeeth: mode.autoFillUnmentionedTeeth,
       autoFillMentionedSites: mode.autoFillMentionedSites,
@@ -169,10 +168,10 @@ export async function generateAndApplyEntry(
     const repairPrompt = [
       `原始口述：${options.inputText}`,
       '',
-      '上次生成的规则：',
+      '上次生成的 PerioDSL 2.0 规则：',
       best.dslText,
       '',
-      '解析器报错诊断（请仅修复报错行，保留其余正确行，只输出纯文本 DSL）：',
+      '解析器报错诊断（请仅修复报错行，保留其余正确行，只输出纯文本 PerioDSL 2.0）：',
       formatDiagnosticsForRepair(firstErrors),
     ].join('\n');
 
@@ -185,8 +184,10 @@ export async function generateAndApplyEntry(
         currentChart: options.currentChart,
         incremental: mode.incremental,
         enableRandom,
+        serializeFormat,
         previousRound: carriedPreviousRound ?? undefined,
         chartStructureSummary,
+        chartDslSnapshot,
       });
       const candidate = applyWithGuard(repairedRaw);
       const repairedErrors = candidate.result.diagnostics.filter((d) => d.severity === 'error');

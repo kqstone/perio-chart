@@ -526,12 +526,35 @@ test('desktop store validates metric bounds and records pre_dsl snapshot + chart
   }
 
   // Regular buffered edit followed by audit_source='dsl' flushes buffer,
-  // snapshots pre_dsl, and writes chart.dsl_apply event.
+  // snapshots pre_dsl, and writes chart.dsl_apply event with v2 metadata.
   store.chartsUpdate(chart.id, { data: { 16: { probing_depth_buccal: [3, 2, 2] } } });
+  const digest = 'b'.repeat(64);
   store.chartsUpdate(chart.id, {
     data: { 16: { probing_depth_buccal: [5, 6, 7] } },
     audit_source: 'dsl',
+    dsl_meta: {
+      dsl_version: 2,
+      dsl_source: 'manual',
+      patch_count: 3,
+      dsl_sha256: digest.toUpperCase(),
+    },
   });
+
+  // Rejects unknown/PII keys or malformed SHA-256 in dsl_meta.
+  assert.throws(() =>
+    store.chartsUpdate(chart.id, {
+      data: { 16: { probing_depth_buccal: [4, 4, 4] } },
+      audit_source: 'dsl',
+      dsl_meta: { dsl_version: 2, patient_name: 'PII' },
+    }),
+  );
+  assert.throws(() =>
+    store.chartsUpdate(chart.id, {
+      data: { 16: { probing_depth_buccal: [4, 4, 4] } },
+      audit_source: 'dsl',
+      dsl_meta: { dsl_version: 2, dsl_sha256: 'bad' },
+    }),
+  );
 
   const events = store.auditChart(chart.id).items;
   const actions = events.map((e) => e.action);
@@ -539,6 +562,10 @@ test('desktop store validates metric bounds and records pre_dsl snapshot + chart
   assert.ok(actions.includes('chart.dsl_apply'), `expected chart.dsl_apply in ${actions}`);
   const dslEvent = events.find((e) => e.action === 'chart.dsl_apply');
   assert.equal(dslEvent.metadata.source, 'dsl');
+  assert.equal(dslEvent.metadata.dsl_version, 2);
+  assert.equal(dslEvent.metadata.dsl_source, 'manual');
+  assert.equal(dslEvent.metadata.patch_count, 3);
+  assert.equal(dslEvent.metadata.dsl_sha256, digest);
   assert.ok(dslEvent.snapshot_id);
 
   const snaps = store.db

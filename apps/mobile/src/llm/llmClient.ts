@@ -1,7 +1,12 @@
 import type { ChartData } from '@kqstone/perio-chart';
+import {
+  isChartEmpty,
+  serializeChartToDsl,
+  type ChartTypeSummary,
+  type PerioDslField,
+} from '@kqstone/perio-chart/dsl';
 import type { LlmConfig } from '../storage/localStore';
 import type { PreviousRound } from './entryContext';
-import type { ChartTypeSummary, PerioDslField } from '@kqstone/perio-chart/dsl';
 import { buildPerioLlmSystemPrompt, normalizeAsrText } from './promptBuilder';
 
 export interface LlmPreset {
@@ -63,6 +68,10 @@ export interface ConvertTextToDslOptions {
   currentChart?: ChartData;
   chartSummary?: string | ChartTypeSummary;
   chartStructureSummary?: string | null;
+  /** Optional PerioDSL 2.0 snapshot of currentChart (set null to suppress). */
+  chartDslSnapshot?: string | null;
+  /** Serialization format for chart read context. Default 'compact' (Decision 7A). */
+  serializeFormat?: 'compact' | 'flat';
   previousRound?: PreviousRound | null;
   incremental?: boolean;
   /** When false, prompts the LLM for strict clinical deterministic DSL (no ranges / ~s / ~t / ~adj). */
@@ -71,27 +80,32 @@ export interface ConvertTextToDslOptions {
 }
 
 /**
- * Assemble the user message for the LLM. When neither chart structure summary
- * nor previous round is supplied, returns the normalized input text directly so
- * existing context-free requests remain unchanged.
+ * Assemble the user message for the LLM. Includes PerioDSL 2.0 chart snapshot
+ * (Compact Canonical by default) and/or structure summary and previous round.
  */
 export function buildUserMessage({
   userText,
   previousRound,
   chartStructureSummary,
+  chartDslSnapshot,
 }: {
   userText: string;
   previousRound?: PreviousRound | null;
   chartStructureSummary?: string | null;
+  chartDslSnapshot?: string | null;
 }): string {
   const summary = chartStructureSummary?.trim();
+  const snapshot = chartDslSnapshot?.trim();
   const hasPrev = Boolean(previousRound && (previousRound.inputText.trim() || previousRound.dslText.trim()));
 
-  if (!summary && !hasPrev) {
+  if (!summary && !snapshot && !hasPrev) {
     return userText;
   }
 
   const sections: string[] = [];
+  if (snapshot) {
+    sections.push(`【当前表 PerioDSL 2.0 状态】\n${snapshot}`);
+  }
   if (summary) {
     sections.push(`【当前表状态】\n${summary}`);
   }
@@ -109,7 +123,7 @@ export function buildUserMessage({
   return sections.join('\n\n');
 }
 
-/** Call an OpenAI-compatible chat completions endpoint and return compact DSL lines. */
+/** Call an OpenAI-compatible chat completions endpoint and return PerioDSL 2.0 lines. */
 export async function convertTextToPerioDsl({
   inputText,
   config,
@@ -118,6 +132,8 @@ export async function convertTextToPerioDsl({
   currentChart,
   chartSummary,
   chartStructureSummary,
+  chartDslSnapshot,
+  serializeFormat = 'compact',
   previousRound,
   incremental,
   enableRandom,
@@ -142,12 +158,21 @@ export async function convertTextToPerioDsl({
     chartSummary,
     incremental,
     enableRandom,
+    serializeFormat,
   });
+
+  const resolvedSnapshot =
+    chartDslSnapshot !== undefined
+      ? chartDslSnapshot
+      : currentChart && !isChartEmpty(currentChart)
+        ? serializeChartToDsl(currentChart, { compact: serializeFormat !== 'flat' })
+        : null;
 
   const userMessage = buildUserMessage({
     userText,
     previousRound,
     chartStructureSummary,
+    chartDslSnapshot: resolvedSnapshot,
   });
 
   const response = await fetch(url, {
@@ -217,4 +242,3 @@ export async function testLlmConnection(config: LlmConfig): Promise<void> {
     throw new Error(`连接失败 (${response.status}): ${errText.slice(0, 160) || response.statusText}`);
   }
 }
-

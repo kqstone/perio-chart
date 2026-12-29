@@ -66,7 +66,9 @@ export function AuditTimeline({
             <div className="audit-meta">
               {fmtTime(item.occurred_at)} · {item.actor_name || '未知'}
               {item.metadata?.source === 'qr_scan' ? ' · 扫码导入' : ''}
-              {item.metadata?.source === 'dsl' ? ' · DSL' : ''}
+              {item.metadata?.source === 'dsl'
+                ? ` · DSL${item.metadata?.dsl_version ? ` v${String(item.metadata.dsl_version)}` : ''}`
+                : ''}
               {item.changes.length > 0 ? (
                 <Button type="link" size="small" onClick={() => toggle(item.id)}>
                   {open ? '收起' : `${item.changes.length} 处变化`}

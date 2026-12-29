@@ -129,6 +129,13 @@ export interface PatientBatchImportResult {
   }>;
 }
 
+export interface DslAuditMeta {
+  dsl_version: number;
+  dsl_source?: 'manual' | 'llm' | 'voice';
+  patch_count?: number;
+  dsl_sha256?: string;
+}
+
 export interface ChartPayload {
   chart_date: string;
   data?: ChartData;
@@ -139,6 +146,7 @@ export interface ChartPayload {
   systemic?: SystemicFactor;
   visible_items?: PerioItem[] | null;
   audit_source?: string;
+  dsl_meta?: DslAuditMeta;
   lock_holder_id?: string;
 }
 
@@ -152,6 +160,7 @@ export interface ChartUpdatePayload {
   expected_version?: number;
   lock_holder_id?: string;
   audit_source?: string;
+  dsl_meta?: DslAuditMeta;
   force_overwrite?: boolean;
 }
 

@@ -17,7 +17,7 @@ import {
 import { CheckOutlined, ReloadOutlined, RobotOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import {
   ALL_PERIO_DSL_FIELDS,
-  applyPerioRuleDsl,
+  applyPerioDsl,
   parseToothSpec,
   type ApplyDslResult,
   type PerioDslField,
@@ -54,11 +54,11 @@ type ToothScopeMode = 'auto' | 'upper' | 'lower' | 'custom';
 
 const FIELD_LABELS: Record<PerioDslField, string> = {
   PD: 'PD 探诊',
-  REC: 'GM 龈缘',
+  GM: 'GM 龈缘',
   BOP: 'BOP 出血',
-  PLQ: 'PI 菌斑',
-  TM: 'MOB 松动度',
-  FI: 'FURC 根分叉',
+  PI: 'PI 菌斑',
+  MOB: 'MOB 松动度',
+  FURC: 'FURC 根分叉',
   KTW: 'KTW 角化组织',
   SUP: 'SUP 溢脓',
   TYPE: '牙型/缺失',
@@ -147,7 +147,10 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
   const previewResult = useMemo<ApplyDslResult | null>(() => {
     if (!dslText.trim()) return null;
-    return applyPerioRuleDsl(dslText, {
+    return applyPerioDsl(dslText, {
+      mode: 'lenient',
+      atomic: true,
+      policy: 'allow-ovr',
       baseChart: currentChart,
       autoFillUnmentionedTeeth: entryMode.autoFillUnmentionedTeeth,
       autoFillMentionedSites: entryMode.autoFillMentionedSites,
@@ -330,7 +333,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
           rows={5}
           value={dslText}
           onChange={(e) => setDslText(e.target.value)}
-          placeholder={'云端返回的规则文本会显示在这里，也可直接手写，例如：\nMISSING: 18, 12\nSEQ PD 18-16 B: 323 334 546\nBOP: ALL WHERE PD>=4 = +\nHEALTH\nPD_DEFAULT: 2'}
+          placeholder={'云端返回的 PerioDSL 2.0 规则会显示在这里，也可直接手写，例如：\n18,12 missing\nseq pd 18-16 b @d2m: 323 334 546\nall where pd>=4 bop=+\npreset normal\ndefault ktw=4'}
           style={{ fontFamily: 'monospace', fontSize: 12 }}
         />
 
@@ -342,7 +345,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
                 showIcon
                 title={previewResult.diagnostics
                   .filter((d) => d.severity === 'error')
-                  .map((d) => `第${d.line}行：${d.message}`)
+                  .map((d) => `第${d.line}行第${d.column}列：${d.message}`)
                   .join('；')}
               />
             ) : null}

@@ -111,8 +111,9 @@ import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
 import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
-import type { ApplyDslResult } from '@kqstone/perio-chart/dsl';
-import { DslEntryModal } from './components/DslEntryModal';
+import type { ApplyDslResult, ChartMeta } from '@kqstone/perio-chart/dsl';
+import { DslEntryModal, type DslApplyMeta } from './components/DslEntryModal';
+import type { DslAuditMeta } from './api';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 import { MergeConflictModal } from './components/MergeConflictModal';
@@ -555,6 +556,7 @@ export default function App({
   const [chartAudit, setChartAudit] = useState<AuditEventItem[]>([]);
   const [loadingChartAudit, setLoadingChartAudit] = useState(false);
   const auditSourceRef = useRef<string | undefined>(undefined);
+  const dslMetaRef = useRef<DslAuditMeta | undefined>(undefined);
   const forceOverwriteRef = useRef(false);
   const [statsRows, setStatsRows] = useState<ChartStats[]>([]);
   const [loadingStats, setLoadingStats] = useState(false);
@@ -917,6 +919,7 @@ export default function App({
         visibleItemsRef.current = items;
         pendingSyncDataRef.current = null;
         auditSourceRef.current = undefined;
+        dslMetaRef.current = undefined;
         qrUndoMetaRef.current = null;
         setQrUndoMeta(null);
         setDslOpen(false);
@@ -989,15 +992,18 @@ export default function App({
           expected_version: versionRef.current,
           lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
           audit_source: auditSourceRef.current,
+          dsl_meta: dslMetaRef.current,
           force_overwrite: forceOverwriteRef.current || undefined,
         });
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
           auditSourceRef.current = undefined;
+          dslMetaRef.current = undefined;
         }
         throw err;
       }
       auditSourceRef.current = undefined;
+      dslMetaRef.current = undefined;
       forceOverwriteRef.current = false;
       versionRef.current = updated.version ?? versionRef.current + 1;
       setActiveChart((prev) =>
@@ -1163,6 +1169,7 @@ export default function App({
     visibleItemsRef.current = blankItems;
     pendingSyncDataRef.current = null;
     auditSourceRef.current = undefined;
+    dslMetaRef.current = undefined;
     setActiveChart(null);
     setChartDate('');
     setCurrentChartData(blankData);
@@ -2788,7 +2795,7 @@ export default function App({
   );
 
   const handleApplyDsl = useCallback(
-    (nextChartData: ChartData, result: ApplyDslResult) => {
+    (nextChartData: ChartData, result: ApplyDslResult, applyMeta?: DslApplyMeta) => {
       if (!activeChart || activeMergedViewIdRef.current || readOnly) return;
       const normalizedData = buildChartData(nextChartData, { legacyZeroBlank: false });
       const nextItems = autoRevealDataItems(visibleItemsRef.current, normalizedData);
@@ -2806,6 +2813,12 @@ export default function App({
         { transaction: true }
       );
       auditSourceRef.current = 'dsl';
+      dslMetaRef.current = {
+        dsl_version: 2,
+        dsl_source: 'manual',
+        patch_count: result.patches.length,
+        ...(applyMeta?.dslSha256 ? { dsl_sha256: applyMeta.dslSha256 } : {}),
+      };
       pendingSyncDataRef.current = normalizedData;
       latestChartDataRef.current = normalizedData;
       setCurrentChartData(normalizedData);
@@ -4525,6 +4538,13 @@ export default function App({
         open={dslOpen && activeChart != null && !activeMergedViewId && !readOnly}
         onClose={() => setDslOpen(false)}
         currentChart={currentChartData}
+        chartMeta={{
+          date: effectiveChartDate || null,
+          bl: praInputs.boneLossPercent,
+          smoking: praInputs.smoking,
+          systemic: praInputs.systemic,
+          items: visibleItems,
+        } satisfies ChartMeta}
         onApply={handleApplyDsl}
       />
       <QrScanModal
