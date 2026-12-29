@@ -421,7 +421,6 @@ public class SherpaAsrPlugin extends Plugin {
                     attachAudioEffects(activeRecord);
                     latestTranscript = "";
                     synchronized (cloudCommitted) { cloudCommitted.setLength(0); }
-                    cloudSeq.set(1);
                     reachedMaxDuration.set(false);
                     activeMode = useCloud ? "cloud" : "local";
                     isListening.set(true);
@@ -432,7 +431,7 @@ public class SherpaAsrPlugin extends Plugin {
                     activeRecord.startRecording();
                     audioThread = new Thread(() -> {
                         if (continuousMode) {
-                            runContinuousLoop(activeRecord, apiKey);
+                            runContinuousLoop(activeRecord);
                         } else if (useCloud) {
                             int result = runCloudLoop(activeRecord, apiKey);
                             if (result == CLOUD_FALLBACK && isListening.get()) {
@@ -644,10 +643,12 @@ public class SherpaAsrPlugin extends Plugin {
         // Segment seq comes from the shared cloudSeq counter so cloud,
         // local fallback and reconnects stay monotonic in one session.
 
+        final int generation = suspendGeneration.get();
         try {
             short[] shortBuf = new short[SAMPLE_RATE / 20]; // 50ms chunks
 
-            while (isListening.get() && (!continuousMode || "dictation".equals(voicePhase))) {
+            while (isListening.get() && (!continuousMode
+                    || ("dictation".equals(voicePhase) && suspendGeneration.get() == generation))) {
                 long elapsedMs = System.currentTimeMillis() - startMs;
                 if (!continuousMode && (elapsedMs >= MAX_DICTATION_MS || pcmLen >= pcmCache.length)) {
                     timedOut = true;
@@ -783,7 +784,7 @@ public class SherpaAsrPlugin extends Plugin {
      * between dictation (cloud, local fallback on failure) and wake watch
      * (local only, cloud disconnected) as voicePhase changes.
      */
-    private void runContinuousLoop(AudioRecord record, String apiKey) {
+    private void runContinuousLoop(AudioRecord record) {
         boolean cloudFailedOnce = false;
         try {
             while (isListening.get()) {
@@ -799,9 +800,10 @@ public class SherpaAsrPlugin extends Plugin {
                     cloudFailedOnce = false;
                     continue;
                 }
-                if (!apiKey.isEmpty() && !cloudFailedOnce) {
+                String currentKey = cloudApiKey();
+                if (!currentKey.isEmpty() && !cloudFailedOnce) {
                     emitMode("cloud", "云端识别（百炼）");
-                    int result = runCloudLoop(record, apiKey);
+                    int result = runCloudLoop(record, currentKey);
                     if (result == CLOUD_SUSPENDED) continue;
                     if (result == CLOUD_FALLBACK) {
                         cloudFailedOnce = true;

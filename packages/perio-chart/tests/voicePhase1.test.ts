@@ -6,6 +6,8 @@ import {
   VOICE_ROUTE,
   capPreviewText,
   extractVoiceNumbers,
+  isResumeWord,
+  isWakeWord,
   normalizeVoiceText,
   normalizeVoiceTranscript,
   parseVoiceUtterance,
@@ -1104,5 +1106,218 @@ describe('display calibration (normalizeVoiceTranscript)', () => {
   it('matches parser calibration on the same utterance', () => {
     const raw = '左上午颊侧近中，额侧远中';
     expect(normalizeVoiceText(normalizeVoiceTranscript(raw))).toBe(normalizeVoiceText(raw));
+  });
+});
+
+describe('orchestrator optimizations (cross-utterance, reverse lists, preview & manual sync)', () => {
+  it('L0 calibration handles Send 13, Yling I, homophone teeth/sides, 舌，侧, and wake homophones', () => {
+    expect(normalizeVoiceTranscript('Send 13。')).toBe('三13。');
+    expect(normalizeVoiceTranscript('Yling I.')).toBe('101.');
+    expect(normalizeVoiceTranscript('现在开始抱左上移。')).toBe('现在开始抱左上一。');
+    expect(normalizeVoiceTranscript('好，从左上起额侧开始。')).toBe('好，从左上七腭侧开始。');
+    expect(normalizeVoiceTranscript('右上移到右上物额侧出血都是。')).toBe('右上一到右上五腭侧出血都是。');
+    expect(normalizeVoiceTranscript('左上7假设中央也是0。')).toBe('左上7颊侧中央也是0。');
+    expect(normalizeVoiceTranscript('左上切舌，侧近远中都是二度。')).toBe('左上七舌侧近远中都是二度。');
+    expect(normalizeVoiceTranscript('根分叉并变是多少？')).toBe('根分叉病变是多少？');
+    expect(isWakeWord('小州小州')).toBe(true);
+    expect(isWakeWord('小粥小粥')).toBe(true);
+    expect(isWakeWord('小周')).toBe(false);
+    expect(isResumeWord('小洲继续')).toBe(true);
+    expect(isResumeWord('继续')).toBe(false);
+    // Ordinary words remain unharmed.
+    expect(normalizeVoiceTranscript('移动一下位置')).toBe('移动一下位置');
+    expect(normalizeVoiceTranscript('假设情况正常')).toBe('假设情况正常');
+  });
+
+  it('cross-utterance queries (short sample pattern)', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.chart['36'].probing_depth_lingual = [4, 5, 3];
+    e.chart['36'].recession_lingual = [0, 1, 2];
+    e.chart['17'].furcation_buccal = [2];
+    e.feedFinal('左下6。');
+    e.feedFinal('舌侧牙住袋深度。');
+    const q1 = e.feedFinal('和牙龈退缩分别是多少？');
+    expect(q1.answer).toContain('左下六舌腭侧探诊深度4、5、3');
+    expect(q1.answer).toContain('左下六舌腭侧牙龈退缩0、1、2');
+    e.feedFinal('右上漆。');
+    const q2 = e.feedFinal('根分叉并变是多少？');
+    expect(q2.answer).toContain('右上七根分叉2度');
+  });
+
+  it('cross-utterance missing/implant tooth lists without polluting PD or swallowing digit runs', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上七八左上68。');
+    e.feedFinal('右下678。');
+    e.feedFinal('左下六八缺失。');
+    expect([17, 18, 26, 28, 36, 38, 46, 47, 48].every((f) => e.chart[String(f)].tooth_type === 'missing')).toBe(true);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.chart['46'].probing_depth_buccal).toEqual([null, null, null]);
+    e.feedFinal('右上六左上。');
+    e.feedFinal('5、左下五右下5种植体。');
+    expect([16, 25, 35, 45].every((f) => e.chart[String(f)].tooth_type === 'implant')).toBe(true);
+    // Repeated-digit dictation strings never trigger PENDING_TOOTH_LIST.
+    expect(parseVoiceUtterance('左上7553').some((i) => i.type === 'PENDING_TOOTH_LIST')).toBe(false);
+    expect(parseVoiceUtterance('右上6111').some((i) => i.type === 'PENDING_TOOTH_LIST')).toBe(false);
+  });
+
+  it('plan tail 然后到 | 舌侧 does not flip side, and echo phrase does not overwrite', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上颊侧开始，然后到。');
+    e.feedFinal('舌侧。');
+    expect(e.cursor.side).toBe('buccal');
+    e.feedFinal('674。');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([4, 7, 6]);
+    e.feedFinal('刚刚报的78是左上漆的颊侧。');
+    expect(e.chart['27'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+
+  it('bare metric switch after stage wrap restores previous quadrant, side, and direction', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('我们记录左下1到7的舌侧位点，还是从七的远中往一这样记录');
+    for (const v of ['453', '535', '523', '536', '322', '313', '132']) e.feedFinal(v);
+    expect(e.cursor.fdi).toBe(18); // wrapped to upper right buccal
+    e.feedFinal('好牙，这盖深度记完了。');
+    e.feedFinal('现在开始记。');
+    e.feedFinal('牙龈退呃这个牙龈的位置。');
+    expect(e.cursor).toMatchObject({ fdi: 37, side: 'lingual', metric: 'GM', direction: 'distalToMesial' });
+    e.feedFinal('001');
+    expect(e.chart['37'].recession_lingual).toEqual([1, 0, 0]);
+  });
+
+  it('multi-turn correction merges fdi/side/metric across three finals', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('左下舌侧牙龈退缩，从远中往近中');
+    e.feedFinal('呃，不对，现在有一个牙齿要改，左下五的舌侧。');
+    e.feedFinal('牙龈退缩。改成。');
+    e.feedFinal('121。');
+    expect(e.chart['35'].recession_lingual).toEqual([1, 2, 1]);
+  });
+
+  it('self-corrected anchor uses last tooth ref while preserving KTW 左上四左上的54', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上八缺失');
+    e.feedFinal('牙龈退缩右上颊侧开始');
+    e.feedFinal('右上七要右上六开始。');
+    expect(e.cursor.fdi).toBe(16);
+    const e2 = new VoiceSessionEngine();
+    e2.activate();
+    e2.feedFinal('角化龈宽度');
+    e2.feedFinal('现在到左上四左上的54。');
+    expect(e2.chart['24'].keratinized_tissue_width).toBe(5);
+    expect(e2.chart['25'].keratinized_tissue_width).toBe(4);
+  });
+
+  it('values before anchor, split range fill, split all-default, and jaw-scoped MOB default', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('左上颊侧探诊出血');
+    e.feedFinal('左上七腭侧从远中往近中');
+    for (const v of ['101', '111', '101', '101', '101', '101']) e.feedFinal(v); // 27..22
+    e.feedFinal('101。现在开始抱右上一额侧。');
+    expect(e.chart['21'].bleeding_lingual).toEqual([true, false, true]);
+    expect(e.cursor).toMatchObject({ fdi: 11, side: 'lingual' });
+    e.feedFinal('右上移到右上物额侧出血都是。');
+    e.feedFinal('101。');
+    for (const f of [11, 12, 13, 14, 15]) {
+      expect(e.chart[String(f)].bleeding_lingual).toEqual([true, false, true]);
+    }
+    e.feedFinal('牙龈退缩');
+    e.feedFinal('上颌牙额侧所有的。');
+    e.feedFinal('你这个都是零原因的位置都是0。');
+    expect(e.chart['11'].recession_lingual).toEqual([0, 0, 0]);
+    expect(e.chart['27'].recession_lingual).toEqual([0, 0, 0]);
+    expect(e.chart['31'].recession_lingual).toEqual([null, null, null]);
+    e.feedFinal('松动度');
+    e.feedFinal('右上6。');
+    e.feedFinal('和左上72度。');
+    e.feedFinal('上颌其余的牙齿都是一度。');
+    expect(e.chart['16'].mobility).toBe(2);
+    expect(e.chart['27'].mobility).toBe(2);
+    expect(e.chart['11'].mobility).toBe(1);
+    expect(e.chart['31'].mobility).toBeNull();
+  });
+
+  it('reverse PI list continuation, 也是0, and cross-utterance 只有左上的 | 5 | 右上6 | 菌斑阳性', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('菌斑？');
+    e.feedFinal('呃，我只报没有菌斑的地方吧。');
+    e.feedFinal('右上骨颊侧中央。');
+    e.feedFinal('右上4颊侧中央。');
+    e.feedFinal('右上三右上二右上一。');
+    e.feedFinal('左上一。');
+    e.feedFinal('左上2。');
+    e.feedFinal('左上3。');
+    e.feedFinal('左上4颊侧中央。');
+    e.feedFinal('都是没有。');
+    e.feedFinal('都是零。');
+    e.feedFinal('左上7假设中央也是0。');
+    for (const f of [15, 14, 13, 12, 11, 21, 22, 23, 24, 27]) {
+      expect(e.chart[String(f)].plaque).toEqual([null, false, null, null]);
+    }
+    expect(e.chart['16'].plaque).toEqual([null, null, null, null]);
+    e.feedFinal('好到上颌舌侧。');
+    e.feedFinal('上颌舌侧只有左上的。');
+    e.feedFinal('5。');
+    e.feedFinal('右上6。');
+    e.feedFinal('菌斑阳性？');
+    expect(e.chart['25'].plaque).toEqual([null, null, null, true]);
+    expect(e.chart['16'].plaque).toEqual([null, null, null, true]);
+    expect(e.chart['28'].plaque).toEqual([null, null, null, null]);
+  });
+
+  it('positive SUP split tooth | site waits for site name instead of inheriting previous site', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('现在录溢脓');
+    e.feedFinal('右上6。');
+    e.feedFinal('近价。');
+    e.feedFinal('右上四。');
+    e.feedFinal('颊远中和颊侧中央。');
+    expect(e.chart['16'].suppuration_buccal).toEqual([true, false, false]);
+    expect(e.chart['14'].suppuration_buccal).toEqual([false, true, true]);
+  });
+
+  it('upper molar palatal furcation 近远中 fills both lingual entrances', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('好，现在到根分叉。');
+    e.feedFinal('左上切舌，侧近远中都是二度。');
+    expect(e.chart['27'].furcation_lingual).toEqual([2, 2]);
+  });
+
+  it('partial preview clones lastWrites, guards 17录, and ignores control-only commands', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上颊侧探诊深度');
+    e.feedFinal('三三三');
+    const pvCorr = e.previewPartial('刚才录错了应该是455');
+    expect(pvCorr.chart['18'].probing_depth_buccal).toEqual([5, 5, 4]);
+    expect(e.chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
+    expect(e.previewPartial('17录').chart['17'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(e.previewPartial('撤销').chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
+    expect(e.previewPartial('暂停').chart['18'].probing_depth_buccal).toEqual([3, 3, 3]);
+  });
+
+  it('patchTooth and replaceChart keep manual edits and new-chart resets in sync with engine', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上颊侧探诊深度');
+    e.patchTooth(18, 'tooth_type', 'missing');
+    expect(e.cursor.fdi).toBe(17);
+    e.patchTooth(16, 'probing_depth_buccal', [6, 5, 4]);
+    e.feedFinal('三三三');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([3, 3, 3]);
+    expect(e.chart['16'].probing_depth_buccal).toEqual([6, 5, 4]);
+    const blank = e.chart;
+    Object.keys(blank).forEach((k) => { blank[k].probing_depth_buccal = [null, null, null]; });
+    e.replaceChart(blank);
+    expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
   });
 });

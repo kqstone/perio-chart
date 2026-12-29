@@ -217,6 +217,7 @@ export {
   VoiceSessionEngine,
   capPreviewText,
   extractVoiceNumbers,
+  isResumeWord,
   isWakeWord,
   normalizeVoiceText,
   normalizeVoiceTranscript,

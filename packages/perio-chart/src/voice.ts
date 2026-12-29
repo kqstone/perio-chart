@@ -6,10 +6,11 @@ import {
   buildChartData,
   createDefaultChartData,
   isMolar,
+  isUpperMolar,
   normalizeBoolTriple,
   normalizePlaque,
 } from './types';
-import type { BoolTriple, ChartData, PlaqueQuad, ToothData, ToothType } from './types';
+import type { BoolTriple, ChartData, PlaqueQuad, ToothData, ToothFieldValue, ToothType } from './types';
 
 export type VoiceMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP';
 export type VoiceSide = 'buccal' | 'lingual';
@@ -50,8 +51,22 @@ export type VoiceIntent =
   /** 30s without effective audio input while ACTIVE (host/native timer). */
   | { type: 'AUTO_PAUSE' }
   | { type: 'UNDO' } | { type: 'REDO' }
-  | { type: 'SET_CONTEXT'; metric?: VoiceMetric; side?: VoiceSide; fdi?: number; quadrant?: number; direction?: VoiceDirection; jaw?: 'upper' | 'lower' }
+  | { type: 'SET_CONTEXT'; metric?: VoiceMetric; side?: VoiceSide; fdi?: number; quadrant?: number; direction?: VoiceDirection; jaw?: 'upper' | 'lower'; planTail?: boolean; holdListTeeth?: boolean }
   | { type: 'FILL_SEQUENCE'; values: number[] }
+  /** Cross-utterance tooth list before 缺失/种植体 arrives (e.g. 右上七八左上68 | 右下678 | 左下六八缺失). */
+  | { type: 'PENDING_TOOTH_LIST'; teeth: number[]; trailingQuadrant?: number }
+  /** Range fill announced without values yet (e.g. 右上一到右上五腭侧出血都是 | 101). */
+  | { type: 'PENDING_RANGE_FILL'; teeth: number[]; side?: VoiceSide; metric?: VoiceMetric }
+  /** Apply the same group of values to every tooth in a named range. */
+  | { type: 'FILL_RANGE'; teeth: number[]; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
+  /** Cross-utterance all-default head (e.g. 上颌牙腭侧所有的 | 都是零). */
+  | { type: 'PENDING_ALL_DEFAULT'; jaw?: 'upper' | 'lower'; side?: VoiceSide; metric?: VoiceMetric }
+  /** Declare exception-list default polarity (e.g. 只报没有菌斑的地方 -> false). */
+  | { type: 'SET_LIST_POLARITY'; metric: 'BOP' | 'PI' | 'SUP'; polarity: boolean }
+  /** Exception-list continuation writing multiple teeth at the remembered side/site. */
+  | { type: 'SET_LIST_TEETH'; metric: 'BOP' | 'PI' | 'SUP'; teeth: number[]; side?: VoiceSide; siteIndex?: number; value: boolean }
+  /** Exception-list tooth collected while polarity/metric word arrives later (e.g. 只有左上的 | 5 | 右上6 | 菌斑阳性). */
+  | { type: 'PENDING_LIST_TEETH'; teeth: number[] }
   /** Exception-list entry (BOP/PI/SUP): one named site written positive (or
    *  negative when explicitly spoken 阴性). Unreported sites stay null;
    *  finishing the list （报完/切指标/结束） fills nothing — only an explicit
@@ -71,7 +86,7 @@ export type VoiceIntent =
    *  reported values preserved, missing teeth stay null. Never implicit:
    *  报完/录完/没了/switching metric/结束 fill nothing. */
   | { type: 'FILL_LIST_DEFAULT'; metric: VoiceMetric }
-  | { type: 'FILL_DEFAULT'; value: number; exceptTeeth?: number[] }
+  | { type: 'FILL_DEFAULT'; value: number; exceptTeeth?: number[]; jaw?: 'upper' | 'lower' }
   | { type: 'CORRECT_LAST'; value: number }
   | { type: 'CORRECT_LAST_GROUP'; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
   | { type: 'CORRECT_TARGET'; fdi: number; side?: VoiceSide; metric?: VoiceMetric; values: number[] }
@@ -127,13 +142,18 @@ export const VOICE_HOMOPHONES: Record<string, string> = {
   // 颊侧远中/近中 swallowed to 远家/近价, 近中 heard as 镜中.
   '喂点': '位点', '镜中': '近中', '溢浓': '溢脓', '义脓': '溢脓',
   '角化银': '角化龈', '叫化龈': '角化龈',
+  // Additional low-risk clinic homophones observed across samples.
+  '根分叉并变': '根分叉病变', '角侧': '颊侧', '没有去办': '没有菌斑',
+  '亚洲爱深度': '探诊深度', '仙祭探诊深度': '探诊深度', '鸟椎的深度': '探诊深度',
 };
 
 /** Full four-char wake word, homophone-tolerant （小洲小洲 etc. via L0
  *  normalization). A bare 小周 is not enough outside ACTIVE dictation, so
  *  chitchat mentioning 小周 cannot false-wake from standby/pause. */
 export function isWakeWord(raw: string): boolean {
-  return normalizeVoiceText(raw).includes('小周小周');
+  return normalizeVoiceText(raw)
+    .replace(/[洲州粥]/g, '周')
+    .includes('小周小周');
 }
 
 /** Pause-resume phrase 小周继续， homophone-tolerant （小洲继续 etc.).
@@ -167,12 +187,19 @@ function applyVoiceCorrections(input: string): string {
     // 七 heard as 漆/切 only in tooth references: 左上漆颊侧, 左上切舌侧.
     .replace(/(右上|左上|右下|左下)(漆|切)/g, '$1七')
     .replace(/(漆|切)(?=颊侧|舌侧|腭侧)/g, '七')
-    // 三一三 heard as English "Send 13" (digit context only).
-    .replace(/send(?=\d)/gi, '三')
-    // KTW/SUP sample: 七 heard as 期/气, 五 as 午, only in tooth references
-    // (从右上期开始 / 右下气开始 / 左上午的腭侧 / 右下午的舌侧).
-    .replace(/(右上|左上|右下|左下)(期|气)/g, '$1七')
-    .replace(/(右上|左上|右下|左下)午/g, '$1五')
+    // 三一三 heard as English "Send 13" (digit context only; tolerate space for display path).
+    .replace(/send\s*(?=\d)/gi, '三')
+    // 一零一 heard as English "Yling I." in Bailian BOP sample.
+    .replace(/^\s*yling\s*[i1l]([。.]?)\s*$/gi, '101$1')
+    // KTW/SUP & BOP/PI/FURC samples: 七 heard as 期/气/起, 五 as 午/物/卧/骨,
+    // 一 as 移, only in tooth references.
+    .replace(/(右上|左上|右下|左下)(期|气|起)/g, '$1七')
+    .replace(/(右上|左上|右下|左下)(午|物|卧|骨)/g, '$1五')
+    .replace(/(右上|左上|右下|左下)移/g, '$1一')
+    // 假设/角色 heard for 颊侧 only before site words.
+    .replace(/(假设|角色)(?=中央|近中|远中)/g, '颊侧')
+    // Keep display layer readable when ASR inserts a comma inside 舌，侧.
+    .replace(/(舌|颊|腭)[，,]侧/g, '$1侧')
     // 颊侧远中/近中 compressed or swallowed: 颊远中 / 右上7远家 / 右上6近价.
     .replace(/颊(远中|近中|中央)/g, '颊侧$1')
     .replace(/远家/g, '颊侧远中')
@@ -320,7 +347,7 @@ function parseCorrectionSentence(
   pendingQuadrant?: number,
 ): VoiceIntent[] | null {
   const trigger = [...t.matchAll(/应该是|改成|改为/g)].pop();
-  const announced = /录错|错了|不对$/.test(t);
+  const announced = /录错|错了|不对$|要改|需要改|改一下/.test(t);
   const fdiRef = matchFdiDigitRef(t);
   // ASR split 左上的。| 五应该是4: bare tooth digit + pending quadrant.
   const leadDigit = trigger ? t.slice(0, trigger.index).match(/^([一二三四五六七八1-8])$/) : null;
@@ -380,11 +407,14 @@ function parseCorrectionSentence(
  */
 export function parseSiteList(
   metric: 'BOP' | 'PI' | 'SUP', t: string, fallbackFdi?: number, pendingQuadrant?: number,
+  defaultPolarity = true,
 ): VoiceIntent[] | null {
   if (!/(颊侧|唇侧|舌侧|腭侧)(远中|中央|近中)/.test(t)) return null;
+  const trailingNeg = /(?:也是|都是)(?:0|零|阴性|没有)$/.test(t);
   if (extractVoiceNumbers(stripToothRefs(t)
     .replace(/^[一二三四五六七八1-8]的(?=颊侧|唇侧|舌侧|腭侧)/, '')
-    .replace(/[1-4][1-8](?=颊侧|唇侧|舌侧|腭侧|号)/g, '')).length) return null;
+    .replace(/[1-4][1-8](?=颊侧|唇侧|舌侧|腭侧|号)/g, '')
+    .replace(/(?:也是|都是)(?:0|零|阴性|没有)$/g, '')).length) return null;
   const intents: VoiceIntent[] = [];
   let fdi = fallbackFdi;
   // ASR split 右下。| 五的颊侧近中: leading bare digit + pending quadrant.
@@ -400,7 +430,8 @@ export function parseSiteList(
     if (m[4]) side = m[4] === '颊侧' || m[4] === '唇侧' ? 'buccal' : 'lingual';
     if (fdi === undefined || side === undefined) continue;
     const siteIndex = m[5] === '近中' ? 0 : m[5] === '中央' ? 1 : 2;
-    intents.push({ type: 'SET_LIST_SITE', metric, fdi, side, siteIndex, value: m[6] !== '阴性' });
+    const value = m[6] === '阴性' ? false : m[6] === '阳性' ? true : (trailingNeg ? false : defaultPolarity);
+    intents.push({ type: 'SET_LIST_SITE', metric, fdi, side, siteIndex, value });
   }
   return intents.length ? intents : null;
 }
@@ -453,16 +484,34 @@ export function parseFurcList(t: string, fallbackSide?: VoiceSide): VoiceIntent[
   const intents: VoiceIntent[] = [];
   let fdi: number | undefined;
   let side: VoiceSide | undefined = fallbackSide;
-  const tokenRe = /(右上|左上|右下|左下)([一二三四五六七八1-8])|([1-4][1-8])(?=颊侧|唇侧|舌侧|腭侧|号|松动|根分叉|[零一二三0-3]度)|(颊侧|唇侧|舌侧|腭侧)?([零一二三0-3])度/g;
+  let lingualSites: Array<0 | 1> | undefined;
+  const tokenRe = /(右上|左上|右下|左下)([一二三四五六七八1-8])|([1-4][1-8])(?=颊侧|唇侧|舌侧|腭侧|号|松动|根分叉|[零一二三0-3]度)|(颊侧|唇侧|舌侧|腭侧)|(近远中|近中远中|近中|远中)|([零一二三0-3])度/g;
   for (const m of t.matchAll(tokenRe)) {
-    if (m[1]) { fdi = QUADRANT[m[1]] * 10 + (DIGITS[m[2]] ?? Number(m[2])); continue; }
-    if (m[3]) { fdi = Number(m[3]); continue; }
-    if (m[4]) side = m[4] === '颊侧' || m[4] === '唇侧' ? 'buccal' : 'lingual';
-    if (fdi === undefined) continue;
-    intents.push({
-      type: 'SET_LIST_VALUE', metric: 'FURC', fdi, side: side ?? 'buccal', siteIndex: 0,
-      value: DIGITS[m[5]] ?? Number(m[5]),
-    });
+    if (m[1]) { fdi = QUADRANT[m[1]] * 10 + (DIGITS[m[2]] ?? Number(m[2])); lingualSites = undefined; continue; }
+    if (m[3]) { fdi = Number(m[3]); lingualSites = undefined; continue; }
+    if (m[4]) { side = m[4] === '颊侧' || m[4] === '唇侧' ? 'buccal' : 'lingual'; lingualSites = undefined; continue; }
+    if (m[5]) {
+      if (m[5] === '近远中' || m[5] === '近中远中') lingualSites = [0, 1];
+      else if (m[5] === '远中') lingualSites = [1];
+      else lingualSites = [0];
+      continue;
+    }
+    if (m[6]) {
+      if (fdi === undefined) continue;
+      const val = DIGITS[m[6]] ?? Number(m[6]);
+      const targetSide = side ?? 'buccal';
+      if (targetSide === 'lingual' && isUpperMolar(fdi) && lingualSites) {
+        for (const si of lingualSites) {
+          intents.push({ type: 'SET_LIST_VALUE', metric: 'FURC', fdi, side: 'lingual', siteIndex: si, value: val });
+        }
+      } else {
+        intents.push({
+          type: 'SET_LIST_VALUE', metric: 'FURC', fdi, side: targetSide,
+          siteIndex: targetSide === 'lingual' && isUpperMolar(fdi) && lingualSites?.[0] === 1 ? 1 : 0,
+          value: val,
+        });
+      }
+    }
   }
   return intents.length ? intents : null;
 }
@@ -503,6 +552,15 @@ export function parseVoiceUtterance(
   context?: {
     metric?: VoiceMetric; fdi?: number; side?: VoiceSide; quadrant?: number;
     listMetric?: VoiceMetric; listFdi?: number; listSide?: VoiceSide;
+    listSiteIndex?: number; listPolarity?: boolean;
+    queryFdi?: number; querySide?: VoiceSide; queryMetric?: VoiceMetric;
+    hasPendingToothList?: boolean;
+    pendingPlanTail?: boolean;
+    pendingRangeFill?: { teeth: number[]; side?: VoiceSide; metric?: VoiceMetric };
+    pendingAllDefault?: { jaw?: 'upper' | 'lower'; side?: VoiceSide; metric?: VoiceMetric };
+    collectingListTeeth?: boolean;
+    pendingListTeeth?: number[];
+    pendingDegreeTeeth?: number[];
   },
 ): VoiceIntent[] {
   const t = normalizeVoiceText(raw);
@@ -516,15 +574,54 @@ export function parseVoiceUtterance(
   if (/重做|恢复刚才/.test(t)) { intents.push({ type: 'REDO' }); return intents; }
   if (CHITCHAT.test(t) && extractVoiceNumbers(t).length === 0) return [{ type: 'IGNORE', reason: 'chitchat' }];
   if (/报一就是阳性|一就是阳性零就是阴性/.test(t)) return [{ type: 'IGNORE', reason: 'chitchat' }];
+  // Echo / confirmation phrase (e.g. 刚刚报的78是左上漆的颊侧): never overwrite.
+  if (/^(?:刚刚|刚才)报的.*是/.test(t) && !/不对|错了|录错|改成|改为/.test(t)) {
+    return [{ type: 'IGNORE', reason: 'chitchat' }];
+  }
+  // Cross-utterance plan tail: 右上颊侧开始，然后到 | 舌侧 -> ignore isolated side word.
+  if (context?.pendingPlanTail && /^(?:到)?(?:颊侧|唇侧|舌侧|腭侧)$/.test(t)) {
+    return [{ type: 'IGNORE', reason: 'chitchat' }];
+  }
 
   const metric = parseMetric(t);
   const side = parseSide(t);
   const fdi = parseToothRef(t);
+  const jaw: 'upper' | 'lower' | undefined = /下颌/.test(t) ? 'lower'
+    : /上颌/.test(t) ? 'upper' : undefined;
   const direction: VoiceDirection | undefined = /远中往近中|远中到近中|从远中|远中往/.test(t)
     ? 'distalToMesial' : /近中往远中|近中到远中|从近中|近中往/.test(t) ? 'mesialToDistal' : undefined;
 
-  // Query (possibly two metrics): 左下六舌侧深度和牙龈退缩分别是多少
-  if (/多少|几度|读一下/.test(t) && fdi && metric) {
+  // Pending range fill continuation: 右上一到右上五腭侧出血都是 | 101.
+  if (context?.pendingRangeFill) {
+    const cleanVal = t.replace(/阳性/g, '一').replace(/阴性/g, '零').replace(/都是|是/g, '');
+    const vals = extractVoiceNumbers(cleanVal);
+    if (vals.length && !fdi && !metric && !side) {
+      return [...intents, {
+        type: 'FILL_RANGE',
+        teeth: context.pendingRangeFill.teeth,
+        side: context.pendingRangeFill.side,
+        metric: context.pendingRangeFill.metric,
+        values: vals,
+      }];
+    }
+  }
+
+  // Pending all-default continuation: 上颌牙腭侧所有的 | 你这个都是零原因的位置都是0.
+  if (context?.pendingAllDefault && !fdi && !side) {
+    const contDef = t.match(/都是(阳性|阴性|负?[零一二三四五六七八九\d])/);
+    if (contDef) {
+      const v = contDef[1] === '阳性' ? 1 : contDef[1] === '阴性' ? 0 : extractVoiceNumbers(contDef[1])[0] ?? 0;
+      return [...intents, {
+        type: 'FILL_DEFAULT',
+        value: v,
+        jaw: context.pendingAllDefault.jaw,
+      }];
+    }
+  }
+
+  // Query (possibly two metrics, and may span utterances: 左下6 | 舌侧牙周袋深度 | 和牙龈退缩分别是多少？).
+  if (/多少|几度|读一下/.test(t)) {
+    const qFdi = fdi ?? context?.queryFdi;
     const metrics: VoiceMetric[] = [];
     if (/深度|袋深|牙周袋/.test(t)) metrics.push('PD');
     if (/退缩|龈缘/.test(t)) metrics.push('GM');
@@ -534,22 +631,141 @@ export function parseVoiceUtterance(
     if (/根分叉/.test(t)) metrics.push('FURC');
     if (/角化龈/.test(t)) metrics.push('KTW');
     if (/溢脓/.test(t)) metrics.push('SUP');
-    for (const m of metrics.length ? metrics : [metric]) intents.push({ type: 'QUERY', fdi, side, metric: m });
-    return intents;
+    if (/^(?:和|以及|还有|跟)/.test(t) && context?.queryMetric && !metrics.includes(context.queryMetric)) {
+      metrics.unshift(context.queryMetric);
+    }
+    if (!metrics.length && context?.queryMetric) metrics.push(context.queryMetric);
+    if (qFdi && metrics.length) {
+      const qSide = side ?? context?.querySide;
+      for (const m of metrics) intents.push({ type: 'QUERY', fdi: qFdi, side: qSide, metric: m });
+      return intents;
+    }
   }
 
-  // Missing / implant declaration, incl. digit lists and reversed order:
+  // Missing / implant declaration, incl. digit lists, cross-utterance leading
+  // digit after a pending quadrant (5、左下五右下5种植体), and reversed order:
   // 右上78左上68缺失 / 右上6左上五种植体 / 缺失牙是右上八 / 右上八没有了
   const markType: ToothType | undefined = /缺牙|缺失|没牙|没有了|拔了/.test(t) ? 'missing'
     : /种植体|种植牙/.test(t) ? 'implant' : undefined;
   if (markType) {
     const refs = parseAllToothRefs(t);
+    const leadDigit = t.match(/^([一二三四五六七八1-8])(?![一二三四五六七八\d])/);
+    if (leadDigit && context?.quadrant) {
+      const leadFdi = context.quadrant * 10 + (DIGITS[leadDigit[1]] ?? Number(leadDigit[1]));
+      if (!refs.includes(leadFdi)) refs.unshift(leadFdi);
+    }
     const fdiRef = matchFdiDigitRef(t);
     if (fdiRef && !refs.includes(fdiRef.fdi)) refs.push(fdiRef.fdi);
     if (refs.length) {
       for (const r of refs) intents.push({ type: 'MARK_TOOTH_TYPE', fdi: r, toothType: markType });
       return intents;
     }
+  }
+
+  // Reverse exception-list polarity declaration: 我只报没有菌斑的地方吧.
+  if (/(?:只报|报)(?:没有|无|阴性).*?(?:菌斑|出血|溢脓)|(?:菌斑|出血|溢脓).*?只报(?:没有|无|阴性)/.test(t)) {
+    const pm = metric === 'BOP' || metric === 'PI' || metric === 'SUP' ? metric
+      : (context?.metric === 'BOP' || context?.metric === 'PI' || context?.metric === 'SUP' ? context.metric : undefined);
+    if (pm) return [...intents, { type: 'SET_LIST_POLARITY', metric: pm, polarity: false }];
+  }
+
+  // Reverse exception-list pure tooth continuation (e.g. 右上三右上二右上一 /
+  // 左上一 / 左上2 after 右上4颊侧中央 in 我只报没有菌斑的地方). Kept strictly
+  // to listPolarity === false so positive SUP splits like 右上四 | 颊远中和颊侧中央
+  // wait for their site names instead of writing a wrong inherited site.
+  if (context?.listMetric && (context.listMetric === 'BOP' || context.listMetric === 'PI' || context.listMetric === 'SUP')
+    && context.listPolarity === false
+    && context.listSide !== undefined && context.listSiteIndex !== undefined
+    && !metric && !side
+    && /^((?:右上|左上|左下|右下)[一二三四五六七八1-8])+$/.test(t)) {
+    const teeth = parseAllToothRefs(t);
+    if (teeth.length) {
+      return [...intents, {
+        type: 'SET_LIST_TEETH', metric: context.listMetric, teeth,
+        side: context.listSide, siteIndex: context.listSiteIndex, value: false,
+      }];
+    }
+  }
+
+  // Cross-utterance pure tooth list before 缺失/种植体 (outside KTW & active exception lists):
+  // 右上七八左上68 | 右下678 | 左下六八缺失 / 右上六左上 | 5、左下五右下5种植体.
+  if (context?.metric !== 'KTW' && !context?.listMetric && !metric && !side && !direction
+    && !/开始|现在到|改|错|不对|都是|其他|其余|阳性|阴性|度|只有|只报|没有|无/.test(t)) {
+    const listMatch = t.match(/^((?:(?:右上|左上|左下|右下)(?:[一二三四五六七八1-8]{1,4}))+)((?:右上|左上|左下|右下)的?)?$/);
+    if (listMatch) {
+      const groups = [...listMatch[1].matchAll(/(右上|左上|左下|右下)([一二三四五六七八1-8]{1,4})/g)];
+      const allUnique = groups.every((g) => {
+        const digits = [...g[2]].map((ch) => DIGITS[ch] ?? Number(ch));
+        return new Set(digits).size === digits.length;
+      });
+      const trailingQuad = listMatch[2] ? QUADRANT[listMatch[2].slice(0, 2)] : undefined;
+      const quadCount = groups.length + (trailingQuad ? 1 : 0);
+      if (allUnique && (quadCount >= 2 || (context?.hasPendingToothList && groups.length === 1))) {
+        const teeth: number[] = [];
+        for (const g of groups) {
+          const q = QUADRANT[g[1]];
+          for (const ch of g[2]) teeth.push(q * 10 + (DIGITS[ch] ?? Number(ch)));
+        }
+        return [...intents, { type: 'PENDING_TOOTH_LIST', teeth, trailingQuadrant: trailingQuad }];
+      }
+    }
+  }
+
+  // Cross-utterance exception list confirmation: 都是没有 / 都是零 after reverse list.
+  if (context?.listMetric && (context.listMetric === 'BOP' || context.listMetric === 'PI' || context.listMetric === 'SUP')
+    && context.listPolarity === false
+    && /^(?:这些|以上|刚才)?(?:都|全|也)(?:是)?(?:没有|无|零|0|阴性)$/.test(t)) {
+    return [{ type: 'IGNORE', reason: 'chitchat' }];
+  }
+
+  // Cross-utterance 只有<象限>的 | 5 | 右上6 | 菌斑阳性？
+  if (context?.collectingListTeeth) {
+    const listM = metric === 'BOP' || metric === 'PI' || metric === 'SUP' ? metric
+      : (context.metric === 'BOP' || context.metric === 'PI' || context.metric === 'SUP' ? context.metric : undefined);
+    if (listM) {
+      const bareDigit = t.match(/^([一二三四五六七八1-8])$/);
+      if (bareDigit && context.quadrant) {
+        return [...intents, {
+          type: 'PENDING_LIST_TEETH',
+          teeth: [context.quadrant * 10 + (DIGITS[bareDigit[1]] ?? Number(bareDigit[1]))],
+        }];
+      }
+      const singleToothOnly = t.match(/^(右上|左上|左下|右下)([一二三四五六七八1-8])$/);
+      if (singleToothOnly) {
+        return [...intents, {
+          type: 'PENDING_LIST_TEETH',
+          teeth: [QUADRANT[singleToothOnly[1]] * 10 + (DIGITS[singleToothOnly[2]] ?? Number(singleToothOnly[2]))],
+        }];
+      }
+      if (/阳性|阴性/.test(t) && !fdi && context.pendingListTeeth?.length) {
+        return [...intents, {
+          type: 'SET_LIST_TEETH',
+          metric: listM,
+          teeth: context.pendingListTeeth,
+          side: side ?? context.side,
+          siteIndex: context.side === 'lingual' ? 0 : (context.listSiteIndex ?? 1),
+          value: !/阴性/.test(t),
+        }];
+      }
+    }
+  }
+
+  // Cross-utterance head: 上颌舌侧只有左上的 -> set context + hold quadrant + collect teeth.
+  const onlyQuadHead = t.match(/只有.*?(右上|左上|右下|左下)的?$/);
+  if (onlyQuadHead && !fdi) {
+    const q = QUADRANT[onlyQuadHead[1]];
+    return [...intents, {
+      type: 'SET_CONTEXT', metric, side, jaw, quadrant: q, holdListTeeth: true,
+    }];
+  }
+
+  // Cross-utterance all-default head: 上颌牙腭侧所有的 -> hold jaw/side/metric for next final.
+  if (/(?:所有|全部|其余|其他)的$/.test(t) && !fdi && extractVoiceNumbers(t).length === 0) {
+    if (metric || side || jaw) {
+      intents.push({ type: 'SET_CONTEXT', metric, side, jaw });
+    }
+    intents.push({ type: 'PENDING_ALL_DEFAULT', jaw: jaw ?? undefined, side, metric });
+    return intents;
   }
 
   // ASR split quadrant head: 左上的。| 五应该是4 / 也是从右上的。| 七开始.
@@ -565,6 +781,23 @@ export function parseVoiceUtterance(
       fdi: context.quadrant * 10 + (DIGITS[digitStart[1]] ?? Number(digitStart[1])),
       quadrant: context.quadrant,
     }];
+  }
+
+  // Range uniform fill: 右上一到右上五腭侧出血都是101 / 右上一到右上五腭侧出血都是 | 101.
+  const uniformRange = t.match(/(右上|左上|左下|右下)([一二三四五六七八1-8])到(?:右上|左上|左下|右下)?([一二三四五六七八1-8]).*?都是(.*)$/);
+  if (uniformRange) {
+    const q = QUADRANT[uniformRange[1]];
+    const a = DIGITS[uniformRange[2]] ?? Number(uniformRange[2]);
+    const b = DIGITS[uniformRange[3]] ?? Number(uniformRange[3]);
+    const teeth: number[] = [];
+    const step = a <= b ? 1 : -1;
+    for (let d = a; step > 0 ? d <= b : d >= b; d += step) teeth.push(q * 10 + d);
+    const tail = uniformRange[4].replace(/阳性/g, '一').replace(/阴性/g, '零');
+    const vals = extractVoiceNumbers(tail);
+    if (vals.length) {
+      return [...intents, { type: 'FILL_RANGE', teeth, side, metric, values: vals }];
+    }
+    return [...intents, { type: 'PENDING_RANGE_FILL', teeth, side, metric }];
   }
 
   // Explicit list default, the ONLY way unreported exception-list
@@ -609,13 +842,15 @@ export function parseVoiceUtterance(
   const correction = parseCorrectionSentence(t, side, metric, context?.quadrant);
   if (correction) return [...intents, ...correction];
 
-  // Exception-list finish spoken alone: 报完了 / 录完了 / 就这些 / 没了.
+  // Exception-list finish spoken alone: 报完了 / 录完了 / 记完了 / 就这些 / 没了.
   // Fills nothing (explicit 其他位点阴性 is the only default trigger);
   // list context is kept so a following explicit sentence still applies.
-  const finishSpoken = /报完|录完|就这些|以上就是|没了$/.test(t);
-  if (finishSpoken && !metric
+  const finishSpoken = /报完|录完|记完了$|就这些|以上就是|没了$/.test(t);
+  if (finishSpoken
+    && !/(?:开始|现在|其他|其余|剩下)/.test(t)
     && !/(颊侧|唇侧|舌侧|腭侧)(远中|中央|近中)/.test(t)
-    && extractVoiceNumbers(stripToothRefs(t)).length === 0) {
+    && extractVoiceNumbers(stripToothRefs(t)).length === 0
+    && (!metric || /(?:记完了|录完了|报完了)$/.test(t))) {
     return [{ type: 'IGNORE', reason: 'chitchat' }];
   }
 
@@ -627,7 +862,9 @@ export function parseVoiceUtterance(
     : context?.metric === 'BOP' || context?.metric === 'PI' || context?.metric === 'SUP'
       ? context.metric : undefined;
   if (listMetric) {
-    const siteList = parseSiteList(listMetric, t, context?.fdi, context?.quadrant);
+    const defaultPol = context?.listMetric === listMetric && context?.listPolarity !== undefined
+      ? context.listPolarity : true;
+    const siteList = parseSiteList(listMetric, t, context?.fdi, context?.quadrant, defaultPol);
     if (siteList) return [...intents, ...siteList];
   }
 
@@ -648,7 +885,17 @@ export function parseVoiceUtterance(
   // on explicit 其他牙零度.
   if (metric === 'FURC' || (context?.metric === 'FURC' && !metric)) {
     const furc = parseFurcList(t, context?.listSide ?? context?.side);
-    if (furc) return [...intents, ...furc];
+    if (furc) {
+      if (/^(?:和|以及|还有|跟)/.test(t) && context?.pendingDegreeTeeth?.length) {
+        const firstVal = (furc[0] as Extract<VoiceIntent, { type: 'SET_LIST_VALUE' }>).value;
+        const firstSide = (furc[0] as Extract<VoiceIntent, { type: 'SET_LIST_VALUE' }>).side;
+        const extra: VoiceIntent[] = context.pendingDegreeTeeth.map((pf) => ({
+          type: 'SET_LIST_VALUE', metric: 'FURC', fdi: pf, side: firstSide, siteIndex: 0, value: firstVal,
+        }));
+        return [...intents, ...extra, ...furc];
+      }
+      return [...intents, ...furc];
+    }
   }
 
   // KTW targeted list, coexisting with the sequential route.
@@ -674,7 +921,16 @@ export function parseVoiceUtterance(
         mobList.push({ type: 'SET_MOB_TOOTH', fdi: Number(m[1]), value: DIGITS[m[2]] ?? Number(m[2]) });
       }
     }
-    if (mobList.length) return [...intents, ...mobList];
+    if (mobList.length) {
+      if (/^(?:和|以及|还有|跟)/.test(t) && context?.pendingDegreeTeeth?.length) {
+        const firstVal = (mobList[0] as Extract<VoiceIntent, { type: 'SET_MOB_TOOTH' }>).value;
+        const extra: VoiceIntent[] = context.pendingDegreeTeeth.map((pf) => ({
+          type: 'SET_MOB_TOOTH', fdi: pf, value: firstVal,
+        }));
+        return [...intents, ...extra, ...mobList];
+      }
+      return [...intents, ...mobList];
+    }
   }
 
   // In-utterance self-correction: 534哦不对不对536 -> keep only the corrected group.
@@ -724,9 +980,9 @@ export function parseVoiceUtterance(
   if (allDef) {
     const before = extractVoiceNumbers(stripToothRefs(t.slice(0, allDef.index)));
     if (before.length) intents.push({ type: 'FILL_SEQUENCE', values: before });
-    if (side || metric) intents.push({ type: 'SET_CONTEXT', metric, side });
+    if (side || metric) intents.push({ type: 'SET_CONTEXT', metric, side, jaw });
     const v = allDef[1] === '阳性' ? 1 : allDef[1] === '阴性' ? 0 : extractVoiceNumbers(allDef[1])[0] ?? 0;
-    intents.push({ type: 'FILL_DEFAULT', value: v });
+    intents.push({ type: 'FILL_DEFAULT', value: v, jaw });
     return intents;
   }
 
@@ -736,8 +992,8 @@ export function parseVoiceUtterance(
   if (def) {
     const v = def[1] === '阳性' ? 1 : def[1] === '阴性' ? 0 : extractVoiceNumbers(def[1])[0] ?? 0;
     if (metric || side || direction) {
-      const quad = t.match(/(右上|左上|左下|右下)/);
-      intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: quad ? QUADRANT[quad[1]] : undefined, direction });
+      const quad = [...t.matchAll(/(右上|左上|左下|右下)/g)].pop();
+      intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: quad ? QUADRANT[quad[1]] : undefined, direction, jaw });
     }
     const except: number[] = [];
     if (fdi && numbers.length && /度|松动|根分叉/.test(t)) {
@@ -747,7 +1003,7 @@ export function parseVoiceUtterance(
       intents.push({ type: 'FILL_SEQUENCE', values: numbers.flatMap((v) => Math.abs(v) > 9 && metric !== 'PD'
         ? String(Math.abs(v)).split('').map((d, i) => (v < 0 && i === 0 ? -Number(d) : Number(d))) : [v]) });
     }
-    intents.push({ type: 'FILL_DEFAULT', value: v, exceptTeeth: except.length ? except : undefined });
+    intents.push({ type: 'FILL_DEFAULT', value: v, exceptTeeth: except.length ? except : undefined, jaw });
     return intents;
   }
 
@@ -759,6 +1015,32 @@ export function parseVoiceUtterance(
     const b = DIGITS[range[3]] ?? Number(range[3]);
     const startDigit = direction === 'mesialToDistal' ? Math.min(a, b) : Math.max(a, b);
     contextFdi = QUADRANT[range[1]] * 10 + startDigit;
+  } else if (/开始/.test(t)) {
+    // Self-corrected anchor: 右上七要右上六开始 -> use the last tooth ref.
+    const toothMatches = [...t.matchAll(/(右上|左上|左下|右下)([一二三四五六七八1-8])/g)];
+    if (toothMatches.length >= 2) {
+      const last = toothMatches[toothMatches.length - 1];
+      contextFdi = QUADRANT[last[1]] * 10 + (DIGITS[last[2]] ?? Number(last[2]));
+    }
+  }
+
+  // Numbers spoken before a context anchor belong to the previous tooth:
+  // 101现在开始抱右上一额侧 -> fill 101, then switch context to 11 lingual.
+  const anchorWord = t.match(/现在开始|现在到|开始报|现在准备报/);
+  const lastQuad = [...t.matchAll(/(右上|左上|左下|右下)/g)].pop();
+  const planTail = /(?:然后|再|接着)到$/.test(t);
+  if (anchorWord && anchorWord.index !== undefined && anchorWord.index > 0 && (metric || side || contextFdi || direction || jaw)) {
+    const beforeAnchor = extractVoiceNumbers(stripToothRefs(t.slice(0, anchorWord.index)));
+    const afterAnchor = extractVoiceNumbers(stripToothRefs(t.slice(anchorWord.index + anchorWord[0].length)));
+    if (beforeAnchor.length && !afterAnchor.length) {
+      intents.push({ type: 'FILL_SEQUENCE', values: beforeAnchor });
+      intents.push({
+        type: 'SET_CONTEXT', metric, side, fdi: contextFdi,
+        quadrant: lastQuad ? QUADRANT[lastQuad[1]] : undefined, direction, jaw,
+        ...(planTail ? { planTail: true } : {}),
+      });
+      return intents;
+    }
   }
 
   // Numbers spoken before a metric switch belong to the previous metric:
@@ -788,21 +1070,18 @@ export function parseVoiceUtterance(
     ? extractVoiceNumbers(stripToothRefs(t.slice(0, metricWord.index))) : [];
   if (metric && numbersBeforeMetric.length && values.length === numbersBeforeMetric.length) {
     intents.push({ type: 'FILL_SEQUENCE', values: numbersBeforeMetric });
-    const quad = t.match(/(右上|左上|左下|右下)/);
-    intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: quad ? QUADRANT[quad[1]] : undefined, direction });
+    intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: lastQuad ? QUADRANT[lastQuad[1]] : undefined, direction, jaw });
     return intents;
   }
 
   // Jaw anchor: 现在到下颌 / 下颌 / 上颌角化龈宽度. Engine resolves it
   // against the current metric (KTW restarts at 47/17); other metrics keep
   // their route and only record the jaw switch.
-  const jaw: 'upper' | 'lower' | undefined = /下颌/.test(t) ? 'lower'
-    : /上颌/.test(t) ? 'upper' : undefined;
   if (metric || side || contextFdi || direction || jaw) {
-    const quad = t.match(/(右上|左上|左下|右下)/);
     intents.push({
       type: 'SET_CONTEXT', metric, side, fdi: contextFdi,
-      quadrant: quad ? QUADRANT[quad[1]] : undefined, direction, jaw,
+      quadrant: lastQuad ? QUADRANT[lastQuad[1]] : undefined, direction, jaw,
+      ...(planTail ? { planTail: true } : {}),
     });
   }
   if (values.length) intents.push({ type: 'FILL_SEQUENCE', values });
@@ -864,16 +1143,40 @@ export class VoiceSessionEngine {
   private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
   /** Quadrant head split by ASR （左上的。); valid for the next final only. */
   private pendingQuadrant: number | undefined;
+  /** Cross-utterance tooth list before 缺失/种植体 arrives. */
+  private pendingToothList: number[] = [];
+  /** Trailing 然后到/再到 plan phrase: ignore isolated side word on next final. */
+  private pendingPlanTail = false;
+  /** Range fill head (e.g. 右上一到右上五腭侧出血都是) awaiting values next final. */
+  private pendingRangeFill: { teeth: number[]; side?: VoiceSide; metric?: VoiceMetric } | undefined;
+  /** All-default head (e.g. 上颌牙腭侧所有的) awaiting 都是零 next final. */
+  private pendingAllDefault: { jaw?: 'upper' | 'lower'; side?: VoiceSide; metric?: VoiceMetric } | undefined;
+  /** Single tooth named in MOB/FURC awaiting 和左上72度 on next final. */
+  private pendingDegreeTeeth: number[] | undefined;
+  /** Multi-utterance 只有<象限>的 | 5 | 右上6 | 菌斑阳性 collection. */
+  private collectingListTeeth = false;
+  private pendingListTeeth: number[] = [];
+  /** Recent query subject across split utterances (左下6 | 舌侧牙周袋深度 | 和牙龈退缩分别是多少？). */
+  private queryFdi: number | undefined;
+  private querySide: VoiceSide | undefined;
+  private queryMetric: VoiceMetric | undefined;
   /** Exception-list metric currently being dictated (named positives /
    *  degrees only). Finishing it （报完/切指标/结束） fills nothing; only an
    *  explicit 其他位点阴性-style sentence defaults unreported sites/teeth
    *  to negative/0. Sequential dictation of the same metric clears it. */
   private listMetric: VoiceMetric | undefined;
-  /** Last tooth/side named in an exception list, for omitted-tooth/site
-   *  continuation across utterances （颊侧中央 / 远中六）. Kept apart from the
-   *  sequential cursor so list entries never disturb the route position. */
+  /** Default polarity for BOP/PI/SUP exception lists (true=positive, false=negative/只报没有). */
+  private listPolarity = true;
+  /** Last tooth/side/site named in an exception list, for omitted-tooth/site
+   *  continuation across utterances （颊侧中央 / 远中六 / 右上三右上二右上一）.
+   *  Kept apart from the sequential cursor so list entries never disturb the route position. */
   private lastListFdi: number | undefined;
   private lastListSide: VoiceSide | undefined;
+  private lastListSiteIndex: number | undefined;
+  /** Last sequential run for restoring quadrant/side/direction when a bare
+   *  metric switch arrives right after the cursor auto-wrapped past a quadrant. */
+  private lastRun: { quadrant: number; side: VoiceSide; direction: VoiceDirection; startFdi: number; metric: VoiceMetric } | undefined;
+  private justWrapped = false;
 
   constructor(chart?: ChartData, sessionId = 'voice-session') {
     this.chart = chart ? buildChartData(clone(chart), { legacyZeroBlank: false }) : createDefaultChartData();
@@ -930,6 +1233,47 @@ export class VoiceSessionEngine {
     if (this.state !== 'ACTIVE' || this.lastActivityAt === null) return null;
     if (now - this.lastActivityAt < VOICE_AUTO_PAUSE_MS) return null;
     return this.autoPause();
+  }
+
+  /** Sync a single manual edit from the board UI into the engine chart so
+   *  subsequent voice finals never overwrite manual corrections. */
+  patchTooth(fdi: number, field: keyof ToothData, value: ToothFieldValue): void {
+    const key = String(fdi);
+    const existing = this.chart[key];
+    if (!existing) return;
+    this.chart[key] = { ...existing, [field]: clone(value) } as ToothData;
+    if (field === 'tooth_type' && value === 'missing' && this.cursor.fdi === fdi) {
+      while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
+    }
+  }
+
+  /** Replace the engine chart with an external snapshot (new chart / undo),
+   *  resetting undo/redo stacks and stale pending state while keeping session state. */
+  replaceChart(chart: ChartData): void {
+    this.chart = buildChartData(clone(chart), { legacyZeroBlank: false });
+    this.undoStack = [];
+    this.redoStack = [];
+    this.lastWrites = [];
+    this.pendingCorrection = undefined;
+    this.pendingQuadrant = undefined;
+    this.pendingToothList = [];
+    this.pendingPlanTail = false;
+    this.pendingRangeFill = undefined;
+    this.pendingAllDefault = undefined;
+    this.pendingDegreeTeeth = undefined;
+    this.collectingListTeeth = false;
+    this.pendingListTeeth = [];
+    this.queryFdi = undefined;
+    this.querySide = undefined;
+    this.queryMetric = undefined;
+    this.listMetric = undefined;
+    this.listPolarity = true;
+    this.lastListFdi = undefined;
+    this.lastListSide = undefined;
+    this.lastListSiteIndex = undefined;
+    this.lastRun = undefined;
+    this.justWrapped = false;
+    while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
   }
 
   private tooth(fdi: number): ToothData { return this.chart[String(fdi)]; }
@@ -999,6 +1343,7 @@ export class VoiceSessionEngine {
       const r = VOICE_ROUTE[stage];
       const first = r.teeth.find((f) => !this.skippable(f, this.cursor.metric));
       if (first !== undefined) {
+        this.justWrapped = true;
         this.cursor = { ...this.cursor, fdi: first, side: r.side, direction: r.direction, siteIndex: siteOrder(r.direction)[0] };
         return;
       }
@@ -1034,7 +1379,16 @@ export class VoiceSessionEngine {
     } else if (metric === 'MOB') t.mobility = value;
     else if (metric === 'FURC') {
       if (side === 'buccal') t.furcation_buccal = [value];
-      else t.furcation_lingual = fdi >= 11 && fdi <= 28 ? [value, t.furcation_lingual?.[1] ?? null] : [value];
+      else if (isUpperMolar(fdi)) {
+        const cur: Array<number | null> = [
+          t.furcation_lingual?.[0] ?? null,
+          t.furcation_lingual?.[1] ?? null,
+        ];
+        cur[siteIndex === 1 ? 1 : 0] = value;
+        t.furcation_lingual = cur;
+      } else {
+        t.furcation_lingual = [value];
+      }
     }
     this.lastWrites.push({ fdi, side, siteIndex, metric });
   }
@@ -1141,10 +1495,24 @@ export class VoiceSessionEngine {
       case 'END_SESSION':
         this.state = 'STANDBY'; this.pauseReason = undefined; break;
       case 'SET_CONTEXT': {
+        // Track recent query subject across split utterances.
+        if (intent.fdi) {
+          this.queryFdi = intent.fdi;
+          this.querySide = intent.side;
+          this.queryMetric = intent.metric;
+        } else {
+          if (intent.side) this.querySide = intent.side;
+          if (intent.metric) this.queryMetric = intent.metric;
+        }
+        if (intent.planTail) this.pendingPlanTail = true;
         // KTW: buccal single value, route 18→28 then 48→38 (missing skipped,
         // so a bare switch lands on 17 when 18 is missing). Anchor tooth
         // explicit tooth （从右上七开始 / 现在到左上一） aligns the cursor.
         if (intent.metric === 'KTW' || (this.cursor.metric === 'KTW' && intent.jaw && !intent.metric)) {
+          this.listPolarity = true;
+          this.lastListSide = undefined;
+          this.lastListSiteIndex = undefined;
+          this.justWrapped = false;
           const jawStart = intent.jaw === 'lower' ? 48 : intent.jaw === 'upper' ? 18 : undefined;
           const quadStart = intent.quadrant ? [0, 18, 21, 31, 48][intent.quadrant] : undefined;
           // Jaw word alone on the jaw already being dictated （上颌 garble
@@ -1161,18 +1529,35 @@ export class VoiceSessionEngine {
         }
         // Jaw word alone outside KTW (SUP list separator 下颌）: record only,
         // never move the dictation cursor.
-        if (intent.jaw && !intent.metric && !intent.side && !intent.fdi && !intent.direction) break;
+        if (intent.jaw && !intent.metric && !intent.side && !intent.fdi && !intent.direction && !intent.holdListTeeth) break;
         // Quadrant head alone （左上的。): hold for the next final, move nothing.
-        if (intent.quadrant && !intent.metric && !intent.side && !intent.fdi && !intent.direction && !intent.jaw) {
+        if (intent.quadrant && !intent.metric && !intent.side && !intent.fdi && !intent.direction && !intent.jaw && !intent.holdListTeeth) {
           this.pendingQuadrant = intent.quadrant;
           break;
         }
         const metricChanged = intent.metric !== undefined && intent.metric !== this.cursor.metric;
+        if (metricChanged) {
+          this.listPolarity = true;
+          this.lastListSide = undefined;
+          this.lastListSiteIndex = undefined;
+        }
         if (intent.metric) this.cursor.metric = intent.metric;
         if (intent.side) this.cursor.side = intent.side;
         if (intent.direction) this.cursor.direction = intent.direction;
+        if (intent.holdListTeeth && intent.quadrant) {
+          this.pendingQuadrant = intent.quadrant;
+          this.collectingListTeeth = true;
+          this.pendingListTeeth = [];
+          this.listPolarity = true;
+          break;
+        }
         const prevQuad = Math.floor(this.cursor.fdi / 10);
-        if (intent.fdi) this.cursor.fdi = intent.fdi;
+        if (intent.fdi) {
+          this.cursor.fdi = intent.fdi;
+          if ((this.cursor.metric === 'MOB' || this.cursor.metric === 'FURC') && !intent.metric && !intent.side) {
+            this.pendingDegreeTeeth = [intent.fdi];
+          }
+        }
         if (!intent.direction && (intent.side
           || (intent.fdi && Math.floor(intent.fdi / 10) !== prevQuad))) {
           const quad = intent.quadrant ?? Math.floor(this.cursor.fdi / 10);
@@ -1183,6 +1568,18 @@ export class VoiceSessionEngine {
         if (!intent.fdi && (intent.side || intent.metric || intent.quadrant)) {
           // New metric/side/quadrant: restart at that route stage's first tooth
           // (otherwise dictation stays stuck mid-route on the previous metric).
+          if (metricChanged && !intent.side && !intent.quadrant && this.justWrapped && this.lastRun) {
+            this.cursor = {
+              ...this.cursor,
+              fdi: this.lastRun.startFdi,
+              side: this.lastRun.side,
+              direction: this.lastRun.direction,
+              siteIndex: siteOrder(this.lastRun.direction)[0],
+            };
+            this.justWrapped = false;
+            while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
+            break;
+          }
           const stage = VOICE_ROUTE.find((s) => s.side === this.cursor.side
             && Math.floor(s.teeth[0] / 10) === (intent.quadrant ?? Math.floor(this.cursor.fdi / 10))) ?? VOICE_ROUTE[0];
           const quadDigits = this.cursor.direction === 'distalToMesial'
@@ -1207,48 +1604,131 @@ export class VoiceSessionEngine {
         }
         if (intent.direction) this.cursor.direction = intent.direction;
         if (intent.fdi || intent.direction) this.cursor.siteIndex = siteOrder(this.cursor.direction)[0];
+        this.justWrapped = false;
         while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
         break;
       }
+      case 'PENDING_TOOTH_LIST':
+        this.pendingToothList = [...this.pendingToothList, ...intent.teeth];
+        if (intent.trailingQuadrant) this.pendingQuadrant = intent.trailingQuadrant;
+        break;
+      case 'PENDING_RANGE_FILL':
+        this.pendingRangeFill = { teeth: intent.teeth, side: intent.side, metric: intent.metric };
+        break;
+      case 'FILL_RANGE': {
+        const targetMetric = intent.metric ?? this.cursor.metric;
+        const targetSide = intent.side ?? this.cursor.side;
+        const stage = VOICE_ROUTE.find((st) => st.side === targetSide
+          && Math.floor(st.teeth[0] / 10) === Math.floor(intent.teeth[0] / 10));
+        const order = siteOrder(stage?.direction ?? this.cursor.direction);
+        for (const fdi of intent.teeth) {
+          if (this.skippable(fdi, targetMetric)) continue;
+          intent.values.forEach((v, i) => {
+            if (targetMetric === 'MOB' || targetMetric === 'FURC' || targetMetric === 'KTW') {
+              this.writeValue(fdi, targetSide, targetMetric === 'KTW' ? 1 : 0, targetMetric, v);
+            } else {
+              this.writeValue(fdi, targetSide, order[Math.min(i, 2)], targetMetric, v);
+            }
+          });
+        }
+        this.justWrapped = false;
+        break;
+      }
+      case 'PENDING_ALL_DEFAULT':
+        this.pendingAllDefault = { jaw: intent.jaw, side: intent.side, metric: intent.metric };
+        break;
+      case 'SET_LIST_POLARITY':
+        this.cursor = { ...this.cursor, metric: intent.metric };
+        this.listMetric = intent.metric;
+        this.listPolarity = intent.polarity;
+        break;
+      case 'PENDING_LIST_TEETH':
+        this.pendingListTeeth = [...this.pendingListTeeth, ...intent.teeth];
+        break;
+      case 'SET_LIST_TEETH': {
+        const targetSide = intent.side ?? this.lastListSide ?? this.cursor.side;
+        const targetSite = intent.siteIndex ?? this.lastListSiteIndex ?? 1;
+        for (const fdi of intent.teeth) {
+          this.writeValue(fdi, targetSide, targetSite, intent.metric, intent.value ? 1 : 0);
+        }
+        this.cursor = { ...this.cursor, metric: intent.metric, side: targetSide, fdi: intent.teeth[intent.teeth.length - 1] };
+        this.listMetric = intent.metric;
+        this.lastListFdi = intent.teeth[intent.teeth.length - 1];
+        this.lastListSide = targetSide;
+        this.lastListSiteIndex = targetSite;
+        this.collectingListTeeth = false;
+        this.pendingListTeeth = [];
+        break;
+      }
       case 'MARK_TOOTH_TYPE': {
-        const t = this.tooth(intent.fdi);
-        if (t) {
-          t.tooth_type = intent.toothType;
-          if (intent.toothType === 'implant') { t.furcation_buccal = null; t.furcation_lingual = null; }
-          if (intent.toothType === 'missing') {
-            t.bleeding_buccal = null;
-            t.bleeding_lingual = null;
-            t.suppuration_buccal = null;
-            t.suppuration_lingual = null;
-            t.plaque = [null, null, null, null];
-            t.keratinized_tissue_width = null;
+        const allFdis = this.pendingToothList.length
+          ? [...new Set([...this.pendingToothList, intent.fdi])]
+          : [intent.fdi];
+        this.pendingToothList = [];
+        for (const f of allFdis) {
+          const t = this.tooth(f);
+          if (t) {
+            t.tooth_type = intent.toothType;
+            if (intent.toothType === 'implant') { t.furcation_buccal = null; t.furcation_lingual = null; }
+            if (intent.toothType === 'missing') {
+              t.bleeding_buccal = null;
+              t.bleeding_lingual = null;
+              t.suppuration_buccal = null;
+              t.suppuration_lingual = null;
+              t.plaque = [null, null, null, null];
+              t.keratinized_tissue_width = null;
+            }
           }
         }
         break;
       }
       case 'FILL_SEQUENCE':
         if (this.listMetric === this.cursor.metric) this.listMetric = undefined;
+        this.queryFdi = undefined;
+        this.querySide = undefined;
+        this.queryMetric = undefined;
         for (const v of intent.values) {
           while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
+          const beforeQuad = Math.floor(this.cursor.fdi / 10);
+          if (!this.lastRun
+            || this.lastRun.metric !== this.cursor.metric
+            || this.lastRun.quadrant !== beforeQuad
+            || this.lastRun.side !== this.cursor.side) {
+            this.lastRun = {
+              metric: this.cursor.metric,
+              quadrant: beforeQuad,
+              side: this.cursor.side,
+              direction: this.cursor.direction,
+              startFdi: this.cursor.fdi,
+            };
+          }
           this.writeValue(this.cursor.fdi, this.cursor.side, this.cursor.siteIndex, this.cursor.metric, v);
+          this.justWrapped = false;
           this.advance();
         }
         break;
       case 'FILL_DEFAULT': {
         if (this.listMetric && this.listMetric === this.cursor.metric
           && (intent.value === 0)
-          && ['BOP', 'PI', 'SUP', 'MOB', 'FURC'].includes(this.listMetric)) {
+          && ['BOP', 'PI', 'SUP', 'MOB', 'FURC'].includes(this.listMetric)
+          && !intent.jaw) {
           this.fillListDefault(this.listMetric);
           break;
         }
-        // Fill remaining teeth of current route stage; MOB/FURC defaults
-        // (其他牙都是零度) apply to every tooth except the named exceptions.
+        // Fill remaining teeth of current route stage; jaw-scoped defaults
+        // (上颌其余的牙齿都是一度 / 上颌牙腭侧所有的都是零) restrict to that jaw.
         const except = new Set(intent.exceptTeeth ?? []);
-        const teeth = this.cursor.metric === 'MOB' || this.cursor.metric === 'SUP'
-          ? Object.keys(this.chart).map(Number)
-          : this.cursor.metric === 'KTW'
-            ? VOICE_KTW_ROUTE.slice(Math.max(0, VOICE_KTW_ROUTE.indexOf(this.cursor.fdi)))
-            : this.remainingTeeth();
+        const jawTeeth = intent.jaw === 'upper'
+          ? [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28]
+          : intent.jaw === 'lower'
+            ? [48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38]
+            : undefined;
+        const teeth = jawTeeth
+          ?? (this.cursor.metric === 'MOB' || this.cursor.metric === 'SUP'
+            ? Object.keys(this.chart).map(Number)
+            : this.cursor.metric === 'KTW'
+              ? VOICE_KTW_ROUTE.slice(Math.max(0, VOICE_KTW_ROUTE.indexOf(this.cursor.fdi)))
+              : this.remainingTeeth());
         for (const fdi of teeth) {
           if (except.has(fdi) || this.skippable(fdi, this.cursor.metric)) continue;
           const t = this.tooth(fdi);
@@ -1327,7 +1807,9 @@ export class VoiceSessionEngine {
         this.writeValue(intent.fdi, intent.side, intent.siteIndex, intent.metric, intent.value ? 1 : 0);
         this.cursor = { ...this.cursor, metric: intent.metric, fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex };
         this.listMetric = intent.metric;
-        this.lastListFdi = intent.fdi; this.lastListSide = intent.side;
+        this.lastListFdi = intent.fdi;
+        this.lastListSide = intent.side;
+        this.lastListSiteIndex = intent.siteIndex;
         break;
       }
       case 'SET_MOB_TOOTH': {
@@ -1385,21 +1867,53 @@ export class VoiceSessionEngine {
       : [{ type: 'CORRECT_LAST_GROUP', side: pending.side, metric: pending.metric, values }];
   }
 
+  private createGhostEngine(): VoiceSessionEngine {
+    const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
+    ghost.cursor = clone(this.cursor);
+    ghost.state = this.state;
+    ghost.pauseReason = this.pauseReason;
+    ghost.lastActivityAt = this.lastActivityAt;
+    ghost.lastWrites = clone(this.lastWrites);
+    ghost.pendingCorrection = this.pendingCorrection ? clone(this.pendingCorrection) : undefined;
+    ghost.pendingQuadrant = this.pendingQuadrant;
+    ghost.pendingToothList = [...this.pendingToothList];
+    ghost.pendingPlanTail = this.pendingPlanTail;
+    ghost.pendingRangeFill = this.pendingRangeFill ? clone(this.pendingRangeFill) : undefined;
+    ghost.pendingAllDefault = this.pendingAllDefault ? clone(this.pendingAllDefault) : undefined;
+    ghost.pendingDegreeTeeth = this.pendingDegreeTeeth ? [...this.pendingDegreeTeeth] : undefined;
+    ghost.collectingListTeeth = this.collectingListTeeth;
+    ghost.pendingListTeeth = [...this.pendingListTeeth];
+    ghost.queryFdi = this.queryFdi;
+    ghost.querySide = this.querySide;
+    ghost.queryMetric = this.queryMetric;
+    ghost.listMetric = this.listMetric;
+    ghost.listPolarity = this.listPolarity;
+    ghost.lastListFdi = this.lastListFdi;
+    ghost.lastListSide = this.lastListSide;
+    ghost.lastListSiteIndex = this.lastListSiteIndex;
+    ghost.lastRun = this.lastRun ? clone(this.lastRun) : undefined;
+    ghost.justWrapped = this.justWrapped;
+    return ghost;
+  }
+
+  private isControlOnlyPreview(intents: VoiceIntent[]): boolean {
+    return intents.length > 0 && intents.every((i) =>
+      i.type === 'PAUSE' || i.type === 'END_SESSION' || i.type === 'UNDO' || i.type === 'REDO');
+  }
+
   /** Partial transcript: provisional chart preview (边报边填), committed chart untouched. */
   previewPartial(text: string): { chart: ChartData; event: VoiceProtocolEvent } {
     const event = this.feedPartial(text);
     if (this.state !== 'ACTIVE') return { chart: clone(this.chart), event };
-    // Bare FDI-range digits (17) may be the head of a correction sentence
-    // still streaming in; do not pre-fill 1、7 into the preview. The final
-    // utterance still parses normally if it really was dictation.
-    if (/^[1-4][1-8]$/.test(normalizeVoiceText(text))) return { chart: clone(this.chart), event };
-    const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
-    ghost.cursor = clone(this.cursor); ghost.state = this.state;
-    ghost.pauseReason = this.pauseReason; ghost.lastActivityAt = this.lastActivityAt;
-    ghost.pendingCorrection = this.pendingCorrection;
-    ghost.pendingQuadrant = this.pendingQuadrant;
-    ghost.listMetric = this.listMetric;
-    ghost.lastListFdi = this.lastListFdi; ghost.lastListSide = this.lastListSide;
+    // Bare FDI-range digits or partial correction head (17 / 17录) must not
+    // pre-fill into the preview.
+    if (/^[1-4][1-8](?:录|错|改|不|应|号|颊|舌|腭)?$/.test(normalizeVoiceText(text))) {
+      return { chart: clone(this.chart), event };
+    }
+    if (this.isControlOnlyPreview(event.intents)) {
+      return { chart: clone(this.chart), event };
+    }
+    const ghost = this.createGhostEngine();
     ghost.feedFinal(text);
     return { chart: ghost.chart, event: { ...event, cursor: clone(ghost.cursor) } };
   }
@@ -1407,15 +1921,11 @@ export class VoiceSessionEngine {
   /** Replay several pending segment previews in order on committed state. */
   previewPartials(texts: string[]): ChartData {
     if (this.state !== 'ACTIVE' || !texts.length) return clone(this.chart);
-    const ghost = new VoiceSessionEngine(this.chart, this.sessionId);
-    ghost.cursor = clone(this.cursor); ghost.state = this.state;
-    ghost.pauseReason = this.pauseReason; ghost.lastActivityAt = this.lastActivityAt;
-    ghost.pendingCorrection = this.pendingCorrection;
-    ghost.pendingQuadrant = this.pendingQuadrant;
-    ghost.listMetric = this.listMetric;
-    ghost.lastListFdi = this.lastListFdi; ghost.lastListSide = this.lastListSide;
+    const ghost = this.createGhostEngine();
     for (const text of texts) {
-      if (/^[1-4][1-8]$/.test(normalizeVoiceText(text))) continue;
+      if (/^[1-4][1-8](?:录|错|改|不|应|号|颊|舌|腭)?$/.test(normalizeVoiceText(text))) continue;
+      const previewIntents = parseVoiceUtterance(text, ghost.parseContext());
+      if (this.isControlOnlyPreview(previewIntents)) continue;
       ghost.feedFinal(text);
     }
     return ghost.chart;
@@ -1426,6 +1936,15 @@ export class VoiceSessionEngine {
       metric: this.cursor.metric, fdi: this.cursor.fdi, side: this.cursor.side,
       quadrant: this.pendingQuadrant, listMetric: this.listMetric,
       listFdi: this.lastListFdi, listSide: this.lastListSide,
+      listSiteIndex: this.lastListSiteIndex, listPolarity: this.listPolarity,
+      queryFdi: this.queryFdi, querySide: this.querySide, queryMetric: this.queryMetric,
+      hasPendingToothList: this.pendingToothList.length > 0,
+      pendingPlanTail: this.pendingPlanTail,
+      pendingRangeFill: this.pendingRangeFill,
+      pendingAllDefault: this.pendingAllDefault,
+      collectingListTeeth: this.collectingListTeeth,
+      pendingListTeeth: this.pendingListTeeth,
+      pendingDegreeTeeth: this.pendingDegreeTeeth,
     };
   }
 
@@ -1449,13 +1968,26 @@ export class VoiceSessionEngine {
     // Recognized text while ACTIVE resets the auto-pause idle timer
     // (auxiliary signal; speech-level RMS via noteAudioActivity is primary).
     if (this.state === 'ACTIVE' && text.trim()) this.lastActivityAt = now;
+    const prevPendingCorrection = this.pendingCorrection;
     const intents = this.state === 'ACTIVE'
       ? this.resolvePendingCorrection(text, parseVoiceUtterance(text, this.parseContext()))
       : parseVoiceUtterance(text, this.parseContext());
-    // One-utterance window: consumed above or expired, either way it is gone
-    // before this utterance applies (which may announce a fresh correction).
+    // One-utterance windows: consumed above or expired, cleared before applying
+    // (which may set a fresh pending window).
     this.pendingCorrection = undefined;
     this.pendingQuadrant = undefined;
+    this.pendingPlanTail = false;
+    this.pendingRangeFill = undefined;
+    this.pendingAllDefault = undefined;
+    this.pendingDegreeTeeth = undefined;
+    // Clear multi-utterance tooth collectors if this utterance is unrelated.
+    const keepsToothList = intents.some((i) => i.type === 'PENDING_TOOTH_LIST' || i.type === 'MARK_TOOTH_TYPE' || (i.type === 'IGNORE' && i.reason === 'chitchat'));
+    if (!keepsToothList && this.pendingToothList.length) this.pendingToothList = [];
+    const keepsListTeeth = intents.some((i) => i.type === 'PENDING_LIST_TEETH' || i.type === 'SET_LIST_TEETH' || (i.type === 'SET_CONTEXT' && i.holdListTeeth) || (i.type === 'IGNORE' && i.reason === 'chitchat'));
+    if (!keepsListTeeth && (this.collectingListTeeth || this.pendingListTeeth.length)) {
+      this.collectingListTeeth = false;
+      this.pendingListTeeth = [];
+    }
     this.utteranceSeq++;
     // Switching metric or ending the session with an exception list open
     // fills nothing: unreported sites/teeth stay null until an explicit
@@ -1518,12 +2050,21 @@ export class VoiceSessionEngine {
       }
       kind = 'ROLLBACK';
     } else {
-      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT'].includes(i.type));
+      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'FILL_RANGE', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_LIST_TEETH', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT'].includes(i.type));
       if (writes) {
         this.undoStack.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text, listMetric: this.listMetric, lastListFdi: this.lastListFdi, lastListSide: this.lastListSide });
         this.redoStack = [];
       }
       for (const intent of intents) {
+        if (intent.type === 'PENDING_CORRECTION' && prevPendingCorrection && !writes) {
+          this.pendingCorrection = {
+            fdi: intent.fdi ?? prevPendingCorrection.fdi,
+            side: intent.side ?? prevPendingCorrection.side,
+            metric: intent.metric ?? prevPendingCorrection.metric,
+            fillAtCursor: intent.fillAtCursor ?? prevPendingCorrection.fillAtCursor,
+          };
+          continue;
+        }
         const a = this.apply(intent);
         if (a) answer = answer ? `${answer}；${a}` : a;
       }

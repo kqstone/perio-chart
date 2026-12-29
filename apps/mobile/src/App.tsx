@@ -51,6 +51,10 @@ const QUIET_LEVEL_THRESHOLD = 0.08;
 const AUTO_PAUSED_STATUS = '已自动暂停（30秒无录入，云端已断开，说「小周继续」恢复）';
 const AUTO_PAUSED_NO_MODEL_STATUS =
   '已自动暂停（30秒无录入，云端已断开；本地模型未下载，只能点按钮恢复）';
+const BACKGROUND_PAUSED_STATUS =
+  '已暂停（切换后台，云端已断开，切回后说「小周继续」或点按钮恢复）';
+const BACKGROUND_PAUSED_NO_MODEL_STATUS =
+  '已暂停（切换后台，云端已断开；本地模型未下载，切回后点按钮恢复）';
 const MANUAL_PAUSED_NO_MODEL_STATUS = '已暂停（云端已断开；本地模型未下载，只能点按钮恢复）';
 const METER_BAR_WEIGHTS = [0.42, 0.65, 0.85, 1.0, 1.12, 1.0, 0.85, 0.65, 0.42];
 
@@ -166,8 +170,10 @@ function MobileWorkspace() {
   /** Back to standby: cloud disconnects, local wake watch continues. */
   const toStandby = useCallback(async () => {
     convEngineRef.current?.standby();
+    alignerRef.current.reset();
     setConvState('standby');
     setPreviewChart(null);
+    setVoiceCursorFdi(null);
     setConvStatus(standbyStatus());
     await SherpaAsr.pauseDictation().catch(() => undefined);
   }, [standbyStatus]);
@@ -203,6 +209,29 @@ function MobileWorkspace() {
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [convState]);
+
+  // Pause & disconnect cloud when the app goes to background so quota is
+  // never burned silently while the user is away.
+  useEffect(() => {
+    if (!IS_VOICE_APP) return;
+    const onVisibilityChange = () => {
+      if (!document.hidden || convStateRef.current !== 'active') return;
+      convEngineRef.current?.autoPause();
+      alignerRef.current.reset();
+      setConvState('paused');
+      setPreviewChart(null);
+      setConvStatus(BACKGROUND_PAUSED_STATUS);
+      void SherpaAsr.pauseDictation()
+        .then((res) => {
+          if (!res.wakeWatchAvailable && convStateRef.current === 'paused') {
+            setConvStatus(BACKGROUND_PAUSED_NO_MODEL_STATUS);
+          }
+        })
+        .catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
 
   // Standby wake watch on entry (voice package only): local model hears
   // 小周小周, cloud stays disconnected until then. Never prompts for the
@@ -264,6 +293,7 @@ function MobileWorkspace() {
 
   const handleToothChange = useCallback(
     (fdi: number, field: keyof ToothData, value: ToothFieldValue) => {
+      convEngineRef.current?.patchTooth(fdi, field, value);
       const key = String(fdi);
       setChartData((prev) => ({
         ...prev,
@@ -287,6 +317,9 @@ function MobileWorkspace() {
 
   const handleUndo = () => {
     if (!undoSnapshot) return;
+    convEngineRef.current?.replaceChart(undoSnapshot);
+    alignerRef.current.reset();
+    setPreviewChart(null);
     setChartData(undoSnapshot);
     setUndoSnapshot(null);
     message.info('已撤回上一次操作');
@@ -300,8 +333,15 @@ function MobileWorkspace() {
       okType: 'danger',
       cancelText: '取消',
       onOk: () => {
+        const fresh = createDefaultChartData();
         setUndoSnapshot(chartData);
-        setChartData(createDefaultChartData());
+        setChartData(fresh);
+        convEngineRef.current?.replaceChart(fresh);
+        alignerRef.current.reset();
+        setPreviewChart(null);
+        if (convStateRef.current === 'active' || convStateRef.current === 'paused') {
+          setVoiceCursorFdi(convEngineRef.current?.cursor.fdi ?? null);
+        }
         clearPreviousRound();
         message.success('已新建空白检查表');
       },
@@ -332,11 +372,12 @@ function MobileWorkspace() {
     }
     if (convStateRef.current !== 'paused' || !convEngineRef.current) {
       convEngineRef.current = new VoiceSessionEngine(chartDataRef.current);
-      alignerRef.current.reset();
       fallbackSeqRef.current = 0;
     }
+    alignerRef.current.reset();
     convEngineRef.current.activate();
     setConvState('active');
+    setVoiceCursorFdi(convEngineRef.current.cursor.fdi);
     setConvStatus('录入中 · 直接报数，说「暂停」可暂停（暂停即断开云端，30秒无录入自动暂停）');
     try {
       await SherpaAsr.resumeDictation();
@@ -514,7 +555,7 @@ function MobileWorkspace() {
       }),
       SherpaAsr.addListener('segmentResult', (ev) => {
         const engine = convEngineRef.current;
-        if (!convOnRef.current || !engine || !ev.text.trim()) return;
+        if (convStateRef.current !== 'active' || !engine || !ev.text.trim()) return;
         // Idempotent per segment seq.
         const seq = ev.seq ?? ++fallbackSeqRef.current;
         if (!alignerRef.current.commit(seq)) return;
@@ -529,7 +570,13 @@ function MobileWorkspace() {
         // Clone snapshot so PerioChartBoard memo comparators (#106) always detect mutations.
         setChartData(cloneChartSnapshot(engine.chart));
         const cursor = event.cursor;
-        setVoiceCursorFdi(cursor.fdi);
+        if (event.state === 'STANDBY') {
+          setVoiceCursorFdi(null);
+          alignerRef.current.reset();
+        } else {
+          setVoiceCursorFdi(cursor.fdi);
+          if (event.state === 'PAUSED') alignerRef.current.reset();
+        }
         const stateLabel = {
           ACTIVE: '录入中',
           PAUSED:
@@ -541,10 +588,12 @@ function MobileWorkspace() {
         setConvState(
           event.state === 'ACTIVE' ? 'active' : event.state === 'PAUSED' ? 'paused' : 'standby',
         );
+        const calibrated = normalizeVoiceTranscript(ev.text);
+        const cursorSummary = `${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`;
         setConvStatus(
           event.answer ??
             (event.state === 'ACTIVE'
-              ? `${stateLabel} · ${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`
+              ? (calibrated ? `${cursorSummary} · ${calibrated}` : `${stateLabel} · ${cursorSummary}`)
               : stateLabel),
         );
         const speak =
@@ -595,6 +644,7 @@ function MobileWorkspace() {
         const engine = convEngineRef.current;
         if (!engine || convStateRef.current !== 'active') return;
         if (!engine.autoPause()) return;
+        alignerRef.current.reset();
         setConvState('paused');
         setPreviewChart(null);
         setConvStatus(ev.wakeWatchAvailable ? AUTO_PAUSED_STATUS : AUTO_PAUSED_NO_MODEL_STATUS);

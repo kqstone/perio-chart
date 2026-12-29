@@ -191,7 +191,7 @@ public class DashScopeAsrClient {
 
     /** Queue/send one PCM chunk. Returns false once the task has failed. */
     public boolean sendPcm(byte[] pcm, int length) {
-        if (failed || finished) return false;
+        if (failed || finished || closedByUs) return false;
         byte[] copy = new byte[length];
         System.arraycopy(pcm, 0, copy, 0, length);
         synchronized (pendingPcm) {
@@ -229,6 +229,7 @@ public class DashScopeAsrClient {
         } catch (Exception ignored) {}
         if (httpClient != null) {
             httpClient.dispatcher().executorService().shutdown();
+            httpClient.connectionPool().evictAll();
         }
     }
 
