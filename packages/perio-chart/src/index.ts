@@ -244,3 +244,18 @@ export type {
   VoiceSessionState,
   VoiceSide,
 } from './voice';
+export {
+  applyVoiceOpsViaDsl,
+  compileVoiceOpsToDsl,
+  compressVoiceTeethExpr,
+} from './voiceDslBridge';
+export type {
+  VoiceBridgeDirection,
+  VoiceBridgeMetric,
+  VoiceBridgeSide,
+  VoiceDslApplyResult,
+  VoiceDslAuditEntry,
+  VoiceDslCompileResult,
+  VoiceDslSiteWrite,
+  VoiceDslWriteOp,
+} from './voiceDslBridge';

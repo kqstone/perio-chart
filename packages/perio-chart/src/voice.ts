@@ -3,6 +3,7 @@
 // L1 deterministic parser, dialogue state machine and transaction engine.
 // Pure logic only — no ASR/audio/UI. Host feeds partial/final transcripts.
 import {
+  PD_MAX,
   buildChartData,
   createDefaultChartData,
   isMolar,
@@ -10,7 +11,20 @@ import {
   normalizeBoolTriple,
   normalizePlaque,
 } from './types';
-import type { BoolTriple, ChartData, PlaqueQuad, ToothData, ToothFieldValue, ToothType } from './types';
+import type { ChartData, ToothData, ToothFieldValue, ToothType } from './types';
+import {
+  DSL_MAJOR_VERSION,
+  serializeChartToDsl,
+  type ChartPatchOp,
+  type DslDiagnostic,
+  type SerializeDslOptions,
+} from './dsl';
+import {
+  applyVoiceOpsViaDsl,
+  type VoiceDslAuditEntry,
+  type VoiceDslSiteWrite,
+  type VoiceDslWriteOp,
+} from './voiceDslBridge';
 
 export type VoiceMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP';
 export type VoiceSide = 'buccal' | 'lingual';
@@ -111,6 +125,12 @@ export interface VoiceProtocolEvent {
   /** Set when state is PAUSED: manual （说暂停） vs auto (30s idle). */
   pauseReason?: VoicePauseReason;
   cursor: VoiceCursor;
+  /** PerioDSL 2.0 text compiled for data-write intents (undefined for control/query — Decision 4A). */
+  dslText?: string;
+  /** Fine-grained patches produced by the PerioDSL 2.0 executor. */
+  dslPatches?: ChartPatchOp[];
+  /** Diagnostics returned by the PerioDSL 2.0 parser/executor (strict mode). */
+  dslDiagnostics?: DslDiagnostic[];
 }
 
 /** Hotwords for ASR (sherpa-onnx) — term + boost weight. */
@@ -1058,7 +1078,7 @@ export function parseVoiceUtterance(
   let values = extractVoiceNumbers(valueText);
   values = values.flatMap((v) => {
     if (Math.abs(v) <= 9) return [v];
-    if (metric === 'PD' && v >= 0 && v <= 20) return [v];
+    if (metric === 'PD' && v >= 0 && v <= PD_MAX) return [v];
     // KTW is one value per tooth, 0-15mm: 12 stays 12, 54 is two teeth 5、4.
     if ((metric === 'KTW' || context?.metric === 'KTW') && v >= 0 && v <= 15) return [v];
     // GM/BOP/PI/MOB/FURC dictation is single-digit per site: 12 -> 1,2; -10 -> -1,0.
@@ -1115,8 +1135,24 @@ const siteOrder = (d: VoiceDirection) => (d === 'distalToMesial' ? [2, 1, 0] : [
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 interface Tx {
-  chart: ChartData; cursor: VoiceCursor; label: string; listMetric?: VoiceMetric;
-  lastListFdi?: number; lastListSide?: VoiceSide;
+  chart: ChartData;
+  cursor: VoiceCursor;
+  label: string;
+  lastWrites: Array<{ fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric }>;
+  listMetric?: VoiceMetric;
+  lastListFdi?: number;
+  lastListSide?: VoiceSide;
+  lastListSiteIndex?: number;
+  dslText?: string;
+  patches?: ChartPatchOp[];
+}
+
+interface UtteranceDslCollector {
+  lines: string[];
+  patches: ChartPatchOp[];
+  affectedTeeth: Set<number>;
+  diagnostics: DslDiagnostic[];
+  failed: boolean;
 }
 
 export class VoiceSessionEngine {
@@ -1138,6 +1174,8 @@ export class VoiceSessionEngine {
   private utteranceSeq = 0;
   private undoStack: Tx[] = [];
   private redoStack: Tx[] = [];
+  private auditLog: VoiceDslAuditEntry[] = [];
+  private activeDslCollector: UtteranceDslCollector | null = null;
   private lastWrites: Array<{ fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric }> = [];
   /** Announced correction awaiting values; valid for the next final only. */
   private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
@@ -1247,12 +1285,23 @@ export class VoiceSessionEngine {
     }
   }
 
+  /** Read-only session audit trail of PerioDSL 2.0 writes, rollbacks, and rejections (no PII). */
+  getAuditLog(): readonly VoiceDslAuditEntry[] {
+    return this.auditLog;
+  }
+
+  /** Export the current chart as canonical PerioDSL 2.0 text via core serializer. */
+  exportDsl(options?: SerializeDslOptions): string {
+    return serializeChartToDsl(this.chart, options);
+  }
+
   /** Replace the engine chart with an external snapshot (new chart / undo),
    *  resetting undo/redo stacks and stale pending state while keeping session state. */
   replaceChart(chart: ChartData): void {
     this.chart = buildChartData(clone(chart), { legacyZeroBlank: false });
     this.undoStack = [];
     this.redoStack = [];
+    this.auditLog = [];
     this.lastWrites = [];
     this.pendingCorrection = undefined;
     this.pendingQuadrant = undefined;
@@ -1350,47 +1399,30 @@ export class VoiceSessionEngine {
     }
   }
 
-  private writeValue(fdi: number, side: VoiceSide, siteIndex: number, metric: VoiceMetric, value: number): void {
-    const t = this.tooth(fdi);
-    if (!t) return;
-    if (metric === 'PD') t[side === 'buccal' ? 'probing_depth_buccal' : 'probing_depth_lingual'][siteIndex] = value;
-    else if (metric === 'GM') t[side === 'buccal' ? 'recession_buccal' : 'recession_lingual'][siteIndex] = value;
-    else if (metric === 'BOP') {
-      // #109: BOP is side-level examined state; null = unexamined.
-      // Writing any site marks that side examined while keeping the opposite side null.
-      const field = side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
-      const arr: BoolTriple = normalizeBoolTriple(t[field]) ?? [false, false, false];
-      arr[siteIndex] = value !== 0;
-      t[field] = arr;
-    } else if (metric === 'PI') {
-      // #109: PI is per-site tri-state (null/false/true); preserve unexamined null sites.
-      const plaque: PlaqueQuad = [...normalizePlaque(t.plaque)];
-      plaque[side === 'buccal' ? siteIndex : 3] = value !== 0;
-      t.plaque = plaque;
-    } else if (metric === 'SUP') {
-      // #109: SUP is side-level examined state like BOP; writing one named
-      // positive site marks that side examined, opposite side stays null.
-      const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
-      const arr: BoolTriple = normalizeBoolTriple(t[field]) ?? [false, false, false];
-      arr[siteIndex] = value !== 0;
-      t[field] = arr;
-    } else if (metric === 'KTW') {
-      t.keratinized_tissue_width = Math.min(15, Math.max(0, Math.round(value)));
-    } else if (metric === 'MOB') t.mobility = value;
-    else if (metric === 'FURC') {
-      if (side === 'buccal') t.furcation_buccal = [value];
-      else if (isUpperMolar(fdi)) {
-        const cur: Array<number | null> = [
-          t.furcation_lingual?.[0] ?? null,
-          t.furcation_lingual?.[1] ?? null,
-        ];
-        cur[siteIndex === 1 ? 1 : 0] = value;
-        t.furcation_lingual = cur;
-      } else {
-        t.furcation_lingual = [value];
+  /** Execute compiled voice data ops strictly through the clinical PerioDSL 2.0 core. */
+  private executeDslOps(ops: readonly VoiceDslWriteOp[], recordedWrites?: readonly VoiceDslSiteWrite[]): boolean {
+    if (ops.length === 0) return true;
+    const { dslText, result } = applyVoiceOpsViaDsl(ops, this.chart);
+    const collector = this.activeDslCollector;
+    if (collector) {
+      if (dslText) collector.lines.push(dslText);
+      if (result.diagnostics.length) collector.diagnostics.push(...result.diagnostics);
+    }
+    if (!result.applied) {
+      if (collector) collector.failed = true;
+      return false;
+    }
+    this.chart = result.chartData;
+    if (recordedWrites?.length) {
+      for (const w of recordedWrites) {
+        this.lastWrites.push({ fdi: w.fdi, side: w.side, siteIndex: w.siteIndex, metric: w.metric });
       }
     }
-    this.lastWrites.push({ fdi, side, siteIndex, metric });
+    if (collector) {
+      collector.patches.push(...result.patches);
+      for (const fdi of result.affectedTeeth) collector.affectedTeeth.add(fdi);
+    }
+    return true;
   }
 
   query(fdi: number, side: VoiceSide | undefined, metric: VoiceMetric): string {
@@ -1442,34 +1474,12 @@ export class VoiceSessionEngine {
   /** Explicit list default （其他位点阴性 / 其他牙零度…): unreported =
    *  negative/0, whole mouth, both sides; named positives and explicit
    *  values preserved; missing teeth stay null. FURC fills molars only
-   *  (implants/non-molars have no furcation). Direct writes so
-   *  CORRECT_LAST still points at the last dictated site, not the fill. */
+   *  (implants/non-molars have no furcation). Executed via PerioDSL 2.0
+   *  `default` without updating lastWrites so CORRECT_LAST still points at
+   *  the last dictated site. */
   private fillListDefault(metric: VoiceMetric): void {
-    for (const [key, t] of Object.entries(this.chart)) {
-      if (t.tooth_type === 'missing') continue;
-      if (metric === 'BOP' || metric === 'SUP') {
-        for (const field of metric === 'BOP'
-          ? ['bleeding_buccal', 'bleeding_lingual'] as const
-          : ['suppuration_buccal', 'suppuration_lingual'] as const) {
-          if (!normalizeBoolTriple(t[field])) t[field] = [false, false, false];
-        }
-      } else if (metric === 'PI') {
-        t.plaque = normalizePlaque(t.plaque).map((b) => b ?? false) as PlaqueQuad;
-      } else if (metric === 'MOB') {
-        if (t.mobility == null) t.mobility = 0;
-      } else if (metric === 'FURC') {
-        const fdi = Number(key);
-        if (t.tooth_type === 'implant' || !isMolar(fdi)) continue;
-        if (!t.furcation_buccal) t.furcation_buccal = [0];
-        else t.furcation_buccal = t.furcation_buccal.map((v) => v ?? 0);
-        const lingualSites = fdi >= 11 && fdi <= 28 ? 2 : 1;
-        if (!t.furcation_lingual) t.furcation_lingual = Array(lingualSites).fill(0);
-        else {
-          const arr = [...t.furcation_lingual];
-          while (arr.length < lingualSites) arr.push(null);
-          t.furcation_lingual = arr.map((v) => v ?? 0);
-        }
-      }
+    if (metric === 'BOP' || metric === 'PI' || metric === 'SUP' || metric === 'MOB' || metric === 'FURC') {
+      this.executeDslOps([{ kind: 'list_default', metric }]);
     }
     if (this.listMetric === metric) this.listMetric = undefined;
   }
@@ -1620,16 +1630,23 @@ export class VoiceSessionEngine {
         const targetSide = intent.side ?? this.cursor.side;
         const stage = VOICE_ROUTE.find((st) => st.side === targetSide
           && Math.floor(st.teeth[0] / 10) === Math.floor(intent.teeth[0] / 10));
-        const order = siteOrder(stage?.direction ?? this.cursor.direction);
-        for (const fdi of intent.teeth) {
-          if (this.skippable(fdi, targetMetric)) continue;
-          intent.values.forEach((v, i) => {
-            if (targetMetric === 'MOB' || targetMetric === 'FURC' || targetMetric === 'KTW') {
-              this.writeValue(fdi, targetSide, targetMetric === 'KTW' ? 1 : 0, targetMetric, v);
-            } else {
-              this.writeValue(fdi, targetSide, order[Math.min(i, 2)], targetMetric, v);
-            }
-          });
+        const direction = stage?.direction ?? this.cursor.direction;
+        const order = siteOrder(direction);
+        const activeTeeth = intent.teeth.filter((fdi) => !this.skippable(fdi, targetMetric));
+        if (activeTeeth.length && intent.values.length) {
+          const recorded: VoiceDslSiteWrite[] = [];
+          for (const fdi of activeTeeth) {
+            intent.values.forEach((v, i) => {
+              const siteIndex = (targetMetric === 'MOB' || targetMetric === 'FURC' || targetMetric === 'KTW')
+                ? (targetMetric === 'KTW' ? 1 : 0)
+                : order[Math.min(i, 2)];
+              recorded.push({ fdi, side: targetSide, siteIndex, metric: targetMetric, value: v });
+            });
+          }
+          this.executeDslOps(
+            [{ kind: 'range', teeth: activeTeeth, side: targetSide, metric: targetMetric, direction, values: intent.values }],
+            recorded,
+          );
         }
         this.justWrapped = false;
         break;
@@ -1648,9 +1665,12 @@ export class VoiceSessionEngine {
       case 'SET_LIST_TEETH': {
         const targetSide = intent.side ?? this.lastListSide ?? this.cursor.side;
         const targetSite = intent.siteIndex ?? this.lastListSiteIndex ?? 1;
-        for (const fdi of intent.teeth) {
-          this.writeValue(fdi, targetSide, targetSite, intent.metric, intent.value ? 1 : 0);
-        }
+        const valBool = intent.value;
+        const entries = intent.teeth.map((fdi) => ({ fdi, side: targetSide, siteIndex: targetSite, value: valBool }));
+        const recorded: VoiceDslSiteWrite[] = intent.teeth.map((fdi) => ({
+          fdi, side: targetSide, siteIndex: targetSite, metric: intent.metric, value: valBool ? 1 : 0,
+        }));
+        this.executeDslOps([{ kind: 'site_list', metric: intent.metric, entries }], recorded);
         this.cursor = { ...this.cursor, metric: intent.metric, side: targetSide, fdi: intent.teeth[intent.teeth.length - 1] };
         this.listMetric = intent.metric;
         this.lastListFdi = intent.teeth[intent.teeth.length - 1];
@@ -1665,28 +1685,18 @@ export class VoiceSessionEngine {
           ? [...new Set([...this.pendingToothList, intent.fdi])]
           : [intent.fdi];
         this.pendingToothList = [];
-        for (const f of allFdis) {
-          const t = this.tooth(f);
-          if (t) {
-            t.tooth_type = intent.toothType;
-            if (intent.toothType === 'implant') { t.furcation_buccal = null; t.furcation_lingual = null; }
-            if (intent.toothType === 'missing') {
-              t.bleeding_buccal = null;
-              t.bleeding_lingual = null;
-              t.suppuration_buccal = null;
-              t.suppuration_lingual = null;
-              t.plaque = [null, null, null, null];
-              t.keratinized_tissue_width = null;
-            }
-          }
+        const validFdis = allFdis.filter((f) => Boolean(this.tooth(f)));
+        if (validFdis.length) {
+          this.executeDslOps([{ kind: 'tooth_type', teeth: validFdis, toothType: intent.toothType }]);
         }
         break;
       }
-      case 'FILL_SEQUENCE':
+      case 'FILL_SEQUENCE': {
         if (this.listMetric === this.cursor.metric) this.listMetric = undefined;
         this.queryFdi = undefined;
         this.querySide = undefined;
         this.queryMetric = undefined;
+        const seqRuns: Array<{ direction: VoiceDirection; writes: VoiceDslSiteWrite[] }> = [];
         for (const v of intent.values) {
           while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
           const beforeQuad = Math.floor(this.cursor.fdi / 10);
@@ -1702,11 +1712,29 @@ export class VoiceSessionEngine {
               startFdi: this.cursor.fdi,
             };
           }
-          this.writeValue(this.cursor.fdi, this.cursor.side, this.cursor.siteIndex, this.cursor.metric, v);
+          const write: VoiceDslSiteWrite = {
+            fdi: this.cursor.fdi,
+            side: this.cursor.side,
+            siteIndex: this.cursor.siteIndex,
+            metric: this.cursor.metric,
+            value: v,
+          };
+          const tailRun = seqRuns[seqRuns.length - 1];
+          if (tailRun && tailRun.direction === this.cursor.direction) {
+            tailRun.writes.push(write);
+          } else {
+            seqRuns.push({ direction: this.cursor.direction, writes: [write] });
+          }
           this.justWrapped = false;
           this.advance();
         }
+        if (seqRuns.length) {
+          const ops: VoiceDslWriteOp[] = seqRuns.map((r) => ({ kind: 'seq', writes: r.writes, direction: r.direction }));
+          const allWrites = seqRuns.flatMap((r) => r.writes);
+          this.executeDslOps(ops, allWrites);
+        }
         break;
+      }
       case 'FILL_DEFAULT': {
         if (this.listMetric && this.listMetric === this.cursor.metric
           && (intent.value === 0)
@@ -1729,43 +1757,41 @@ export class VoiceSessionEngine {
             : this.cursor.metric === 'KTW'
               ? VOICE_KTW_ROUTE.slice(Math.max(0, VOICE_KTW_ROUTE.indexOf(this.cursor.fdi)))
               : this.remainingTeeth());
-        for (const fdi of teeth) {
-          if (except.has(fdi) || this.skippable(fdi, this.cursor.metric)) continue;
+        const targetTeeth = teeth.filter((fdi) => !except.has(fdi) && !this.skippable(fdi, this.cursor.metric));
+        if (!targetTeeth.length) break;
+        const recorded: VoiceDslSiteWrite[] = [];
+        for (const fdi of targetTeeth) {
           const t = this.tooth(fdi);
+          if (!t) continue;
           if (this.cursor.metric === 'MOB') {
-            if (t.mobility == null) this.writeValue(fdi, this.cursor.side, 0, 'MOB', intent.value);
+            if (t.mobility == null) recorded.push({ fdi, side: this.cursor.side, siteIndex: 0, metric: 'MOB', value: intent.value });
           } else if (this.cursor.metric === 'FURC') {
-            this.writeValue(fdi, this.cursor.side, 0, 'FURC', intent.value);
+            recorded.push({ fdi, side: this.cursor.side, siteIndex: 0, metric: 'FURC', value: intent.value });
           } else if (this.cursor.metric === 'KTW') {
-            if (t.keratinized_tissue_width == null) {
-              this.writeValue(fdi, 'buccal', 1, 'KTW', intent.value);
-            }
+            if (t.keratinized_tissue_width == null) recorded.push({ fdi, side: 'buccal', siteIndex: 1, metric: 'KTW', value: intent.value });
           } else if (this.cursor.metric === 'SUP') {
-            // Explicit 其余都是阴性 after a positive-site list: every
-            // remaining site both sides becomes examined-negative, named
-            // positives are preserved. Never triggered implicitly.
             for (const side of ['buccal', 'lingual'] as VoiceSide[]) {
               const field = side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual';
               const arr = normalizeBoolTriple(t[field]);
               for (const si of [0, 1, 2]) {
                 if (arr && arr[si]) continue;
-                this.writeValue(fdi, side, si, 'SUP', intent.value);
+                recorded.push({ fdi, side, siteIndex: si, metric: 'SUP', value: intent.value });
               }
             }
           } else if (this.cursor.metric === 'BOP') {
             const field = this.cursor.side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual';
             if (normalizeBoolTriple(t[field]) != null) continue;
             for (const si of [0, 1, 2]) {
-              this.writeValue(fdi, this.cursor.side, si, 'BOP', intent.value);
+              recorded.push({ fdi, side: this.cursor.side, siteIndex: si, metric: 'BOP', value: intent.value });
             }
           } else if (this.cursor.metric === 'PI') {
             const plaque = normalizePlaque(t.plaque);
             if (this.cursor.side === 'lingual') {
-              if (plaque[3] == null) this.writeValue(fdi, 'lingual', 0, 'PI', intent.value);
+              if (plaque[3] == null) recorded.push({ fdi, side: 'lingual', siteIndex: 0, metric: 'PI', value: intent.value });
             } else {
               for (const si of [0, 1, 2]) {
                 if (plaque[si] != null) continue;
-                this.writeValue(fdi, 'buccal', si, 'PI', intent.value);
+                recorded.push({ fdi, side: 'buccal', siteIndex: si, metric: 'PI', value: intent.value });
               }
             }
           } else {
@@ -1774,15 +1800,22 @@ export class VoiceSessionEngine {
               : t[this.cursor.side === 'buccal' ? 'recession_buccal' : 'recession_lingual'];
             for (const si of [0, 1, 2]) {
               if (arr && arr[si] != null) continue;
-              this.writeValue(fdi, this.cursor.side, si, this.cursor.metric, intent.value);
+              recorded.push({ fdi, side: this.cursor.side, siteIndex: si, metric: this.cursor.metric, value: intent.value });
             }
           }
         }
+        this.executeDslOps(
+          [{ kind: 'scoped_default', metric: this.cursor.metric, teeth: targetTeeth, side: this.cursor.side, value: intent.value }],
+          recorded,
+        );
         break;
       }
       case 'CORRECT_LAST': {
         const last = this.lastWrites[this.lastWrites.length - 1];
-        if (last) this.writeValue(last.fdi, last.side, last.siteIndex, last.metric, intent.value);
+        if (last) {
+          const w: VoiceDslSiteWrite = { ...last, value: intent.value, overwrite: true };
+          this.executeDslOps([{ kind: 'valued_sites', writes: [w], overwrite: true }], [w]);
+        }
         break;
       }
       case 'CORRECT_TARGET': {
@@ -1790,7 +1823,12 @@ export class VoiceSessionEngine {
         const side = intent.side ?? this.cursor.side;
         // Spoken order follows walking direction, same as dictation.
         const order = siteOrder(this.cursor.direction);
-        intent.values.forEach((v, i) => this.writeValue(intent.fdi, side, order[Math.min(i, 2)], metric, v));
+        const writes: VoiceDslSiteWrite[] = intent.values.map((v, i) => ({
+          fdi: intent.fdi, side, siteIndex: order[Math.min(i, 2)], metric, value: v, overwrite: true,
+        }));
+        if (writes.length) {
+          this.executeDslOps([{ kind: 'valued_sites', writes, overwrite: true }], writes);
+        }
         break;
       }
       case 'CORRECT_LAST_GROUP': {
@@ -1799,12 +1837,24 @@ export class VoiceSessionEngine {
           const metric = intent.metric ?? last.metric;
           const side = intent.side ?? last.side;
           const order = siteOrder(this.cursor.direction);
-          intent.values.forEach((v, i) => this.writeValue(last.fdi, side, order[Math.min(i, 2)], metric, v));
+          const writes: VoiceDslSiteWrite[] = intent.values.map((v, i) => ({
+            fdi: last.fdi, side, siteIndex: order[Math.min(i, 2)], metric, value: v, overwrite: true,
+          }));
+          if (writes.length) {
+            this.executeDslOps([{ kind: 'valued_sites', writes, overwrite: true }], writes);
+          }
         }
         break;
       }
       case 'SET_LIST_SITE': {
-        this.writeValue(intent.fdi, intent.side, intent.siteIndex, intent.metric, intent.value ? 1 : 0);
+        const w: VoiceDslSiteWrite = {
+          fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex,
+          metric: intent.metric, value: intent.value ? 1 : 0,
+        };
+        this.executeDslOps(
+          [{ kind: 'site_list', metric: intent.metric, entries: [{ fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex, value: intent.value }] }],
+          [w],
+        );
         this.cursor = { ...this.cursor, metric: intent.metric, fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex };
         this.listMetric = intent.metric;
         this.lastListFdi = intent.fdi;
@@ -1813,14 +1863,19 @@ export class VoiceSessionEngine {
         break;
       }
       case 'SET_MOB_TOOTH': {
-        this.writeValue(intent.fdi, 'buccal', 0, 'MOB', intent.value);
+        const w: VoiceDslSiteWrite = { fdi: intent.fdi, side: 'buccal', siteIndex: 0, metric: 'MOB', value: intent.value };
+        this.executeDslOps([{ kind: 'valued_sites', writes: [w] }], [w]);
         this.cursor = { ...this.cursor, metric: 'MOB', fdi: intent.fdi };
         this.listMetric = 'MOB';
         this.lastListFdi = intent.fdi;
         break;
       }
       case 'SET_LIST_VALUE': {
-        this.writeValue(intent.fdi, intent.side, intent.siteIndex, intent.metric, intent.value);
+        const w: VoiceDslSiteWrite = {
+          fdi: intent.fdi, side: intent.side, siteIndex: intent.siteIndex,
+          metric: intent.metric, value: intent.value,
+        };
+        this.executeDslOps([{ kind: 'valued_sites', writes: [w] }], [w]);
         // Sequential cursor (fdi/side/site) deliberately unmoved: list and
         // sequential dictation of the same metric can alternate, and the
         // route resumes where it left off. No default fill on finish.
@@ -1914,8 +1969,17 @@ export class VoiceSessionEngine {
       return { chart: clone(this.chart), event };
     }
     const ghost = this.createGhostEngine();
-    ghost.feedFinal(text);
-    return { chart: ghost.chart, event: { ...event, cursor: clone(ghost.cursor) } };
+    const ghostEvent = ghost.feedFinal(text);
+    return {
+      chart: ghost.chart,
+      event: {
+        ...event,
+        cursor: clone(ghost.cursor),
+        ...(ghostEvent.dslText ? { dslText: ghostEvent.dslText } : {}),
+        ...(ghostEvent.dslPatches?.length ? { dslPatches: ghostEvent.dslPatches } : {}),
+        ...(ghostEvent.dslDiagnostics?.length ? { dslDiagnostics: ghostEvent.dslDiagnostics } : {}),
+      },
+    };
   }
 
   /** Replay several pending segment previews in order on committed state. */
@@ -1994,6 +2058,10 @@ export class VoiceSessionEngine {
     // 其他位点阴性-style sentence defaults them.
     let answer: string | undefined;
     let kind: VoiceProtocolEvent['kind'] = 'FINAL_INTENT';
+    let commitState: VoiceCommitState = 'COMMITTED';
+    let eventDslText: string | undefined;
+    let eventDslPatches: ChartPatchOp[] | undefined;
+    let eventDslDiagnostics: DslDiagnostic[] | undefined;
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
     const prevState: VoiceSessionState = this.state;
     // Standby/pause gate: cloud is disconnected and only the local model
@@ -2044,40 +2112,161 @@ export class VoiceSessionEngine {
       const to = undo ? this.redoStack : this.undoStack;
       const tx = from.pop();
       if (tx) {
-        to.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text, listMetric: this.listMetric, lastListFdi: this.lastListFdi, lastListSide: this.lastListSide });
-        this.chart = tx.chart; this.cursor = tx.cursor; this.listMetric = tx.listMetric;
-        this.lastListFdi = tx.lastListFdi; this.lastListSide = tx.lastListSide;
+        to.push({
+          chart: clone(this.chart),
+          cursor: clone(this.cursor),
+          label: text,
+          lastWrites: clone(this.lastWrites),
+          listMetric: this.listMetric,
+          lastListFdi: this.lastListFdi,
+          lastListSide: this.lastListSide,
+          lastListSiteIndex: this.lastListSiteIndex,
+          dslText: tx.dslText,
+          patches: tx.patches ? clone(tx.patches) : undefined,
+        });
+        this.chart = tx.chart;
+        this.cursor = tx.cursor;
+        this.lastWrites = clone(tx.lastWrites);
+        this.listMetric = tx.listMetric;
+        this.lastListFdi = tx.lastListFdi;
+        this.lastListSide = tx.lastListSide;
+        this.lastListSiteIndex = tx.lastListSiteIndex;
+        // Decision 4A: undo/redo are host transaction operations; no DSL emitted.
+        this.auditLog.push({
+          utteranceId: this.utteranceSeq,
+          timestamp: now,
+          kind: undo ? 'undo' : 'redo',
+          dslSource: 'voice',
+          dslVersion: DSL_MAJOR_VERSION,
+          dslText: '',
+          patchCount: tx.patches?.length ?? 0,
+          affectedTeeth: [],
+          extensionsUsed: [],
+        });
       }
       kind = 'ROLLBACK';
     } else {
       const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'FILL_RANGE', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_LIST_TEETH', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT'].includes(i.type));
-      if (writes) {
-        this.undoStack.push({ chart: clone(this.chart), cursor: clone(this.cursor), label: text, listMetric: this.listMetric, lastListFdi: this.lastListFdi, lastListSide: this.lastListSide });
-        this.redoStack = [];
-      }
-      for (const intent of intents) {
-        if (intent.type === 'PENDING_CORRECTION' && prevPendingCorrection && !writes) {
-          this.pendingCorrection = {
-            fdi: intent.fdi ?? prevPendingCorrection.fdi,
-            side: intent.side ?? prevPendingCorrection.side,
-            metric: intent.metric ?? prevPendingCorrection.metric,
-            fillAtCursor: intent.fillAtCursor ?? prevPendingCorrection.fillAtCursor,
-          };
-          continue;
+      const preSnapshot = writes ? {
+        chart: clone(this.chart),
+        cursor: clone(this.cursor),
+        lastWrites: clone(this.lastWrites),
+        listMetric: this.listMetric,
+        listPolarity: this.listPolarity,
+        lastListFdi: this.lastListFdi,
+        lastListSide: this.lastListSide,
+        lastListSiteIndex: this.lastListSiteIndex,
+        lastRun: this.lastRun ? clone(this.lastRun) : undefined,
+        justWrapped: this.justWrapped,
+        pendingToothList: [...this.pendingToothList],
+        collectingListTeeth: this.collectingListTeeth,
+        pendingListTeeth: [...this.pendingListTeeth],
+        queryFdi: this.queryFdi,
+        querySide: this.querySide,
+        queryMetric: this.queryMetric,
+      } : null;
+      const collector: UtteranceDslCollector | null = writes
+        ? { lines: [], patches: [], affectedTeeth: new Set<number>(), diagnostics: [], failed: false }
+        : null;
+      this.activeDslCollector = collector;
+      try {
+        for (const intent of intents) {
+          if (intent.type === 'PENDING_CORRECTION' && prevPendingCorrection && !writes) {
+            this.pendingCorrection = {
+              fdi: intent.fdi ?? prevPendingCorrection.fdi,
+              side: intent.side ?? prevPendingCorrection.side,
+              metric: intent.metric ?? prevPendingCorrection.metric,
+              fillAtCursor: intent.fillAtCursor ?? prevPendingCorrection.fillAtCursor,
+            };
+            continue;
+          }
+          const a = this.apply(intent);
+          if (a) answer = answer ? `${answer}；${a}` : a;
         }
-        const a = this.apply(intent);
-        if (a) answer = answer ? `${answer}；${a}` : a;
+      } finally {
+        this.activeDslCollector = null;
+      }
+      if (collector && preSnapshot) {
+        const compiledText = collector.lines.join('\n');
+        if (collector.failed) {
+          // Atomic rollback of entire utterance if DSL core rejects any op.
+          this.chart = preSnapshot.chart;
+          this.cursor = preSnapshot.cursor;
+          this.lastWrites = preSnapshot.lastWrites;
+          this.listMetric = preSnapshot.listMetric;
+          this.listPolarity = preSnapshot.listPolarity;
+          this.lastListFdi = preSnapshot.lastListFdi;
+          this.lastListSide = preSnapshot.lastListSide;
+          this.lastListSiteIndex = preSnapshot.lastListSiteIndex;
+          this.lastRun = preSnapshot.lastRun;
+          this.justWrapped = preSnapshot.justWrapped;
+          this.pendingToothList = preSnapshot.pendingToothList;
+          this.collectingListTeeth = preSnapshot.collectingListTeeth;
+          this.pendingListTeeth = preSnapshot.pendingListTeeth;
+          this.queryFdi = preSnapshot.queryFdi;
+          this.querySide = preSnapshot.querySide;
+          this.queryMetric = preSnapshot.queryMetric;
+          commitState = 'ROLLED_BACK';
+          eventDslText = compiledText || undefined;
+          eventDslDiagnostics = collector.diagnostics;
+          this.auditLog.push({
+            utteranceId: this.utteranceSeq,
+            timestamp: now,
+            kind: 'rejected',
+            dslSource: 'voice',
+            dslVersion: DSL_MAJOR_VERSION,
+            dslText: compiledText,
+            patchCount: 0,
+            affectedTeeth: [],
+            extensionsUsed: [],
+            diagnostics: collector.diagnostics,
+          });
+        } else {
+          this.undoStack.push({
+            chart: preSnapshot.chart,
+            cursor: preSnapshot.cursor,
+            label: text,
+            lastWrites: preSnapshot.lastWrites,
+            listMetric: preSnapshot.listMetric,
+            lastListFdi: preSnapshot.lastListFdi,
+            lastListSide: preSnapshot.lastListSide,
+            lastListSiteIndex: preSnapshot.lastListSiteIndex,
+            dslText: compiledText || undefined,
+            patches: clone(collector.patches),
+          });
+          this.redoStack = [];
+          if (compiledText) {
+            eventDslText = compiledText;
+            eventDslPatches = collector.patches;
+            if (collector.diagnostics.length) eventDslDiagnostics = collector.diagnostics;
+            this.auditLog.push({
+              utteranceId: this.utteranceSeq,
+              timestamp: now,
+              kind: 'apply',
+              dslSource: 'voice',
+              dslVersion: DSL_MAJOR_VERSION,
+              dslText: compiledText,
+              patchCount: collector.patches.length,
+              affectedTeeth: [...collector.affectedTeeth].sort((a, b) => a - b),
+              extensionsUsed: [],
+              ...(collector.diagnostics.length ? { diagnostics: collector.diagnostics } : {}),
+            });
+          }
+        }
       }
       if (answer) kind = 'QUERY_ANSWER';
     }
     if (this.state !== 'ACTIVE') this.lastActivityAt = null;
     return {
       schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
-      commitState: 'COMMITTED', kind, intents, answer, state: this.state,
+      commitState, kind, intents, answer, state: this.state,
       // 暂停/结束 disconnect cloud (stop quota burn, local wake watch only).
       connectionAction: prevState === 'ACTIVE' && this.state !== 'ACTIVE' ? 'disconnect' : 'none',
       pauseReason: (this.state as VoiceSessionState) === 'PAUSED' ? this.pauseReason : undefined,
       cursor: clone(this.cursor),
+      ...(eventDslText !== undefined ? { dslText: eventDslText } : {}),
+      ...(eventDslPatches !== undefined ? { dslPatches: eventDslPatches } : {}),
+      ...(eventDslDiagnostics !== undefined ? { dslDiagnostics: eventDslDiagnostics } : {}),
     };
   }
 }
