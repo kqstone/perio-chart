@@ -9,6 +9,7 @@
  * - 6B: Single-checkbox informed consent appended to `perio_mobile_dsl_ext_consents_v1`;
  *       version changes are surfaced explicitly without forcing re-consent.
  */
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { DslExtension, DslExtensionManifest } from '@kqstone/perio-chart/dsl';
 import {
   base64ToBytes,
@@ -93,11 +94,38 @@ export function installMobileExtensionBytes(
   return record;
 }
 
+/**
+ * Native download bypassing WebView CORS: GitHub Release assets redirect
+ * to a CDN without CORS headers, so plain fetch fails inside the APK
+ * while the same URL works in a browser. CapacitorHttp goes through the
+ * native stack (no CORS) and returns arraybuffer payloads as base64.
+ */
+async function nativeFetch(url: string): Promise<Response> {
+  const res = await CapacitorHttp.get({ url, responseType: 'arraybuffer' });
+  const bytes =
+    typeof res.data === 'string'
+      ? base64ToBytes(res.data)
+      : new Uint8Array(res.data as ArrayBuffer);
+  return {
+    ok: res.status >= 200 && res.status < 300,
+    status: res.status,
+    headers: { get: () => null },
+    body: null,
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  } as unknown as Response;
+}
+
 export async function installMobileExtensionFromUrls(
   urls: readonly string[],
   trustOptions: TrustOptions = {},
 ): Promise<MobileInstalledExtensionRecord> {
-  const { bytes } = await fetchWithFallback(urls);
+  const { bytes } = await fetchWithFallback(urls, {
+    timeoutMs: 60000,
+    fetchImpl: Capacitor.isNativePlatform()
+      ? (nativeFetch as typeof fetch)
+      : undefined,
+  });
   return installMobileExtensionBytes(bytes, trustOptions);
 }
 

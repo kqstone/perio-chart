@@ -331,7 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <label style={{ cursor: 'pointer' }}>
             <input
               type="file"
-              accept=".pdslx,application/zip"
+              accept="*/*"
               style={{ display: 'none' }}
               onChange={(e) => {
                 const file = e.target.files?.[0];
