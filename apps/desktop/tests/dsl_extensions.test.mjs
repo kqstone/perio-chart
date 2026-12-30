@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 
 import { openStore } from '../db/sqlite.mjs';
-import { createDesktopDslExtensionManager } from '../dslExtensions.mjs';
+import * as dslExtensions from '../dslExtensions.mjs';
+import { createDesktopDslExtensionManager, verifyPdslxBuffer } from '../dslExtensions.mjs';
 import { createIpcHandlers } from '../ipc.mjs';
 
 // Minimal ZIP writer using node:zlib (matches ZIP central directory format).
@@ -74,7 +75,7 @@ function crc32(buf) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function buildSignedPackage(privKey, keyId, { id = 'desk-ext-demo', version = '1.0.0', tamper = false } = {}) {
+function buildSignedPackage(privKey, keyId, { id = 'desk-ext-demo', version = '1.0.0', tamper = false, extraSigFields = {} } = {}) {
   const rules = Buffer.from(JSON.stringify({ schemaVersion: 1 }));
   const license = Buffer.from('MIT');
   const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -107,6 +108,7 @@ function buildSignedPackage(privKey, keyId, { id = 'desk-ext-demo', version = '1
       algorithm: 'Ed25519',
       signatureBase64: sigB64,
       signedAt: new Date().toISOString(),
+      ...extraSigFields,
     })
   );
   return makeZip({
@@ -229,4 +231,74 @@ test('Desktop DSL extensions: verification, local account isolation, rollback, a
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Desktop DSL extensions: Plan B single-key, rotation, revocation, custom keys, and strict signature schema', () => {
+  assert.equal('TRUSTED_EXTENSION_ROOT_PUBKEYS' in dslExtensions, false);
+
+  const keyA = generateKeyPairSync('ed25519');
+  const keyB = generateKeyPairSync('ed25519');
+  const orgKey = generateKeyPairSync('ed25519');
+  const pubB64 = (k) => k.publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64');
+
+  const trustedPubkeys = {
+    'release-2026-a': pubB64(keyA),
+    'release-2026-b': pubB64(keyB),
+  };
+
+  // Single-key official verification + concurrent keyIds for rotation
+  const pkgA = buildSignedPackage(keyA.privateKey, 'release-2026-a');
+  const resA = verifyPdslxBuffer(pkgA, { trustedPubkeys });
+  assert.equal(resA.trustLevel, 'official');
+  assert.equal(resA.signingKeyId, 'release-2026-a');
+
+  const pkgB = buildSignedPackage(keyB.privateKey, 'release-2026-b');
+  const resB = verifyPdslxBuffer(pkgB, { trustedPubkeys });
+  assert.equal(resB.trustLevel, 'official');
+  assert.equal(resB.signingKeyId, 'release-2026-b');
+
+  // Unknown keyId rejected
+  const pkgUnknown = buildSignedPackage(orgKey.privateKey, 'unknown-key');
+  assert.throws(
+    () => verifyPdslxBuffer(pkgUnknown, { trustedPubkeys }),
+    (err) => err.code === 'UNTRUSTED_KEY'
+  );
+
+  // Revoked keyId rejected even if trusted
+  assert.throws(
+    () => verifyPdslxBuffer(pkgA, { trustedPubkeys, revokedKeyIds: new Set(['release-2026-a']) }),
+    (err) => err.code === 'KEY_REVOKED'
+  );
+
+  // Custom org key verified as 'custom', rejected if revoked
+  const pkgOrg = buildSignedPackage(orgKey.privateKey, 'org-key-1');
+  const resOrg = verifyPdslxBuffer(pkgOrg, {
+    extraTrustedPubkeys: { 'org-key-1': pubB64(orgKey) },
+  });
+  assert.equal(resOrg.trustLevel, 'custom');
+  assert.throws(
+    () =>
+      verifyPdslxBuffer(pkgOrg, {
+        extraTrustedPubkeys: { 'org-key-1': pubB64(orgKey) },
+        revokedKeyIds: new Set(['org-key-1']),
+      }),
+    (err) => err.code === 'KEY_REVOKED'
+  );
+
+  // Legacy keyCert and unknown signature fields strictly rejected
+  const pkgKeyCert = buildSignedPackage(keyA.privateKey, 'release-2026-a', {
+    extraSigFields: { keyCert: { schemaVersion: 1 } },
+  });
+  assert.throws(
+    () => verifyPdslxBuffer(pkgKeyCert, { trustedPubkeys }),
+    (err) => err.code === 'INVALID_SIGNATURE' && /keyCert/.test(err.message)
+  );
+
+  const pkgExtraField = buildSignedPackage(keyA.privateKey, 'release-2026-a', {
+    extraSigFields: { unexpectedField: 'boom' },
+  });
+  assert.throws(
+    () => verifyPdslxBuffer(pkgExtraField, { trustedPubkeys }),
+    (err) => err.code === 'INVALID_SIGNATURE' && /unexpectedField/.test(err.message)
+  );
 });

@@ -18,7 +18,6 @@ import {
   type PdslxSignatureFile,
 } from '@kqstone/dsl-ext-runtime';
 import {
-  issueSubkeyCertificate,
   runWasmInNodeWorker,
   signAndBuildPdslx,
 } from '@kqstone/dsl-ext-runtime/node';
@@ -86,83 +85,53 @@ function patchFirstCentralEntryAsSymlink(zipBytes: Uint8Array): Uint8Array {
 }
 
 describe('dsl-ext-runtime: Ed25519 trust, revocation, and tamper resistance', () => {
-  it('verifies two-tier root -> subkey certificate chain as official', () => {
-    const root = generateEd25519Keypair();
-    const sub = generateEd25519Keypair();
-    const now = new Date('2026-06-01T00:00:00Z');
-    const cert = issueSubkeyCertificate({
-      rootKeyId: 'root-test',
-      rootPrivateKey: root.privateKey,
-      subKeyId: 'sub-2026',
-      subPublicKey: sub.publicKey,
-      notBefore: '2026-01-01T00:00:00Z',
-      notAfter: '2027-01-01T00:00:00Z',
-    });
+  it('verifies single-key official signatures and supports concurrent keyIds for rotation', () => {
+    const keyA = generateEd25519Keypair();
+    const keyB = generateEd25519Keypair();
+    const trust = {
+      trustedPubkeys: {
+        'release-2026-a': bytesToBase64(keyA.publicKey),
+        'release-2026-b': bytesToBase64(keyB.publicKey),
+      },
+    };
 
+    const archiveA = signAndBuildPdslx({
+      manifestTemplate: baseManifestTemplate(),
+      payloadFiles: defaultDeclFiles(),
+      keyId: 'release-2026-a',
+      privateKey: keyA.privateKey,
+    });
+    const verifiedA = verifyPdslxPackage(archiveA, trust);
+    expect(verifiedA.trustLevel).toBe('official');
+    expect(verifiedA.keyId).toBe('release-2026-a');
+    expect(verifiedA.packageSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const archiveB = signAndBuildPdslx({
+      manifestTemplate: baseManifestTemplate(),
+      payloadFiles: defaultDeclFiles(),
+      keyId: 'release-2026-b',
+      privateKey: keyB.privateKey,
+    });
+    const verifiedB = verifyPdslxPackage(archiveB, trust);
+    expect(verifiedB.trustLevel).toBe('official');
+    expect(verifiedB.keyId).toBe('release-2026-b');
+  });
+
+  it('rejects mismatched private key for a trusted keyId', () => {
+    const trusted = generateEd25519Keypair();
+    const attacker = generateEd25519Keypair();
     const archive = signAndBuildPdslx({
       manifestTemplate: baseManifestTemplate(),
       payloadFiles: defaultDeclFiles(),
-      keyId: 'sub-2026',
-      privateKey: sub.privateKey,
-      keyCert: cert,
+      keyId: 'release-2026',
+      privateKey: attacker.privateKey,
     });
 
-    const verified = verifyPdslxPackage(archive, {
-      trustedRootPubkeys: { 'root-test': bytesToBase64(root.publicKey) },
-      now,
-    });
-    expect(verified.trustLevel).toBe('official');
-    expect(verified.keyId).toBe('sub-2026');
-    expect(verified.packageSha256).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it('rejects expired subkey certificates and forged root signatures', () => {
-    const root = generateEd25519Keypair();
-    const fakeRoot = generateEd25519Keypair();
-    const sub = generateEd25519Keypair();
-    const expiredCert = issueSubkeyCertificate({
-      rootKeyId: 'root-test',
-      rootPrivateKey: root.privateKey,
-      subKeyId: 'sub-old',
-      subPublicKey: sub.publicKey,
-      notBefore: '2024-01-01T00:00:00Z',
-      notAfter: '2024-12-31T00:00:00Z',
-    });
-    const archiveExpired = signAndBuildPdslx({
-      manifestTemplate: baseManifestTemplate(),
-      payloadFiles: defaultDeclFiles(),
-      keyId: 'sub-old',
-      privateKey: sub.privateKey,
-      keyCert: expiredCert,
-    });
     expect(() =>
-      verifyPdslxPackage(archiveExpired, {
-        trustedRootPubkeys: { 'root-test': bytesToBase64(root.publicKey) },
-        now: new Date('2026-06-01T00:00:00Z'),
+      verifyPdslxPackage(archive, {
+        trustedPubkeys: { 'release-2026': bytesToBase64(trusted.publicKey) },
       }),
-    ).toThrow(/CERT_EXPIRED|expired/i);
-
-    const forgedCert = issueSubkeyCertificate({
-      rootKeyId: 'root-test',
-      rootPrivateKey: fakeRoot.privateKey,
-      subKeyId: 'sub-forged',
-      subPublicKey: sub.publicKey,
-      notBefore: '2026-01-01T00:00:00Z',
-      notAfter: '2027-01-01T00:00:00Z',
-    });
-    const archiveForged = signAndBuildPdslx({
-      manifestTemplate: baseManifestTemplate(),
-      payloadFiles: defaultDeclFiles(),
-      keyId: 'sub-forged',
-      privateKey: sub.privateKey,
-      keyCert: forgedCert,
-    });
-    expect(() =>
-      verifyPdslxPackage(archiveForged, {
-        trustedRootPubkeys: { 'root-test': bytesToBase64(root.publicKey) },
-        now: new Date('2026-06-01T00:00:00Z'),
-      }),
-    ).toThrow(/INVALID_SIGNATURE|failed/i);
+    ).toThrow(/INVALID_SIGNATURE|signature verification failed/i);
   });
 
   it('distinguishes custom org keys and rejects unknown or revoked keys', () => {
@@ -183,40 +152,75 @@ describe('dsl-ext-runtime: Ed25519 trust, revocation, and tamper resistance', ()
     });
     expect(customVerified.trustLevel).toBe('custom');
 
-    // Revoked key rejected even if present in trustedPubkeys
+    // Revoked key rejected even if present in trustedPubkeys or extraTrustedPubkeys
     expect(() =>
       verifyPdslxPackage(archive, {
         trustedPubkeys: { 'org-key-1': bytesToBase64(kp.publicKey) },
         revokedKeyIds: new Set(['org-key-1']),
       }),
     ).toThrow(/KEY_REVOKED|revoked/i);
-  });
-
-  it('rejects revoked rootKeyId in certificate chain', () => {
-    const root = generateEd25519Keypair();
-    const sub = generateEd25519Keypair();
-    const cert = issueSubkeyCertificate({
-      rootKeyId: 'root-compromised',
-      rootPrivateKey: root.privateKey,
-      subKeyId: 'sub-1',
-      subPublicKey: sub.publicKey,
-      notBefore: '2026-01-01T00:00:00Z',
-      notAfter: '2027-01-01T00:00:00Z',
-    });
-    const archive = signAndBuildPdslx({
-      manifestTemplate: baseManifestTemplate(),
-      payloadFiles: defaultDeclFiles(),
-      keyId: 'sub-1',
-      privateKey: sub.privateKey,
-      keyCert: cert,
-    });
     expect(() =>
       verifyPdslxPackage(archive, {
-        trustedRootPubkeys: { 'root-compromised': bytesToBase64(root.publicKey) },
-        revokedKeyIds: new Set(['root-compromised']),
-        now: new Date('2026-06-01T00:00:00Z'),
+        extraTrustedPubkeys: { 'org-key-1': bytesToBase64(kp.publicKey) },
+        revokedKeyIds: new Set(['org-key-1']),
       }),
-    ).toThrow(/revoked/i);
+    ).toThrow(/KEY_REVOKED|revoked/i);
+  });
+
+  it('rejects legacy keyCert and unknown fields in signature.sig and registry envelopes', () => {
+    const kp = generateEd25519Keypair();
+    const trust = { trustedPubkeys: { 'release-2026': bytesToBase64(kp.publicKey) } };
+    const files = defaultDeclFiles();
+    const manifestObj = {
+      ...baseManifestTemplate(),
+      files: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, sha256Hex(v)])),
+    };
+    const manifestBytes = utf8Encode(JSON.stringify(manifestObj));
+    const baseSig = {
+      keyId: 'release-2026',
+      algorithm: 'Ed25519',
+      signatureBase64: bytesToBase64(signEd25519(manifestBytes, kp.privateKey)),
+      signedAt: '2026-06-01T00:00:00Z',
+    };
+
+    const withKeyCertZip = buildPdslxArchive({
+      'manifest.json': manifestBytes,
+      'signature.sig': utf8Encode(JSON.stringify({ ...baseSig, keyCert: { schemaVersion: 1 } })),
+      ...files,
+    });
+    expect(() => verifyPdslxPackage(withKeyCertZip, trust)).toThrow(/Unexpected field\(s\).*keyCert/i);
+
+    const withUnknownFieldZip = buildPdslxArchive({
+      'manifest.json': manifestBytes,
+      'signature.sig': utf8Encode(JSON.stringify({ ...baseSig, extraFlag: true })),
+      ...files,
+    });
+    expect(() => verifyPdslxPackage(withUnknownFieldZip, trust)).toThrow(/Unexpected field\(s\).*extraFlag/i);
+
+    const missingSignedAtZip = buildPdslxArchive({
+      'manifest.json': manifestBytes,
+      'signature.sig': utf8Encode(JSON.stringify({
+        keyId: baseSig.keyId,
+        algorithm: baseSig.algorithm,
+        signatureBase64: baseSig.signatureBase64,
+      })),
+      ...files,
+    });
+    expect(() => verifyPdslxPackage(missingSignedAtZip, trust)).toThrow(/signedAt/i);
+
+    const regBytes = utf8Encode(JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: '2026-12-30T00:00:00Z',
+      extensions: [],
+    }));
+    const regSigWithCert = {
+      keyId: 'release-2026',
+      algorithm: 'Ed25519',
+      signatureBase64: bytesToBase64(signEd25519(regBytes, kp.privateKey)),
+      signedAt: '2026-12-30T00:00:00Z',
+      keyCert: { schemaVersion: 1 },
+    };
+    expect(() => verifySignedRegistry(regBytes, regSigWithCert, trust)).toThrow(/Unexpected field\(s\).*keyCert/i);
   });
 
   it('detects 1-byte tampering in payload, manifest, and docs', () => {

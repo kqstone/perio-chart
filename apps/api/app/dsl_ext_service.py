@@ -21,7 +21,6 @@ import re
 import stat
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +30,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from app.config import settings
 
-# TODO: inject production Ed25519 master root public key before release.
-TRUSTED_EXTENSION_ROOT_PUBKEYS: dict[str, str] = {}
-
-# TODO: inject production Ed25519 release subkey public keys before release.
+# Plan B (single CI Secret Ed25519): official release public keys (keyId -> pubkey).
+# Multiple keyIds may coexist during rotation transitions.
+# TODO: inject production Ed25519 public keys before release.
 TRUSTED_EXTENSION_PUBKEYS: dict[str, str] = {}
 
-# Revoked root or subkey IDs.
+# Revoked signing key IDs.
 REVOKED_EXTENSION_KEY_IDS: set[str] = set()
+
+ALLOWED_SIGNATURE_FIELDS = frozenset({"keyId", "algorithm", "signatureBase64", "signedAt"})
 
 CORE_HOST_VERSION = "2.0.0"
 HOST_EXT_API_VERSION = 1
@@ -205,87 +205,41 @@ def satisfies_semver_range(version: str, range_expr: str) -> bool:
     return True
 
 
-def _canonical_cert_message(cert: dict[str, Any]) -> bytes:
-    text = "\n".join(
-        [
-            "PERIO-DSL-EXT-CERT-V1",
-            f"keyId={cert['keyId']}",
-            f"rootKeyId={cert['rootKeyId']}",
-            f"algorithm={cert['algorithm']}",
-            f"publicKey={cert['publicKey']}",
-            f"notBefore={cert['notBefore']}",
-            f"notAfter={cert['notAfter']}",
-        ]
-    )
-    return text.encode("utf-8")
-
-
-def _parse_iso_utc(raw: str) -> datetime:
-    s = raw.strip()
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    dt = datetime.fromisoformat(s)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
 def _resolve_signing_key(
     sig: dict[str, Any],
     *,
     trusted_pubkeys: dict[str, str] | None = None,
-    trusted_root_pubkeys: dict[str, str] | None = None,
     extra_trusted_pubkeys: dict[str, str] | None = None,
     revoked_key_ids: set[str] | None = None,
-    now: datetime | None = None,
 ) -> tuple[Ed25519PublicKey, str]:
+    unknown_keys = sorted(set(sig.keys()) - ALLOWED_SIGNATURE_FIELDS)
+    if unknown_keys:
+        raise PdslxError(
+            "INVALID_SIGNATURE",
+            f"Unexpected field(s) in signature.sig: {', '.join(unknown_keys)}",
+        )
     key_id = sig.get("keyId")
     if not isinstance(key_id, str) or not key_id.strip():
         raise PdslxError("INVALID_SIGNATURE", "Missing signature keyId")
     if sig.get("algorithm") != "Ed25519":
         raise PdslxError("INVALID_SIGNATURE", "Unsupported signature algorithm")
+    sig_b64 = sig.get("signatureBase64")
+    if not isinstance(sig_b64, str) or not sig_b64.strip():
+        raise PdslxError("INVALID_SIGNATURE", "Missing signatureBase64")
+    signed_at = sig.get("signedAt")
+    if not isinstance(signed_at, str) or not signed_at.strip():
+        raise PdslxError("INVALID_SIGNATURE", "Missing signedAt")
 
     revoked = REVOKED_EXTENSION_KEY_IDS if revoked_key_ids is None else revoked_key_ids
     if key_id in revoked:
         raise PdslxError("KEY_REVOKED", f'Signing key "{key_id}" has been revoked')
 
-    roots = {**TRUSTED_EXTENSION_ROOT_PUBKEYS, **(trusted_root_pubkeys or {})}
     official = {**TRUSTED_EXTENSION_PUBKEYS, **(trusted_pubkeys or {})}
     custom = (
         parse_extra_pubkeys(settings.PERIO_EXTRA_EXT_PUBKEYS)
         if extra_trusted_pubkeys is None
         else extra_trusted_pubkeys
     )
-    cur_now = now or datetime.now(timezone.utc)
-
-    cert = sig.get("keyCert")
-    if cert is not None:
-        if not isinstance(cert, dict):
-            raise PdslxError("INVALID_CERT", "keyCert must be an object")
-        if cert.get("schemaVersion") != 1 or cert.get("algorithm") != "Ed25519":
-            raise PdslxError("INVALID_CERT", "Unsupported certificate format")
-        if cert.get("keyId") != key_id:
-            raise PdslxError("INVALID_CERT", "Certificate keyId mismatch")
-        root_key_id = cert.get("rootKeyId")
-        if not isinstance(root_key_id, str) or root_key_id in revoked:
-            raise PdslxError("KEY_REVOKED", "Certificate root key is missing or revoked")
-        try:
-            nb = _parse_iso_utc(str(cert["notBefore"]))
-            na = _parse_iso_utc(str(cert["notAfter"]))
-        except Exception as exc:
-            raise PdslxError("INVALID_CERT", "Invalid certificate validity timestamps") from exc
-        if cur_now < nb or cur_now > na:
-            raise PdslxError("CERT_EXPIRED", f'Subkey certificate "{key_id}" expired or not yet valid')
-        root_encoded = roots.get(root_key_id)
-        if not root_encoded:
-            raise PdslxError("UNTRUSTED_KEY", f'Unknown master root keyId "{root_key_id}"')
-        root_pub = _decode_pubkey(root_encoded)
-        try:
-            cert_sig = base64.b64decode(str(cert["rootSignatureBase64"]).strip(), validate=True)
-            root_pub.verify(cert_sig, _canonical_cert_message(cert))
-        except (InvalidSignature, ValueError, KeyError) as exc:
-            raise PdslxError("INVALID_SIGNATURE", "Subkey certificate root signature verification failed") from exc
-        return (_decode_pubkey(str(cert["publicKey"])), "official")
 
     if key_id in official:
         return (_decode_pubkey(official[key_id]), "official")
@@ -298,10 +252,8 @@ def verify_pdslx_bytes(
     archive_bytes: bytes,
     *,
     trusted_pubkeys: dict[str, str] | None = None,
-    trusted_root_pubkeys: dict[str, str] | None = None,
     extra_trusted_pubkeys: dict[str, str] | None = None,
     revoked_key_ids: set[str] | None = None,
-    now: datetime | None = None,
 ) -> VerifiedPdslx:
     if len(archive_bytes) > MAX_ARCHIVE_BYTES:
         raise PdslxError("ARCHIVE_TOO_LARGE", f"Package exceeds {MAX_ARCHIVE_BYTES} bytes limit")
@@ -373,10 +325,8 @@ def verify_pdslx_bytes(
     pub_key, trust_level = _resolve_signing_key(
         sig_obj,
         trusted_pubkeys=trusted_pubkeys,
-        trusted_root_pubkeys=trusted_root_pubkeys,
         extra_trusted_pubkeys=extra_trusted_pubkeys,
         revoked_key_ids=revoked_key_ids,
-        now=now,
     )
     try:
         raw_sig = base64.b64decode(str(sig_obj.get("signatureBase64", "")).strip(), validate=True)

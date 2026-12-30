@@ -9,7 +9,7 @@
  * - Built-in public key maps are intentionally empty until production Ed25519
  *   public keys are injected.
  * - Fail-closed ZIP bomb, path traversal, symlink, hash chain, revocation,
- *   certificate validity, and compatibility checks run BEFORE saving to disk.
+ *   signature schema, and compatibility checks run BEFORE saving to disk.
  * - Enable/consent state is strictly isolated per `local_user.id`.
  */
 import { createHash, createPublicKey, verify as edVerify } from 'node:crypto';
@@ -17,14 +17,20 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
-// TODO: inject production Ed25519 master root public key before release.
-export const TRUSTED_EXTENSION_ROOT_PUBKEYS = Object.freeze({});
-
-// TODO: inject production Ed25519 release subkey public keys before release.
+// Plan B (single CI Secret Ed25519): official release public keys (keyId -> pubkey).
+// Multiple keyIds may coexist during rotation transitions.
+// TODO: inject production Ed25519 public keys before release.
 export const TRUSTED_EXTENSION_PUBKEYS = Object.freeze({});
 
-// Revoked root or subkey IDs.
+// Revoked signing key IDs.
 export const REVOKED_EXTENSION_KEY_IDS = new Set([]);
+
+const ALLOWED_SIGNATURE_FIELDS = new Set([
+  'keyId',
+  'algorithm',
+  'signatureBase64',
+  'signedAt',
+]);
 
 export const PDSLX_LIMITS = Object.freeze({
   maxArchiveBytes: 2 * 1024 * 1024,
@@ -139,21 +145,6 @@ function satisfiesSemverRange(version, rangeExpr) {
   return true;
 }
 
-function canonicalCertMessage(cert) {
-  return Buffer.from(
-    [
-      'PERIO-DSL-EXT-CERT-V1',
-      `keyId=${cert.keyId}`,
-      `rootKeyId=${cert.rootKeyId}`,
-      `algorithm=${cert.algorithm}`,
-      `publicKey=${cert.publicKey}`,
-      `notBefore=${cert.notBefore}`,
-      `notAfter=${cert.notAfter}`,
-    ].join('\n'),
-    'utf8'
-  );
-}
-
 /** Parse and extract a ZIP buffer safely using node:zlib with strict bounds. */
 function extractSafeZip(buf) {
   if (buf.length > PDSLX_LIMITS.maxArchiveBytes) {
@@ -260,10 +251,8 @@ export function verifyPdslxBuffer(
   archiveInput,
   {
     trustedPubkeys = {},
-    trustedRootPubkeys = {},
     extraTrustedPubkeys = {},
     revokedKeyIds = REVOKED_EXTENSION_KEY_IDS,
-    now = new Date(),
   } = {}
 ) {
   const buf = Buffer.isBuffer(archiveInput) ? archiveInput : Buffer.from(archiveInput);
@@ -282,42 +271,30 @@ export function verifyPdslxBuffer(
   } catch {
     throw makeErr('INVALID_SIGNATURE', 'signature.sig is not valid UTF-8 JSON');
   }
-  if (!sig || typeof sig !== 'object' || sig.algorithm !== 'Ed25519' || typeof sig.keyId !== 'string') {
+  if (!sig || typeof sig !== 'object' || Array.isArray(sig)) {
     throw makeErr('INVALID_SIGNATURE', 'Invalid signature envelope');
+  }
+  const unknownKeys = Object.keys(sig).filter((k) => !ALLOWED_SIGNATURE_FIELDS.has(k)).sort();
+  if (unknownKeys.length > 0) {
+    throw makeErr('INVALID_SIGNATURE', `Unexpected field(s) in signature.sig: ${unknownKeys.join(', ')}`);
+  }
+  if (sig.algorithm !== 'Ed25519' || typeof sig.keyId !== 'string' || !sig.keyId.trim()) {
+    throw makeErr('INVALID_SIGNATURE', 'Invalid signature algorithm or keyId');
+  }
+  if (typeof sig.signatureBase64 !== 'string' || !sig.signatureBase64.trim()) {
+    throw makeErr('INVALID_SIGNATURE', 'Missing signatureBase64');
+  }
+  if (typeof sig.signedAt !== 'string' || !sig.signedAt.trim()) {
+    throw makeErr('INVALID_SIGNATURE', 'Missing signedAt');
   }
   if (revokedKeyIds.has(sig.keyId)) {
     throw makeErr('KEY_REVOKED', `Signing key "${sig.keyId}" has been revoked`);
   }
 
-  const allRoots = { ...TRUSTED_EXTENSION_ROOT_PUBKEYS, ...trustedRootPubkeys };
   const allOfficial = { ...TRUSTED_EXTENSION_PUBKEYS, ...trustedPubkeys };
   let pubKey;
   let trustLevel = 'official';
-  if (sig.keyCert) {
-    const cert = sig.keyCert;
-    if (cert.schemaVersion !== 1 || cert.algorithm !== 'Ed25519' || cert.keyId !== sig.keyId) {
-      throw makeErr('INVALID_CERT', 'Invalid subkey certificate');
-    }
-    if (revokedKeyIds.has(cert.rootKeyId)) {
-      throw makeErr('KEY_REVOKED', 'Certificate root key has been revoked');
-    }
-    const nb = Date.parse(cert.notBefore);
-    const na = Date.parse(cert.notAfter);
-    if (!Number.isFinite(nb) || !Number.isFinite(na) || now.getTime() < nb || now.getTime() > na) {
-      throw makeErr('CERT_EXPIRED', 'Subkey certificate expired or not yet valid');
-    }
-    const rootEncoded = allRoots[cert.rootKeyId];
-    if (!rootEncoded) {
-      throw makeErr('UNTRUSTED_KEY', `Unknown master root keyId "${cert.rootKeyId}"`);
-    }
-    const rootPub = decodePublicKey(rootEncoded);
-    const certSig = Buffer.from(String(cert.rootSignatureBase64 || ''), 'base64');
-    if (!edVerify(null, canonicalCertMessage(cert), rootPub, certSig)) {
-      throw makeErr('INVALID_SIGNATURE', 'Subkey certificate root signature verification failed');
-    }
-    pubKey = decodePublicKey(cert.publicKey);
-    trustLevel = 'official';
-  } else if (Object.prototype.hasOwnProperty.call(allOfficial, sig.keyId)) {
+  if (Object.prototype.hasOwnProperty.call(allOfficial, sig.keyId)) {
     pubKey = decodePublicKey(allOfficial[sig.keyId]);
     trustLevel = 'official';
   } else if (Object.prototype.hasOwnProperty.call(extraTrustedPubkeys, sig.keyId)) {

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Offline Ed25519 key management, signing, and verification CLI for `.pdslx`
- * PerioDSL extension packages and `extensions-registry.json`.
+ * Ed25519 key management, signing, and verification CLI for `.pdslx`
+ * PerioDSL extension packages and `extensions-registry.json` (Plan B).
  *
  * SECURITY:
  * - Never commit generated private keys into the repository.
- * - Store the master root private key offline (cold storage).
- * - Issue time-bounded subkey certificates (`issue-cert`) for release signing.
+ * - Production signing private key lives solely in CI Secrets
+ *   (`DSL_EXT_SIGNING_PRIVATE_KEY_B64` + `DSL_EXT_SIGNING_KEY_ID`).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -20,7 +20,6 @@ import {
   verifyPdslxPackage,
 } from '../packages/dsl-ext-runtime/dist/index.mjs';
 import {
-  issueSubkeyCertificate,
   signAndBuildPdslx,
 } from '../packages/dsl-ext-runtime/dist/node.mjs';
 
@@ -47,10 +46,9 @@ function parseArgs(argv) {
 function usage() {
   console.log(`Usage:
   node scripts/dsl-ext-keys.mjs keygen --key-id <id> [--out-dir <dir>]
-  node scripts/dsl-ext-keys.mjs issue-cert --root-key-id <id> --root-priv <file> --sub-key-id <id> --sub-pub <file> --days <n> --out <cert.json>
-  node scripts/dsl-ext-keys.mjs sign-pdslx --manifest <manifest.template.json> --files-dir <dir> --key-id <id> --priv <file> [--cert <cert.json>] --out <out.pdslx>
-  node scripts/dsl-ext-keys.mjs sign-registry --registry <extensions-registry.json> --key-id <id> --priv <file> [--cert <cert.json>] --out <extensions-registry.sig>
-  node scripts/dsl-ext-keys.mjs verify-pdslx --file <pkg.pdslx> --pubkey <keyId=base64OrHex> [--root-pubkey <rootId=base64OrHex>] [--revoke <keyId>]`);
+  node scripts/dsl-ext-keys.mjs sign-pdslx --manifest <manifest.template.json> --files-dir <dir> --key-id <id> --priv <file> --out <out.pdslx>
+  node scripts/dsl-ext-keys.mjs sign-registry --registry <extensions-registry.json> --key-id <id> --priv <file> --out <extensions-registry.sig>
+  node scripts/dsl-ext-keys.mjs verify-pdslx --file <pkg.pdslx> --pubkey <keyId=base64OrHex> [--revoke <keyId>]`);
 }
 
 function loadPrivateKey(filePath) {
@@ -62,15 +60,6 @@ function loadPrivateKey(filePath) {
     throw new Error(`Expected 32-byte raw Ed25519 private key seed, got ${bytes.length} bytes`);
   }
   return bytes;
-}
-
-function loadPublicKeyText(filePath) {
-  const raw = readFileSync(resolve(filePath), 'utf8').trim();
-  if (raw.startsWith('{')) {
-    const parsed = JSON.parse(raw);
-    return parsed.publicKeyBase64 || parsed.publicKeyHex;
-  }
-  return raw;
 }
 
 function main() {
@@ -112,41 +101,11 @@ function main() {
     return;
   }
 
-  if (cmd === 'issue-cert') {
-    const rootKeyId = String(args['root-key-id'] || '');
-    const subKeyId = String(args['sub-key-id'] || '');
-    const days = Number(args.days || 365);
-    const outPath = resolve(String(args.out || ''));
-    if (!rootKeyId || !subKeyId || !args['root-priv'] || !args['sub-pub'] || !args.out) {
-      throw new Error('Missing required arguments for issue-cert');
-    }
-    const rootPriv = loadPrivateKey(String(args['root-priv']));
-    const subPubText = loadPublicKeyText(String(args['sub-pub']));
-    const subPubBytes = /^[0-9a-fA-F]{64}$/.test(subPubText)
-      ? Uint8Array.from(Buffer.from(subPubText, 'hex'))
-      : base64ToBytes(subPubText);
-    const now = new Date();
-    const expiry = new Date(now.getTime() + days * 86400 * 1000);
-    const cert = issueSubkeyCertificate({
-      rootKeyId,
-      rootPrivateKey: rootPriv,
-      subKeyId,
-      subPublicKey: subPubBytes,
-      notBefore: now.toISOString(),
-      notAfter: expiry.toISOString(),
-    });
-    mkdirSync(dirname(outPath), { recursive: true });
-    writeFileSync(outPath, JSON.stringify(cert, null, 2) + '\n');
-    console.log(`Issued subkey certificate: ${outPath} (valid until ${cert.notAfter})`);
-    return;
-  }
-
   if (cmd === 'sign-pdslx') {
     const manifestTemplate = JSON.parse(readFileSync(resolve(String(args.manifest)), 'utf8'));
     const filesDir = resolve(String(args['files-dir']));
     const keyId = String(args['key-id']);
     const priv = loadPrivateKey(String(args.priv));
-    const cert = args.cert ? JSON.parse(readFileSync(resolve(String(args.cert)), 'utf8')) : undefined;
     const outPath = resolve(String(args.out));
     const payloadFiles = {};
     for (const rel of ['payload/module.wasm', 'payload/rules.json', 'docs/zh-CN.md', 'docs/en-US.md', 'LICENSE']) {
@@ -158,7 +117,6 @@ function main() {
       payloadFiles,
       keyId,
       privateKey: priv,
-      keyCert: cert,
     });
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, archive);
@@ -170,7 +128,6 @@ function main() {
     const regBytes = new Uint8Array(readFileSync(resolve(String(args.registry))));
     const keyId = String(args['key-id']);
     const priv = loadPrivateKey(String(args.priv));
-    const cert = args.cert ? JSON.parse(readFileSync(resolve(String(args.cert)), 'utf8')) : undefined;
     const outPath = resolve(String(args.out));
     const sig = signEd25519(regBytes, priv);
     const envelope = {
@@ -178,7 +135,6 @@ function main() {
       algorithm: 'Ed25519',
       signatureBase64: bytesToBase64(sig),
       signedAt: new Date().toISOString(),
-      ...(cert ? { keyCert: cert } : {}),
     };
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, JSON.stringify(envelope, null, 2) + '\n');
@@ -189,22 +145,15 @@ function main() {
   if (cmd === 'verify-pdslx') {
     const archive = new Uint8Array(readFileSync(resolve(String(args.file))));
     const trustedPubkeys = {};
-    const trustedRootPubkeys = {};
     const revokedKeyIds = new Set();
     if (args.pubkey) {
       const [id, val] = String(args.pubkey).split('=');
       if (!id || !val) throw new Error('--pubkey must be keyId=base64OrHex');
       trustedPubkeys[id] = val;
     }
-    if (args['root-pubkey']) {
-      const [id, val] = String(args['root-pubkey']).split('=');
-      if (!id || !val) throw new Error('--root-pubkey must be rootId=base64OrHex');
-      trustedRootPubkeys[id] = val;
-    }
     if (args.revoke) revokedKeyIds.add(String(args.revoke));
     const verified = verifyPdslxPackage(archive, {
       trustedPubkeys,
-      trustedRootPubkeys,
       revokedKeyIds,
     });
     console.log(

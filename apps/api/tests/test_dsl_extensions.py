@@ -29,6 +29,7 @@ def _build_signed_pdslx(
     version: str = "1.0.0",
     tamper_payload: bool = False,
     traversal_entry: bool = False,
+    extra_sig_fields: dict | None = None,
 ) -> bytes:
     rules_bytes = json.dumps({"schemaVersion": 1}).encode("utf-8")
     license_bytes = b"MIT License"
@@ -56,14 +57,15 @@ def _build_signed_pdslx(
     }
     manifest_bytes = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
     sig_b64 = base64.b64encode(priv.sign(manifest_bytes)).decode("ascii")
-    sig_bytes = json.dumps(
-        {
-            "keyId": key_id,
-            "algorithm": "Ed25519",
-            "signatureBase64": sig_b64,
-            "signedAt": datetime.now(timezone.utc).isoformat(),
-        }
-    ).encode("utf-8")
+    sig_payload = {
+        "keyId": key_id,
+        "algorithm": "Ed25519",
+        "signatureBase64": sig_b64,
+        "signedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    if extra_sig_fields:
+        sig_payload.update(extra_sig_fields)
+    sig_bytes = json.dumps(sig_payload).encode("utf-8")
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -297,3 +299,83 @@ async def test_dsl_extension_lifecycle_permissions_and_audit(client: AsyncClient
             await db.execute(text("SELECT COUNT(*) FROM dsl_extension_consents WHERE extension_id = 'test-api-ext'"))
         ).scalar_one()
         assert consent_count >= 2
+
+
+def test_dsl_extension_plan_b_signing_verification(monkeypatch):
+    """Plan B single-key verification, rotation coexistence, revocation, custom keys, and strict schema."""
+    assert not hasattr(dsl_ext_service, "TRUSTED_EXTENSION_ROOT_PUBKEYS")
+
+    def _gen_pair():
+        priv = Ed25519PrivateKey.generate()
+        pub_b64 = base64.b64encode(
+            priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        ).decode("ascii")
+        return priv, pub_b64
+
+    priv_a, pub_a = _gen_pair()
+    priv_b, pub_b = _gen_pair()
+    priv_org, pub_org = _gen_pair()
+
+    monkeypatch.setattr(
+        dsl_ext_service,
+        "TRUSTED_EXTENSION_PUBKEYS",
+        {"release-2026-a": pub_a, "release-2026-b": pub_b},
+    )
+    monkeypatch.setattr(dsl_ext_service, "REVOKED_EXTENSION_KEY_IDS", set())
+    monkeypatch.setattr(settings, "PERIO_EXTRA_EXT_PUBKEYS", json.dumps({"org-key-1": pub_org}))
+
+    # Single-key official + dual concurrent keyIds for rotation
+    pkg_a = _build_signed_pdslx(priv_a, key_id="release-2026-a")
+    verified_a = dsl_ext_service.verify_pdslx_bytes(pkg_a)
+    assert verified_a.trust_level == "official"
+    assert verified_a.signing_key_id == "release-2026-a"
+
+    pkg_b = _build_signed_pdslx(priv_b, key_id="release-2026-b")
+    verified_b = dsl_ext_service.verify_pdslx_bytes(pkg_b)
+    assert verified_b.trust_level == "official"
+    assert verified_b.signing_key_id == "release-2026-b"
+
+    # Unknown keyId rejected
+    pkg_unknown = _build_signed_pdslx(priv_org, key_id="unknown-key")
+    with pytest.raises(dsl_ext_service.PdslxError) as exc_unknown:
+        dsl_ext_service.verify_pdslx_bytes(pkg_unknown)
+    assert exc_unknown.value.code == "UNTRUSTED_KEY"
+
+    # Revoked official keyId rejected
+    monkeypatch.setattr(dsl_ext_service, "REVOKED_EXTENSION_KEY_IDS", {"release-2026-a"})
+    with pytest.raises(dsl_ext_service.PdslxError) as exc_revoked:
+        dsl_ext_service.verify_pdslx_bytes(pkg_a)
+    assert exc_revoked.value.code == "KEY_REVOKED"
+    monkeypatch.setattr(dsl_ext_service, "REVOKED_EXTENSION_KEY_IDS", set())
+
+    # Custom org key accepted as trust_level="custom", rejected if revoked
+    pkg_org = _build_signed_pdslx(priv_org, key_id="org-key-1")
+    verified_org = dsl_ext_service.verify_pdslx_bytes(pkg_org)
+    assert verified_org.trust_level == "custom"
+
+    monkeypatch.setattr(dsl_ext_service, "REVOKED_EXTENSION_KEY_IDS", {"org-key-1"})
+    with pytest.raises(dsl_ext_service.PdslxError) as exc_org_rev:
+        dsl_ext_service.verify_pdslx_bytes(pkg_org)
+    assert exc_org_rev.value.code == "KEY_REVOKED"
+    monkeypatch.setattr(dsl_ext_service, "REVOKED_EXTENSION_KEY_IDS", set())
+
+    # Legacy keyCert and unknown signature fields strictly rejected
+    pkg_key_cert = _build_signed_pdslx(
+        priv_a,
+        key_id="release-2026-a",
+        extra_sig_fields={"keyCert": {"schemaVersion": 1}},
+    )
+    with pytest.raises(dsl_ext_service.PdslxError) as exc_cert:
+        dsl_ext_service.verify_pdslx_bytes(pkg_key_cert)
+    assert exc_cert.value.code == "INVALID_SIGNATURE"
+    assert "keyCert" in exc_cert.value.message
+
+    pkg_extra_field = _build_signed_pdslx(
+        priv_a,
+        key_id="release-2026-a",
+        extra_sig_fields={"unexpectedField": "boom"},
+    )
+    with pytest.raises(dsl_ext_service.PdslxError) as exc_extra:
+        dsl_ext_service.verify_pdslx_bytes(pkg_extra_field)
+    assert exc_extra.value.code == "INVALID_SIGNATURE"
+    assert "unexpectedField" in exc_extra.value.message

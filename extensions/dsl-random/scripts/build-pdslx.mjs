@@ -6,7 +6,6 @@
  *   --ephemeral          Sign with a throwaway in-memory test keypair (local verification only).
  *   --key-id <id>        Signing key ID (required unless --ephemeral).
  *   --priv <file>        Path to Ed25519 private key file (base64 or keygen JSON).
- *   --cert <file>        Optional subkey certificate JSON.
  *   --out <file>         Output path (default: build/perio-dsl-random-<version>.pdslx).
  *   --skip-wasm          Reuse existing build/module.wasm.
  */
@@ -90,7 +89,6 @@ function main() {
   let keyId;
   let privateKey;
   let publicKeyForCheck;
-  let keyCert;
   if (args.ephemeral) {
     const kp = generateEd25519Keypair();
     keyId = 'ephemeral-local-test';
@@ -105,9 +103,6 @@ function main() {
     const raw = readFileSync(resolve(String(args.priv)), 'utf8').trim();
     const parsed = raw.startsWith('{') ? JSON.parse(raw) : null;
     privateKey = base64ToBytes(parsed ? parsed.privateKeyBase64 : raw);
-    if (args.cert) {
-      keyCert = JSON.parse(readFileSync(resolve(String(args.cert)), 'utf8'));
-    }
   }
 
   const archive = signAndBuildPdslx({
@@ -115,7 +110,6 @@ function main() {
     payloadFiles,
     keyId,
     privateKey,
-    keyCert,
   });
 
   const outPath = args.out

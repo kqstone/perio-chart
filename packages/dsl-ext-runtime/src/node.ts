@@ -10,10 +10,6 @@ import {
   utf8Encode,
 } from './crypto';
 import {
-  canonicalSubkeyCertMessage,
-  type SubkeyCertificate,
-} from './keys';
-import {
   buildPdslxArchive,
   type PdslxSignatureFile,
 } from './pdslx';
@@ -121,36 +117,11 @@ export function runWasmInNodeWorker(
   });
 }
 
-export function issueSubkeyCertificate(params: {
-  rootKeyId: string;
-  rootPrivateKey: Uint8Array;
-  subKeyId: string;
-  subPublicKey: Uint8Array;
-  notBefore: string;
-  notAfter: string;
-}): SubkeyCertificate {
-  const base = {
-    schemaVersion: 1 as const,
-    keyId: params.subKeyId,
-    rootKeyId: params.rootKeyId,
-    algorithm: 'Ed25519' as const,
-    publicKey: bytesToBase64(params.subPublicKey),
-    notBefore: params.notBefore,
-    notAfter: params.notAfter,
-  };
-  const sig = signEd25519(utf8Encode(canonicalSubkeyCertMessage(base)), params.rootPrivateKey);
-  return {
-    ...base,
-    rootSignatureBase64: bytesToBase64(sig),
-  };
-}
-
 export function signAndBuildPdslx(params: {
   manifestTemplate: Record<string, unknown>;
   payloadFiles: Readonly<Record<string, Uint8Array>>;
   keyId: string;
   privateKey: Uint8Array;
-  keyCert?: SubkeyCertificate;
   signedAt?: string;
 }): Uint8Array {
   const filesHashes: Record<string, string> = {};
@@ -168,7 +139,6 @@ export function signAndBuildPdslx(params: {
     algorithm: 'Ed25519',
     signatureBase64: bytesToBase64(sigBytes),
     signedAt: params.signedAt ?? new Date().toISOString(),
-    ...(params.keyCert ? { keyCert: params.keyCert } : {}),
   };
   const sigFileBytes = utf8Encode(JSON.stringify(sigEnvelope, null, 2));
 

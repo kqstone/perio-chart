@@ -8,8 +8,8 @@
  *   duplicates, and UNIX symlink mode bits.
  * - Zero unmanifested files: archive entries minus `manifest.json` &
  *   `signature.sig` must match `Object.keys(manifest.files)` 1:1.
- * - Ed25519 signature over raw `manifest.json` bytes with optional two-tier
- *   root -> subkey certificate chain validation and keyId revocation check.
+ * - Strict single-key Ed25519 signature over raw `manifest.json` bytes with
+ *   `signature.sig` field allowlist enforcement and `keyId` revocation check.
  */
 import { unzipSync, zipSync } from 'fflate';
 import type { DslExtensionManifest } from '@kqstone/perio-chart/dsl';
@@ -18,15 +18,11 @@ import {
   decodeEd25519PublicKey,
   sha256Hex,
   utf8Decode,
-  utf8Encode,
   verifyEd25519,
 } from './crypto';
 import {
   REVOKED_EXTENSION_KEY_IDS,
   TRUSTED_EXTENSION_PUBKEYS,
-  TRUSTED_EXTENSION_ROOT_PUBKEYS,
-  canonicalSubkeyCertMessage,
-  type SubkeyCertificate,
   type TrustOptions,
 } from './keys';
 import { validateManifest } from './version';
@@ -41,13 +37,18 @@ export const PDSLX_LIMITS = {
   maxEntries: 20,
 } as const;
 
+const ALLOWED_SIGNATURE_FIELDS = new Set([
+  'keyId',
+  'algorithm',
+  'signatureBase64',
+  'signedAt',
+]);
+
 export interface PdslxSignatureFile {
   readonly keyId: string;
   readonly algorithm: 'Ed25519';
   readonly signatureBase64: string;
   readonly signedAt: string;
-  /** Optional two-tier certificate signed by an offline master root key. */
-  readonly keyCert?: SubkeyCertificate;
 }
 
 export interface VerifiedPdslxPackage {
@@ -204,53 +205,9 @@ export function resolveTrustedSigningKey(
     throw new PdslxVerificationError('KEY_REVOKED', `Signing key "${sig.keyId}" has been revoked`);
   }
 
-  const officialRoots = { ...TRUSTED_EXTENSION_ROOT_PUBKEYS, ...(trust.trustedRootPubkeys ?? {}) };
   const officialKeys = { ...TRUSTED_EXTENSION_PUBKEYS, ...(trust.trustedPubkeys ?? {}) };
   const customKeys = trust.extraTrustedPubkeys ?? {};
-  const now = trust.now ?? new Date();
 
-  // Case 1: two-tier subkey certificate signed by a trusted master root key.
-  if (sig.keyCert) {
-    const cert = sig.keyCert;
-    if (cert.schemaVersion !== 1 || cert.algorithm !== 'Ed25519') {
-      throw new PdslxVerificationError('INVALID_CERT', 'Unsupported subkey certificate format');
-    }
-    if (cert.keyId !== sig.keyId) {
-      throw new PdslxVerificationError('INVALID_CERT', 'Subkey certificate keyId mismatch');
-    }
-    if (revoked.has(cert.rootKeyId) || revoked.has(cert.keyId)) {
-      throw new PdslxVerificationError('KEY_REVOKED', 'Certificate key or root key has been revoked');
-    }
-    const notBefore = Date.parse(cert.notBefore);
-    const notAfter = Date.parse(cert.notAfter);
-    if (!Number.isFinite(notBefore) || !Number.isFinite(notAfter)) {
-      throw new PdslxVerificationError('INVALID_CERT', 'Invalid certificate validity timestamps');
-    }
-    if (now.getTime() < notBefore || now.getTime() > notAfter) {
-      throw new PdslxVerificationError('CERT_EXPIRED', `Subkey certificate "${cert.keyId}" is expired or not yet valid`);
-    }
-    const rootEncoded = officialRoots[cert.rootKeyId];
-    if (!rootEncoded) {
-      throw new PdslxVerificationError('UNTRUSTED_KEY', `Unknown master root keyId "${cert.rootKeyId}"`);
-    }
-    const rootPub = decodeEd25519PublicKey(rootEncoded);
-    const certMsg = utf8Encode(canonicalSubkeyCertMessage({
-      schemaVersion: cert.schemaVersion,
-      keyId: cert.keyId,
-      rootKeyId: cert.rootKeyId,
-      algorithm: cert.algorithm,
-      publicKey: cert.publicKey,
-      notBefore: cert.notBefore,
-      notAfter: cert.notAfter,
-    }));
-    const certSig = base64ToBytes(cert.rootSignatureBase64);
-    if (!verifyEd25519(certMsg, certSig, rootPub)) {
-      throw new PdslxVerificationError('INVALID_SIGNATURE', 'Subkey certificate root signature verification failed');
-    }
-    return { publicKey: decodeEd25519PublicKey(cert.publicKey), trustLevel: 'official' };
-  }
-
-  // Case 2: direct trusted official subkey or self-hosted custom key.
   if (Object.prototype.hasOwnProperty.call(officialKeys, sig.keyId)) {
     return { publicKey: decodeEd25519PublicKey(officialKeys[sig.keyId]), trustLevel: 'official' };
   }
@@ -268,12 +225,22 @@ export function verifySignatureEnvelope(
   if (!sigRaw || typeof sigRaw !== 'object' || Array.isArray(sigRaw)) {
     throw new PdslxVerificationError('INVALID_SIGNATURE', 'signature.sig must be a JSON object');
   }
+  const unknownKeys = Object.keys(sigRaw).filter((k) => !ALLOWED_SIGNATURE_FIELDS.has(k)).sort();
+  if (unknownKeys.length > 0) {
+    throw new PdslxVerificationError(
+      'INVALID_SIGNATURE',
+      `Unexpected field(s) in signature.sig: ${unknownKeys.join(', ')}`,
+    );
+  }
   const s = sigRaw as PdslxSignatureFile;
   if (s.algorithm !== 'Ed25519' || typeof s.keyId !== 'string' || !s.keyId.trim()) {
     throw new PdslxVerificationError('INVALID_SIGNATURE', 'Invalid signature algorithm or keyId');
   }
   if (typeof s.signatureBase64 !== 'string' || !s.signatureBase64.trim()) {
     throw new PdslxVerificationError('INVALID_SIGNATURE', 'Missing signatureBase64');
+  }
+  if (typeof s.signedAt !== 'string' || !s.signedAt.trim()) {
+    throw new PdslxVerificationError('INVALID_SIGNATURE', 'Missing signedAt');
   }
   const { publicKey, trustLevel } = resolveTrustedSigningKey(s, trust);
   let sigBytes: Uint8Array;

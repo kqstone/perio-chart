@@ -1,9 +1,6 @@
 export {
   REVOKED_EXTENSION_KEY_IDS,
   TRUSTED_EXTENSION_PUBKEYS,
-  TRUSTED_EXTENSION_ROOT_PUBKEYS,
-  canonicalSubkeyCertMessage,
-  type SubkeyCertificate,
   type TrustOptions,
 } from './keys';
 
