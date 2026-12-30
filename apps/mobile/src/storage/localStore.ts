@@ -1,4 +1,11 @@
-import { buildChartData, createDefaultChartData, type ChartData } from '@kqstone/perio-chart';
+import {
+  DEFAULT_VOICE_TTS_CONFIG,
+  buildChartData,
+  createDefaultChartData,
+  normalizeVoiceTtsConfig,
+  type ChartData,
+  type VoiceTtsConfig,
+} from '@kqstone/perio-chart';
 
 export interface LlmConfig {
   presetId: string;
@@ -13,6 +20,7 @@ export interface LlmConfig {
 
 const CHART_STORAGE_KEY = 'perio_mobile_chart_v1';
 const CONFIG_STORAGE_KEY = 'perio_mobile_llm_config_v1';
+const VOICE_TTS_STORAGE_KEY = 'perio_mobile_voice_tts_v1';
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
   presetId: 'deepseek',
@@ -68,6 +76,25 @@ export function loadLlmConfig(): LlmConfig {
 export function saveLlmConfig(config: LlmConfig): void {
   try {
     localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore quota failures
+  }
+}
+
+export function loadVoiceTtsConfig(): VoiceTtsConfig {
+  try {
+    const raw = localStorage.getItem(VOICE_TTS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_VOICE_TTS_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<VoiceTtsConfig>;
+    return normalizeVoiceTtsConfig(parsed);
+  } catch {
+    return { ...DEFAULT_VOICE_TTS_CONFIG };
+  }
+}
+
+export function saveVoiceTtsConfig(config: VoiceTtsConfig): void {
+  try {
+    localStorage.setItem(VOICE_TTS_STORAGE_KEY, JSON.stringify(normalizeVoiceTtsConfig(config)));
   } catch {
     // Ignore quota failures
   }

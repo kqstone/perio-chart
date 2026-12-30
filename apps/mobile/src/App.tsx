@@ -11,13 +11,20 @@ import {
   ALL_PERIO_ITEMS,
   PerioChartBoard,
   VOICE_ACTIVITY_RMS_THRESHOLD,
+  VoiceEchoGate,
   VoicePreviewAligner,
   VoiceSessionEngine,
+  VoiceTtsDegradeNotice,
+  VoiceTtsScheduler,
+  buildVoiceTtsAnnouncement,
+  buildVoiceTtsSystemAlert,
   createDefaultChartData,
   normalizeVoiceTranscript,
   type ChartData,
   type ToothData,
   type ToothFieldValue,
+  type VoiceTtsAnnouncement,
+  type VoiceTtsConfig,
 } from '@kqstone/perio-chart';
 import '@kqstone/perio-chart/css';
 import './mobile.css';
@@ -25,6 +32,7 @@ import { AiEntryDrawer } from './components/AiEntryDrawer';
 import { QrExportModal } from './components/QrExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ZoomableBoard } from './components/ZoomableBoard';
+import { AndroidTts, type TtsStatusResult } from './native/androidTts';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
 import { generateAndApplyEntry } from './llm/applyVoiceEntry';
 import { clearPreviousRound } from './llm/entryContext';
@@ -32,8 +40,10 @@ import { normalizeVoiceText } from './llm/voiceNormalize';
 import {
   loadLlmConfig,
   loadStoredChart,
+  loadVoiceTtsConfig,
   saveLlmConfig,
   saveStoredChart,
+  saveVoiceTtsConfig,
   type LlmConfig,
 } from './storage/localStore';
 import {
@@ -90,6 +100,16 @@ function MobileWorkspace() {
   const [chartData, setChartData] = useState<ChartData>(() => loadStoredChart());
   const [undoSnapshot, setUndoSnapshot] = useState<ChartData | null>(null);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() => loadLlmConfig());
+  const [ttsConfig, setTtsConfig] = useState<VoiceTtsConfig>(() => loadVoiceTtsConfig());
+  const [ttsStatus, setTtsStatus] = useState<TtsStatusResult>({
+    nativeSupported: false,
+    initialized: false,
+    available: false,
+    zhSupported: false,
+    speaking: false,
+    reason: '',
+  });
+  const [ttsSpeaking, setTtsSpeaking] = useState(false);
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInitialText, setAiInitialText] = useState('');
@@ -133,6 +153,13 @@ function MobileWorkspace() {
   chartDataRef.current = chartData;
   const alignerRef = useRef(new VoicePreviewAligner());
   const fallbackSeqRef = useRef(0);
+  const ttsConfigRef = useRef(ttsConfig);
+  ttsConfigRef.current = ttsConfig;
+  const ttsStatusRef = useRef(ttsStatus);
+  ttsStatusRef.current = ttsStatus;
+  const ttsSchedulerRef = useRef(new VoiceTtsScheduler());
+  const echoGateRef = useRef(new VoiceEchoGate(ttsConfig.tailGuardMs));
+  const degradeNoticeRef = useRef(new VoiceTtsDegradeNotice());
   const [partialText, setPartialText] = useState('');
   const [volumeLevel, setVolumeLevel] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -161,9 +188,115 @@ function MobileWorkspace() {
     }
   }, []);
 
+  const refreshTtsStatus = useCallback(async () => {
+    if (!IS_VOICE_APP) return;
+    try {
+      const next = await AndroidTts.getStatus();
+      setTtsStatus(next);
+    } catch {
+      // Ignore outside native shell
+    }
+  }, []);
+
+  const notifyTtsDegradedOnce = useCallback(
+    (reason: string) => {
+      if (!IS_VOICE_APP || !ttsConfigRef.current.enabled) return;
+      const notice = degradeNoticeRef.current.consume(reason);
+      if (!notice) return;
+      message.warning(notice);
+      setConvStatus(notice);
+    },
+    [message],
+  );
+
+  const speakAnnouncement = useCallback(
+    (announcement: VoiceTtsAnnouncement | null) => {
+      if (!IS_VOICE_APP || !announcement) return;
+      const cfg = ttsConfigRef.current;
+      if (!cfg.enabled) return;
+      const status = ttsStatusRef.current;
+      if (status.initialized && (!status.available || !status.zhSupported)) {
+        notifyTtsDegradedOnce(status.reason);
+        return;
+      }
+      const decision = ttsSchedulerRef.current.schedule(announcement, cfg.enabled, Date.now());
+      if (decision.action !== 'speak') return;
+
+      const { utteranceId, flush } = decision;
+      echoGateRef.current.setTailGuardMs(cfg.tailGuardMs);
+      echoGateRef.current.onSpeakStart(utteranceId, Date.now());
+      setTtsSpeaking(true);
+
+      void AndroidTts.speak({
+        text: decision.announcement.text,
+        rate: cfg.rate,
+        volume: cfg.volume,
+        tailGuardMs: cfg.tailGuardMs,
+        utteranceId,
+        queueMode: flush ? 'flush' : 'add',
+      })
+        .then((res) => {
+          if (!res.spoken) {
+            echoGateRef.current.onSpeakEnd(utteranceId, Date.now());
+            ttsSchedulerRef.current.onSpeakEnd(utteranceId);
+            setTtsSpeaking(false);
+            if (res.reason) notifyTtsDegradedOnce(res.reason);
+          }
+        })
+        .catch(() => {
+          echoGateRef.current.onSpeakEnd(utteranceId, Date.now());
+          ttsSchedulerRef.current.onSpeakEnd(utteranceId);
+          setTtsSpeaking(false);
+          notifyTtsDegradedOnce('系统语音插件不可用');
+        });
+    },
+    [notifyTtsDegradedOnce],
+  );
+
+  const handleSaveTtsConfig = useCallback(
+    (next: VoiceTtsConfig) => {
+      setTtsConfig(next);
+      ttsConfigRef.current = next;
+      echoGateRef.current.setTailGuardMs(next.tailGuardMs);
+      degradeNoticeRef.current.reset();
+      saveVoiceTtsConfig(next);
+      if (!next.enabled) {
+        void AndroidTts.stop().catch(() => undefined);
+        echoGateRef.current.reset();
+        ttsSchedulerRef.current.reset();
+        setTtsSpeaking(false);
+      } else {
+        void refreshTtsStatus();
+      }
+    },
+    [refreshTtsStatus],
+  );
+
   useEffect(() => {
     void refreshAsrStatus();
-  }, [refreshAsrStatus]);
+    if (IS_VOICE_APP) void refreshTtsStatus();
+  }, [refreshAsrStatus, refreshTtsStatus]);
+
+  // Sync TTS native playback lifecycle to JS anti-echo gate & scheduler.
+  useEffect(() => {
+    if (!IS_VOICE_APP) return;
+    const handles: Array<Promise<{ remove: () => Promise<void> }>> = [
+      AndroidTts.addListener('speakStart', (ev) => {
+        echoGateRef.current.onSpeakStart(ev.utteranceId, Date.now());
+        setTtsSpeaking(true);
+      }),
+      AndroidTts.addListener('speakEnd', (ev) => {
+        echoGateRef.current.onSpeakEnd(ev.utteranceId, Date.now());
+        ttsSchedulerRef.current.onSpeakEnd(ev.utteranceId);
+        setTtsSpeaking(false);
+      }),
+    ];
+    return () => {
+      handles.forEach((p) => {
+        void p.then((h) => h.remove());
+      });
+    };
+  }, []);
 
   useEffect(() => {
     saveStoredChart(chartData);
@@ -179,6 +312,7 @@ function MobileWorkspace() {
 
   /** Back to standby: cloud disconnects, local wake watch continues. */
   const toStandby = useCallback(async () => {
+    const prevState = convStateRef.current;
     convEngineRef.current?.standby();
     alignerRef.current.reset();
     setConvState('standby');
@@ -186,7 +320,16 @@ function MobileWorkspace() {
     setVoiceCursorFdi(null);
     setConvStatus(standbyStatus());
     await SherpaAsr.pauseDictation().catch(() => undefined);
-  }, [standbyStatus]);
+    if (IS_VOICE_APP && prevState !== 'off' && prevState !== 'standby') {
+      speakAnnouncement({
+        text: '已结束录入',
+        priority: 'high',
+        category: 'state',
+        interrupt: true,
+        coalesceKey: 'state',
+      });
+    }
+  }, [standbyStatus, speakAnnouncement]);
 
   useEffect(() => {
     convOnRef.current = convOn;
@@ -215,10 +358,13 @@ function MobileWorkspace() {
             setConvStatus(AUTO_PAUSED_NO_MODEL_STATUS);
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          speakAnnouncement(buildVoiceTtsAnnouncement({ event, prevState: 'ACTIVE' }));
+        });
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [convState]);
+  }, [convState, speakAnnouncement]);
 
   // Pause & disconnect cloud when the app goes to background so quota is
   // never burned silently while the user is away.
@@ -226,6 +372,10 @@ function MobileWorkspace() {
     if (!IS_VOICE_APP) return;
     const onVisibilityChange = () => {
       if (!document.hidden || convStateRef.current !== 'active') return;
+      void AndroidTts.stop().catch(() => undefined);
+      echoGateRef.current.reset();
+      ttsSchedulerRef.current.reset();
+      setTtsSpeaking(false);
       convEngineRef.current?.autoPause();
       alignerRef.current.reset();
       setConvState('paused');
@@ -387,6 +537,7 @@ function MobileWorkspace() {
       convEngineRef.current = new VoiceSessionEngine(chartDataRef.current);
       fallbackSeqRef.current = 0;
     }
+    const prevEngineState = convStateRef.current === 'paused' ? 'PAUSED' : 'STANDBY';
     alignerRef.current.reset();
     convEngineRef.current.activate();
     setConvState('active');
@@ -394,12 +545,40 @@ function MobileWorkspace() {
     setConvStatus('录入中 · 直接报数，说「暂停」可暂停（暂停即断开云端，30秒无录入自动暂停）');
     try {
       await SherpaAsr.resumeDictation();
+      if (IS_VOICE_APP) {
+        const cursor = convEngineRef.current.cursor;
+        speakAnnouncement(
+          buildVoiceTtsAnnouncement({
+            event: {
+              schemaVersion: 1,
+              sessionId: convEngineRef.current.sessionId,
+              utteranceId: 0,
+              revision: 1,
+              commitState: 'COMMITTED',
+              kind: 'STATE',
+              intents: [{ type: prevEngineState === 'PAUSED' ? 'RESUME' : 'WAKE' }],
+              state: 'ACTIVE',
+              connectionAction: 'connect',
+              cursor,
+            },
+            prevState: prevEngineState,
+            toothStyle: ttsConfigRef.current.toothStyle,
+          }),
+        );
+      }
     } catch (err) {
       setConvState('standby');
       setConvStatus(standbyStatus());
       message.error(err instanceof Error ? err.message : '启动语音对话失败');
     }
-  }, [asrStatus.cloudKeySet, asrStatus.modelReady, asrStatus.nativeSupported, message, standbyStatus]);
+  }, [
+    asrStatus.cloudKeySet,
+    asrStatus.modelReady,
+    asrStatus.nativeSupported,
+    message,
+    standbyStatus,
+    speakAnnouncement,
+  ]);
 
   const toggleConversation = async () => {
     if (convStateRef.current === 'active') {
@@ -529,6 +708,11 @@ function MobileWorkspace() {
     const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
     handles.push(
       SherpaAsr.addListener('volumeLevel', (ev) => {
+        // Half-duplex JS second line of defense: echo energy must never reset
+        // the 30s auto-pause timer.
+        if (IS_VOICE_APP && echoGateRef.current.shouldDropAsr(Date.now())) {
+          return;
+        }
         // Speech-level RMS = effective audio input: reset the auto-pause
         // idle timer (primary signal; low ambient noise below the native
         // VAD threshold does not reset).
@@ -553,6 +737,9 @@ function MobileWorkspace() {
         }
       }),
       SherpaAsr.addListener('partialResult', (ev) => {
+        if (IS_VOICE_APP && echoGateRef.current.shouldDropAsr(Date.now())) {
+          return;
+        }
         // Display calibrated text; the engine still receives the raw ASR
         // transcript and calibrates internally for parsing.
         if (voiceSessionRef.current?.recording) setPartialText(normalizeVoiceTranscript(ev.text));
@@ -569,11 +756,19 @@ function MobileWorkspace() {
         }
       }),
       SherpaAsr.addListener('segmentResult', (ev) => {
+        if (IS_VOICE_APP && echoGateRef.current.shouldDropAsr(Date.now())) {
+          return;
+        }
         const engine = convEngineRef.current;
         if (convStateRef.current !== 'active' || !engine || !ev.text.trim()) return;
         // Idempotent per segment seq.
         const seq = ev.seq ?? ++fallbackSeqRef.current;
         if (!alignerRef.current.commit(seq)) return;
+        const prevCursor = { ...engine.cursor };
+        const prevState = engine.state;
+        const prevLastWrite = engine.lastWrite;
+        const prevCanUndo = engine.canUndo;
+        const prevCanRedo = engine.canRedo;
         const event = engine.feedFinal(ev.text);
         // Keep later segments' previews, replayed on the new committed state.
         const pending = alignerRef.current.pendingPreviews();
@@ -611,14 +806,18 @@ function MobileWorkspace() {
               ? (calibrated ? `${cursorSummary} · ${calibrated}` : `${stateLabel} · ${cursorSummary}`)
               : stateLabel),
         );
-        const speak =
-          event.answer ?? (event.intents.some((i) => i.type === 'WAKE') ? '在' : undefined);
-        if (speak && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(speak));
-        }
+        const announcement = buildVoiceTtsAnnouncement({
+          event,
+          prevCursor,
+          prevState,
+          correctedTarget: prevLastWrite,
+          historyApplied: event.intents.some((i) => i.type === 'UNDO')
+            ? prevCanUndo
+            : prevCanRedo,
+          toothStyle: ttsConfigRef.current.toothStyle,
+        });
         // 暂停/结束：disconnect cloud immediately (stop quota burn) and
-        // switch native audio to local wake watch.
+        // switch native audio to local wake watch BEFORE speaking.
         if (event.connectionAction === 'disconnect') {
           void SherpaAsr.pauseDictation()
             .then((res) => {
@@ -630,24 +829,27 @@ function MobileWorkspace() {
                 );
               }
             })
-            .catch(() => undefined);
+            .catch(() => undefined)
+            .finally(() => {
+              speakAnnouncement(announcement);
+            });
+        } else {
+          speakAnnouncement(announcement);
         }
       }),
       SherpaAsr.addListener('wakeDetected', (ev) => {
+        if (IS_VOICE_APP && echoGateRef.current.shouldDropAsr(Date.now())) {
+          return;
+        }
         // Local model heard 小周小周 (standby/paused) or 小周继续 (paused):
         // equivalent to pressing the button — reconnect cloud, dictate.
+        // enterDictation() handles the wake/resume TTS announcement once.
         const state = convStateRef.current;
         if (state === 'standby' && ev.kind === 'wake') {
           void enterDictation();
         } else if (state === 'paused') {
           convEngineRef.current?.feedFinal(ev.kind === 'wake' ? '小周小周' : '小周继续');
           void enterDictation();
-        }
-        if ((state === 'standby' && ev.kind === 'wake') || state === 'paused') {
-          if ('speechSynthesis' in window) {
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(new SpeechSynthesisUtterance('在'));
-          }
         }
       }),
       SherpaAsr.addListener('autoPaused', (ev) => {
@@ -658,11 +860,13 @@ function MobileWorkspace() {
         // engine.autoPause() returns null and this is a no-op.
         const engine = convEngineRef.current;
         if (!engine || convStateRef.current !== 'active') return;
-        if (!engine.autoPause()) return;
+        const autoEvent = engine.autoPause();
+        if (!autoEvent) return;
         alignerRef.current.reset();
         setConvState('paused');
         setPreviewChart(null);
         setConvStatus(ev.wakeWatchAvailable ? AUTO_PAUSED_STATUS : AUTO_PAUSED_NO_MODEL_STATUS);
+        speakAnnouncement(buildVoiceTtsAnnouncement({ event: autoEvent, prevState: 'ACTIVE' }));
       }),
       SherpaAsr.addListener('finalResult', (ev) => {
         const session = voiceSessionRef.current;
@@ -681,14 +885,20 @@ function MobileWorkspace() {
         if (voiceSessionRef.current?.recording || convOnRef.current) {
           message.error(ev.message || '语音识别出错');
         }
-        if (convOnRef.current) setConvStatus(ev.message || '语音识别出错');
+        if (convOnRef.current) {
+          setConvStatus(ev.message || '语音识别出错');
+          speakAnnouncement(buildVoiceTtsSystemAlert('asr_error', ev.message));
+        }
       }),
       SherpaAsr.addListener('modeChange', (ev) => {
         setAsrMode(ev.mode);
         if (ev.mode === 'local' && (convOnRef.current || voiceSessionRef.current?.recording)) {
           // Cloud failure fallback must be visible, never silent.
           message.warning(ev.message);
-          if (convOnRef.current) setConvStatus(`本地模式 · ${ev.message}`);
+          if (convOnRef.current) {
+            setConvStatus(`本地模式 · ${ev.message}`);
+            speakAnnouncement(buildVoiceTtsSystemAlert('cloud_fallback', ev.message));
+          }
         }
       }),
     );
@@ -697,7 +907,7 @@ function MobileWorkspace() {
         void p.then((h) => h.remove());
       });
     };
-  }, [message, enterDictation]);
+  }, [message, enterDictation, speakAnnouncement]);
 
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (voicePhase !== 'idle') return;
@@ -824,6 +1034,7 @@ function MobileWorkspace() {
 
       {IS_VOICE_APP && (
         <div className={`mobile-conv-bar${convOn ? ' on' : ''}`}>
+          {ttsSpeaking ? '播报中 · ' : ''}
           {convState === 'active'
             ? `${asrMode === 'cloud' ? '云端' : '本地'} · ${convStatus}`
             : convStatus}
@@ -916,6 +1127,11 @@ function MobileWorkspace() {
         asrStatus={asrStatus}
         onRefreshAsrStatus={refreshAsrStatus}
         onExtensionsChanged={refreshExtensions}
+        isVoiceApp={IS_VOICE_APP}
+        ttsConfig={ttsConfig}
+        onSaveTtsConfig={handleSaveTtsConfig}
+        ttsStatus={ttsStatus}
+        onRefreshTtsStatus={refreshTtsStatus}
       />
     </div>
   );

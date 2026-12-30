@@ -9,7 +9,9 @@ import {
   Modal,
   Progress,
   Select,
+  Slider,
   Space,
+  Switch,
   Tag,
   Typography,
   message,
@@ -27,7 +29,9 @@ import {
   buildExtensionConsentCopy,
   computeConsentTextSha256,
 } from '@kqstone/dsl-ext-runtime';
+import type { VoiceTtsConfig } from '@kqstone/perio-chart';
 import { LLM_PRESETS, testLlmConnection } from '../llm/llmClient';
+import { AndroidTts, type TtsStatusResult } from '../native/androidTts';
 import {
   SherpaAsr,
   isNativeAndroid,
@@ -55,6 +59,12 @@ interface SettingsModalProps {
   asrStatus: AsrStatusResult;
   onRefreshAsrStatus: () => Promise<void>;
   onExtensionsChanged?: () => void;
+  /** Standalone voice package only: renders offline Android TTS settings. */
+  isVoiceApp?: boolean;
+  ttsConfig?: VoiceTtsConfig;
+  onSaveTtsConfig?: (next: VoiceTtsConfig) => void;
+  ttsStatus?: TtsStatusResult;
+  onRefreshTtsStatus?: () => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -65,8 +75,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   asrStatus,
   onRefreshAsrStatus,
   onExtensionsChanged,
+  isVoiceApp = false,
+  ttsConfig,
+  onSaveTtsConfig,
+  ttsStatus,
+  onRefreshTtsStatus,
 }) => {
   const [draft, setDraft] = useState<LlmConfig>(config);
+  const [ttsDraft, setTtsDraft] = useState<VoiceTtsConfig | undefined>(ttsConfig);
+  const [testingTts, setTestingTts] = useState(false);
   const [testing, setTesting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [cloudKeyDraft, setCloudKeyDraft] = useState('');
@@ -93,11 +110,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (open) {
       setDraft(config);
+      setTtsDraft(ttsConfig);
       setCloudKeyDraft('');
       setExtensions(listMobileExtensions());
       void onRefreshAsrStatus();
+      if (isVoiceApp) void onRefreshTtsStatus?.();
     }
-  }, [open, config, onRefreshAsrStatus]);
+  }, [open, config, ttsConfig, isVoiceApp, onRefreshAsrStatus, onRefreshTtsStatus]);
 
   useEffect(() => {
     if (!open || !isNativeAndroid()) return;
@@ -202,6 +221,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSave = async () => {
     onSaveConfig(draft);
+    if (isVoiceApp && ttsDraft) {
+      onSaveTtsConfig?.(ttsDraft);
+    }
     // Bailian key: only overwrite when the user typed a new one; it is stored
     // on-device by the native plugin and never shown back.
     if (cloudKeyDraft.trim() && isNativeAndroid()) {
@@ -215,6 +237,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     message.success('设置已保存');
     onClose();
+  };
+
+  const handleTestTts = async () => {
+    if (!ttsDraft) return;
+    setTestingTts(true);
+    try {
+      const res = await AndroidTts.speak({
+        text: '右上六，探诊深度，颊侧',
+        rate: ttsDraft.rate,
+        volume: ttsDraft.volume,
+        tailGuardMs: ttsDraft.tailGuardMs,
+        queueMode: 'flush',
+      });
+      if (!res.spoken) {
+        message.warning(res.reason || '当前无法播报，已静默降级');
+      }
+      if (onRefreshTtsStatus) void onRefreshTtsStatus();
+    } catch {
+      message.warning('当前无法播报，已静默降级');
+    } finally {
+      setTestingTts(false);
+    }
   };
 
   const handleClearCloudKey = async () => {
@@ -310,6 +354,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ) : null}
 
         <Divider style={{ margin: '4px 0' }} />
+
+        {isVoiceApp && ttsDraft ? (
+          <>
+            <Flex align="center" justify="space-between">
+              <Space>
+                <SoundOutlined />
+                <Text strong>语音播报（本机离线 TTS）</Text>
+              </Space>
+              {!ttsStatus?.nativeSupported ? (
+                <Tag color="default">仅 Android 支持</Tag>
+              ) : ttsStatus.available && ttsStatus.zhSupported ? (
+                <Tag color="green" icon={<CheckCircleOutlined />}>
+                  中文语音就绪
+                </Tag>
+              ) : (
+                <Tag color="orange">未安装中文语音包</Tag>
+              )}
+            </Flex>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              仅使用 Android 系统本地语音合成播报当前牙位、切换提示、纠错确认、查询结果与状态；文本不上传云端、不接后端。播报期间自动屏蔽麦克风输入与唤醒检测以防回声。
+            </Text>
+            {ttsStatus?.nativeSupported && ttsStatus.initialized && !ttsStatus.zhSupported ? (
+              <Alert
+                type="warning"
+                showIcon
+                title={
+                  ttsStatus.reason
+                    ? `${ttsStatus.reason}。请在系统设置 → 文字转语音输出中安装中文语音包；当前将静默降级为纯文字状态栏提示，不阻塞录入。`
+                    : '未检测到可用中文语音包。请在系统设置 → 文字转语音输出中安装中文语音包；当前将静默降级为纯文字状态栏提示，不阻塞录入。'
+                }
+              />
+            ) : null}
+            <Flex align="center" justify="space-between">
+              <Text>开启语音播报</Text>
+              <Switch
+                checked={ttsDraft.enabled}
+                onChange={(checked) => setTtsDraft((prev) => (prev ? { ...prev, enabled: checked } : prev))}
+              />
+            </Flex>
+            <Flex vertical gap={2}>
+              <Flex justify="space-between">
+                <Text style={{ fontSize: 12 }}>语速</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {ttsDraft.rate.toFixed(2)}x
+                </Text>
+              </Flex>
+              <Slider
+                min={0.8}
+                max={1.6}
+                step={0.05}
+                value={ttsDraft.rate}
+                disabled={!ttsDraft.enabled}
+                onChange={(value) =>
+                  setTtsDraft((prev) => (prev ? { ...prev, rate: Number(value) } : prev))
+                }
+              />
+            </Flex>
+            <Flex vertical gap={2}>
+              <Flex justify="space-between">
+                <Text style={{ fontSize: 12 }}>音量</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {Math.round(ttsDraft.volume * 100)}%
+                </Text>
+              </Flex>
+              <Slider
+                min={0.2}
+                max={1.0}
+                step={0.1}
+                value={ttsDraft.volume}
+                disabled={!ttsDraft.enabled}
+                onChange={(value) =>
+                  setTtsDraft((prev) => (prev ? { ...prev, volume: Number(value) } : prev))
+                }
+              />
+            </Flex>
+            <Button
+              icon={<SoundOutlined />}
+              loading={testingTts}
+              disabled={!ttsDraft.enabled}
+              onClick={() => void handleTestTts()}
+            >
+              试听播报
+            </Button>
+            <Divider style={{ margin: '4px 0' }} />
+          </>
+        ) : null}
 
         <Flex align="center" justify="space-between">
           <Space>

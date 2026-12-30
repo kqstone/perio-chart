@@ -1290,6 +1290,22 @@ export class VoiceSessionEngine {
     return this.auditLog;
   }
 
+  /** Read-only copy of the most recently written site (for TTS correction readback). */
+  get lastWrite(): { fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric } | undefined {
+    const last = this.lastWrites[this.lastWrites.length - 1];
+    return last ? { ...last } : undefined;
+  }
+
+  /** Whether an undo transaction is currently available (read-only). */
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  /** Whether a redo transaction is currently available (read-only). */
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
   /** Export the current chart as canonical PerioDSL 2.0 text via core serializer. */
   exportDsl(options?: SerializeDslOptions): string {
     return serializeChartToDsl(this.chart, options);

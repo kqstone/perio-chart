@@ -259,3 +259,30 @@ export type {
   VoiceDslSiteWrite,
   VoiceDslWriteOp,
 } from './voiceDslBridge';
+export {
+  DEFAULT_VOICE_TTS_CONFIG,
+  VoiceEchoGate,
+  VoiceTtsDegradeNotice,
+  VoiceTtsScheduler,
+  buildVoiceTtsAnnouncement,
+  buildVoiceTtsSystemAlert,
+  formatCursorTts,
+  formatMetricTts,
+  formatNumberTts,
+  formatQueryAnswerTts,
+  formatSideTts,
+  formatSiteTts,
+  formatToothTts,
+  formatValuesTts,
+  normalizeVoiceTtsConfig,
+} from './voiceTts';
+export type {
+  BuildVoiceTtsInput,
+  VoiceTtsAnnouncement,
+  VoiceTtsCategory,
+  VoiceTtsConfig,
+  VoiceTtsPriority,
+  VoiceTtsScheduleDecision,
+  VoiceTtsTargetRef,
+  VoiceTtsToothStyle,
+} from './voiceTts';

@@ -660,13 +660,26 @@ public class SherpaAsrPlugin extends Plugin {
                 if (read <= 0) continue;
 
                 double rms = computeRms(shortBuf, read);
+                boolean gatedLocal = continuousMode && VoiceAudioGate.isMicGated();
                 long nowMs = System.currentTimeMillis();
                 if (nowMs - lastVolumeEmitMs >= VOLUME_EMIT_INTERVAL_MS) {
                     lastVolumeEmitMs = nowMs;
-                    emitVolumeRms(rms, nowMs - startMs);
+                    emitVolumeRms(gatedLocal ? 0.0 : rms, nowMs - startMs);
                 }
 
                 if (continuousMode) {
+                    // Half-duplex anti-echo: drain mic buffer while TTS is playing
+                    // (plus tail guard), reset VAD so playback never triggers ASR,
+                    // and do not reset the 30s auto-pause idle timer.
+                    if (gatedLocal) {
+                        inSpeech = false;
+                        segLen = 0;
+                        silenceChunks = 0;
+                        preRollLen = 0;
+                        preRollWrite = 0;
+                        if (maybeAutoPause()) break;
+                        continue;
+                    }
                     // Speech-level RMS is the primary auto-pause activity
                     // signal; 30s without it auto-pauses (segment in
                     // flight is dropped, same as manual pause).
@@ -843,6 +856,16 @@ public class SherpaAsrPlugin extends Plugin {
             while (isListening.get() && "wake".equals(voicePhase)) {
                 int read = record.read(shortBuf, 0, shortBuf.length);
                 if (read <= 0) continue;
+                // Half-duplex anti-echo: drain buffer and clear VAD while TTS speaks
+                // so playback can never self-trigger 小周小周 / 小周继续.
+                if (VoiceAudioGate.isMicGated()) {
+                    inSpeech = false;
+                    segLen = 0;
+                    silenceChunks = 0;
+                    preRollLen = 0;
+                    preRollWrite = 0;
+                    continue;
+                }
                 double rms = computeRms(shortBuf, read);
                 if (!inSpeech) {
                     if (rms >= VAD_SPEECH_RMS) {
@@ -904,7 +927,7 @@ public class SherpaAsrPlugin extends Plugin {
     }
 
     private void detectWake(short[] pcm) {
-        if (!isListening.get() || !"wake".equals(voicePhase)) return;
+        if (!isListening.get() || !"wake".equals(voicePhase) || VoiceAudioGate.isMicGated()) return;
         String text = runOfflinePass(pcm, pcm.length);
         if (text.isEmpty()) return;
         // Homophone-tolerant full four-char match controls false wakes:
@@ -915,7 +938,7 @@ public class SherpaAsrPlugin extends Plugin {
         if (folded.contains("小周小周")) kind = "wake";
         else if (folded.contains("小周继续")) kind = "resume";
         if (kind == null) return;
-        if (!isListening.get() || !"wake".equals(voicePhase)) return;
+        if (!isListening.get() || !"wake".equals(voicePhase) || VoiceAudioGate.isMicGated()) return;
         JSObject ev = new JSObject();
         ev.put("kind", kind);
         ev.put("text", text);
@@ -936,6 +959,7 @@ public class SherpaAsrPlugin extends Plugin {
         DashScopeAsrClient client = new DashScopeAsrClient(new DashScopeAsrClient.Listener() {
             @Override public void onStarted() {}
             @Override public void onPartial(String text) {
+                if (continuousMode && VoiceAudioGate.isMicGated()) return;
                 // Recognized text: auxiliary auto-pause activity signal.
                 if (text != null && !text.trim().isEmpty()) noteDictationActivity();
                 JSObject ev = new JSObject();
@@ -948,6 +972,7 @@ public class SherpaAsrPlugin extends Plugin {
                 }
             }
             @Override public void onSegment(String text) {
+                if (continuousMode && VoiceAudioGate.isMicGated()) return;
                 if (text != null && !text.trim().isEmpty()) noteDictationActivity();
                 int seq = cloudSeq.getAndIncrement();
                 synchronized (cloudCommitted) {
@@ -992,11 +1017,19 @@ public class SherpaAsrPlugin extends Plugin {
                 if (read <= 0) continue;
                 long nowMs = System.currentTimeMillis();
                 double rms = computePcm16LeRms(byteBuf, read);
+                boolean gatedCloud = continuousMode && VoiceAudioGate.isMicGated();
                 if (nowMs - lastVolumeEmitMs >= VOLUME_EMIT_INTERVAL_MS) {
                     lastVolumeEmitMs = nowMs;
-                    emitVolumeRms(rms, nowMs - startMs);
+                    emitVolumeRms(gatedCloud ? 0.0 : rms, nowMs - startMs);
                 }
                 if (continuousMode) {
+                    // Half-duplex anti-echo: keep draining AudioRecord so no stale
+                    // echo buffer leaks out later, skip sendPcm (zero echo bytes
+                    // uploaded to cloud), and do not reset the 30s idle timer.
+                    if (gatedCloud) {
+                        if (maybeAutoPause()) break;
+                        continue;
+                    }
                     // Speech-level RMS resets the idle timer (primary
                     // signal); 30s without effective input auto-pauses
                     // before this chunk is uploaded.
