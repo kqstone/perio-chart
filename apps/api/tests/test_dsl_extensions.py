@@ -235,7 +235,20 @@ async def test_dsl_extension_lifecycle_permissions_and_audit(client: AsyncClient
     # 8. Decision 5B: charts table has NO extension_tags column; chart.dsl_apply persists
     #    extensions_used and synthetic_data in audit metadata only.
     async with async_session_maker() as db:
-        cols = [row[1] for row in (await db.execute(text("PRAGMA table_info(charts)"))).all()]
+        if db.bind.dialect.name == "sqlite":
+            cols = [row[1] for row in (await db.execute(text("PRAGMA table_info(charts)"))).all()]
+        else:
+            cols = [
+                row[0]
+                for row in (
+                    await db.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'charts'"
+                        )
+                    )
+                ).all()
+            ]
         assert "extension_tags" not in cols
 
     pat = await client.post(
