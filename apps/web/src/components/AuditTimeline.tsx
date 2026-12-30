@@ -69,6 +69,20 @@ export function AuditTimeline({
               {item.metadata?.source === 'dsl'
                 ? ` · DSL${item.metadata?.dsl_version ? ` v${String(item.metadata.dsl_version)}` : ''}`
                 : ''}
+              {item.metadata?.synthetic_data ? (
+                <Tag color="orange" style={{ marginInlineStart: 6 }}>
+                  含非临床扩展数据
+                </Tag>
+              ) : null}
+              {Array.isArray(item.metadata?.extensions_used) &&
+              item.metadata.extensions_used.length > 0 ? (
+                <span style={{ marginInlineStart: 4 }}>
+                  · 扩展：
+                  {(item.metadata.extensions_used as Array<{ id?: string; version?: string }>)
+                    .map((e) => `${e.id ?? '?'} v${e.version ?? '?'}`)
+                    .join('、')}
+                </span>
+              ) : null}
               {item.changes.length > 0 ? (
                 <Button type="link" size="small" onClick={() => toggle(item.id)}>
                   {open ? '收起' : `${item.changes.length} 处变化`}

@@ -2818,6 +2818,10 @@ export default function App({
         dsl_source: 'manual',
         patch_count: result.patches.length,
         ...(applyMeta?.dslSha256 ? { dsl_sha256: applyMeta.dslSha256 } : {}),
+        ...(applyMeta?.extensionsUsed ? { extensions_used: applyMeta.extensionsUsed } : {}),
+        ...(applyMeta?.syntheticData !== undefined
+          ? { synthetic_data: applyMeta.syntheticData }
+          : {}),
       };
       pendingSyncDataRef.current = normalizedData;
       latestChartDataRef.current = normalizedData;

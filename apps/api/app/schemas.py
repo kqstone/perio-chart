@@ -211,6 +211,18 @@ class PatientUpdatePayload(BaseModel):
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
 
 
+class DslAuditExtensionItem(BaseModel):
+    """Per-extension audit provenance recorded in `chart.dsl_apply` metadata (Decision 5B)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=3, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]{2,47}$")
+    version: str = Field(min_length=1, max_length=32)
+    package_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    impact: Literal["none", "derived", "synthetic"] = "none"
+    patch_count: int = Field(default=0, ge=0, le=100000)
+
+
 class DslAuditMeta(BaseModel):
     """Non-PII audit metadata attached to PerioDSL chart writes."""
 
@@ -220,6 +232,8 @@ class DslAuditMeta(BaseModel):
     dsl_source: Literal["manual", "llm", "voice"] = "manual"
     patch_count: Optional[int] = Field(default=None, ge=0, le=100000)
     dsl_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    extensions_used: Optional[list[DslAuditExtensionItem]] = Field(default=None, max_length=20)
+    synthetic_data: Optional[bool] = None
 
 
 class ChartCreatePayload(BaseModel):

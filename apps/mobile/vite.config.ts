@@ -8,6 +8,10 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: '@kqstone/dsl-ext-runtime',
+        replacement: resolve(__dirname, '../../packages/dsl-ext-runtime/src/index.ts'),
+      },
+      {
         find: '@kqstone/perio-chart/css',
         replacement: resolve(__dirname, '../../packages/perio-chart/src/PerioChart.css'),
       },

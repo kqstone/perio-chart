@@ -17,6 +17,7 @@ from app.routers import (
     charts,
     config,
     downloads,
+    dsl_extensions,
     merged_views,
     oauth,
     patients,
@@ -76,6 +77,7 @@ app.include_router(sync_devices.router)
 app.include_router(sync.router)
 app.include_router(config.router)
 app.include_router(downloads.router)
+app.include_router(dsl_extensions.router)
 app.include_router(patients.router)
 app.include_router(charts.router)
 app.include_router(merged_views.router)

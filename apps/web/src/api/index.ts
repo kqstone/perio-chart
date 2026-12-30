@@ -129,11 +129,21 @@ export interface PatientBatchImportResult {
   }>;
 }
 
+export interface DslAuditExtensionItem {
+  id: string;
+  version: string;
+  package_sha256?: string;
+  impact: 'none' | 'derived' | 'synthetic';
+  patch_count: number;
+}
+
 export interface DslAuditMeta {
   dsl_version: number;
   dsl_source?: 'manual' | 'llm' | 'voice';
   patch_count?: number;
   dsl_sha256?: string;
+  extensions_used?: DslAuditExtensionItem[];
+  synthetic_data?: boolean;
 }
 
 export interface ChartPayload {

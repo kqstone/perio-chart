@@ -39,7 +39,16 @@ const KTW_MAX = 15;
 
 const DSL_SOURCES = new Set(['manual', 'llm', 'voice']);
 const DSL_AUDIT_SOURCES = new Set(['dsl', 'llm_dsl', 'voice_dsl']);
-const DSL_META_KEYS = new Set(['dsl_version', 'dsl_source', 'patch_count', 'dsl_sha256']);
+const DSL_META_KEYS = new Set([
+  'dsl_version',
+  'dsl_source',
+  'patch_count',
+  'dsl_sha256',
+  'extensions_used',
+  'synthetic_data',
+]);
+const DSL_EXT_IMPACTS = new Set(['none', 'derived', 'synthetic']);
+const DSL_EXT_ID_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
 const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 
 function normalizeDslAuditMeta(rawMeta, auditSource) {
@@ -82,6 +91,44 @@ function normalizeDslAuditMeta(rawMeta, auditSource) {
       throw new Error('dsl_meta.dsl_sha256 须为 64 位十六进制 SHA-256');
     }
     meta.dsl_sha256 = rawMeta.dsl_sha256.toLowerCase();
+  }
+  if (rawMeta.extensions_used !== undefined && rawMeta.extensions_used !== null) {
+    if (!Array.isArray(rawMeta.extensions_used) || rawMeta.extensions_used.length > 20) {
+      throw new Error('dsl_meta.extensions_used 须为不超过 20 项的数组');
+    }
+    meta.extensions_used = rawMeta.extensions_used.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new Error('dsl_meta.extensions_used 项须为对象');
+      }
+      if (typeof item.id !== 'string' || !DSL_EXT_ID_RE.test(item.id)) {
+        throw new Error(`dsl_meta.extensions_used.id 不合法: ${String(item.id)}`);
+      }
+      if (typeof item.version !== 'string' || !item.version.trim() || item.version.length > 32) {
+        throw new Error('dsl_meta.extensions_used.version 不合法');
+      }
+      const impact = item.impact ?? 'none';
+      if (typeof impact !== 'string' || !DSL_EXT_IMPACTS.has(impact)) {
+        throw new Error(`dsl_meta.extensions_used.impact 不合法: ${String(impact)}`);
+      }
+      const patchCount = item.patch_count ?? 0;
+      if (!isStrictInt(patchCount) || patchCount < 0 || patchCount > 100000) {
+        throw new Error('dsl_meta.extensions_used.patch_count 须为 0-100000 整数');
+      }
+      const out = { id: item.id, version: item.version.trim(), impact, patch_count: patchCount };
+      if (item.package_sha256 !== undefined && item.package_sha256 !== null) {
+        if (typeof item.package_sha256 !== 'string' || !SHA256_HEX_RE.test(item.package_sha256)) {
+          throw new Error('dsl_meta.extensions_used.package_sha256 须为 64 位十六进制 SHA-256');
+        }
+        out.package_sha256 = item.package_sha256.toLowerCase();
+      }
+      return out;
+    });
+  }
+  if (rawMeta.synthetic_data !== undefined && rawMeta.synthetic_data !== null) {
+    if (typeof rawMeta.synthetic_data !== 'boolean') {
+      throw new Error('dsl_meta.synthetic_data 须为布尔值');
+    }
+    meta.synthetic_data = rawMeta.synthetic_data;
   }
   return meta;
 }
@@ -364,7 +411,7 @@ export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
   }
   runMigrations(db);
 
-  const store = createStore(db, { dbPath, loginDelayMs });
+  const store = createStore(db, { dbPath, dataDir, loginDelayMs });
   // Legacy import is retried on every startup until it succeeds, not only
   // when perio-v2.sqlite is first created: an empty new database may have
   // been created by a build that never saw the old directory (the
@@ -384,7 +431,7 @@ export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
   return store;
 }
 
-export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
+export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}) {
   const sync = createSyncStore(db);
   const auth = createDesktopAuth(db, {
     getDbPath: () => dbPath,
@@ -835,9 +882,144 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
   return {
     db,
     dbPath,
+    dataDir,
     auth,
     sync,
     currentOwnerId: ownerId,
+    // Per-account isolated DSL extension state & append-only consent log (Decision 5B/6B).
+    dslExtDb: {
+      listPackages() {
+        return db
+          .prepare('SELECT * FROM dsl_extension_packages ORDER BY extension_id')
+          .all()
+          .map((row) => ({
+            extension_id: row.extension_id,
+            version: row.version,
+            previous_version: row.previous_version ?? null,
+            manifest: JSON.parse(row.manifest_json || '{}'),
+            package_sha256: row.package_sha256,
+            previous_package_sha256: row.previous_package_sha256 ?? null,
+            trust_level: row.trust_level,
+            signing_key_id: row.signing_key_id || '',
+            updated_at: row.updated_at,
+          }));
+      },
+      getPackage(extId) {
+        const row = db
+          .prepare('SELECT * FROM dsl_extension_packages WHERE extension_id = ?')
+          .get(String(extId));
+        if (!row) return null;
+        return {
+          extension_id: row.extension_id,
+          version: row.version,
+          previous_version: row.previous_version ?? null,
+          manifest: JSON.parse(row.manifest_json || '{}'),
+          package_sha256: row.package_sha256,
+          previous_package_sha256: row.previous_package_sha256 ?? null,
+          trust_level: row.trust_level,
+          signing_key_id: row.signing_key_id || '',
+          updated_at: row.updated_at,
+        };
+      },
+      upsertPackage({ extension_id, version, manifest, package_sha256, trust_level, signing_key_id }) {
+        const existing = db
+          .prepare('SELECT version, package_sha256, previous_version, previous_package_sha256 FROM dsl_extension_packages WHERE extension_id = ?')
+          .get(extension_id);
+        const prevVer = existing && existing.version !== version ? existing.version : (existing?.previous_version ?? null);
+        const prevSha =
+          existing && existing.version !== version
+            ? existing.package_sha256
+            : (existing?.previous_package_sha256 ?? null);
+        db.prepare(
+          `INSERT INTO dsl_extension_packages
+             (extension_id, version, previous_version, manifest_json, package_sha256,
+              previous_package_sha256, trust_level, signing_key_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(extension_id) DO UPDATE SET
+             version = excluded.version,
+             previous_version = excluded.previous_version,
+             manifest_json = excluded.manifest_json,
+             package_sha256 = excluded.package_sha256,
+             previous_package_sha256 = excluded.previous_package_sha256,
+             trust_level = excluded.trust_level,
+             signing_key_id = excluded.signing_key_id,
+             updated_at = excluded.updated_at`
+        ).run(
+          extension_id,
+          version,
+          prevVer,
+          JSON.stringify(manifest),
+          package_sha256,
+          prevSha,
+          trust_level,
+          signing_key_id || '',
+          nowIso()
+        );
+      },
+      setPackageAfterRollback({ extension_id, version, manifest, package_sha256, trust_level, signing_key_id }) {
+        db.prepare(
+          `UPDATE dsl_extension_packages
+           SET version = ?, previous_version = NULL, manifest_json = ?,
+               package_sha256 = ?, previous_package_sha256 = NULL,
+               trust_level = ?, signing_key_id = ?, updated_at = ?
+           WHERE extension_id = ?`
+        ).run(version, JSON.stringify(manifest), package_sha256, trust_level, signing_key_id || '', nowIso(), extension_id);
+      },
+      deletePackage(extId) {
+        db.prepare('DELETE FROM user_dsl_extension_state WHERE extension_id = ?').run(String(extId));
+        db.prepare('DELETE FROM dsl_extension_packages WHERE extension_id = ?').run(String(extId));
+      },
+      getUserState(owner, extId) {
+        const row = db
+          .prepare('SELECT * FROM user_dsl_extension_state WHERE owner_id = ? AND extension_id = ?')
+          .get(String(owner), String(extId));
+        if (!row) return { enabled: false, consented_at: null, consented_version: null };
+        return {
+          enabled: Boolean(row.enabled),
+          consented_at: row.consented_at ?? null,
+          consented_version: row.consented_version ?? null,
+        };
+      },
+      setUserEnabled(owner, extId, enabled, consentedVersion = null) {
+        const now = nowIso();
+        const cur = db
+          .prepare('SELECT consented_at, consented_version FROM user_dsl_extension_state WHERE owner_id = ? AND extension_id = ?')
+          .get(String(owner), String(extId));
+        const nextConsentedAt = consentedVersion ? now : (cur?.consented_at ?? null);
+        const nextConsentedVer = consentedVersion || (cur?.consented_version ?? null);
+        db.prepare(
+          `INSERT INTO user_dsl_extension_state
+             (owner_id, extension_id, enabled, consented_at, consented_version, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(owner_id, extension_id) DO UPDATE SET
+             enabled = excluded.enabled,
+             consented_at = excluded.consented_at,
+             consented_version = excluded.consented_version,
+             updated_at = excluded.updated_at`
+        ).run(String(owner), String(extId), enabled ? 1 : 0, nextConsentedAt, nextConsentedVer, now);
+      },
+      appendConsent({ owner_id, extension_id, extension_version, package_sha256, consent_version, consent_text_sha256 }) {
+        db.prepare(
+          `INSERT INTO dsl_extension_consents
+             (id, owner_id, extension_id, extension_version, package_sha256, consent_version, consent_text_sha256, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          randomUUID(),
+          String(owner_id),
+          extension_id,
+          extension_version,
+          package_sha256,
+          Number(consent_version || 1),
+          String(consent_text_sha256).toLowerCase(),
+          nowIso()
+        );
+      },
+      listConsentsForOwner(owner) {
+        return db
+          .prepare('SELECT * FROM dsl_extension_consents WHERE owner_id = ? ORDER BY created_at DESC')
+          .all(String(owner));
+      },
+    },
 
     configGet() {
       // Desktop is always local-auth: startup picks/creates a local

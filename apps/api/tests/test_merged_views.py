@@ -699,8 +699,8 @@ async def test_sqlite_v2_to_v3_changelog_check_widened(tmp_path):
                 sql_text("INSERT INTO perio_schema_version VALUES (1, 2)")
             )
 
-        assert await init_sqlite_db(engine) == SQLITE_SCHEMA_VERSION == 3
-        assert await init_sqlite_db(engine) == 3  # idempotent
+        assert await init_sqlite_db(engine) == SQLITE_SCHEMA_VERSION >= 3
+        assert await init_sqlite_db(engine) == SQLITE_SCHEMA_VERSION  # idempotent
 
         async with engine.begin() as conn:
             await conn.execute(

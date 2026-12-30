@@ -216,6 +216,23 @@ async def update_chart(
                     meta["patch_count"] = dsl_meta.patch_count
                 if dsl_meta and dsl_meta.dsl_sha256:
                     meta["dsl_sha256"] = dsl_meta.dsl_sha256.lower()
+                if dsl_meta and dsl_meta.extensions_used is not None:
+                    meta["extensions_used"] = [
+                        {
+                            "id": item.id,
+                            "version": item.version,
+                            "impact": item.impact,
+                            "patch_count": item.patch_count,
+                            **(
+                                {"package_sha256": item.package_sha256.lower()}
+                                if item.package_sha256
+                                else {}
+                            ),
+                        }
+                        for item in dsl_meta.extensions_used
+                    ]
+                if dsl_meta and dsl_meta.synthetic_data is not None:
+                    meta["synthetic_data"] = bool(dsl_meta.synthetic_data)
                 if len(changes) > 200:
                     meta["truncated"] = True
                 await record_event(

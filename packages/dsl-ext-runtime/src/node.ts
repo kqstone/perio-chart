@@ -85,7 +85,7 @@ export function runWasmInNodeWorker(
         payloadJson,
         maxMemoryPages,
       },
-    });
+    } as ConstructorParameters<typeof Worker>[1]);
 
     const timer = setTimeout(() => {
       if (settled) return;

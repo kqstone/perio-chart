@@ -63,6 +63,15 @@ class Settings(BaseSettings):
     # ./downloads read-only here; drop new .exe/.apk files in, no restart).
     DOWNLOAD_PATH: str = "/app/downloads"
 
+    # DSL extension storage & trust configuration (.pdslx packages).
+    PERIO_DSL_EXT_DIR: str = ""
+    # Optional organization-owned Ed25519 public keys (JSON object
+    # {"keyId":"base64OrHex"} or comma-separated keyId=base64OrHex).
+    # Packages verified via these keys are explicitly labeled `trust_level='custom'`.
+    PERIO_EXTRA_EXT_PUBKEYS: str = ""
+    # Optional comma-separated registry URLs (domestic mirror first, GitHub Release fallback).
+    PERIO_DSL_EXT_REGISTRY_URLS: str = ""
+
     # Admin backup/restore (app.backup_service). Web/Docker: backups
     # and backup-settings.json live in PERIO_BACKUP_DIR (mount a
     # volume there); the admin may only switch to a directory listed

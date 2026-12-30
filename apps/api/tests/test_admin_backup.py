@@ -193,7 +193,8 @@ async def test_manual_backup_meta_and_list(client, backup_env):
     assert item["compatible"] is True
     assert item["protected"] is False
     if backup_service.db_type() == "sqlite":
-        assert item["schemaVersion"] == 3
+        from app.sqlite_init import SQLITE_SCHEMA_VERSION
+        assert item["schemaVersion"] == SQLITE_SCHEMA_VERSION
     else:
         assert item["schemaVersion"]  # alembic stamps, e.g. 0009_.../0001_...
     path = backup_env["backups"] / item["filename"]
@@ -252,7 +253,8 @@ async def test_legacy_backup_without_meta_is_listed(client, backup_env):
     assert old["integrity"] == "ok"
     assert old["compatible"] is True
     if backup_service.db_type() == "sqlite":
-        assert old["schemaVersion"] == 3
+        from app.sqlite_init import SQLITE_SCHEMA_VERSION
+        assert old["schemaVersion"] == SQLITE_SCHEMA_VERSION
     assert old["sha256"] == hashlib.sha256(legacy.read_bytes()).hexdigest()
 
 

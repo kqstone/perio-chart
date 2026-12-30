@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -8,12 +8,15 @@ import {
   Modal,
   Segmented,
   Space,
+  Switch,
   Tag,
   Typography,
+  message,
 } from 'antd';
 import {
   CheckOutlined,
   CopyOutlined,
+  ReloadOutlined,
   SwapOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -23,8 +26,19 @@ import {
   serializeChartToDsl,
   type ApplyDslResult,
   type ChartMeta,
+  type DslExtension,
   type DslWritePolicy,
 } from '@kqstone/perio-chart/dsl';
+import { sha256Hex } from '@kqstone/dsl-ext-runtime';
+import {
+  buildAuditExtensionMeta,
+  listHostExtensions,
+  loadVerifiedHostExtension,
+  recordHostExtensionConsent,
+  type AvailableDslExtensionItem,
+  type DslExtensionAuditEntry,
+} from '../dslExtensions';
+import { DslExtensionConsentModal } from './DslExtensionConsentModal';
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -32,6 +46,8 @@ const { TextArea } = Input;
 export interface DslApplyMeta {
   dslText: string;
   dslSha256?: string;
+  extensionsUsed?: DslExtensionAuditEntry[];
+  syntheticData?: boolean;
 }
 
 export interface DslEntryModalProps {
@@ -81,19 +97,6 @@ const SCENARIO_TEMPLATES: ReadonlyArray<{ label: string; dsl: string }> = [
   },
 ];
 
-async function computeSha256Hex(text: string): Promise<string | undefined> {
-  try {
-    if (typeof globalThis.crypto?.subtle?.digest !== 'function') return undefined;
-    const data = new TextEncoder().encode(text);
-    const hash = await globalThis.crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(hash))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Clinical-mode PerioDSL 2.0 entry modal for web and desktop.
  * Imports only `@kqstone/perio-chart/dsl` core; verified extensions are
@@ -109,6 +112,67 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
   const [dslText, setDslText] = useState('');
   const [mode, setMode] = useState<ModalWriteMode>('keep-only');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('compact');
+  const [availableExts, setAvailableExts] = useState<AvailableDslExtensionItem[]>([]);
+  const [loadedExts, setLoadedExts] = useState<DslExtension[]>([]);
+  const [sessionPaused, setSessionPaused] = useState(false);
+  const [seed, setSeed] = useState(1);
+  const [consentTarget, setConsentTarget] = useState<AvailableDslExtensionItem | null>(null);
+  const [consentSaving, setConsentSaving] = useState(false);
+
+  const loadAuthorizedExtensions = useCallback(async () => {
+    try {
+      const items = await listHostExtensions();
+      // Desktop returns all installed packages (filter to enabled); Web returns authorized & enabled.
+      const eligible = items.filter((item) => item.enabled !== false);
+      setAvailableExts(eligible);
+      const nextLoaded: DslExtension[] = [];
+      for (const item of eligible) {
+        if (!item.consented) continue;
+        try {
+          nextLoaded.push(await loadVerifiedHostExtension(item.extension_id));
+        } catch (err) {
+          message.warning(
+            `扩展 ${item.extension_id} 验签或加载失败，已忽略：${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      setLoadedExts(nextLoaded);
+    } catch {
+      setAvailableExts([]);
+      setLoadedExts([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      void loadAuthorizedExtensions();
+    } else {
+      setSessionPaused(false);
+    }
+  }, [open, loadAuthorizedExtensions]);
+
+  const activeExts = useMemo(
+    () => (sessionPaused ? [] : loadedExts),
+    [sessionPaused, loadedExts],
+  );
+  const hasSeedableExt = useMemo(
+    () => activeExts.some((ext) => ext.manifest.deterministicSeedable === true),
+    [activeExts],
+  );
+
+  const handleConfirmUserConsent = async (consentTextSha256: string) => {
+    if (!consentTarget) return;
+    setConsentSaving(true);
+    try {
+      await recordHostExtensionConsent(consentTarget.extension_id, consentTextSha256);
+      setConsentTarget(null);
+      await loadAuthorizedExtensions();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '知情同意记录失败');
+    } finally {
+      setConsentSaving(false);
+    }
+  };
 
   const preview = useMemo<ApplyDslResult | null>(() => {
     if (!open || !dslText.trim()) return null;
@@ -123,8 +187,10 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
       defaultWriteMode: mode === 'keep-only' ? 'keep' : 'ovr',
       autoFillMentionedSites: false,
       autoFillUnmentionedTeeth: false,
+      extensions: activeExts,
+      seed,
     });
-  }, [open, dslText, currentChart, chartMeta, mode]);
+  }, [open, dslText, currentChart, chartMeta, mode, activeExts, seed]);
 
   const errors = preview?.diagnostics.filter((d) => d.severity === 'error') ?? [];
   const warnings = preview?.diagnostics.filter((d) => d.severity === 'warning') ?? [];
@@ -144,6 +210,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
   const resetAndClose = () => {
     setDslText('');
     setMode('keep-only');
+    setSessionPaused(false);
     onClose();
   };
 
@@ -151,11 +218,12 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
     if (!preview || !canApply) return;
     const capturedText = dslText;
     const capturedResult = preview;
-    void computeSha256Hex(capturedText).then((dslSha256) => {
-      onApply(capturedResult.chartData, capturedResult, {
-        dslText: capturedText,
-        dslSha256,
-      });
+    const extMeta = buildAuditExtensionMeta(capturedResult.extensionProvenance, activeExts);
+    const dslSha256 = sha256Hex(capturedText);
+    onApply(capturedResult.chartData, capturedResult, {
+      dslText: capturedText,
+      dslSha256,
+      ...(extMeta ? { extensionsUsed: extMeta.extensions_used, syntheticData: extMeta.synthetic_data } : {}),
     });
     resetAndClose();
   };
@@ -202,6 +270,69 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
       ]}
     >
       <Flex vertical gap={10}>
+        {availableExts.length > 0 ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={(
+              <Flex align="center" justify="space-between" wrap="wrap" gap={6}>
+                <span>
+                  已授权扩展：
+                  {availableExts
+                    .map((e) => `${e.manifest?.name?.zh ?? e.extension_id} v${e.version}`)
+                    .join('、')}
+                </span>
+                <Space size={8}>
+                  {hasSeedableExt && dslText.trim() ? (
+                    <Button
+                      size="small"
+                      icon={<ReloadOutlined />}
+                      onClick={() => setSeed((s) => s + 1)}
+                    >
+                      换种子重算
+                    </Button>
+                  ) : null}
+                  {loadedExts.length > 0 ? (
+                    <Space size={4}>
+                      <Text style={{ fontSize: 12 }}>本次暂停</Text>
+                      <Switch
+                        size="small"
+                        checked={sessionPaused}
+                        onChange={setSessionPaused}
+                      />
+                    </Space>
+                  ) : null}
+                </Space>
+              </Flex>
+            )}
+            description={(
+              <Flex vertical gap={4}>
+                {availableExts.map((ext) => (
+                  <Flex key={ext.extension_id} align="center" justify="space-between" gap={8}>
+                    <span style={{ fontSize: 12 }}>
+                      {ext.manifest?.name?.zh ?? ext.extension_id} v{ext.version}
+                      {ext.trust_level === 'custom' ? '（机构自定义密钥）' : ''}
+                      {ext.version_changed && ext.consented_version
+                        ? ` · 版本已变更：v${ext.consented_version} → v${ext.version}`
+                        : ''}
+                      {!ext.consented ? '（首次使用须确认风险告知）' : ''}
+                    </span>
+                    {!ext.consented ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        onClick={() => setConsentTarget(ext)}
+                      >
+                        阅读并确认
+                      </Button>
+                    ) : null}
+                  </Flex>
+                ))}
+              </Flex>
+            )}
+          />
+        ) : null}
+
         <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
           <Text type="secondary" style={{ fontSize: 12 }}>
             PD 0–19、GM -19–19、MOB 0–3、FURC 0–4、KTW 0–15；默认临床确定性模式，旧别名已移除。
@@ -350,6 +481,16 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
               ),
             },
           ]}
+        />
+        <DslExtensionConsentModal
+          open={Boolean(consentTarget)}
+          extensionName={consentTarget?.manifest?.name?.zh || consentTarget?.extension_id || ''}
+          extensionVersion={consentTarget?.version || ''}
+          riskSummary={consentTarget?.manifest?.riskSummary?.zh}
+          previousConsentedVersion={consentTarget?.consented_version}
+          confirming={consentSaving}
+          onCancel={() => setConsentTarget(null)}
+          onConfirm={(hash) => void handleConfirmUserConsent(hash)}
         />
       </Flex>
     </Modal>

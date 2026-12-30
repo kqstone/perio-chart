@@ -31,6 +31,10 @@ import {
   saveStoredChart,
   type LlmConfig,
 } from './storage/localStore';
+import {
+  loadActiveMobileExtensions,
+  type LoadedMobileExtensionsResult,
+} from './storage/extensionStore';
 
 const SHORT_PRESS_MS = 300;
 /** Swipe up past this while holding to open the panel instead of auto-filling. */
@@ -71,6 +75,12 @@ function MobileWorkspace() {
   const [aiInitialTextKey, setAiInitialTextKey] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [loadedExts, setLoadedExts] = useState<LoadedMobileExtensionsResult>(() =>
+    loadActiveMobileExtensions(),
+  );
+  const refreshExtensions = useCallback(() => {
+    setLoadedExts(loadActiveMobileExtensions());
+  }, []);
 
   const [asrStatus, setAsrStatus] = useState<AsrStatusResult>({
     nativeSupported: false,
@@ -500,6 +510,9 @@ function MobileWorkspace() {
         initialTextKey={aiInitialTextKey}
         currentChart={chartData}
         config={llmConfig}
+        activeExtensions={loadedExts.extensions}
+        versionChanges={loadedExts.versionChanges}
+        onOpenSettings={() => setSettingsOpen(true)}
         onSaveConfig={handleSaveConfig}
         onApplyChart={handleApplyAiChart}
       />
@@ -513,6 +526,7 @@ function MobileWorkspace() {
         onSaveConfig={handleSaveConfig}
         asrStatus={asrStatus}
         onRefreshAsrStatus={refreshAsrStatus}
+        onExtensionsChanged={refreshExtensions}
       />
     </div>
   );

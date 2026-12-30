@@ -47,6 +47,8 @@ interface AiEntryDrawerProps {
   currentChart: ChartData;
   config: LlmConfig;
   activeExtensions?: readonly DslExtension[];
+  versionChanges?: ReadonlyArray<{ id: string; name: string; from: string; to: string }>;
+  onOpenSettings?: () => void;
   onSaveConfig: (next: LlmConfig) => void;
   onApplyChart: (nextChart: ChartData, summaryText: string) => void;
 }
@@ -73,6 +75,8 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   currentChart,
   config,
   activeExtensions = [],
+  versionChanges = [],
+  onOpenSettings,
   onSaveConfig,
   onApplyChart,
 }) => {
@@ -304,8 +308,29 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
             <Alert
               type="warning"
               showIcon
-              title={`已启用 DSL 扩展：${activeExtensions.map((e) => `${e.manifest.name.zh} v${e.manifest.version}`).join('、')}`}
+              title={(
+                <Flex justify="space-between" align="center" gap={6} wrap="wrap">
+                  <span>
+                    已启用 DSL 扩展：
+                    {activeExtensions.map((e) => `${e.manifest.name.zh} v${e.manifest.version}`).join('、')}
+                  </span>
+                  {onOpenSettings ? (
+                    <Button size="small" type="link" onClick={onOpenSettings}>
+                      管理扩展
+                    </Button>
+                  ) : null}
+                </Flex>
+              )}
+              description={
+                versionChanges.length > 0
+                  ? versionChanges.map((vc) => `${vc.name} 版本已变更：v${vc.from} → v${vc.to}`).join('；')
+                  : undefined
+              }
             />
+          ) : onOpenSettings ? (
+            <Button size="small" type="link" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={onOpenSettings}>
+              前往设置管理 DSL 扩展
+            </Button>
           ) : null}
         </Flex>
 

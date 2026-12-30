@@ -379,6 +379,48 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    // DSL extension packages (shared read-only archive metadata),
+    // per-local-account enable/consent state, and append-only consent log.
+    // Decision 5B: NO extension_tags column is added to `charts`.
+    version: 10,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS dsl_extension_packages (
+          extension_id TEXT PRIMARY KEY,
+          version TEXT NOT NULL,
+          previous_version TEXT,
+          manifest_json TEXT NOT NULL,
+          package_sha256 TEXT NOT NULL,
+          previous_package_sha256 TEXT,
+          trust_level TEXT NOT NULL CHECK (trust_level IN ('official', 'custom')),
+          signing_key_id TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS user_dsl_extension_state (
+          owner_id TEXT NOT NULL,
+          extension_id TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          consented_at TEXT,
+          consented_version TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (owner_id, extension_id)
+        );
+        CREATE TABLE IF NOT EXISTS dsl_extension_consents (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          extension_id TEXT NOT NULL,
+          extension_version TEXT NOT NULL,
+          package_sha256 TEXT NOT NULL,
+          consent_version INTEGER NOT NULL DEFAULT 1,
+          consent_text_sha256 TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_dsl_ext_consents_owner_ext
+          ON dsl_extension_consents(owner_id, extension_id);
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
