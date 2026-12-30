@@ -78,7 +78,7 @@ async def download_file(filename: str):
         filename != os.path.basename(filename)
         or "/" in filename
         or "\\" in filename
-        or Path(filename).suffix.lower() not in ALLOWED_SUFFIXES | DIRECT_SUFFIXES
+        or Path(filename).suffix.lower() not in set(ALLOWED_SUFFIXES) | DIRECT_SUFFIXES
     ):
         raise HTTPException(status_code=404, detail="not found")
     root = _download_dir().resolve()
