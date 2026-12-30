@@ -37,7 +37,7 @@ describe('website /dsl docs anti-drift and compliance checks', () => {
 
   it('keeps core DSL constants synchronized with Dsl.tsx imports', () => {
     expect(DSL_MAJOR_VERSION).toBe(2);
-    expect(NORMAL_DEFAULTS.pd).toEqual([3, 2, 3]);
+    expect(NORMAL_DEFAULTS.pd).toEqual([2, 1, 2]);
     expect(NORMAL_DEFAULTS.gm).toEqual([-2, -1, -2]);
     expect(PD_LIMITS).toEqual({ minMm: 0, maxMm: 19 });
     expect(GM_SIGN_CONTRACT.minMm).toBe(-19);

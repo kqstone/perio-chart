@@ -474,7 +474,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
                 <div style={{ fontFamily: 'monospace', fontSize: 12, lineHeight: 1.7 }}>
                   <div><strong>1. 指令头：</strong>@perio 2 | @meta date=2026-12-30 bl=35 smoking=light | @scope teeth=11-17 fields=pd | @mode ovr</div>
                   <div><strong>2. 牙位主体句：</strong>18,28 missing | 26 implant | 16 pd=536/435 gm=-2,-1,-2/0,0,0 bop=+-+/- sup=- pi=+-_- mob=1 furc=2/1,_ ktw=2</div>
-                  <div><strong>3. 例外清单 / 默认 / 预设：</strong>bop + 16.mb,db | default bop=- ktw=4 | preset normal（默认 pd=323 gm=-2,-1,-2，不含 ktw）</div>
+                  <div><strong>3. 例外清单 / 默认 / 预设：</strong>bop + 16.mb,db | default bop=- ktw=4 | preset normal（默认 pd=212 gm=-2,-1,-2，不含 ktw）</div>
                   <div><strong>4. 顺序流：</strong>seq pd 18-11 b @d2m: 345 234 ...（支持全部 8 项指标；显式牙句写死解剖序 [M,C,D]，右侧抄表连录用 @d2m）</div>
                   <div><strong>语义提醒：</strong>_ = 未录/未查，0 = 实测零；bop.b=+-+ 不初始化舌侧；bop.l=_ 退回未查；条件：all where pd&gt;=4 bop=+</div>
                 </div>
