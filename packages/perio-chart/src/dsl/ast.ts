@@ -5,6 +5,9 @@ import type {
   DepthRuleValue,
   DslDefaultDepthValue,
   DslDiagnostic,
+  DslExtDeltaNode,
+  DslExtStatementNode,
+  DslExtValueNode,
   DslWhereClause,
   SiteCoord,
 } from './types';
@@ -50,19 +53,19 @@ export type DefaultAssignment =
   | {
       field: 'BOP' | 'SUP';
       side: 'both' | 'buccal' | 'lingual';
-      value: boolean;
+      value: boolean | DslExtValueNode;
       line: number;
       column: number;
     }
   | {
       field: 'PI';
-      value: boolean;
+      value: boolean | DslExtValueNode;
       line: number;
       column: number;
     }
   | {
       field: 'MOB' | 'FURC' | 'KTW';
-      value: number;
+      value: number | DslExtValueNode;
       line: number;
       column: number;
     };
@@ -122,34 +125,34 @@ export type ToothAction =
       field: 'BOP' | 'SUP';
       sideSel: 'all' | 'b' | 'l' | 'sites';
       sites: SiteCoord[];
-      value: BoolSideAssignValue;
+      value: BoolSideAssignValue | DslExtValueNode;
       line: number;
       column: number;
     }
   | {
       kind: 'pi';
       indices: Array<0 | 1 | 2 | 3> | null;
-      value: PiAssignValue;
+      value: PiAssignValue | DslExtValueNode;
       line: number;
       column: number;
     }
   | {
       kind: 'mob';
-      value: number | null;
+      value: number | null | DslExtValueNode;
       line: number;
       column: number;
     }
   | {
       kind: 'furc';
       target: FurcTarget | null;
-      value: FurcAssignValue;
+      value: FurcAssignValue | DslExtValueNode;
       line: number;
       column: number;
     }
   | {
       kind: 'ktw';
-      value: number | null;
-      delta?: { sign: 1 | -1; amount: number };
+      value: number | null | DslExtValueNode;
+      delta?: { sign: 1 | -1; amount: number } | DslExtDeltaNode;
       line: number;
       column: number;
     };
@@ -232,7 +235,8 @@ export type DslStatement =
   | PresetNormalStmtNode
   | ToothStmtNode
   | MetricListStmtNode
-  | SeqStmtNode;
+  | SeqStmtNode
+  | DslExtStatementNode;
 
 export interface PerioDslAst {
   version: number;

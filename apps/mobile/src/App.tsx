@@ -264,7 +264,7 @@ function MobileWorkspace() {
           currentChart: chartData,
           autoFillUnmentionedTeeth: llmConfig.autoFillUnmentionedTeeth,
           autoFillMentionedSites: llmConfig.autoFillMentionedSites,
-          enableRandom: llmConfig.enableRandom,
+          extensions: [],
         });
         setVoicePhase('idle');
         handleApplyAiChart(result.chartData, summaryText);

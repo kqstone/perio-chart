@@ -24,7 +24,6 @@ const mockConfig: LlmConfig = {
   model: 'mock-model',
   autoFillUnmentionedTeeth: false,
   autoFillMentionedSites: true,
-  enableRandom: false,
 };
 
 function makeClinicalSampleChart(): ChartData {
@@ -304,16 +303,15 @@ describe('generateAndApplyEntry limited carryover', () => {
     const captured: ConvertTextToDslOptions[] = [];
     const mockConvert = vi.fn(async (opts: ConvertTextToDslOptions) => {
       captured.push(opts);
-      return '26 pd.prox=5-6';
+      return '26 pd.prox=5';
     });
 
     const out = await generateAndApplyEntry({
-      inputText: '26邻面5到6毫米',
+      inputText: '26邻面5毫米',
       config: mockConfig,
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: true,
-      enableRandom: true,
       convertFn: mockConvert,
     });
 
@@ -323,8 +321,8 @@ describe('generateAndApplyEntry limited carryover', () => {
     expect(captured[0].serializeFormat).toBe('compact');
     expect(captured[0].chartStructureSummary).toContain('空表');
     expect(getPreviousRound()).toEqual({
-      inputText: '26邻面5到6毫米',
-      dslText: '26 pd.prox=5-6',
+      inputText: '26邻面5毫米',
+      dslText: '26 pd.prox=5',
     });
   });
 

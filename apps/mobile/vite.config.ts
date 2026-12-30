@@ -12,10 +12,6 @@ export default defineConfig({
         replacement: resolve(__dirname, '../../packages/perio-chart/src/PerioChart.css'),
       },
       {
-        find: '@kqstone/perio-chart/dsl-random',
-        replacement: resolve(__dirname, '../../packages/perio-chart/src/dsl/extensions/random.ts'),
-      },
-      {
         find: '@kqstone/perio-chart/dsl',
         replacement: resolve(__dirname, '../../packages/perio-chart/src/dsl/index.ts'),
       },

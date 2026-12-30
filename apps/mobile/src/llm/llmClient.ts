@@ -7,7 +7,11 @@ import {
 } from '@kqstone/perio-chart/dsl';
 import type { LlmConfig } from '../storage/localStore';
 import type { PreviousRound } from './entryContext';
-import { buildPerioLlmSystemPrompt, normalizeAsrText } from './promptBuilder';
+import {
+  buildPerioLlmSystemPrompt,
+  normalizeAsrText,
+  type ActiveExtensionPromptMeta,
+} from './promptBuilder';
 
 export interface LlmPreset {
   id: string;
@@ -74,8 +78,8 @@ export interface ConvertTextToDslOptions {
   serializeFormat?: 'compact' | 'flat';
   previousRound?: PreviousRound | null;
   incremental?: boolean;
-  /** When false, prompts the LLM for strict clinical deterministic DSL (no ranges / ~s / ~t / ~adj). */
-  enableRandom?: boolean;
+  /** Optional verified enabled extensions providing neutral prompt hints. */
+  activeExtensions?: readonly ActiveExtensionPromptMeta[];
   signal?: AbortSignal;
 }
 
@@ -136,7 +140,7 @@ export async function convertTextToPerioDsl({
   serializeFormat = 'compact',
   previousRound,
   incremental,
-  enableRandom,
+  activeExtensions,
   signal,
 }: ConvertTextToDslOptions): Promise<string> {
   const userText = normalizeAsrText(inputText).trim();
@@ -157,7 +161,7 @@ export async function convertTextToPerioDsl({
     currentChart,
     chartSummary,
     incremental,
-    enableRandom,
+    activeExtensions,
     serializeFormat,
   });
 

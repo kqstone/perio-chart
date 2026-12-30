@@ -27,11 +27,6 @@
       "import": "./dist/dsl.js",
       "default": "./dist/dsl.js"
     },
-    "./dsl-random": {
-      "types": "./dist/dsl-random.d.ts",
-      "import": "./dist/dsl-random.js",
-      "default": "./dist/dsl-random.js"
-    },
     "./css": {
       "types": "./dist/css.d.ts",
       "style": "./dist/index.css",

@@ -96,8 +96,8 @@ async function computeSha256Hex(text: string): Promise<string | undefined> {
 
 /**
  * Clinical-mode PerioDSL 2.0 entry modal for web and desktop.
- * Intentionally imports only `@kqstone/perio-chart/dsl` (never `/dsl-random`)
- * so random range generation and `~s`/`~t`/`~adj` cannot enter clinical bundles.
+ * Imports only `@kqstone/perio-chart/dsl` core; verified extensions are
+ * attached explicitly via the host extension manager.
  */
 export const DslEntryModal: React.FC<DslEntryModalProps> = ({
   open,
@@ -204,7 +204,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
       <Flex vertical gap={10}>
         <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            PD 0–19、GM -19–19、MOB 0–3、FURC 0–4、KTW 0–15；旧别名与随机区间已硬禁用。
+            PD 0–19、GM -19–19、MOB 0–3、FURC 0–4、KTW 0–15；默认临床确定性模式，旧别名已移除。
           </Text>
           <Segmented
             size="small"

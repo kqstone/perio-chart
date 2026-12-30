@@ -17,10 +17,22 @@ import {
 export type PerioDslField = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP' | 'TYPE';
 export type PerioMetricField = Exclude<PerioDslField, 'TYPE'>;
 export type DslWriteMode = 'keep' | 'ovr';
-export type DslRandomMode = 's' | 't' | 'adj';
 export type DslSeqDirection = 'm2d' | 'd2m' | 'flow';
 
 export const DSL_MAJOR_VERSION = 2;
+
+/** Extension API major version (evolves independently from DSL syntax version). */
+export const DSL_EXTENSION_API_VERSION = 1;
+
+/** All capabilities supported by this core host. Unknown capabilities fail closed. */
+export const KNOWN_DSL_EXTENSION_CAPABILITIES = [
+  'value_expr',
+  'delta_expr',
+  'default_expr',
+  'custom_statement',
+  'post_diagnostic',
+  'autofill_provider',
+] as const;
 
 export const ALL_PERIO_DSL_FIELDS: readonly PerioDslField[] = [
   'PD',

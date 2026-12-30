@@ -1,31 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  UPPER_TEETH_LEFT_TO_RIGHT,
   createDefaultChartData,
   createDefaultToothData,
 } from '@kqstone/perio-chart';
 import {
   GM_SIGN_CONTRACT,
   TOOTH_GROUPS,
-  applyPerioDsl as applyCoreDsl,
+  applyPerioDsl as applyDsl,
   extractChartTypeSummary,
   formatGmSignPromptRule,
   normalizeGmValue,
-  parsePerioDsl as parseCoreDsl,
+  parsePerioDsl as parseDsl,
   parseToothSpec,
   serializeChartToDsl,
-  type ApplyDslOptions,
-  type ParseDslOptions,
 } from '@kqstone/perio-chart/dsl';
-import { createRandomDslExtension, hashStringToSeed } from '@kqstone/perio-chart/dsl-random';
 import { buildPerioLlmSystemPrompt } from '../src/llm/promptBuilder';
 import { generateAndApplyEntry } from '../src/llm/applyVoiceEntry';
-
-const randomExt = createRandomDslExtension();
-const applyDsl = (dsl: string, opts: ApplyDslOptions = {}) =>
-  applyCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
-const parseDsl = (dsl: string, opts: ParseDslOptions = {}) =>
-  parseCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
 
 describe('semantic tooth groups and exclusions', () => {
   it('expands all!wisdom and semantic groups with ! exclusions', () => {
@@ -52,7 +42,7 @@ describe('blank (_) vs true zero (0) and tri-state BOP/PI/SUP', () => {
     const res = applyDsl([
       '16 pd.b=_ pd.l=0',
       '17 pd=4,_,0/0,_,4 gm.b=_,0,-2',
-      'default pd=2-3',
+      'default pd=2',
     ].join('\n'));
     expect(res.applied).toBe(true);
     expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
@@ -86,43 +76,14 @@ describe('blank (_) vs true zero (0) and tri-state BOP/PI/SUP', () => {
   });
 });
 
-describe('SKIP, @keep, @ovr, and controllable deterministic randomness (~s/~t/~adj)', () => {
+describe('SKIP and deterministic @keep/@ovr', () => {
   it('blocks explicit rules and defaults on skipped teeth', () => {
-    const res = applyDsl(['16 pd.prox=5', 'skip 16', 'skip 17', 'default pd=2-3'].join('\n'));
+    const res = applyDsl(['16 pd.prox=5', 'skip 16', 'skip 17', 'default pd=2'].join('\n'));
     expect(res.applied).toBe(true);
     expect(res.chartData['16'].probing_depth_buccal).toEqual([null, null, null]);
     expect(res.chartData['17'].probing_depth_buccal).toEqual([null, null, null]);
-    expect(res.chartData['11'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(2);
+    expect(res.chartData['11'].probing_depth_buccal[0]).toBe(2);
     expect(res.diagnostics.some((d) => d.code === 'SKIP_BLOCKED' && d.tooth === 16)).toBe(true);
-  });
-
-  it('~s is stable across unrelated edits; ~t is uniform per tooth; ~adj is smooth', () => {
-    const r1 = applyDsl('16 pd=3-9~s', { seed: 123 });
-    const r2 = applyDsl('26 pd=4-8~s\n16 pd=3-9~s\n36 pd=2-6~s', { seed: 123 });
-    expect(r1.chartData['16']).toEqual(r2.chartData['16']);
-    expect(hashStringToSeed('hello')).toBe(hashStringToSeed('hello'));
-
-    const rt = applyDsl('11-16 pd=2-8~t', { seed: 77 });
-    for (const fdi of [11, 12, 13, 14, 15, 16]) {
-      const vals = [...rt.chartData[String(fdi)].probing_depth_buccal, ...rt.chartData[String(fdi)].probing_depth_lingual];
-      expect(new Set(vals).size).toBe(1);
-    }
-
-    const avgAdjDiff = (dsl: string) => {
-      let total = 0;
-      let count = 0;
-      for (const seed of [1, 7, 19, 42, 99]) {
-        const res = applyDsl(dsl, { seed });
-        for (let i = 0; i < UPPER_TEETH_LEFT_TO_RIGHT.length - 1; i += 1) {
-          const a = res.chartData[String(UPPER_TEETH_LEFT_TO_RIGHT[i])].probing_depth_buccal[0]!;
-          const b = res.chartData[String(UPPER_TEETH_LEFT_TO_RIGHT[i + 1])].probing_depth_buccal[0]!;
-          total += Math.abs(a - b);
-          count += 1;
-        }
-      }
-      return total / count;
-    };
-    expect(avgAdjDiff('upper pd.b=1-9~adj')).toBeLessThan(avgAdjDiff('upper pd.b=1-9~s'));
   });
 });
 
@@ -204,19 +165,15 @@ describe('1-shot diagnostic repair loop in generateAndApplyEntry', () => {
 });
 
 describe('relative delta (+= / -=) & Compact token budget regression', () => {
-  it('supports deterministic & random relative delta and rejects negative magnitude', () => {
+  it('supports deterministic relative delta and rejects negative magnitude', () => {
     const base = createDefaultChartData();
     base['11'].probing_depth_buccal = [6, 5, 7];
     base['11'].probing_depth_lingual = [6, null, 4];
 
-    const rnd = applyDsl('@ovr 11 pd-=1-4~s', { baseChart: base, seed: 42 });
-    expect(rnd.applied).toBe(true);
-    expect(rnd.chartData['11'].probing_depth_lingual[1]).toBeNull();
-    rnd.chartData['11'].probing_depth_buccal.forEach((v, i) => {
-      const diff = base['11'].probing_depth_buccal[i]! - v!;
-      expect(diff).toBeGreaterThanOrEqual(1);
-      expect(diff).toBeLessThanOrEqual(4);
-    });
+    const dec = applyDsl('@ovr 11 pd-=2', { baseChart: base });
+    expect(dec.applied).toBe(true);
+    expect(dec.chartData['11'].probing_depth_buccal).toEqual([4, 3, 5]);
+    expect(dec.chartData['11'].probing_depth_lingual).toEqual([4, null, 2]);
 
     const bad = parseDsl('11 pd-=-2');
     expect(bad.diagnostics.some((d) => d.severity === 'error')).toBe(true);
@@ -250,7 +207,6 @@ describe('relative delta (+= / -=) & Compact token budget regression', () => {
     const prompt = buildPerioLlmSystemPrompt({ currentChart: chart, incremental: true });
     expect(prompt).toContain('缺失牙：18, 28, 48, 38');
     expect(prompt).toContain('种植体：26');
-    expect(prompt).toContain('@ovr');
-    expect(prompt).toContain('@keep');
+    expect(prompt).toContain('增量默认 @keep');
   });
 });

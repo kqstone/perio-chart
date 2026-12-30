@@ -4,7 +4,6 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     dsl: 'src/dsl/index.ts',
-    'dsl-random': 'src/dsl/extensions/random.ts',
   },
   format: ['esm'],
   target: 'es2022',

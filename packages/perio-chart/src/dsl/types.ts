@@ -1,7 +1,12 @@
 import type { ChartData, ToothData } from '../types';
 import type { PerioItem } from '../visibleItems';
-import type { DslRandomMode, DslWriteMode, PerioDslField } from './constants';
-import type { PerioDslAst } from './ast';
+import type {
+  DslWriteMode,
+  KNOWN_DSL_EXTENSION_CAPABILITIES,
+  PerioDslField,
+  PerioMetricField,
+} from './constants';
+import type { AstSpan, PerioDslAst } from './ast';
 
 export type DslDiagnosticSeverity = 'error' | 'warning' | 'info';
 export type DslParseMode = 'strict' | 'lenient';
@@ -28,7 +33,6 @@ export type DslDiagnosticCode =
   | 'NON_INTEGER_VALUE'
   | 'DECIMAL_ROUNDED'
   | 'CM_SCALE_BLOCKED'
-  | 'RANDOM_DISABLED_IN_CLINICAL'
   | 'IMPLANT_FURC_BLOCKED'
   | 'SINGLE_ROOT_FURC_BLOCKED'
   | 'FURC_ENTRANCE_MISMATCH'
@@ -44,7 +48,13 @@ export type DslDiagnosticCode =
   | 'SEQ_DIRECTION_REQUIRED'
   | 'SEQ_DIRECTION_IMPLICIT'
   | 'SEQ_LENGTH_MISMATCH'
-  | 'NORMAL_CAL_NEGATIVE';
+  | 'NORMAL_CAL_NEGATIVE'
+  | 'EXTENSION_NOT_INSTALLED'
+  | 'EXTENSION_DISABLED'
+  | 'EXTENSION_INCOMPATIBLE'
+  | 'EXTENSION_CONFLICT'
+  | 'EXTENSION_EXECUTION_ERROR'
+  | 'EXTENSION_VALUE_OUT_OF_RANGE';
 
 export interface DslDiagnostic {
   code: DslDiagnosticCode;
@@ -56,6 +66,7 @@ export interface DslDiagnostic {
   endColumn?: number;
   tooth?: number;
   field?: PerioDslField;
+  extensionId?: string;
   expected?: string;
   actual?: string;
   message: string;
@@ -89,23 +100,62 @@ export interface SiteCoord {
   index: 0 | 1 | 2;
 }
 
-export interface IntRange {
-  min: number;
-  max: number;
-  randomMode?: DslRandomMode;
+export type DslExtensionRiskLevel = 'low' | 'medium' | 'high';
+
+/** Impact classification of an extension on clinical data authenticity. */
+export type DslClinicalDataImpact = 'none' | 'derived' | 'synthetic';
+
+export type DslExtensionCapability = (typeof KNOWN_DSL_EXTENSION_CAPABILITIES)[number];
+
+/** Static manifest metadata matching manifest.json inside a .pdslx archive. */
+export interface DslExtensionManifest {
+  readonly schemaVersion: 1;
+  readonly id: string;
+  readonly version: string;
+  readonly extApiVersion: number;
+  readonly coreVersionRange: string;
+  readonly name: { readonly zh: string; readonly en: string };
+  readonly description: { readonly zh: string; readonly en: string };
+  readonly author: string;
+  readonly license: string;
+  readonly homepage?: string;
+  readonly runtime: 'wasm-v1' | 'declarative-v1';
+  readonly capabilities: readonly DslExtensionCapability[];
+  readonly riskLevel: DslExtensionRiskLevel;
+  readonly clinicalDataImpact: DslClinicalDataImpact;
+  readonly consentVersion: number;
+  readonly riskSummary: { readonly zh: string; readonly en: string };
+  readonly deterministicSeedable?: boolean;
+  /** Optional neutral syntax hints injected into host LLM prompts (<= 2000 chars). */
+  readonly promptHints?: { readonly zh: string; readonly en?: string };
+  /** Relative path -> SHA-256 hex for every file in the package (excluding manifest/sig). */
+  readonly files: Readonly<Record<string, string>>;
 }
 
-export interface DslDepthExtValue {
-  kind: 'ext';
-  extensionId: string;
-  payload: unknown;
+/** Opaque JSON-serializable AST node produced by an extension value hook. */
+export interface DslExtValueNode {
+  readonly kind: 'ext_value';
+  readonly extensionId: string;
+  readonly field: PerioMetricField;
+  readonly payload: unknown;
 }
 
-export interface DslDeltaExtValue {
-  kind: 'ext_delta';
-  extensionId: string;
-  sign: 1 | -1;
-  payload: unknown;
+/** Opaque JSON-serializable AST node produced by an extension delta hook. */
+export interface DslExtDeltaNode {
+  readonly kind: 'ext_delta';
+  readonly extensionId: string;
+  readonly field: 'PD' | 'GM' | 'KTW';
+  readonly sign: 1 | -1;
+  readonly payload: unknown;
+}
+
+/** Namespaced extension statement node: `@ext.<id>[.<verb>] <rawArgs>`. */
+export interface DslExtStatementNode extends AstSpan {
+  readonly kind: 'ext_statement';
+  readonly extensionId: string;
+  readonly verb: string;
+  readonly rawArgs: string;
+  readonly payload: unknown;
 }
 
 export type DepthTripleValue = [number | null, number | null, number | null];
@@ -116,14 +166,14 @@ export type DepthRuleValue =
   | { kind: 'six'; buccal: DepthTripleValue; lingual: DepthTripleValue }
   | { kind: 'clear' }
   | { kind: 'delta'; sign: 1 | -1; amount: number }
-  | DslDepthExtValue
-  | DslDeltaExtValue;
+  | DslExtValueNode
+  | DslExtDeltaNode;
 
 export type DslDefaultDepthValue =
   | { kind: 'exact'; value: number }
   | { kind: 'triple'; values: [number, number, number] }
   | { kind: 'six'; buccal: [number, number, number]; lingual: [number, number, number] }
-  | DslDepthExtValue;
+  | DslExtValueNode;
 
 export type DslCompareOp = '>' | '>=' | '<' | '<=' | '=' | '!=';
 
@@ -146,56 +196,102 @@ export interface ChartPatchOp {
   line: number;
 }
 
-export interface DslExtensionContext {
-  rawText: string;
-  seed?: number;
-  baseChart?: ChartData;
+/** Read-only, PII-free execution context passed to extensions. */
+export interface DslExtensionExecContext {
+  readonly dslVersion: number;
+  /** Deterministic non-reversible hash of input text (never raw sensitive notes). */
+  readonly rawTextHash: string;
+  /** Optional integer seed for deterministic execution. */
+  readonly seed?: number;
+  readonly baseChart: Readonly<ChartData>;
+  readonly baseMeta: Readonly<ChartMeta>;
 }
 
+/** Provenance summary recorded by the core engine for each participating extension. */
+export interface DslExtensionProvenance {
+  readonly extensionId: string;
+  readonly extensionVersion: string;
+  readonly clinicalDataImpact: DslClinicalDataImpact;
+  readonly affectedTeeth: readonly number[];
+  readonly patchCount: number;
+  readonly summaryLines: readonly string[];
+}
+
+/**
+ * Unified PerioDSL Extension Interface v1.
+ * Hosts adapt verified `.pdslx` packages (WASM or declarative) to this interface
+ * and pass them explicitly per call via `options.extensions`.
+ */
 export interface DslExtension {
-  readonly id: string;
-  createExecutionState?(ctx: DslExtensionContext): unknown;
-  parseDepthValue?(input: {
+  readonly manifest: DslExtensionManifest;
+  /** Optional SHA-256 hex digest of the installed .pdslx package for auditing. */
+  readonly packageSha256?: string;
+
+  createExecutionState?(ctx: DslExtensionExecContext): unknown;
+
+  parseValue?(input: {
     raw: string;
-    field: 'PD' | 'GM';
+    field: PerioMetricField;
+    purpose: 'explicit' | 'default';
     line: number;
-    column?: number;
+    column: number;
     tooth?: number;
     emitDiagnostic: (diag: DslDiagnostic) => void;
-  }): { handled: false } | { handled: true; value: DslDepthExtValue | null };
-  parseDeltaValue?(input: {
+  }): { handled: false } | { handled: true; value: DslExtValueNode | null };
+
+  parseDelta?(input: {
     raw: string;
     sign: 1 | -1;
-    field: 'PD' | 'GM';
+    field: 'PD' | 'GM' | 'KTW';
     line: number;
-    column?: number;
+    column: number;
     tooth?: number;
     emitDiagnostic: (diag: DslDiagnostic) => void;
-  }): { handled: false } | { handled: true; value: DslDeltaExtValue | null };
-  parseDefaultRange?(input: {
-    raw: string;
-    field: 'PD' | 'GM';
+  }): { handled: false } | { handled: true; value: DslExtDeltaNode | null };
+
+  parseStatement?(input: {
+    verb: string;
+    rawArgs: string;
     line: number;
-    column?: number;
+    column: number;
     emitDiagnostic: (diag: DslDiagnostic) => void;
-  }): { handled: false } | { handled: true; value: DslDepthExtValue | null };
-  resolveDepthValue?(input: {
-    value: DslDepthExtValue;
+  }): { handled: false } | { handled: true; payload: unknown | null };
+
+  resolveValue?(input: {
+    value: DslExtValueNode;
     state: unknown;
     fdi: number;
-    field: 'PD' | 'GM';
-    side: 'buccal' | 'lingual';
-    siteIndex: 0 | 1 | 2;
-    purpose: 'explicit' | 'default';
-  }): number;
-  resolveDeltaMagnitude?(input: {
-    value: DslDeltaExtValue;
+    field: PerioMetricField;
+    side?: 'buccal' | 'lingual';
+    siteIndex?: 0 | 1 | 2 | 3;
+    purpose: 'explicit' | 'default' | 'autofill';
+  }): number | boolean | null;
+
+  resolveDelta?(input: {
+    value: DslExtDeltaNode;
     state: unknown;
     fdi: number;
-    field: 'PD' | 'GM';
-    side: 'buccal' | 'lingual';
-    siteIndex: 0 | 1 | 2;
+    field: 'PD' | 'GM' | 'KTW';
+    side?: 'buccal' | 'lingual';
+    siteIndex?: 0 | 1 | 2;
   }): number;
+
+  /** Custom statements emit standard core PerioDSL 2.0 text validated by the core. */
+  expandStatement?(input: {
+    stmt: DslExtStatementNode;
+    state: unknown;
+    scopeTeeth: readonly number[];
+    scopeFields: readonly PerioDslField[];
+  }): { generatedDsl: string; summaryLines?: string[] };
+
+  /** Read-only post-execution hook; only warning/info diagnostics are permitted. */
+  postValidate?(input: {
+    chartData: Readonly<ChartData>;
+    meta: Readonly<ChartMeta>;
+    patches: readonly ChartPatchOp[];
+    state: unknown;
+  }): DslDiagnostic[];
+
   formatSummary?(state: unknown): string[];
 }
 
@@ -204,7 +300,7 @@ export interface ParseDslOptions {
   mode?: DslParseMode;
   /** Only honored when mode === 'lenient'. Default false. */
   allowDecimalRounding?: boolean;
-  /** Explicit per-call DSL extensions (no global registry). Default: clinical mode ([]). */
+  /** Explicit per-call DSL extensions (no global registry). Default: core-only ([]). */
   extensions?: readonly DslExtension[];
   /** Override input/statement/patch safety limits. */
   limits?: DslLimits;
@@ -229,9 +325,9 @@ export interface ApplyDslOptions extends ParseDslOptions {
   autoFillUnmentionedTeeth?: boolean;
   /** Optional B auto-fill (mentioned teeth empty sites). Default false. */
   autoFillMentionedSites?: boolean;
-  /** Deterministic PD value for A/B auto-fill in clinical mode (0..19, never clamped). */
+  /** Deterministic PD value for A/B auto-fill in core mode (0..19, never clamped). */
   defaultPdValue?: number;
-  /** Optional integer seed passed to extensions (e.g. random extension). */
+  /** Optional integer seed passed to deterministic execution context. */
   seed?: number;
 }
 
@@ -248,6 +344,7 @@ export interface ApplyDslResult {
   summaryLines: string[];
   warnings: string[];
   diagnostics: DslDiagnostic[];
+  extensionProvenance: DslExtensionProvenance[];
 }
 
 export interface SerializeDslOptions {
@@ -272,10 +369,11 @@ export function formatDiagnosticsForRepair(diagnostics: readonly DslDiagnostic[]
     .map((d) => {
       const toothPart = d.tooth != null ? ` tooth=${d.tooth}` : '';
       const fieldPart = d.field ? ` field=${d.field}` : '';
+      const extPart = d.extensionId ? ` ext=${d.extensionId}` : '';
       const actualPart = d.actual !== undefined ? ` actual=${JSON.stringify(d.actual)}` : '';
       const expectedPart = d.expected !== undefined ? ` expected=${JSON.stringify(d.expected)}` : '';
       const fixPart = d.fixSuggestion ? ` fix=${JSON.stringify(d.fixSuggestion)}` : '';
-      return `[L${d.line}:${d.column} ${d.severity.toUpperCase()} ${d.code}${toothPart}${fieldPart}]${actualPart}${expectedPart}${fixPart} — ${d.message}`;
+      return `[L${d.line}:${d.column} ${d.severity.toUpperCase()} ${d.code}${toothPart}${fieldPart}${extPart}]${actualPart}${expectedPart}${fixPart} — ${d.message}`;
     })
     .join('\n');
 }

@@ -25,7 +25,6 @@ import {
   type BoolSideAssignValue,
   type DefaultAssignment,
   type DefaultStmtNode,
-  type DslStatement,
   type FurcAssignValue,
   type FurcTarget,
   type MetaStmtNode,
@@ -52,6 +51,9 @@ import type {
   DslDefaultDepthValue,
   DslDiagnostic,
   DslDiagnosticCode,
+  DslExtDeltaNode,
+  DslExtStatementNode,
+  DslExtValueNode,
   DslExtension,
   DslParseMode,
   DslWhereClause,
@@ -135,7 +137,7 @@ const PI_SITE_MAP: Readonly<Record<string, Array<0 | 1 | 2 | 3>>> = {
 
 const SINGLE_SITE_6 = new Set(['MB', 'BC', 'DB', 'ML', 'MP', 'LC', 'PC', 'DL', 'DP']);
 const CM_UNIT_RE = /(?:cm|厘米|公分)/i;
-const RANGE_OR_RANDOM_RE = /^(?:-?\d+(?:\.\d+)?\s*-\s*-?\d+(?:\.\d+)?(?:\s*~\s*(?:adj|s|t))?|-?\d+(?:\.\d+)?\s*~\s*(?:adj|s|t))$/i;
+const EXT_STMT_HEAD_RE = /^@ext\.([a-z0-9][a-z0-9-]{2,47})(?:\.([a-z0-9_-]+))?$/i;
 const SIGNED_NUM_RE = /^-?\d+(?:\.\d+)?$/;
 const UINT_RE = /^\d+$/;
 const COMPACT_TRIPLE_RE = /^[0-9_]{3}$/;
@@ -209,7 +211,7 @@ function emit(
   line: number,
   column: number,
   message: string,
-  extra?: Partial<Pick<DslDiagnostic, 'endColumn' | 'tooth' | 'field' | 'expected' | 'actual' | 'fixSuggestion'>>,
+  extra?: Partial<Pick<DslDiagnostic, 'endColumn' | 'tooth' | 'field' | 'extensionId' | 'expected' | 'actual' | 'fixSuggestion'>>,
 ): void {
   ctx.diagnostics.push({
     code,
@@ -637,74 +639,160 @@ function parseValidatedInt(
   return field === 'GM' ? normalizeGmValue(val) : val;
 }
 
-function tryExtensionDepth(
+/**
+ * Non-short-circuiting value hook dispatcher.
+ * Queries every mounted extension advertising the required capability so
+ * conflicting extensions are always detected as `EXTENSION_CONFLICT`.
+ */
+function tryExtensionValue(
   ctx: ParserCtx,
   raw: string,
-  field: 'PD' | 'GM',
+  field: PerioMetricField,
+  purpose: 'explicit' | 'default',
   line: number,
   column: number,
-  tooth: number | undefined,
-  purpose: 'depth' | 'default',
-): { handled: boolean; value: Extract<DepthRuleValue, { kind: 'ext' }> | null } {
+  tooth?: number,
+): { handled: boolean; value: DslExtValueNode | null } {
+  const requiredCap = purpose === 'default' ? 'default_expr' : 'value_expr';
+  const matches: Array<{ extId: string; value: DslExtValueNode | null }> = [];
+
   for (const ext of ctx.extensions) {
-    const res = purpose === 'default'
-      ? ext.parseDefaultRange?.({
-          raw,
-          field,
-          line,
-          column,
-          emitDiagnostic: (d) => ctx.diagnostics.push({ ...d, column: d.column ?? column }),
-        })
-      : ext.parseDepthValue?.({
-          raw,
-          field,
-          line,
-          column,
-          tooth,
-          emitDiagnostic: (d) => ctx.diagnostics.push({ ...d, column: d.column ?? column }),
-        });
-    if (res?.handled) {
-      return { handled: true, value: res.value };
+    if (!ext.parseValue || !ext.manifest.capabilities.includes(requiredCap)) continue;
+    try {
+      const res = ext.parseValue({
+        raw,
+        field,
+        purpose,
+        line,
+        column,
+        tooth,
+        emitDiagnostic: (d) =>
+          ctx.diagnostics.push({
+            ...d,
+            column: d.column ?? column,
+            extensionId: d.extensionId ?? ext.manifest.id,
+          }),
+      });
+      if (res?.handled) {
+        const normalizedValue: DslExtValueNode | null = res.value
+          ? { ...res.value, kind: 'ext_value', extensionId: ext.manifest.id, field }
+          : null;
+        matches.push({ extId: ext.manifest.id, value: normalizedValue });
+      }
+    } catch (err) {
+      emit(
+        ctx,
+        'EXTENSION_EXECUTION_ERROR',
+        'error',
+        line,
+        column,
+        `扩展 "${ext.manifest.id}" 解析值表达式异常：${err instanceof Error ? err.message : String(err)}`,
+        { tooth, field, extensionId: ext.manifest.id, actual: raw },
+      );
+      return { handled: true, value: null };
     }
+  }
+
+  if (matches.length >= 2) {
+    const ids = matches.map((m) => m.extId).join('、');
+    emit(
+      ctx,
+      'EXTENSION_CONFLICT',
+      'error',
+      line,
+      column,
+      `多个已启用扩展同时认领表达式 "${raw}"：${ids}，已原子阻断`,
+      {
+        endColumn: column + raw.length,
+        tooth,
+        field,
+        actual: raw,
+        fixSuggestion: '请停用其中冲突的扩展，或改用显式标准写法',
+      },
+    );
+    return { handled: true, value: null };
+  }
+  if (matches.length === 1) {
+    return { handled: true, value: matches[0].value };
   }
   return { handled: false, value: null };
 }
 
+/** Non-short-circuiting delta hook dispatcher with conflict detection. */
 function tryExtensionDelta(
   ctx: ParserCtx,
   raw: string,
   sign: 1 | -1,
-  field: 'PD' | 'GM',
+  field: 'PD' | 'GM' | 'KTW',
   line: number,
   column: number,
   tooth?: number,
-): { handled: boolean; value: Extract<DepthRuleValue, { kind: 'ext_delta' }> | null } {
+): { handled: boolean; value: DslExtDeltaNode | null } {
+  const matches: Array<{ extId: string; value: DslExtDeltaNode | null }> = [];
+
   for (const ext of ctx.extensions) {
-    if (!ext.parseDeltaValue) continue;
-    const res = ext.parseDeltaValue({
-      raw,
-      sign,
-      field,
+    if (!ext.parseDelta || !ext.manifest.capabilities.includes('delta_expr')) continue;
+    try {
+      const res = ext.parseDelta({
+        raw,
+        sign,
+        field,
+        line,
+        column,
+        tooth,
+        emitDiagnostic: (d) =>
+          ctx.diagnostics.push({
+            ...d,
+            column: d.column ?? column,
+            extensionId: d.extensionId ?? ext.manifest.id,
+          }),
+      });
+      if (res?.handled) {
+        const normalizedValue: DslExtDeltaNode | null = res.value
+          ? { ...res.value, kind: 'ext_delta', extensionId: ext.manifest.id, field, sign }
+          : null;
+        matches.push({ extId: ext.manifest.id, value: normalizedValue });
+      }
+    } catch (err) {
+      emit(
+        ctx,
+        'EXTENSION_EXECUTION_ERROR',
+        'error',
+        line,
+        column,
+        `扩展 "${ext.manifest.id}" 解析相对增减表达式异常：${err instanceof Error ? err.message : String(err)}`,
+        { tooth, field, extensionId: ext.manifest.id, actual: raw },
+      );
+      return { handled: true, value: null };
+    }
+  }
+
+  if (matches.length >= 2) {
+    const ids = matches.map((m) => m.extId).join('、');
+    emit(
+      ctx,
+      'EXTENSION_CONFLICT',
+      'error',
       line,
       column,
-      tooth,
-      emitDiagnostic: (d) => ctx.diagnostics.push({ ...d, column: d.column ?? column }),
-    });
-    if (res.handled) {
-      return { handled: true, value: res.value };
-    }
+      `多个已启用扩展同时认领相对增减表达式 "${raw}"：${ids}，已原子阻断`,
+      {
+        endColumn: column + raw.length,
+        tooth,
+        field,
+        actual: raw,
+        fixSuggestion: '请停用其中冲突的扩展，或改用确定性整数增减',
+      },
+    );
+    return { handled: true, value: null };
+  }
+  if (matches.length === 1) {
+    return { handled: true, value: matches[0].value };
   }
   return { handled: false, value: null };
 }
 
-function looksLikeRandomSyntax(raw: string): boolean {
-  const cleaned = raw.trim().replace(/mm$/i, '').trim();
-  if (RANGE_OR_RANDOM_RE.test(cleaned)) return true;
-  if (/~\s*(?:adj|s|t)\s*$/i.test(cleaned)) return true;
-  return false;
-}
-
-function emitRandomDisabled(
+function emitUnrecognizedExtHint(
   ctx: ParserCtx,
   raw: string,
   field: PerioMetricField,
@@ -712,22 +800,121 @@ function emitRandomDisabled(
   column: number,
   tooth?: number,
 ): void {
+  const bounds = getBounds(field);
+  const expected = field === 'BOP' || field === 'SUP' || field === 'PI'
+    ? '+ | - | _ | 合法掩码'
+    : `确定性整数（${bounds.min}..${bounds.max}）或 _`;
   emit(
     ctx,
-    'RANDOM_DISABLED_IN_CLINICAL',
+    'INVALID_VALUE',
     'error',
     line,
     column,
-    `临床确定性模式已硬禁用随机区间/后缀 "${raw}"`,
+    `第 ${line} 行第 ${column} 列${tooth != null ? `（${tooth} 牙 ${field}）` : `（${field}）`}：无法解析值表达式 "${raw}"，核心模式仅接受${expected}`,
     {
       endColumn: column + raw.length,
       tooth,
       field,
-      expected: '确定性整数、三元组或 _',
+      expected,
       actual: raw,
-      fixSuggestion: '请输入确定性整数；随机区间仅限演示场景显式挂载 @kqstone/perio-chart/dsl-random',
+      fixSuggestion: '请改写为确定性数值；若该写法属于某项可选 DSL 扩展语法，请先在应用内下载并启用对应扩展包',
     },
   );
+}
+
+function parseExtNamespaceStmt(
+  ctx: ParserCtx,
+  tokens: LexToken[],
+  extId: string,
+  verb: string,
+): DslExtStatementNode | null {
+  const head = tokens[0];
+  const rawArgs = tokens.slice(1).map((t) => t.text).join(' ');
+  const ext = ctx.extensions.find((item) => item.manifest.id === extId);
+  if (!ext) {
+    emit(
+      ctx,
+      'EXTENSION_NOT_INSTALLED',
+      'error',
+      head.line,
+      head.column,
+      `第 ${head.line} 行第 ${head.column} 列：语句引用了未安装或未启用的 DSL 扩展 "${extId}"`,
+      {
+        endColumn: head.endColumn,
+        extensionId: extId,
+        actual: head.text,
+        fixSuggestion: '请移除该扩展语句，或通过应用内「DSL 扩展管理」下载并启用对应扩展包（网页/服务端请联系管理员）',
+      },
+    );
+    return null;
+  }
+  if (!ext.manifest.capabilities.includes('custom_statement') || !ext.parseStatement) {
+    emit(
+      ctx,
+      'EXTENSION_INCOMPATIBLE',
+      'error',
+      head.line,
+      head.column,
+      `已启用的扩展 "${extId}" 不支持自定义命名空间语句 "${head.text}"`,
+      {
+        endColumn: head.endColumn,
+        extensionId: extId,
+        actual: head.text,
+      },
+    );
+    return null;
+  }
+  try {
+    const res = ext.parseStatement({
+      verb,
+      rawArgs,
+      line: head.line,
+      column: head.column,
+      emitDiagnostic: (d) =>
+        ctx.diagnostics.push({
+          ...d,
+          extensionId: d.extensionId ?? extId,
+        }),
+    });
+    if (!res?.handled) {
+      emit(
+        ctx,
+        'SYNTAX_ERROR',
+        'error',
+        head.line,
+        head.column,
+        `扩展 "${extId}" 无法识别语句 "${head.text}"`,
+        {
+          endColumn: head.endColumn,
+          extensionId: extId,
+          actual: head.text,
+        },
+      );
+      return null;
+    }
+    if (res.payload === null) return null;
+    return {
+      kind: 'ext_statement',
+      extensionId: extId,
+      verb,
+      rawArgs,
+      payload: res.payload,
+      line: head.line,
+      column: head.column,
+      endColumn: tokens[tokens.length - 1].endColumn,
+    };
+  } catch (err) {
+    emit(
+      ctx,
+      'EXTENSION_EXECUTION_ERROR',
+      'error',
+      head.line,
+      head.column,
+      `扩展 "${extId}" 解析语句异常：${err instanceof Error ? err.message : String(err)}`,
+      { extensionId: extId, actual: head.text },
+    );
+    return null;
+  }
 }
 
 function parseDepthTriple(
@@ -847,14 +1034,15 @@ function parseDepthRuleValue(
 
   if (op === '+=' || op === '-=') {
     const sign: 1 | -1 = op === '+=' ? 1 : -1;
-    if (looksLikeRandomSyntax(rhs)) {
-      const ext = tryExtensionDelta(ctx, rhs, sign, field, line, column, tooth);
-      if (ext.handled) return ext.value;
-      emitRandomDisabled(ctx, rhs, field, line, column, tooth);
-      return null;
-    }
     const stripped = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
-    if (!UINT_RE.test(stripped)) {
+    if (UINT_RE.test(stripped)) {
+      const amount = parseValidatedInt(ctx, rhs, field, line, column, tooth);
+      if (amount == null) return null;
+      return { kind: 'delta', sign, amount };
+    }
+    const ext = tryExtensionDelta(ctx, rhs, sign, field, line, column, tooth);
+    if (ext.handled) return ext.value;
+    if (SIGNED_NUM_RE.test(stripped)) {
       const vCheck = parseValidatedInt(ctx, rhs, field, line, column, tooth);
       if (vCheck != null && vCheck < 0) {
         emit(ctx, 'INVALID_VALUE', 'error', line, column, `相对增减量不能为负数 "${rhs}"`, {
@@ -867,21 +1055,12 @@ function parseDepthRuleValue(
       }
       return null;
     }
-    const amount = parseValidatedInt(ctx, rhs, field, line, column, tooth);
-    if (amount == null) return null;
-    return { kind: 'delta', sign, amount };
+    emitUnrecognizedExtHint(ctx, rhs, field, line, column, tooth);
+    return null;
   }
 
   if (rhs === '_') {
     return { kind: 'clear' };
-  }
-
-  // Random range / suffix check before interpreting as depth value.
-  if (looksLikeRandomSyntax(rhs)) {
-    const ext = tryExtensionDepth(ctx, rhs, field, line, column, tooth, 'depth');
-    if (ext.handled) return ext.value;
-    emitRandomDisabled(ctx, rhs, field, line, column, tooth);
-    return null;
   }
 
   // Six-site value: <triple|_>/<triple|_>
@@ -955,10 +1134,20 @@ function parseDepthRuleValue(
     return { kind: 'triple', values: triple };
   }
 
-  // Single scalar value
-  const scalar = parseValidatedInt(ctx, rhs, field, line, column, tooth);
-  if (scalar == null) return null;
-  return { kind: 'exact', value: scalar };
+  // Standard single integer (or decimal in lenient mode)
+  const maybePlainNum = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+  if (SIGNED_NUM_RE.test(maybePlainNum) || (ctx.mode === 'strict' && /mm$/i.test(rhs))) {
+    const scalar = parseValidatedInt(ctx, rhs, field, line, column, tooth);
+    if (scalar == null) return null;
+    return { kind: 'exact', value: scalar };
+  }
+
+  // Fallback to mounted extension value hooks (zero core extension knowledge)
+  const ext = tryExtensionValue(ctx, rhs, field, 'explicit', line, column, tooth);
+  if (ext.handled) return ext.value;
+
+  emitUnrecognizedExtHint(ctx, rhs, field, line, column, tooth);
+  return null;
 }
 
 function parseDefaultDepthValue(
@@ -976,12 +1165,6 @@ function parseDefaultDepthValue(
       actual: '_',
       fixSuggestion: '请填写具体整数值',
     });
-    return null;
-  }
-  if (looksLikeRandomSyntax(rhs)) {
-    const ext = tryExtensionDepth(ctx, rhs, field, line, column, undefined, 'default');
-    if (ext.handled) return ext.value;
-    emitRandomDisabled(ctx, rhs, field, line, column);
     return null;
   }
   if (rhs.includes('/')) {
@@ -1008,9 +1191,16 @@ function parseDefaultDepthValue(
     if (!triple) return null;
     return { kind: 'triple', values: triple as [number, number, number] };
   }
-  const scalar = parseValidatedInt(ctx, rhs, field, line, column);
-  if (scalar == null) return null;
-  return { kind: 'exact', value: scalar };
+  const maybePlainNum = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+  if (SIGNED_NUM_RE.test(maybePlainNum) || (ctx.mode === 'strict' && /mm$/i.test(rhs))) {
+    const scalar = parseValidatedInt(ctx, rhs, field, line, column);
+    if (scalar == null) return null;
+    return { kind: 'exact', value: scalar };
+  }
+  const ext = tryExtensionValue(ctx, rhs, field, 'default', line, column);
+  if (ext.handled) return ext.value;
+  emitUnrecognizedExtHint(ctx, rhs, field, line, column);
+  return null;
 }
 
 function parseBool3Mask(raw: string): [boolean, boolean, boolean] | null {
@@ -1524,6 +1714,11 @@ function parseDefaultKv(
   }
   if (field === 'BOP' || field === 'SUP') {
     if (rhs !== '+' && rhs !== '-') {
+      const ext = tryExtensionValue(ctx, rhs, field, 'default', tok.line, rhsCol);
+      if (ext.handled) {
+        if (!ext.value) return null;
+        return { field, side, value: ext.value, line: tok.line, column: tok.column };
+      }
       emit(ctx, 'INVALID_VALUE', 'error', tok.line, rhsCol, `${field} 默认值须为 "+" 或 "-"`, {
         field,
         expected: '+ | -',
@@ -1542,6 +1737,11 @@ function parseDefaultKv(
       return null;
     }
     if (rhs !== '+' && rhs !== '-') {
+      const ext = tryExtensionValue(ctx, rhs, 'PI', 'default', tok.line, rhsCol);
+      if (ext.handled) {
+        if (!ext.value) return null;
+        return { field: 'PI', value: ext.value, line: tok.line, column: tok.column };
+      }
       emit(ctx, 'INVALID_VALUE', 'error', tok.line, rhsCol, 'PI 默认值须为 "+" 或 "-"', {
         field: 'PI',
         expected: '+ | -',
@@ -1552,9 +1752,19 @@ function parseDefaultKv(
     return { field: 'PI', value: rhs === '+', line: tok.line, column: tok.column };
   }
   if (field === 'MOB' || field === 'FURC' || field === 'KTW') {
-    const v = parseValidatedInt(ctx, rhs, field, tok.line, rhsCol);
-    if (v == null) return null;
-    return { field, value: v, line: tok.line, column: tok.column };
+    const maybePlainNum = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+    if (SIGNED_NUM_RE.test(maybePlainNum) || (ctx.mode === 'strict' && /mm$/i.test(rhs))) {
+      const v = parseValidatedInt(ctx, rhs, field, tok.line, rhsCol);
+      if (v == null) return null;
+      return { field, value: v, line: tok.line, column: tok.column };
+    }
+    const ext = tryExtensionValue(ctx, rhs, field, 'default', tok.line, rhsCol);
+    if (ext.handled) {
+      if (!ext.value) return null;
+      return { field, value: ext.value, line: tok.line, column: tok.column };
+    }
+    emitUnrecognizedExtHint(ctx, rhs, field, tok.line, rhsCol);
+    return null;
   }
   return null;
 }
@@ -1659,13 +1869,13 @@ function parsePresetStmt(ctx: ParserCtx, tokens: LexToken[]): PresetNormalStmtNo
     if (ov.field === 'PD') {
       const tb = ov.side !== 'lingual' ? expandDefaultDepthTriple(ov.value, 'buccal') : null;
       const tl = ov.side !== 'buccal' ? expandDefaultDepthTriple(ov.value, 'lingual') : null;
-      if (ov.value.kind === 'ext') checkCal = false;
+      if (ov.value.kind === 'ext_value') checkCal = false;
       if (tb) effPdB.splice(0, 3, ...tb);
       if (tl) effPdL.splice(0, 3, ...tl);
     } else if (ov.field === 'GM') {
       const tb = ov.side !== 'lingual' ? expandDefaultDepthTriple(ov.value, 'buccal') : null;
       const tl = ov.side !== 'buccal' ? expandDefaultDepthTriple(ov.value, 'lingual') : null;
-      if (ov.value.kind === 'ext') checkCal = false;
+      if (ov.value.kind === 'ext_value') checkCal = false;
       if (tb) effGmB.splice(0, 3, ...tb);
       if (tl) effGmL.splice(0, 3, ...tl);
     }
@@ -1943,7 +2153,16 @@ function parseToothActionToken(
       }
     }
     const value = parseBoolSideValue(ctx, rhs, field, sideSel, tok.line, rhsCol);
-    if (!value) return null;
+    if (!value) {
+      const ext = tryExtensionValue(ctx, rhs, field, 'explicit', tok.line, rhsCol, toothHint);
+      if (ext.handled && ext.value) {
+        if (ctx.diagnostics.length > 0 && ctx.diagnostics[ctx.diagnostics.length - 1].code === 'INVALID_VALUE') {
+          ctx.diagnostics.pop();
+        }
+        return { kind: 'bool_side', field, sideSel, sites, value: ext.value, line: tok.line, column: tok.column };
+      }
+      return null;
+    }
     return { kind: 'bool_side', field, sideSel, sites, value, line: tok.line, column: tok.column };
   }
 
@@ -1962,7 +2181,16 @@ function parseToothActionToken(
       indices = PI_SITE_MAP[rawSel];
     }
     const value = parsePiValue(ctx, rhs, Boolean(rawSel && rawSel !== 'ALL'), tok.line, rhsCol);
-    if (!value) return null;
+    if (!value) {
+      const ext = tryExtensionValue(ctx, rhs, 'PI', 'explicit', tok.line, rhsCol, toothHint);
+      if (ext.handled && ext.value) {
+        if (ctx.diagnostics.length > 0 && ctx.diagnostics[ctx.diagnostics.length - 1].code === 'INVALID_VALUE') {
+          ctx.diagnostics.pop();
+        }
+        return { kind: 'pi', indices, value: ext.value, line: tok.line, column: tok.column };
+      }
+      return null;
+    }
     return { kind: 'pi', indices, value, line: tok.line, column: tok.column };
   }
 
@@ -1976,9 +2204,19 @@ function parseToothActionToken(
       return null;
     }
     if (rhs === '_') return { kind: 'mob', value: null, line: tok.line, column: tok.column };
-    const v = parseValidatedInt(ctx, rhs, 'MOB', tok.line, rhsCol, toothHint);
-    if (v == null) return null;
-    return { kind: 'mob', value: v, line: tok.line, column: tok.column };
+    const maybePlainNum = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+    if (SIGNED_NUM_RE.test(maybePlainNum) || (ctx.mode === 'strict' && /mm$/i.test(rhs))) {
+      const v = parseValidatedInt(ctx, rhs, 'MOB', tok.line, rhsCol, toothHint);
+      if (v == null) return null;
+      return { kind: 'mob', value: v, line: tok.line, column: tok.column };
+    }
+    const ext = tryExtensionValue(ctx, rhs, 'MOB', 'explicit', tok.line, rhsCol, toothHint);
+    if (ext.handled) {
+      if (!ext.value) return null;
+      return { kind: 'mob', value: ext.value, line: tok.line, column: tok.column };
+    }
+    emitUnrecognizedExtHint(ctx, rhs, 'MOB', tok.line, rhsCol, toothHint);
+    return null;
   }
 
   if (field === 'FURC') {
@@ -1999,6 +2237,14 @@ function parseToothActionToken(
         return null;
       }
     }
+    const maybePlainFurc = rhs === '_' || rhs.includes('/') || SIGNED_NUM_RE.test(rhs);
+    if (!maybePlainFurc) {
+      const ext = tryExtensionValue(ctx, rhs, 'FURC', 'explicit', tok.line, rhsCol, toothHint);
+      if (ext.handled) {
+        if (!ext.value) return null;
+        return { kind: 'furc', target, value: ext.value, line: tok.line, column: tok.column };
+      }
+    }
     const value = parseFurcValue(ctx, rhs, target, tok.line, rhsCol);
     if (!value) return null;
     return { kind: 'furc', target, value, line: tok.line, column: tok.column };
@@ -2015,14 +2261,34 @@ function parseToothActionToken(
     }
     if (eq.op === '+=' || eq.op === '-=') {
       const sign: 1 | -1 = eq.op === '+=' ? 1 : -1;
-      const amt = parseValidatedInt(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
-      if (amt == null) return null;
-      return { kind: 'ktw', value: null, delta: { sign, amount: amt }, line: tok.line, column: tok.column };
+      const stripped = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+      if (UINT_RE.test(stripped)) {
+        const amt = parseValidatedInt(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
+        if (amt == null) return null;
+        return { kind: 'ktw', value: null, delta: { sign, amount: amt }, line: tok.line, column: tok.column };
+      }
+      const ext = tryExtensionDelta(ctx, rhs, sign, 'KTW', tok.line, rhsCol, toothHint);
+      if (ext.handled) {
+        if (!ext.value) return null;
+        return { kind: 'ktw', value: null, delta: ext.value, line: tok.line, column: tok.column };
+      }
+      emitUnrecognizedExtHint(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
+      return null;
     }
     if (rhs === '_') return { kind: 'ktw', value: null, line: tok.line, column: tok.column };
-    const v = parseValidatedInt(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
-    if (v == null) return null;
-    return { kind: 'ktw', value: v, line: tok.line, column: tok.column };
+    const maybePlainNum = ctx.mode === 'lenient' ? rhs.replace(/mm$/i, '').trim() : rhs;
+    if (SIGNED_NUM_RE.test(maybePlainNum) || (ctx.mode === 'strict' && /mm$/i.test(rhs))) {
+      const v = parseValidatedInt(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
+      if (v == null) return null;
+      return { kind: 'ktw', value: v, line: tok.line, column: tok.column };
+    }
+    const ext = tryExtensionValue(ctx, rhs, 'KTW', 'explicit', tok.line, rhsCol, toothHint);
+    if (ext.handled) {
+      if (!ext.value) return null;
+      return { kind: 'ktw', value: ext.value, line: tok.line, column: tok.column };
+    }
+    emitUnrecognizedExtHint(ctx, rhs, 'KTW', tok.line, rhsCol, toothHint);
+    return null;
   }
 
   return null;
@@ -2378,7 +2644,7 @@ function parseSeqStmt(
 
 /**
  * Recursive-descent parser for PerioDSL 2.0.
- * Zero v1 compatibility layer; zero dynamic regex; zero RNG.
+ * Zero v1 compatibility layer; zero dynamic regex; zero extension-specific logic.
  */
 export function parsePerioDsl(rawText: string, options: ParseDslOptions = {}): PerioDslAst {
   const mode: DslParseMode = options.mode ?? 'strict';
@@ -2488,6 +2754,16 @@ export function parsePerioDsl(rawText: string, options: ParseDslOptions = {}): P
     }
     if (headLower === 'preset') {
       const node = parsePresetStmt(ctx, tokens);
+      if (node) ast.statements.push(node);
+      continue;
+    }
+
+    // Namespaced extension statement: `@ext.<id>[.<verb>] <args>`
+    const extHeadMatch = headLower.match(EXT_STMT_HEAD_RE);
+    if (extHeadMatch) {
+      const extId = extHeadMatch[1].toLowerCase();
+      const verb = (extHeadMatch[2] ?? '').toLowerCase();
+      const node = parseExtNamespaceStmt(ctx, tokens, extId, verb);
       if (node) ast.statements.push(node);
       continue;
     }

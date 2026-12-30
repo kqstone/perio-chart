@@ -4,7 +4,6 @@ import {
   isUpperMolar,
   normalizePlaque,
   type BoolTriple,
-  type ChartData,
   type PlaqueQuad,
   type ToothData,
   type ToothType,
@@ -13,8 +12,11 @@ import {
   ALL_FDI_TEETH,
   ALL_PERIO_DSL_FIELDS,
   DEFAULT_DSL_LIMITS,
+  DSL_EXTENSION_API_VERSION,
+  DSL_MAJOR_VERSION,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
+  KNOWN_DSL_EXTENSION_CAPABILITIES,
   KTW_LIMITS,
   MOB_LIMITS,
   NON_PROBABLE_TYPES,
@@ -26,12 +28,10 @@ import {
   type PerioMetricField,
 } from './constants';
 import {
-  type BoolSideAssignValue,
   type DefaultAssignment,
   type FurcAssignValue,
   type FurcTarget,
   type MetricListStmtNode,
-  type PiAssignValue,
   type SeqStmtNode,
   type ToothAction,
   type ToothStmtNode,
@@ -43,16 +43,34 @@ import type {
   ApplyDslResult,
   ChartMeta,
   ChartPatchOp,
-  DepthRuleValue,
   DslBlockedOp,
-  DslDefaultDepthValue,
   DslDiagnostic,
   DslDiagnosticCode,
+  DslExtDeltaNode,
+  DslExtStatementNode,
+  DslExtValueNode,
   DslExtension,
+  DslExtensionProvenance,
   DslWhereClause,
   DslWhereCondition,
   SiteCoord,
 } from './types';
+
+const KNOWN_CAPABILITIES_SET = new Set<string>(KNOWN_DSL_EXTENSION_CAPABILITIES);
+
+/** Non-reversible deterministic 32-bit FNV-1a hex fingerprint for extension contexts. */
+function hashRawTextFingerprint(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= (ch + i) & 0xffff;
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
 
 function valuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -205,7 +223,7 @@ function patchKey(fdi: number, field: keyof ToothData, index?: number): string {
 
 /**
  * Deterministic 5-stage executor for PerioDSL 2.0.
- * Zero eval; zero dynamic regex; zero RNG (extensions must be opt-in).
+ * Zero eval; zero dynamic regex; zero built-in extension logic (extensions must be opt-in).
  * Enforces `MODE_CONFLICT`, `SCOPE_CONFLICT`, hard numeric bounds (no clamping),
  * single-side BOP/SUP unexamined state, tri-state PI, and atomic commit.
  */
@@ -214,24 +232,14 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
   const policy = options.policy ?? 'allow-ovr';
   const atomic = options.atomic !== false;
   const maxPatchOps = options.limits?.maxPatchOps ?? DEFAULT_DSL_LIMITS.maxPatchOps;
-  const extensions = options.extensions ?? [];
-
-  const extMap = new Map<string, DslExtension>();
-  for (const ext of extensions) extMap.set(ext.id, ext);
+  const rawExtensions = options.extensions ?? [];
 
   const baseChartSnapshot = buildChartData(options.baseChart, { legacyZeroBlank: false });
   const chart = cloneChartData(baseChartSnapshot);
   const baseMeta: ChartMeta = { ...(options.baseMeta ?? {}) };
   const resultMeta: ChartMeta = { ...baseMeta };
 
-  const ast = parsePerioDsl(rawText, {
-    mode,
-    allowDecimalRounding: options.allowDecimalRounding,
-    extensions,
-    limits: options.limits,
-  });
-
-  const diagnostics: DslDiagnostic[] = [...ast.diagnostics];
+  const diagnostics: DslDiagnostic[] = [];
   const blockedOps: DslBlockedOp[] = [];
   const lineByCell = new Map<string, number>();
 
@@ -241,9 +249,80 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     line: number,
     column: number,
     message: string,
-    extra?: Partial<Pick<DslDiagnostic, 'tooth' | 'field' | 'expected' | 'actual' | 'fixSuggestion'>>,
+    extra?: Partial<Pick<DslDiagnostic, 'tooth' | 'field' | 'extensionId' | 'expected' | 'actual' | 'fixSuggestion'>>,
   ) => {
     diagnostics.push({ code: diagCode, severity, line, column, message, ...extra });
+  };
+
+  // Validate mounted extensions up front (fail-closed version & capability checks).
+  const extMap = new Map<string, DslExtension>();
+  const extensions: DslExtension[] = [];
+  for (const ext of rawExtensions) {
+    const extId = ext.manifest?.id;
+    if (!extId || ext.manifest.extApiVersion !== DSL_EXTENSION_API_VERSION) {
+      emit(
+        'EXTENSION_INCOMPATIBLE',
+        'error',
+        1,
+        1,
+        `扩展 "${extId ?? '(unknown)'}" 接口版本（${ext.manifest?.extApiVersion}）与核心（v${DSL_EXTENSION_API_VERSION}）不兼容`,
+        {
+          extensionId: extId,
+          expected: `extApiVersion=${DSL_EXTENSION_API_VERSION}`,
+          actual: `extApiVersion=${String(ext.manifest?.extApiVersion)}`,
+        },
+      );
+      continue;
+    }
+    const unknownCaps = ext.manifest.capabilities.filter((cap) => !KNOWN_CAPABILITIES_SET.has(cap));
+    if (unknownCaps.length > 0) {
+      emit(
+        'EXTENSION_INCOMPATIBLE',
+        'error',
+        1,
+        1,
+        `扩展 "${extId}" 声明了未知能力：${unknownCaps.join(', ')}，已拒绝加载`,
+        {
+          extensionId: extId,
+          expected: KNOWN_DSL_EXTENSION_CAPABILITIES.join(','),
+          actual: unknownCaps.join(','),
+        },
+      );
+      continue;
+    }
+    if (extMap.has(extId)) {
+      emit(
+        'EXTENSION_CONFLICT',
+        'error',
+        1,
+        1,
+        `扩展 "${extId}" 被重复挂载（同一 ID 仅允许激活一个版本）`,
+        { extensionId: extId },
+      );
+      continue;
+    }
+    extMap.set(extId, ext);
+    extensions.push(ext);
+  }
+
+  const ast = parsePerioDsl(rawText, {
+    mode,
+    allowDecimalRounding: options.allowDecimalRounding,
+    extensions,
+    limits: options.limits,
+  });
+  diagnostics.push(...ast.diagnostics);
+
+  // Track which extensions actually wrote cells and on which teeth (for provenance).
+  const extProvenanceTracker = new Map<string, { teeth: Set<number>; count: number; summaries: string[] }>();
+  const noteExtensionWrite = (extId: string, fdi: number, count = 1) => {
+    let rec = extProvenanceTracker.get(extId);
+    if (!rec) {
+      rec = { teeth: new Set(), count: 0, summaries: [] };
+      extProvenanceTracker.set(extId, rec);
+    }
+    rec.teeth.add(fdi);
+    rec.count += count;
   };
 
   // Validate optional host defaultPdValue strictly (NO clamping).
@@ -264,11 +343,30 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     }
   }
 
-  // Initialize extension states per call.
+  // Initialize extension states per call with a PII-free read-only context.
   const extStates = new Map<string, unknown>();
+  const rawTextHash = hashRawTextFingerprint(rawText);
+  const execCtx = {
+    dslVersion: DSL_MAJOR_VERSION,
+    rawTextHash,
+    seed: options.seed,
+    baseChart: cloneChartData(baseChartSnapshot),
+    baseMeta: { ...baseMeta },
+  };
   for (const ext of extensions) {
     if (ext.createExecutionState) {
-      extStates.set(ext.id, ext.createExecutionState({ rawText, seed: options.seed, baseChart: baseChartSnapshot }));
+      try {
+        extStates.set(ext.manifest.id, ext.createExecutionState(execCtx));
+      } catch (err) {
+        emit(
+          'EXTENSION_EXECUTION_ERROR',
+          'error',
+          1,
+          1,
+          `扩展 "${ext.manifest.id}" 初始化失败：${err instanceof Error ? err.message : String(err)}`,
+          { extensionId: ext.manifest.id },
+        );
+      }
     }
   }
 
@@ -415,44 +513,139 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     return docMode;
   };
 
-  const resolveExtDepth = (
-    val: Extract<DepthRuleValue | DslDefaultDepthValue, { kind: 'ext' }>,
+  const validateResolvedNumeric = (
+    extId: string,
+    field: 'PD' | 'GM' | 'MOB' | 'FURC' | 'KTW',
+    val: unknown,
     fdi: number,
-    field: 'PD' | 'GM',
-    side: 'buccal' | 'lingual',
-    siteIndex: 0 | 1 | 2,
-    purpose: 'explicit' | 'default',
-  ): number => {
+    line: number,
+    column: number,
+  ): number | null => {
+    if (typeof val !== 'number' || !Number.isFinite(val) || !Number.isInteger(val)) {
+      emit(
+        'EXTENSION_VALUE_OUT_OF_RANGE',
+        'error',
+        line,
+        column,
+        `扩展 "${extId}" 返回非法 ${field} 值 ${String(val)}（必须为有限整数），已原子阻断`,
+        { tooth: fdi, field, extensionId: extId, actual: String(val) },
+      );
+      return null;
+    }
+    const min = field === 'PD' ? PD_LIMITS.minMm : field === 'GM' ? GM_SIGN_CONTRACT.minMm : field === 'MOB' ? MOB_LIMITS.min : field === 'FURC' ? FURC_LIMITS.min : KTW_LIMITS.minMm;
+    const max = field === 'PD' ? PD_LIMITS.maxMm : field === 'GM' ? GM_SIGN_CONTRACT.maxMm : field === 'MOB' ? MOB_LIMITS.max : field === 'FURC' ? FURC_LIMITS.max : KTW_LIMITS.maxMm;
+    if (val < min || val > max) {
+      emit(
+        'EXTENSION_VALUE_OUT_OF_RANGE',
+        'error',
+        line,
+        column,
+        `扩展 "${extId}" 返回值 ${val} 超出 ${field} 允许范围 [${min}, ${max}]，已原子阻断（禁止 clamp）`,
+        { tooth: fdi, field, extensionId: extId, expected: `${min}..${max} 整数`, actual: String(val) },
+      );
+      return null;
+    }
+    return field === 'GM' ? normalizeGmValue(val) : (val === 0 ? 0 : val);
+  };
+
+  const resolveExtValue = (
+    val: DslExtValueNode,
+    fdi: number,
+    field: PerioMetricField,
+    purpose: 'explicit' | 'default' | 'autofill',
+    line: number,
+    column: number,
+    side?: 'buccal' | 'lingual',
+    siteIndex?: 0 | 1 | 2 | 3,
+  ): number | boolean | null | undefined => {
     const ext = extMap.get(val.extensionId);
-    if (!ext?.resolveDepthValue) return 0;
-    return ext.resolveDepthValue({
-      value: val,
-      state: extStates.get(val.extensionId),
-      fdi,
-      field,
-      side,
-      siteIndex,
-      purpose,
-    });
+    if (!ext?.resolveValue) {
+      emit(
+        'EXTENSION_INCOMPATIBLE',
+        'error',
+        line,
+        column,
+        `扩展 "${val.extensionId}" 未提供 resolveValue 实现`,
+        { tooth: fdi, field, extensionId: val.extensionId },
+      );
+      return undefined;
+    }
+    try {
+      return ext.resolveValue({
+        value: val,
+        state: extStates.get(val.extensionId),
+        fdi,
+        field,
+        side,
+        siteIndex,
+        purpose,
+      });
+    } catch (err) {
+      emit(
+        'EXTENSION_EXECUTION_ERROR',
+        'error',
+        line,
+        column,
+        `扩展 "${val.extensionId}" 计算值异常：${err instanceof Error ? err.message : String(err)}`,
+        { tooth: fdi, field, extensionId: val.extensionId },
+      );
+      return undefined;
+    }
   };
 
   const resolveExtDelta = (
-    val: Extract<DepthRuleValue, { kind: 'ext_delta' }>,
+    val: DslExtDeltaNode,
     fdi: number,
-    field: 'PD' | 'GM',
-    side: 'buccal' | 'lingual',
-    siteIndex: 0 | 1 | 2,
-  ): number => {
+    field: 'PD' | 'GM' | 'KTW',
+    line: number,
+    column: number,
+    side?: 'buccal' | 'lingual',
+    siteIndex?: 0 | 1 | 2,
+  ): number | null => {
     const ext = extMap.get(val.extensionId);
-    if (!ext?.resolveDeltaMagnitude) return 0;
-    return ext.resolveDeltaMagnitude({
-      value: val,
-      state: extStates.get(val.extensionId),
-      fdi,
-      field,
-      side,
-      siteIndex,
-    });
+    if (!ext?.resolveDelta) {
+      emit(
+        'EXTENSION_INCOMPATIBLE',
+        'error',
+        line,
+        column,
+        `扩展 "${val.extensionId}" 未提供 resolveDelta 实现`,
+        { tooth: fdi, field, extensionId: val.extensionId },
+      );
+      return null;
+    }
+    try {
+      const mag = ext.resolveDelta({
+        value: val,
+        state: extStates.get(val.extensionId),
+        fdi,
+        field,
+        side,
+        siteIndex,
+      });
+      if (typeof mag !== 'number' || !Number.isFinite(mag) || !Number.isInteger(mag) || mag < 0) {
+        emit(
+          'EXTENSION_VALUE_OUT_OF_RANGE',
+          'error',
+          line,
+          column,
+          `扩展 "${val.extensionId}" 返回非法相对增减幅度 ${String(mag)}（必须为非负整数），已原子阻断`,
+          { tooth: fdi, field, extensionId: val.extensionId, actual: String(mag) },
+        );
+        return null;
+      }
+      return mag;
+    } catch (err) {
+      emit(
+        'EXTENSION_EXECUTION_ERROR',
+        'error',
+        line,
+        column,
+        `扩展 "${val.extensionId}" 计算相对增减异常：${err instanceof Error ? err.message : String(err)}`,
+        { tooth: fdi, field, extensionId: val.extensionId },
+      );
+      return null;
+    }
   };
 
   // =========================================================================
@@ -614,18 +807,19 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
       }
       return;
     }
-    if (val.kind === 'ext') {
+    if (val.kind === 'ext_value') {
       for (const s of act.sites) {
-        const sampled = resolveExtDepth(val, fdi, act.field, s.side, s.index, 'explicit');
-        if (sampled < bounds.min || sampled > bounds.max) {
-          emit('VALUE_OUT_OF_RANGE', 'error', act.line, act.column, `扩展返回值 ${sampled} 超出 ${act.field} 范围`, {
-            tooth: fdi,
-            field: act.field,
-            actual: String(sampled),
-          });
+        const rawResolved = resolveExtValue(val, fdi, act.field, 'explicit', act.line, act.column, s.side, s.index);
+        if (rawResolved === undefined) continue;
+        if (rawResolved === null) {
+          writeSite(s.side, s.index, null);
+          noteExtensionWrite(val.extensionId, fdi);
           continue;
         }
-        writeSite(s.side, s.index, act.field === 'GM' ? normalizeGmValue(sampled) : sampled);
+        const checked = validateResolvedNumeric(val.extensionId, act.field, rawResolved, fdi, act.line, act.column);
+        if (checked === null) continue;
+        writeSite(s.side, s.index, checked);
+        noteExtensionWrite(val.extensionId, fdi);
       }
       return;
     }
@@ -635,17 +829,31 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         const arr = getDepthArray(tooth, act.field, s.side);
         const cur = arr[s.index];
         if (cur == null) {
-          emit('DELTA_NO_BASE', 'warning', act.line, act.column, `${fdi} 牙 ${act.field} ${s.side}[${s.index}] 未录，跳过随机增减`, {
+          emit('DELTA_NO_BASE', 'warning', act.line, act.column, `${fdi} 牙 ${act.field} ${s.side}[${s.index}] 未录，跳过相对增减`, {
             tooth: fdi,
             field: act.field,
+            extensionId: val.extensionId,
           });
           continue;
         }
-        const mag = resolveExtDelta(val, fdi, act.field, s.side, s.index);
-        const computed = Math.min(bounds.max, Math.max(bounds.min, cur + val.sign * mag));
+        const mag = resolveExtDelta(val, fdi, act.field, act.line, act.column, s.side, s.index);
+        if (mag === null) continue;
+        const computed = cur + val.sign * mag;
+        if (computed < bounds.min || computed > bounds.max) {
+          emit(
+            'EXTENSION_VALUE_OUT_OF_RANGE',
+            'error',
+            act.line,
+            act.column,
+            `扩展 "${val.extensionId}" 相对增减后 ${act.field} 为 ${computed}，超出允许范围 [${bounds.min}, ${bounds.max}]（禁止 clamp）`,
+            { tooth: fdi, field: act.field, extensionId: val.extensionId, expected: `${bounds.min}..${bounds.max}`, actual: String(computed) },
+          );
+          continue;
+        }
         arr[s.index] = act.field === 'GM' ? normalizeGmValue(computed) : computed;
         assigned.add(`${fdi}:${act.field}:${s.side}:${s.index}`);
         recordLine(fdi, toothFieldKey(s.side), act.line, s.index);
+        noteExtensionWrite(val.extensionId, fdi);
       }
     }
   };
@@ -733,7 +941,28 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     }
     mentionedTeeth.add(fdi);
     touchedFields.add(act.field);
-    const val: BoolSideAssignValue = act.value;
+    const val = act.value;
+    if (val.kind === 'ext_value') {
+      for (const s of act.sites) {
+        if (where && !matchesWhere(tooth, where, s)) continue;
+        const resolved = resolveExtValue(val, fdi, act.field, 'explicit', act.line, act.column, s.side, s.index);
+        if (resolved === undefined) continue;
+        if (typeof resolved !== 'boolean') {
+          emit(
+            'EXTENSION_VALUE_OUT_OF_RANGE',
+            'error',
+            act.line,
+            act.column,
+            `扩展 "${val.extensionId}" 返回非法 ${act.field} 布尔值 ${String(resolved)}`,
+            { tooth: fdi, field: act.field, extensionId: val.extensionId, actual: String(resolved) },
+          );
+          continue;
+        }
+        applyBoolSiteSingle(fdi, act.field, s.side, s.index, resolved, writeMode, act.line, act.column);
+        noteExtensionWrite(val.extensionId, fdi);
+      }
+      return;
+    }
 
     if (val.kind === 'clear') {
       if (act.sideSel === 'b') applyBoolSideFull(fdi, act.field, 'buccal', null, writeMode, act.line, act.column);
@@ -804,8 +1033,7 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     const cur = [...normalizePlaque(tooth.plaque)] as PlaqueQuad;
     const basePlq = options.resetScopedFields ? ([null, null, null, null] as PlaqueQuad) : normalizePlaque(baseTooth.plaque);
     const indices = act.indices ?? [0, 1, 2, 3];
-    const val: PiAssignValue = act.value;
-
+    const val = act.value;
     const writePiIdx = (idx: 0 | 1 | 2 | 3, nextV: boolean | null) => {
       if (where) {
         // Map PI index [M,B,D,L] to corresponding PD/BOP site(s) for WHERE evaluation.
@@ -828,6 +1056,28 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
       recordLine(fdi, 'plaque', act.line, idx);
     };
 
+    if (val.kind === 'ext_value') {
+      for (const idx of indices) {
+        const resolved = resolveExtValue(val, fdi, 'PI', 'explicit', act.line, act.column, undefined, idx);
+        if (resolved === undefined) continue;
+        if (resolved !== null && typeof resolved !== 'boolean') {
+          emit(
+            'EXTENSION_VALUE_OUT_OF_RANGE',
+            'error',
+            act.line,
+            act.column,
+            `扩展 "${val.extensionId}" 返回非法 PI 值 ${String(resolved)}`,
+            { tooth: fdi, field: 'PI', extensionId: val.extensionId, actual: String(resolved) },
+          );
+          continue;
+        }
+        writePiIdx(idx, resolved);
+        noteExtensionWrite(val.extensionId, fdi);
+      }
+      tooth.plaque = cur;
+      return;
+    }
+
     if (val.kind === 'clear') {
       for (const idx of indices) writePiIdx(idx, null);
     } else if (val.kind === 'all') {
@@ -841,7 +1091,7 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
   const applyFurcValue = (
     fdi: number,
     target: FurcTarget | null,
-    val: FurcAssignValue,
+    val: FurcAssignValue | DslExtValueNode,
     writeMode: DslWriteMode,
     line: number,
     col: number,
@@ -913,6 +1163,29 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
       recordLine(fdi, side === 'buccal' ? 'furcation_buccal' : 'furcation_lingual', line, index);
     };
 
+    if (val.kind === 'ext_value') {
+      const resolved = resolveExtValue(val, fdi, 'FURC', 'explicit', line, col);
+      if (resolved === undefined) return;
+      let checked: number | null = null;
+      if (resolved !== null) {
+        checked = validateResolvedNumeric(val.extensionId, 'FURC', resolved, fdi, line, col);
+        if (checked === null) return;
+      }
+      if (target === 'b') writeEntry('buccal', 0, checked);
+      else if (target === 'ml') writeEntry('lingual', 0, checked);
+      else if (target === 'dl') writeEntry('lingual', 1, checked);
+      else if (target === 'l') {
+        writeEntry('lingual', 0, checked);
+        if (upper) writeEntry('lingual', 1, checked);
+      } else {
+        writeEntry('buccal', 0, checked);
+        writeEntry('lingual', 0, checked);
+        if (upper) writeEntry('lingual', 1, checked);
+      }
+      noteExtensionWrite(val.extensionId, fdi);
+      return;
+    }
+
     if (val.kind === 'pair') {
       writeEntry('buccal', 0, val.buccal);
       if (upper) {
@@ -973,7 +1246,19 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
       ? null
       : ((act.kind === 'mob' ? baseTooth.mobility : baseTooth.keratinized_tissue_width) ?? null);
 
-    let nextVal: number | null = act.value;
+    let nextVal: number | null = null;
+    if (act.value !== null && typeof act.value === 'object' && act.value.kind === 'ext_value') {
+      const resolved = resolveExtValue(act.value, fdi, field, 'explicit', act.line, act.column);
+      if (resolved === undefined) return;
+      if (resolved !== null) {
+        const checked = validateResolvedNumeric(act.value.extensionId, field, resolved, fdi, act.line, act.column);
+        if (checked === null) return;
+        nextVal = checked;
+      }
+      noteExtensionWrite(act.value.extensionId, fdi);
+    } else if (typeof act.value === 'number' || act.value === null) {
+      nextVal = act.value;
+    }
     if (act.kind === 'ktw' && act.delta) {
       if (cur == null) {
         emit('DELTA_NO_BASE', 'warning', act.line, act.column, `${fdi} 牙 KTW 未录，跳过相对增减`, {
@@ -982,14 +1267,31 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         });
         return;
       }
-      const computed = cur + act.delta.sign * act.delta.amount;
+      let mag: number;
+      if ('kind' in act.delta && act.delta.kind === 'ext_delta') {
+        const resolvedMag = resolveExtDelta(act.delta, fdi, 'KTW', act.line, act.column);
+        if (resolvedMag === null) return;
+        mag = resolvedMag;
+        noteExtensionWrite(act.delta.extensionId, fdi);
+      } else {
+        mag = (act.delta as { sign: 1 | -1; amount: number }).amount;
+      }
+      const computed = cur + act.delta.sign * mag;
       if (computed < KTW_LIMITS.minMm || computed > KTW_LIMITS.maxMm) {
-        emit('VALUE_OUT_OF_RANGE', 'error', act.line, act.column, `${fdi} 牙 KTW 相对增减后为 ${computed}，超出 ${KTW_LIMITS.minMm}..${KTW_LIMITS.maxMm}`, {
-          tooth: fdi,
-          field: 'KTW',
-          expected: `${KTW_LIMITS.minMm}..${KTW_LIMITS.maxMm}`,
-          actual: String(computed),
-        });
+        emit(
+          'kind' in act.delta && act.delta.kind === 'ext_delta' ? 'EXTENSION_VALUE_OUT_OF_RANGE' : 'VALUE_OUT_OF_RANGE',
+          'error',
+          act.line,
+          act.column,
+          `${fdi} 牙 KTW 相对增减后为 ${computed}，超出 ${KTW_LIMITS.minMm}..${KTW_LIMITS.maxMm}`,
+          {
+            tooth: fdi,
+            field: 'KTW',
+            extensionId: 'kind' in act.delta && act.delta.kind === 'ext_delta' ? act.delta.extensionId : undefined,
+            expected: `${KTW_LIMITS.minMm}..${KTW_LIMITS.maxMm}`,
+            actual: String(computed),
+          },
+        );
         return;
       }
       nextVal = computed;
@@ -1242,11 +1544,78 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     }
   };
 
+  const executeExtStmt = (stmt: DslExtStatementNode) => {
+    const ext = extMap.get(stmt.extensionId);
+    if (!ext?.expandStatement) {
+      emit(
+        'EXTENSION_INCOMPATIBLE',
+        'error',
+        stmt.line,
+        stmt.column,
+        `扩展 "${stmt.extensionId}" 未提供 expandStatement 实现`,
+        { extensionId: stmt.extensionId },
+      );
+      return;
+    }
+    let expanded: { generatedDsl: string; summaryLines?: string[] };
+    try {
+      expanded = ext.expandStatement({
+        stmt,
+        state: extStates.get(stmt.extensionId),
+        scopeTeeth: [...scopeTeethSet],
+        scopeFields: [...scopeFieldsSet],
+      });
+    } catch (err) {
+      emit(
+        'EXTENSION_EXECUTION_ERROR',
+        'error',
+        stmt.line,
+        stmt.column,
+        `扩展 "${stmt.extensionId}" 展开语句异常：${err instanceof Error ? err.message : String(err)}`,
+        { extensionId: stmt.extensionId },
+      );
+      return;
+    }
+    // Re-enter core executor with extensions: [] (no recursive extension calls).
+    const subResult = applyPerioDsl(expanded.generatedDsl, {
+      mode,
+      policy,
+      atomic: true,
+      baseChart: chart,
+      baseMeta: resultMeta,
+      defaultWriteMode: docMode,
+      uiScopeTeeth: [...scopeTeethSet],
+      uiScopeFields: [...scopeFieldsSet],
+      extensions: [],
+      limits: options.limits,
+    });
+    for (const d of subResult.diagnostics) {
+      diagnostics.push({ ...d, line: stmt.line, extensionId: d.extensionId ?? stmt.extensionId });
+    }
+    blockedOps.push(...subResult.blockedOps);
+    if (!subResult.applied) return;
+    Object.assign(resultMeta, subResult.meta);
+    for (const fdi of subResult.affectedTeeth) {
+      chart[String(fdi)] = subResult.chartData[String(fdi)];
+      mentionedTeeth.add(fdi);
+      noteExtensionWrite(stmt.extensionId, fdi);
+    }
+    if (expanded.summaryLines?.length) {
+      let rec = extProvenanceTracker.get(stmt.extensionId);
+      if (!rec) {
+        rec = { teeth: new Set(), count: 0, summaries: [] };
+        extProvenanceTracker.set(stmt.extensionId, rec);
+      }
+      rec.summaries.push(...expanded.summaryLines);
+    }
+  };
+
   // Execute Stage 3 in exact document order.
   for (const stmt of ast.statements) {
     if (stmt.kind === 'tooth') executeToothStmt(stmt);
     else if (stmt.kind === 'metric_list') executeMetricListStmt(stmt);
     else if (stmt.kind === 'seq') executeSeqStmt(stmt);
+    else if (stmt.kind === 'ext_statement') executeExtStmt(stmt);
   }
 
   // =========================================================================
@@ -1278,7 +1647,14 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
             if (asgn.value.kind === 'exact') fillVal = asgn.value.value;
             else if (asgn.value.kind === 'triple') fillVal = asgn.value.values[idx];
             else if (asgn.value.kind === 'six') fillVal = side === 'buccal' ? asgn.value.buccal[idx] : asgn.value.lingual[idx];
-            else fillVal = resolveExtDepth(asgn.value, fdi, asgn.field, side, idx, 'default');
+            else {
+              const rawResolved = resolveExtValue(asgn.value, fdi, asgn.field, 'default', asgn.line, asgn.column, side, idx);
+              if (rawResolved === undefined || rawResolved === null) continue;
+              const checked = validateResolvedNumeric(asgn.value.extensionId, asgn.field, rawResolved, fdi, asgn.line, asgn.column);
+              if (checked === null) continue;
+              fillVal = checked;
+              noteExtensionWrite(asgn.value.extensionId, fdi);
+            }
             arr[idx] = asgn.field === 'GM' ? normalizeGmValue(fillVal) : fillVal;
             recordLine(fdi, fk, asgn.line, idx);
           }
@@ -1289,7 +1665,20 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         for (const side of sides) {
           if (getBoolSide(tooth, asgn.field, side) !== null) continue;
           if (assigned.has(`${fdi}:${asgn.field}:${side}`)) continue;
-          setBoolSide(tooth, asgn.field, side, [asgn.value, asgn.value, asgn.value]);
+          let bVal: boolean;
+          if (typeof asgn.value === 'boolean') {
+            bVal = asgn.value;
+          } else {
+            const rawResolved = resolveExtValue(asgn.value, fdi, asgn.field, 'default', asgn.line, asgn.column, side, 0);
+            if (rawResolved === undefined) continue;
+            if (typeof rawResolved !== 'boolean') {
+              emit('EXTENSION_VALUE_OUT_OF_RANGE', 'error', asgn.line, asgn.column, `扩展 "${asgn.value.extensionId}" 返回非法 ${asgn.field} 布尔默认值`, { tooth: fdi, field: asgn.field, extensionId: asgn.value.extensionId });
+              continue;
+            }
+            bVal = rawResolved;
+            noteExtensionWrite(asgn.value.extensionId, fdi);
+          }
+          setBoolSide(tooth, asgn.field, side, [bVal, bVal, bVal]);
           const fk: keyof ToothData = asgn.field === 'BOP'
             ? (side === 'buccal' ? 'bleeding_buccal' : 'bleeding_lingual')
             : (side === 'buccal' ? 'suppuration_buccal' : 'suppuration_lingual');
@@ -1301,25 +1690,71 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         for (const idx of [0, 1, 2, 3] as const) {
           if (cur[idx] !== null) continue;
           if (assigned.has(`${fdi}:PI:${idx}`)) continue;
-          cur[idx] = asgn.value;
+          let pVal: boolean;
+          if (typeof asgn.value === 'boolean') {
+            pVal = asgn.value;
+          } else {
+            const rawResolved = resolveExtValue(asgn.value, fdi, 'PI', 'default', asgn.line, asgn.column, undefined, idx);
+            if (rawResolved === undefined) continue;
+            if (typeof rawResolved !== 'boolean') {
+              emit('EXTENSION_VALUE_OUT_OF_RANGE', 'error', asgn.line, asgn.column, `扩展 "${asgn.value.extensionId}" 返回非法 PI 布尔默认值`, { tooth: fdi, field: 'PI', extensionId: asgn.value.extensionId });
+              continue;
+            }
+            pVal = rawResolved;
+            noteExtensionWrite(asgn.value.extensionId, fdi);
+          }
+          cur[idx] = pVal;
           changed = true;
           recordLine(fdi, 'plaque', asgn.line, idx);
         }
         if (changed) tooth.plaque = cur;
       } else if (asgn.field === 'MOB') {
         if (tooth.mobility != null || assigned.has(`${fdi}:MOB`)) continue;
-        tooth.mobility = asgn.value;
+        let mVal: number;
+        if (typeof asgn.value === 'number') {
+          mVal = asgn.value;
+        } else {
+          const rawResolved = resolveExtValue(asgn.value, fdi, 'MOB', 'default', asgn.line, asgn.column);
+          if (rawResolved === undefined || rawResolved === null) continue;
+          const checked = validateResolvedNumeric(asgn.value.extensionId, 'MOB', rawResolved, fdi, asgn.line, asgn.column);
+          if (checked === null) continue;
+          mVal = checked;
+          noteExtensionWrite(asgn.value.extensionId, fdi);
+        }
+        tooth.mobility = mVal;
         recordLine(fdi, 'mobility', asgn.line);
       } else if (asgn.field === 'KTW') {
         if (isPresetNormal) continue; // preset normal NEVER fills KTW
         if (tooth.keratinized_tissue_width != null || assigned.has(`${fdi}:KTW`)) continue;
-        tooth.keratinized_tissue_width = asgn.value;
+        let kVal: number;
+        if (typeof asgn.value === 'number') {
+          kVal = asgn.value;
+        } else {
+          const rawResolved = resolveExtValue(asgn.value, fdi, 'KTW', 'default', asgn.line, asgn.column);
+          if (rawResolved === undefined || rawResolved === null) continue;
+          const checked = validateResolvedNumeric(asgn.value.extensionId, 'KTW', rawResolved, fdi, asgn.line, asgn.column);
+          if (checked === null) continue;
+          kVal = checked;
+          noteExtensionWrite(asgn.value.extensionId, fdi);
+        }
+        tooth.keratinized_tissue_width = kVal;
         recordLine(fdi, 'keratinized_tissue_width', asgn.line);
       } else if (asgn.field === 'FURC') {
         if (tooth.tooth_type === 'implant' || !isMolar(fdi)) continue;
+        let fVal: number;
+        if (typeof asgn.value === 'number') {
+          fVal = asgn.value;
+        } else {
+          const rawResolved = resolveExtValue(asgn.value, fdi, 'FURC', 'default', asgn.line, asgn.column);
+          if (rawResolved === undefined || rawResolved === null) continue;
+          const checked = validateResolvedNumeric(asgn.value.extensionId, 'FURC', rawResolved, fdi, asgn.line, asgn.column);
+          if (checked === null) continue;
+          fVal = checked;
+          noteExtensionWrite(asgn.value.extensionId, fdi);
+        }
         const bArr = ensureFurcArray(tooth, fdi, 'buccal');
         if (bArr[0] == null && !assigned.has(`${fdi}:FURC:buccal:0`)) {
-          bArr[0] = asgn.value;
+          bArr[0] = fVal;
           tooth.furcation_buccal = bArr;
           recordLine(fdi, 'furcation_buccal', asgn.line, 0);
         }
@@ -1327,7 +1762,7 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         let lChanged = false;
         for (let i = 0; i < lArr.length; i += 1) {
           if (lArr[i] == null && !assigned.has(`${fdi}:FURC:lingual:${i}`)) {
-            lArr[i] = asgn.value;
+            lArr[i] = fVal;
             lChanged = true;
             recordLine(fdi, 'furcation_lingual', asgn.line, i);
           }
@@ -1390,12 +1825,14 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     }
   }
 
-  // Optional host A/B PD auto-fill (strictly deterministic unless random extension is mounted).
+  // Optional host A/B PD auto-fill (strictly deterministic unless an autofill_provider extension is mounted).
+  const autoFillExt = extensions.find(
+    (ext) => ext.manifest.capabilities.includes('autofill_provider') && Boolean(ext.resolveValue),
+  );
   const hasAutoFillSource =
     (options.defaultPdValue !== undefined && Number.isInteger(options.defaultPdValue) && options.defaultPdValue >= PD_LIMITS.minMm && options.defaultPdValue <= PD_LIMITS.maxMm)
-    || extensions.some((ext) => Boolean(ext.resolveDepthValue));
+    || Boolean(autoFillExt);
   if (hasAutoFillSource && scopeFieldsSet.has('PD') && (options.autoFillMentionedSites || options.autoFillUnmentionedTeeth)) {
-    const autoFillExt = extensions.find((ext) => Boolean(ext.resolveDepthValue));
     const fillPdForTooth = (fdi: number) => {
       if (!scopeTeethSet.has(fdi) || isSkipped(fdi, 'PD')) return;
       const tooth = chart[String(fdi)];
@@ -1407,16 +1844,22 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
           if (arr[idx] != null || assigned.has(`${fdi}:PD:${side}:${idx}`)) continue;
           if (options.defaultPdValue !== undefined) {
             arr[idx] = options.defaultPdValue;
-          } else if (autoFillExt?.resolveDepthValue) {
-            arr[idx] = autoFillExt.resolveDepthValue({
-              value: { kind: 'ext', extensionId: autoFillExt.id, payload: undefined },
-              state: extStates.get(autoFillExt.id),
+          } else if (autoFillExt?.resolveValue) {
+            const rawResolved = resolveExtValue(
+              { kind: 'ext_value', extensionId: autoFillExt.manifest.id, field: 'PD', payload: undefined },
               fdi,
-              field: 'PD',
+              'PD',
+              'autofill',
+              0,
+              0,
               side,
-              siteIndex: idx,
-              purpose: 'default',
-            });
+              idx,
+            );
+            if (rawResolved === undefined || rawResolved === null) continue;
+            const checked = validateResolvedNumeric(autoFillExt.manifest.id, 'PD', rawResolved, fdi, 0, 0);
+            if (checked === null) continue;
+            arr[idx] = checked;
+            noteExtensionWrite(autoFillExt.manifest.id, fdi);
           }
           recordLine(fdi, fk, 0, idx);
         }
@@ -1472,6 +1915,41 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     });
   }
 
+  // Run read-only postValidate hooks (warning/info only; cannot mutate chart or emit core errors).
+  for (const ext of extensions) {
+    if (!ext.postValidate || !ext.manifest.capabilities.includes('post_diagnostic')) continue;
+    try {
+      const readOnlyChart = cloneChartData(chart);
+      const readOnlyMeta = { ...resultMeta };
+      const readOnlyPatches = patches.map((p) => ({ ...p }));
+      const extDiags = ext.postValidate({
+        chartData: readOnlyChart,
+        meta: readOnlyMeta,
+        patches: readOnlyPatches,
+        state: extStates.get(ext.manifest.id),
+      });
+      if (Array.isArray(extDiags)) {
+        for (const d of extDiags) {
+          diagnostics.push({
+            ...d,
+            // postValidate is strictly advisory: downgrade error -> warning.
+            severity: d.severity === 'error' ? 'warning' : d.severity,
+            extensionId: ext.manifest.id,
+          });
+        }
+      }
+    } catch (err) {
+      emit(
+        'EXTENSION_EXECUTION_ERROR',
+        'warning',
+        1,
+        1,
+        `扩展 "${ext.manifest.id}" 只读质控异常：${err instanceof Error ? err.message : String(err)}`,
+        { extensionId: ext.manifest.id },
+      );
+    }
+  }
+
   const hasErrors = diagnostics.some((d) => d.severity === 'error');
   const warnings = diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message);
 
@@ -1481,8 +1959,30 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
   } else {
     summaryLines.push(`更新 ${affectedSet.size} 颗牙，共 ${patches.length} 处变更`);
   }
+
+  const extensionProvenance: DslExtensionProvenance[] = [];
   for (const ext of extensions) {
-    if (ext.formatSummary) summaryLines.push(...ext.formatSummary(extStates.get(ext.id)));
+    const extId = ext.manifest.id;
+    let extSummary: string[] = [];
+    if (ext.formatSummary) {
+      try {
+        extSummary = ext.formatSummary(extStates.get(extId));
+        summaryLines.push(...extSummary);
+      } catch {
+        // Summary formatting failure never blocks execution.
+      }
+    }
+    const tracked = extProvenanceTracker.get(extId);
+    if (tracked && tracked.count > 0) {
+      extensionProvenance.push({
+        extensionId: extId,
+        extensionVersion: ext.manifest.version,
+        clinicalDataImpact: ext.manifest.clinicalDataImpact,
+        affectedTeeth: [...tracked.teeth].sort((x, y) => x - y),
+        patchCount: tracked.count,
+        summaryLines: [...tracked.summaries, ...extSummary],
+      });
+    }
   }
 
   if (hasErrors && atomic) {
@@ -1499,6 +1999,7 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
       summaryLines,
       warnings,
       diagnostics,
+      extensionProvenance: [],
     };
   }
 
@@ -1515,6 +2016,7 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     summaryLines,
     warnings,
     diagnostics,
+    extensionProvenance,
   };
 }
 

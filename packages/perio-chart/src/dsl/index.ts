@@ -1,8 +1,8 @@
 /**
  * Pure clinical-safe PerioDSL 2.0 core (`@kqstone/perio-chart/dsl`).
- * Zero React, DOM, Antd, LLM, ASR, eval, or RNG dependencies.
- * Random ranges and `~s`/`~t`/`~adj` are shipped separately via
- * `@kqstone/perio-chart/dsl-random` and opt-in through `options.extensions`.
+ * Zero React, DOM, Antd, LLM, ASR, eval, or extension-specific code.
+ * Optional extensions are verified by the host and attached per call via
+ * `options.extensions` using the unified v1 extension interface.
  */
 export {
   ALL_FDI_TEETH,
@@ -11,6 +11,7 @@ export {
   ALLOWED_META_KEYS,
   COMPACT_DEFAULT_MIN_FRACTION,
   DEFAULT_DSL_LIMITS,
+  DSL_EXTENSION_API_VERSION,
   DSL_MAJOR_VERSION,
   FDI_DISPLAY_INDEX,
   FDI_DISPLAY_ORDER,
@@ -18,6 +19,7 @@ export {
   FORBIDDEN_META_PII_KEYS,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
+  KNOWN_DSL_EXTENSION_CAPABILITIES,
   KTW_LIMITS,
   LEGACY_FIELD_ALIASES,
   MOB_LIMITS,
@@ -33,7 +35,6 @@ export {
   normalizeGmValue,
 } from './constants';
 export type {
-  DslRandomMode,
   DslSeqDirection,
   DslWriteMode,
   PerioDslField,
@@ -74,21 +75,26 @@ export type {
   DepthRuleValue,
   DepthTripleValue,
   DslBlockedOp,
+  DslClinicalDataImpact,
   DslCompareOp,
   DslDefaultDepthValue,
-  DslDeltaExtValue,
-  DslDepthExtValue,
   DslDiagnostic,
   DslDiagnosticCode,
   DslDiagnosticSeverity,
+  DslExtDeltaNode,
+  DslExtStatementNode,
+  DslExtValueNode,
   DslExtension,
-  DslExtensionContext,
+  DslExtensionCapability,
+  DslExtensionExecContext,
+  DslExtensionManifest,
+  DslExtensionProvenance,
+  DslExtensionRiskLevel,
   DslLimits,
   DslParseMode,
   DslWhereClause,
   DslWhereCondition,
   DslWritePolicy,
-  IntRange,
   ParseDslOptions,
   SerializeDslOptions,
   SiteCoord,

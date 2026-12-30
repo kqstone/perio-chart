@@ -8,7 +8,6 @@ import {
   type DslExtension,
   type PerioDslField,
 } from '@kqstone/perio-chart/dsl';
-import { createRandomDslExtension, hashStringToSeed } from '@kqstone/perio-chart/dsl-random';
 import type { LlmConfig } from '../storage/localStore';
 import { convertTextToPerioDsl } from './llmClient';
 import {
@@ -18,6 +17,16 @@ import {
   setPreviousRound,
   type PreviousRound,
 } from './entryContext';
+
+/** Deterministic non-cryptographic FNV-1a 32-bit seed helper (app-level neutral util). */
+export function computeDeterministicSeed(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) || 1;
+}
 
 export interface AutoFillOptions {
   /** A: unmentioned empty teeth get healthy defaults. Default off. */
@@ -81,13 +90,11 @@ export interface GenerateAndApplyOptions {
   currentChart: ChartData;
   autoFillUnmentionedTeeth: boolean;
   autoFillMentionedSites: boolean;
-  /** Deterministic clinical PD value used for A/B auto-fill when random extension is off. */
+  /** Deterministic clinical PD value used for A/B auto-fill in core mode. */
   defaultPdValue?: number;
-  /** Enable `@kqstone/perio-chart/dsl-random` extension (ranges & ~s/~t/~adj). Default false. */
-  enableRandom?: boolean;
   /** Serialization format for chart read context. Default 'compact' (Decision 7A). */
   serializeFormat?: 'compact' | 'flat';
-  /** Explicit override for DSL extensions. */
+  /** Verified, enabled & consented DSL extensions supplied by the host runtime. */
   extensions?: readonly DslExtension[];
   uiScopeTeeth?: number[] | null;
   uiScopeFields?: PerioDslField[] | null;
@@ -111,11 +118,15 @@ export async function generateAndApplyEntry(
   options: GenerateAndApplyOptions,
 ): Promise<GenerateAndApplyResult> {
   const mode = resolveEntryMode(options.currentChart, options);
-  const enableRandom = options.enableRandom === true;
   const serializeFormat = options.serializeFormat ?? 'compact';
-  const extensions = options.extensions ?? (enableRandom ? [createRandomDslExtension()] : []);
+  const extensions = options.extensions ?? [];
+  const activeExtensions = extensions.map((ext) => ({
+    id: ext.manifest.id,
+    name: ext.manifest.name.zh,
+    promptHints: ext.manifest.promptHints?.zh,
+  }));
   const convert = options.convertFn ?? convertTextToPerioDsl;
-  const stableSeed = hashStringToSeed(options.inputText);
+  const stableSeed = computeDeterministicSeed(options.inputText);
   const candidatePreviousRound =
     options.previousRound !== undefined ? options.previousRound : getPreviousRound();
   const carriedOver = Boolean(candidatePreviousRound) && hasContinuationCue(options.inputText);
@@ -132,7 +143,7 @@ export async function generateAndApplyEntry(
     uiScopeFields: options.uiScopeFields,
     currentChart: options.currentChart,
     incremental: mode.incremental,
-    enableRandom,
+    activeExtensions,
     serializeFormat,
     previousRound: carriedPreviousRound ?? undefined,
     chartStructureSummary,
@@ -183,7 +194,7 @@ export async function generateAndApplyEntry(
         uiScopeFields: options.uiScopeFields,
         currentChart: options.currentChart,
         incremental: mode.incremental,
-        enableRandom,
+        activeExtensions,
         serializeFormat,
         previousRound: carriedPreviousRound ?? undefined,
         chartStructureSummary,

@@ -5,6 +5,7 @@ import {
   siteDisplayOrder,
 } from '@kqstone/perio-chart';
 import {
+  DSL_EXTENSION_API_VERSION,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
   KTW_LIMITS,
@@ -14,11 +15,10 @@ import {
   applyPerioDsl,
   formatDiagnosticsForRepair,
   parsePerioDsl,
+  serializeChartToDsl,
+  type DslExtension,
+  type DslExtensionManifest,
 } from '@kqstone/perio-chart/dsl';
-import {
-  createRandomDslExtension,
-  hashStringToSeed,
-} from '@kqstone/perio-chart/dsl-random';
 
 describe('PerioDSL 2.0 core syntax & clinical presets', () => {
   it('supports all 4 orthogonal statement forms, @perio 2, and @meta', () => {
@@ -320,29 +320,165 @@ describe('null vs 0, unexamined states, and @keep/@ovr semantics', () => {
   });
 });
 
-describe('clinical random isolation & opt-in /dsl-random extension', () => {
-  it('blocks ranges and ~s/~t/~adj in clinical mode', () => {
-    const dsl = [
-      '16 pd.prox=5-8',
-      '17 pd.b=4-6~s',
-      '11 gm.b=0-2~t',
-      'default pd=2-4~adj',
-      '@ovr 11 pd-=1-4~s',
-    ].join('\n');
-    const res = applyPerioDsl(dsl);
-    expect(res.applied).toBe(false);
-    expect(res.diagnostics.filter((d) => d.code === 'RANDOM_DISABLED_IN_CLINICAL')).toHaveLength(5);
+function makeMockManifest(
+  id: string,
+  overrides: Partial<DslExtensionManifest> = {},
+): DslExtensionManifest {
+  return {
+    schemaVersion: 1,
+    id,
+    version: '1.0.0',
+    extApiVersion: DSL_EXTENSION_API_VERSION,
+    coreVersionRange: '>=2.0.0 <3.0.0',
+    name: { zh: `模拟扩展 ${id}`, en: `Mock ${id}` },
+    description: { zh: '测试用内存扩展', en: 'In-memory mock extension' },
+    author: 'test',
+    license: 'MIT',
+    runtime: 'declarative-v1',
+    capabilities: ['value_expr', 'delta_expr', 'default_expr', 'custom_statement', 'post_diagnostic', 'autofill_provider'],
+    riskLevel: 'low',
+    clinicalDataImpact: 'derived',
+    consentVersion: 1,
+    riskSummary: { zh: '仅用于单元测试', en: 'Test only' },
+    files: {},
+    ...overrides,
+  };
+}
+
+describe('unified DSL extension interface v1 (core zero-extension contract)', () => {
+  it('returns neutral INVALID_VALUE and EXTENSION_NOT_INSTALLED guidance when no extension is mounted', () => {
+    const valRes = applyPerioDsl('16 pd.b=foo_expr');
+    expect(valRes.applied).toBe(false);
+    const valErr = valRes.diagnostics.find((d) => d.code === 'INVALID_VALUE');
+    expect(valErr).toBeDefined();
+    expect(valErr?.fixSuggestion).toContain('可选 DSL 扩展语法');
+    expect(valErr?.message).not.toContain('random');
+
+    const stmtRes = applyPerioDsl('@ext.demo-tpl.stage3');
+    expect(stmtRes.applied).toBe(false);
+    const stmtErr = stmtRes.diagnostics.find((d) => d.code === 'EXTENSION_NOT_INSTALLED');
+    expect(stmtErr).toBeDefined();
+    expect(stmtErr?.extensionId).toBe('demo-tpl');
   });
 
-  it('allows deterministic ranges when createRandomDslExtension() is injected', () => {
-    const ext = createRandomDslExtension();
-    const dsl = '11-16 pd.prox=4-8~s\n21-26 pd.b=2-5~t\ndefault pd=1-3~adj';
-    const r1 = applyPerioDsl(dsl, { extensions: [ext], seed: 99 });
-    const r2 = applyPerioDsl(dsl, { extensions: [ext], seed: 99 });
-    expect(r1.applied).toBe(true);
-    expect(r1.chartData).toEqual(r2.chartData);
-    expect(hashStringToSeed('seed')).toBe(hashStringToSeed('seed'));
-    expect(r1.summaryLines.some((l) => l.includes('扩展(random)'))).toBe(true);
+  it('supports value/delta/default/custom_statement/post_diagnostic/autofill hooks and provenance', () => {
+    const mockExt: DslExtension = {
+      manifest: makeMockManifest('demo-mock'),
+      parseValue({ raw, field }) {
+        if (raw === 'HIGH' && field === 'PD') return { handled: true, value: { kind: 'ext_value', extensionId: 'demo-mock', field, payload: 7 } };
+        if (raw === 'MILD' && field === 'MOB') return { handled: true, value: { kind: 'ext_value', extensionId: 'demo-mock', field, payload: 1 } };
+        if (raw === 'NORM' && field === 'KTW') return { handled: true, value: { kind: 'ext_value', extensionId: 'demo-mock', field, payload: 4 } };
+        if (raw === 'YES' && field === 'BOP') return { handled: true, value: { kind: 'ext_value', extensionId: 'demo-mock', field, payload: true } };
+        return { handled: false };
+      },
+      parseDelta({ raw, sign, field }) {
+        if (raw === 'STEP' && field === 'PD') return { handled: true, value: { kind: 'ext_delta', extensionId: 'demo-mock', field, sign, payload: 2 } };
+        return { handled: false };
+      },
+      parseStatement({ verb, rawArgs }) {
+        if (verb === 'mark') return { handled: true, payload: { tooth: rawArgs.trim() } };
+        return { handled: false };
+      },
+      resolveValue({ value, purpose }) {
+        if (purpose === 'autofill') return 3;
+        return (value.payload as number | boolean | null) ?? null;
+      },
+      resolveDelta({ value }) {
+        return value.payload as number;
+      },
+      expandStatement({ stmt }) {
+        const p = stmt.payload as { tooth: string };
+        return { generatedDsl: `${p.tooth} gm.b=1`, summaryLines: [`expanded ${p.tooth}`] };
+      },
+      postValidate({ chartData }) {
+        // Attempt to emit an error; core must downgrade to warning and keep chart immutable.
+        (chartData['16'] as { mobility: number | null }).mobility = 3;
+        return [{ code: 'SYNTAX_ERROR', severity: 'error', line: 1, column: 1, message: 'advisory note' }];
+      },
+    };
+
+    const base = createDefaultChartData();
+    base['11'].probing_depth_buccal = [5, 5, 5];
+    const res = applyPerioDsl(
+      [
+        '@ext.demo-mock.mark 26',
+        '16 pd.b=HIGH mob=MILD ktw=NORM bop.db=YES',
+        '@ovr 11 pd.b-=STEP',
+      ].join('\n'),
+      { baseChart: base, extensions: [mockExt], autoFillMentionedSites: true },
+    );
+
+    expect(res.applied).toBe(true);
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([7, 7, 7]);
+    expect(res.chartData['16'].probing_depth_lingual).toEqual([3, 3, 3]); // autofill_provider
+    expect(res.chartData['16'].mobility).toBe(1); // postValidate mutation ignored
+    expect(res.chartData['16'].keratinized_tissue_width).toBe(4);
+    expect(res.chartData['16'].bleeding_buccal).toEqual([false, false, true]);
+    expect(res.chartData['26'].recession_buccal).toEqual([1, 1, 1]);
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([3, 3, 3]);
+    expect(res.diagnostics.some((d) => d.severity === 'warning' && d.message === 'advisory note' && d.extensionId === 'demo-mock')).toBe(true);
+    expect(res.extensionProvenance).toHaveLength(1);
+    expect(res.extensionProvenance[0].extensionId).toBe('demo-mock');
+    expect(res.extensionProvenance[0].affectedTeeth).toEqual([11, 16, 26]);
+
+    // Serializer always emits pure standard core DSL with zero extension dependency.
+    const serialized = serializeChartToDsl(res.chartData, { compact: true });
+    expect(serialized).not.toContain('@ext.');
+    expect(serialized).not.toContain('HIGH');
+    expect(applyPerioDsl(serialized, { mode: 'strict' }).applied).toBe(true);
+  });
+
+  it('rejects out-of-range, decimal, and NaN values returned by extensions without clamping', () => {
+    for (const badVal of [25, 3.5, Number.NaN]) {
+      const badExt: DslExtension = {
+        manifest: makeMockManifest('bad-val-ext', { capabilities: ['value_expr'] }),
+        parseValue: ({ raw, field }) =>
+          raw === 'BAD' ? { handled: true, value: { kind: 'ext_value', extensionId: 'bad-val-ext', field, payload: badVal } } : { handled: false },
+        resolveValue: () => badVal,
+      };
+      const res = applyPerioDsl('16 pd.b=BAD', { extensions: [badExt] });
+      expect(res.applied, String(badVal)).toBe(false);
+      expect(res.diagnostics.some((d) => d.code === 'EXTENSION_VALUE_OUT_OF_RANGE' && d.extensionId === 'bad-val-ext')).toBe(true);
+    }
+  });
+
+  it('detects conflicts when two extensions claim the same token (no short-circuit)', () => {
+    const extA: DslExtension = {
+      manifest: makeMockManifest('ext-alpha', { capabilities: ['value_expr'] }),
+      parseValue: ({ raw, field }) =>
+        raw === 'TOKEN' ? { handled: true, value: { kind: 'ext_value', extensionId: 'ext-alpha', field, payload: 4 } } : { handled: false },
+      resolveValue: () => 4,
+    };
+    const extB: DslExtension = {
+      manifest: makeMockManifest('ext-beta', { capabilities: ['value_expr'] }),
+      parseValue: ({ raw, field }) =>
+        raw === 'TOKEN' ? { handled: true, value: { kind: 'ext_value', extensionId: 'ext-beta', field, payload: 5 } } : { handled: false },
+      resolveValue: () => 5,
+    };
+    const res = applyPerioDsl('16 pd.b=TOKEN', { extensions: [extA, extB] });
+    expect(res.applied).toBe(false);
+    const conflict = res.diagnostics.find((d) => d.code === 'EXTENSION_CONFLICT');
+    expect(conflict).toBeDefined();
+    expect(conflict?.message).toContain('ext-alpha');
+    expect(conflict?.message).toContain('ext-beta');
+  });
+
+  it('fails closed on incompatible extApiVersion or unknown capabilities', () => {
+    const oldApiExt: DslExtension = {
+      manifest: makeMockManifest('old-api', { extApiVersion: 2 }),
+    };
+    const res1 = applyPerioDsl('16 pd.b=3', { extensions: [oldApiExt] });
+    expect(res1.applied).toBe(false);
+    expect(res1.diagnostics.some((d) => d.code === 'EXTENSION_INCOMPATIBLE')).toBe(true);
+
+    const badCapExt: DslExtension = {
+      manifest: makeMockManifest('bad-cap', {
+        capabilities: ['network_fetch' as unknown as DslExtensionManifest['capabilities'][number]],
+      }),
+    };
+    const res2 = applyPerioDsl('16 pd.b=3', { extensions: [badCapExt] });
+    expect(res2.applied).toBe(false);
+    expect(res2.diagnostics.some((d) => d.code === 'EXTENSION_INCOMPATIBLE')).toBe(true);
   });
 });
 

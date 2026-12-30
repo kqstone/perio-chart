@@ -1,35 +1,33 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDefaultChartData, createDefaultToothData } from '@kqstone/perio-chart';
 import {
-  applyPerioDsl as applyCoreDsl,
+  DSL_EXTENSION_API_VERSION,
+  applyPerioDsl as applyDsl,
   isChartEmpty,
-  parsePerioDsl as parseCoreDsl,
+  parsePerioDsl as parseDsl,
   serializeChartToDsl,
-  type ApplyDslOptions,
-  type ParseDslOptions,
+  type DslExtension,
 } from '@kqstone/perio-chart/dsl';
-import { createRandomDslExtension } from '@kqstone/perio-chart/dsl-random';
 import { buildPerioLlmSystemPrompt, normalizeAsrText } from '../src/llm/promptBuilder';
-import { generateAndApplyEntry, guardDefaultCommands, guardPdDefault } from '../src/llm/applyVoiceEntry';
+import {
+  computeDeterministicSeed,
+  generateAndApplyEntry,
+  guardDefaultCommands,
+  guardPdDefault,
+} from '../src/llm/applyVoiceEntry';
 import { buildUserMessage, convertTextToPerioDsl } from '../src/llm/llmClient';
 import { loadLlmConfig } from '../src/storage/localStore';
 
-const randomExt = createRandomDslExtension();
-const applyDsl = (dsl: string, opts: ApplyDslOptions = {}) =>
-  applyCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
-const parseDsl = (dsl: string, opts: ParseDslOptions = {}) =>
-  parseCoreDsl(dsl, { ...opts, extensions: opts.extensions ?? [randomExt] });
-
-describe('mobile PerioDSL 2.0 integration', () => {
-  it('handles the user example in v2 syntax with random extension', () => {
+describe('mobile PerioDSL 2.0 core integration', () => {
+  it('handles deterministic v2 clinical chart rules', () => {
     const dsl = [
       '18,12 missing',
-      '11,13-16 pd.prox=5-8',
-      '24,26,27 pd.prox=5-9',
-      'default pd=2-4',
+      '11,13-16 pd.prox=6',
+      '24,26,27 pd.prox=7',
+      'default pd=3',
     ].join('\n');
 
-    const res = applyDsl(dsl, { seed: 42 });
+    const res = applyDsl(dsl);
     expect(res.applied).toBe(true);
     expect(res.chartData['18'].tooth_type).toBe('missing');
     expect(res.chartData['12'].tooth_type).toBe('missing');
@@ -37,35 +35,27 @@ describe('mobile PerioDSL 2.0 integration', () => {
 
     for (const fdi of [11, 13, 14, 15, 16]) {
       const t = res.chartData[String(fdi)];
-      for (const v of [t.probing_depth_buccal[0], t.probing_depth_buccal[2], t.probing_depth_lingual[0], t.probing_depth_lingual[2]]) {
-        expect(v).toBeGreaterThanOrEqual(5);
-        expect(v).toBeLessThanOrEqual(8);
-      }
-      expect(t.probing_depth_buccal[1]).toBeGreaterThanOrEqual(2);
-      expect(t.probing_depth_buccal[1]).toBeLessThanOrEqual(4);
+      expect(t.probing_depth_buccal).toEqual([6, 3, 6]);
+      expect(t.probing_depth_lingual).toEqual([6, 3, 6]);
     }
-
     for (const fdi of [24, 26, 27]) {
       const t = res.chartData[String(fdi)];
-      for (const v of [t.probing_depth_buccal[0], t.probing_depth_buccal[2], t.probing_depth_lingual[0], t.probing_depth_lingual[2]]) {
-        expect(v).toBeGreaterThanOrEqual(5);
-        expect(v).toBeLessThanOrEqual(9);
-      }
+      expect(t.probing_depth_buccal).toEqual([7, 3, 7]);
+      expect(t.probing_depth_lingual).toEqual([7, 3, 7]);
     }
   });
 
-  it('B fills mentioned teeth empty PD sites, unmentioned teeth stay empty', () => {
+  it('B fills mentioned teeth empty PD sites with deterministic defaultPdValue, unmentioned teeth stay empty', () => {
     const res = applyDsl(
-      ['13-17 pd.prox=5-8', '16 bop.b=+', '46 mob=1 furc.b=2'].join('\n'),
-      { seed: 7, autoFillMentionedSites: true },
+      ['13-17 pd.prox=6', '16 bop.b=+', '46 mob=1 furc.b=2'].join('\n'),
+      { autoFillMentionedSites: true, defaultPdValue: 2 },
     );
     expect(res.applied).toBe(true);
     expect(res.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
     expect(res.chartData['16'].bleeding_lingual).toBeNull();
     expect(res.chartData['46'].mobility).toBe(1);
     expect(res.chartData['46'].furcation_buccal).toEqual([2]);
-    expect(res.chartData['16'].probing_depth_buccal[1]).toBeGreaterThanOrEqual(1);
-    expect(res.chartData['16'].probing_depth_buccal[1]).toBeLessThanOrEqual(3);
+    expect(res.chartData['16'].probing_depth_buccal[1]).toBe(2);
     expect(res.chartData['36'].probing_depth_buccal).toEqual([null, null, null]);
   });
 
@@ -83,10 +73,10 @@ describe('mobile PerioDSL 2.0 integration', () => {
 
     const res = applyDsl([
       '@scope teeth=11-17 fields=pd',
-      '@ovr 13-16 pd.prox=5-8',
+      '@ovr 13-16 pd.prox=6',
       '16 bop=+',
-      'default pd=2-4',
-    ].join('\n'), { baseChart: base, seed: 11 });
+      'default pd=3',
+    ].join('\n'), { baseChart: base });
 
     expect(res.applied).toBe(true);
     expect(res.chartData['18']).toEqual(base['18']);
@@ -94,8 +84,7 @@ describe('mobile PerioDSL 2.0 integration', () => {
     expect(res.chartData['16'].recession_buccal).toEqual([2, 1, 2]);
     expect(res.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
     expect(res.chartData['16'].mobility).toBe(2);
-    expect(res.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(5);
-    expect(res.chartData['16'].probing_depth_buccal[0]).toBeLessThanOrEqual(8);
+    expect(res.chartData['16'].probing_depth_buccal).toEqual([6, 2, 6]);
     expect(res.diagnostics.some((d) => d.code === 'OUT_OF_SCOPE')).toBe(true);
   });
 
@@ -109,6 +98,20 @@ describe('mobile PerioDSL 2.0 integration', () => {
     });
     expect(prompt).toContain('@scope teeth=11,12,13,14,15,16,17');
     expect(prompt).toContain('@scope fields=pd');
+  });
+
+  it('dynamically injects active extension promptHints without static extension imports', () => {
+    const prompt = buildPerioLlmSystemPrompt({
+      activeExtensions: [
+        { id: 'demo-ext', name: '演示扩展', promptHints: '示例扩展规则：使用 @ext.demo-ext.run' },
+      ],
+    });
+    expect(prompt).toContain('【已启用扩展语法');
+    expect(prompt).toContain('demo-ext');
+    expect(prompt).toContain('@ext.demo-ext.run');
+
+    const coreOnly = buildPerioLlmSystemPrompt();
+    expect(coreOnly).not.toContain('【已启用扩展语法');
   });
 
   it('detects empty vs non-empty charts for first-fill vs incremental entry', () => {
@@ -133,34 +136,70 @@ describe('mobile PerioDSL 2.0 integration', () => {
     base['36'].probing_depth_buccal = [7, 4, 7];
 
     const { result, incremental, pdDefaultStripped } = await generateAndApplyEntry({
-      inputText: '右上6邻面3到4毫米',
+      inputText: '右上6邻面4毫米',
       config: {} as never,
       currentChart: base,
       autoFillUnmentionedTeeth: true,
       autoFillMentionedSites: true,
-      enableRandom: true,
-      convertFn: async () => '16 pd.prox=3-4\ndefault pd=2-4',
+      convertFn: async () => '16 pd.prox=4\ndefault pd=3',
     });
     expect(incremental).toBe(true);
     expect(pdDefaultStripped).toBe(true);
     expect(result.chartData['36']).toEqual(base['36']);
     expect(result.chartData['16'].probing_depth_buccal).toEqual([6, 5, 6]);
-    expect(result.chartData['16'].probing_depth_lingual[0]).toBeGreaterThanOrEqual(3);
-    expect(result.chartData['16'].probing_depth_lingual[0]).toBeLessThanOrEqual(4);
+    expect(result.chartData['16'].probing_depth_lingual).toEqual([4, null, 4]);
     expect(result.diagnostics.some((d) => d.code === 'KEEP_SKIPPED')).toBe(true);
 
     const ovr = await generateAndApplyEntry({
-      inputText: '右上6邻面改成3到4毫米',
+      inputText: '右上6邻面改成4毫米',
       config: {} as never,
       currentChart: base,
       autoFillUnmentionedTeeth: true,
       autoFillMentionedSites: true,
-      enableRandom: true,
-      convertFn: async () => '@ovr 16 pd.prox=3-4',
+      convertFn: async () => '@ovr 16 pd.prox=4',
     });
-    expect(ovr.result.chartData['16'].probing_depth_buccal[0]).toBeGreaterThanOrEqual(3);
-    expect(ovr.result.chartData['16'].probing_depth_buccal[0]).toBeLessThanOrEqual(4);
-    expect(ovr.result.chartData['16'].probing_depth_buccal[1]).toBe(5);
+    expect(ovr.result.chartData['16'].probing_depth_buccal).toEqual([4, 5, 4]);
+  });
+
+  it('mounts generic DslExtension via generateAndApplyEntry', async () => {
+    const mockExt: DslExtension = {
+      manifest: {
+        schemaVersion: 1,
+        id: 'mock-hint',
+        version: '1.0.0',
+        extApiVersion: DSL_EXTENSION_API_VERSION,
+        coreVersionRange: '>=2.0.0 <3.0.0',
+        name: { zh: '模拟模板', en: 'Mock Template' },
+        description: { zh: '测试', en: 'test' },
+        author: 'test',
+        license: 'MIT',
+        runtime: 'declarative-v1',
+        capabilities: ['custom_statement'],
+        riskLevel: 'low',
+        clinicalDataImpact: 'derived',
+        consentVersion: 1,
+        riskSummary: { zh: '测试', en: 'test' },
+        promptHints: { zh: '使用 @ext.mock-hint.fill' },
+        files: {},
+      },
+      parseStatement: ({ verb }) => (verb === 'fill' ? { handled: true, payload: {} } : { handled: false }),
+      expandStatement: () => ({ generatedDsl: '16 pd.b=444' }),
+    };
+
+    const convertFn = vi.fn(async () => '@ext.mock-hint.fill');
+    const out = await generateAndApplyEntry({
+      inputText: '填入示例',
+      config: {} as never,
+      currentChart: createDefaultChartData(),
+      autoFillUnmentionedTeeth: false,
+      autoFillMentionedSites: false,
+      extensions: [mockExt],
+      convertFn,
+    });
+    expect(out.result.applied).toBe(true);
+    expect(out.result.chartData['16'].probing_depth_buccal).toEqual([4, 4, 4]);
+    expect(out.result.extensionProvenance[0].extensionId).toBe('mock-hint');
+    expect(computeDeterministicSeed('seed')).toBe(computeDeterministicSeed('seed'));
   });
 
   it('guards default and preset normal commands in incremental mode', () => {
@@ -185,7 +224,7 @@ describe('mobile PerioDSL 2.0 integration', () => {
       mobility: 1,
     };
 
-    const compactPrompt = buildPerioLlmSystemPrompt({ enableRandom: false });
+    const compactPrompt = buildPerioLlmSystemPrompt();
     expect(compactPrompt).toContain('Compact Canonical');
     expect(compactPrompt).toContain('preset normal');
     expect(compactPrompt).toContain('323');
@@ -193,7 +232,7 @@ describe('mobile PerioDSL 2.0 integration', () => {
     expect(compactPrompt).toContain('@d2m');
     expect(compactPrompt).not.toContain('PD_HEALTH');
 
-    const flatPrompt = buildPerioLlmSystemPrompt({ enableRandom: false, serializeFormat: 'flat' });
+    const flatPrompt = buildPerioLlmSystemPrompt({ serializeFormat: 'flat' });
     expect(flatPrompt).toContain('Flat Canonical');
 
     const userMsg = buildUserMessage({
@@ -218,7 +257,6 @@ describe('mobile PerioDSL 2.0 integration', () => {
           model: 'mock-model',
           autoFillUnmentionedTeeth: false,
           autoFillMentionedSites: true,
-          enableRandom: false,
         },
         currentChart: chart,
       });
@@ -230,25 +268,24 @@ describe('mobile PerioDSL 2.0 integration', () => {
     }
   });
 
-  it('rejects clinical random ranges and legacy aliases (Decision 2B)', async () => {
+  it('rejects unrecognized extension expressions and legacy aliases with neutral guidance (Decision 2B)', async () => {
     const res = await generateAndApplyEntry({
-      inputText: '16颊侧5到8',
+      inputText: '16颊侧异常写法',
       config: {} as never,
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: false,
-      enableRandom: false,
-      convertFn: async () => '16 pd.b=5-8',
+      convertFn: async () => '16 pd.b=ext_token',
     });
     expect(res.result.applied).toBe(false);
-    expect(res.result.diagnostics.some((d) => d.code === 'RANDOM_DISABLED_IN_CLINICAL')).toBe(true);
+    expect(res.result.diagnostics.some((d) => d.code === 'INVALID_VALUE')).toBe(true);
 
     const legacy = applyDsl('16 rec=101/000 tm=1 fi.b=2 plq=+ kmw=3', { mode: 'lenient' });
     expect(legacy.applied).toBe(false);
     expect(legacy.diagnostics.filter((d) => d.code === 'LEGACY_ALIAS_REJECTED').length).toBe(5);
   });
 
-  it('migrates legacy auto-fill config and keeps normalizeAsrText working', () => {
+  it('migrates legacy auto-fill config, drops legacy extension flags, and keeps normalizeAsrText working', () => {
     expect(normalizeAsrText('左上林面夹侧蛇侧军斑根分插牙周带探针深度')).toBe('左上邻面颊侧舌侧菌斑根分叉牙周袋探诊深度');
     const store = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -256,18 +293,18 @@ describe('mobile PerioDSL 2.0 integration', () => {
       setItem: (k: string, v: string) => void store.set(k, v),
     });
     try {
-      store.set('perio_mobile_llm_config_v1', JSON.stringify({ autoFillDefaultPd: false }));
+      store.set('perio_mobile_llm_config_v1', JSON.stringify({ autoFillDefaultPd: false, enableRandom: true }));
       const config = loadLlmConfig();
       expect(config.autoFillUnmentionedTeeth).toBe(false);
       expect(config.autoFillMentionedSites).toBe(false);
-      expect(config.enableRandom).toBe(false);
+      expect('enableRandom' in config).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
   it('preserves explicit 0 and negative GM down to -19 and blocks implant FURC', () => {
-    const res = applyDsl('16 pd.b=0 gm.b=-13\n11 gm=0', { seed: 3 });
+    const res = applyDsl('16 pd.b=0 gm.b=-13\n11 gm=0');
     expect(res.applied).toBe(true);
     expect(res.chartData['16'].probing_depth_buccal).toEqual([0, 0, 0]);
     expect(res.chartData['16'].recession_buccal).toEqual([-13, -13, -13]);

@@ -20,9 +20,9 @@ import {
   applyPerioDsl,
   parseToothSpec,
   type ApplyDslResult,
+  type DslExtension,
   type PerioDslField,
 } from '@kqstone/perio-chart/dsl';
-import { createRandomDslExtension } from '@kqstone/perio-chart/dsl-random';
 import { convertTextToPerioDsl } from '../llm/llmClient';
 import { guardDefaultCommands, resolveEntryMode } from '../llm/applyVoiceEntry';
 import {
@@ -46,6 +46,7 @@ interface AiEntryDrawerProps {
   initialTextKey?: number;
   currentChart: ChartData;
   config: LlmConfig;
+  activeExtensions?: readonly DslExtension[];
   onSaveConfig: (next: LlmConfig) => void;
   onApplyChart: (nextChart: ChartData, summaryText: string) => void;
 }
@@ -71,6 +72,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   initialTextKey = 0,
   currentChart,
   config,
+  activeExtensions = [],
   onSaveConfig,
   onApplyChart,
 }) => {
@@ -86,8 +88,19 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const [autoFillMentionedSites, setAutoFillMentionedSites] = useState(
     config.autoFillMentionedSites,
   );
-  const [enableRandom, setEnableRandom] = useState(config.enableRandom);
-  const randomExt = useMemo(() => createRandomDslExtension(), []);
+  const hasSeedableExtension = useMemo(
+    () => activeExtensions.some((ext) => ext.manifest.deterministicSeedable === true),
+    [activeExtensions],
+  );
+  const activeExtPrompts = useMemo(
+    () =>
+      activeExtensions.map((ext) => ({
+        id: ext.manifest.id,
+        name: ext.manifest.name.zh,
+        promptHints: ext.manifest.promptHints?.zh,
+      })),
+    [activeExtensions],
+  );
 
   const [loadingLlm, setLoadingLlm] = useState(false);
   const [dslText, setDslText] = useState('');
@@ -96,8 +109,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   useEffect(() => {
     setAutoFillUnmentionedTeeth(config.autoFillUnmentionedTeeth);
     setAutoFillMentionedSites(config.autoFillMentionedSites);
-    setEnableRandom(config.enableRandom);
-  }, [config.autoFillUnmentionedTeeth, config.autoFillMentionedSites, config.enableRandom]);
+  }, [config.autoFillUnmentionedTeeth, config.autoFillMentionedSites]);
 
   // Persist immediately so hold-to-talk direct release uses the same choices.
   const handleAutoFillChange = (patch: Partial<LlmConfig>) => {
@@ -106,9 +118,6 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
     }
     if (patch.autoFillMentionedSites !== undefined) {
       setAutoFillMentionedSites(patch.autoFillMentionedSites);
-    }
-    if (patch.enableRandom !== undefined) {
-      setEnableRandom(patch.enableRandom);
     }
     onSaveConfig({ ...config, ...patch });
   };
@@ -157,10 +166,10 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
       resetScopedFields: entryMode.resetScopedFields,
       uiScopeTeeth: resolvedUiScopeTeeth,
       uiScopeFields: resolvedUiScopeFields,
-      extensions: enableRandom ? [randomExt] : [],
+      extensions: activeExtensions,
       seed,
     });
-  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, enableRandom, randomExt, seed]);
+  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, activeExtensions, seed]);
 
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
@@ -174,7 +183,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
         uiScopeFields: resolvedUiScopeFields,
         currentChart,
         incremental: entryMode.incremental,
-        enableRandom,
+        activeExtensions: activeExtPrompts,
         previousRound: carriedOver && previousRound ? previousRound : undefined,
         chartStructureSummary: buildChartStructureSummary(currentChart),
       });
@@ -291,16 +300,13 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
               }
             />
           </Flex>
-          <Flex align="center" justify="space-between">
-            <Text style={{ fontSize: 12 }}>
-              启用随机扩展（区间随机与 ~s/~t/~adj）
-            </Text>
-            <Switch
-              size="small"
-              checked={enableRandom}
-              onChange={(checked) => handleAutoFillChange({ enableRandom: checked })}
+          {activeExtensions.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={`已启用 DSL 扩展：${activeExtensions.map((e) => `${e.manifest.name.zh} v${e.manifest.version}`).join('、')}`}
             />
-          </Flex>
+          ) : null}
         </Flex>
 
         <Button
@@ -322,9 +328,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
               规则文本（可直接编辑并本地实时展开）
             </Text>
           </Space>
-          {enableRandom && dslText.trim() ? (
+          {hasSeedableExtension && dslText.trim() ? (
             <Button size="small" icon={<ReloadOutlined />} onClick={() => setSeed((s) => s + 1)}>
-              重随区间值
+              换种子重算
             </Button>
           ) : null}
         </Flex>
