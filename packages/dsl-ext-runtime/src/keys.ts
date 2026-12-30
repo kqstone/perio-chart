@@ -20,7 +20,9 @@
  * Multiple keyIds may coexist during rotation transitions.
  * TODO: inject production Ed25519 public keys before release.
  */
-export const TRUSTED_EXTENSION_PUBKEYS: Readonly<Record<string, string>> = {};
+export const TRUSTED_EXTENSION_PUBKEYS: Readonly<Record<string, string>> = {
+  'release-2026': 'I43ljuZuDkVIOKkISzYVYp1oOKVnYEaX7v5Z78BQDUM=',
+};
 
 /**
  * Revoked signing key IDs.

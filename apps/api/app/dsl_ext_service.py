@@ -33,7 +33,9 @@ from app.config import settings
 # Plan B (single CI Secret Ed25519): official release public keys (keyId -> pubkey).
 # Multiple keyIds may coexist during rotation transitions.
 # TODO: inject production Ed25519 public keys before release.
-TRUSTED_EXTENSION_PUBKEYS: dict[str, str] = {}
+TRUSTED_EXTENSION_PUBKEYS: dict[str, str] = {
+    "release-2026": "I43ljuZuDkVIOKkISzYVYp1oOKVnYEaX7v5Z78BQDUM=",
+}
 
 # Revoked signing key IDs.
 REVOKED_EXTENSION_KEY_IDS: set[str] = set()

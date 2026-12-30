@@ -274,7 +274,7 @@ function MobileWorkspace() {
           currentChart: chartData,
           autoFillUnmentionedTeeth: llmConfig.autoFillUnmentionedTeeth,
           autoFillMentionedSites: llmConfig.autoFillMentionedSites,
-          extensions: [],
+          extensions: loadedExts.extensions,
         });
         setVoicePhase('idle');
         handleApplyAiChart(result.chartData, summaryText);
@@ -290,7 +290,7 @@ function MobileWorkspace() {
         openAiPanel(transcript);
       }
     },
-    [asrStatus.modelReady, asrStatus.nativeSupported, chartData, handleApplyAiChart, llmConfig, message, openAiPanel, refreshAsrStatus],
+    [asrStatus.modelReady, asrStatus.nativeSupported, chartData, handleApplyAiChart, llmConfig, loadedExts.extensions, message, openAiPanel, refreshAsrStatus],
   );
 
   useEffect(() => {
