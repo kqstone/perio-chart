@@ -157,3 +157,11 @@ section[id]{scroll-margin-top:76px}
 .plugin-table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px;background:#fff}
 .plugin-table th,.plugin-table td{border:1px solid #E2E8F0;padding:8px 12px;text-align:left;color:#475569}
 .plugin-table th{background:#F8FAFC;color:#0F172A}
+.dsl-lang{display:flex;gap:10px;align-items:center;margin-bottom:10px;font-size:13px}
+.dsl-lang a{color:var(--muted);text-decoration:none;padding:3px 10px;border-radius:999px;border:1px solid var(--line)}
+.dsl-lang a.active{color:var(--pri);border-color:var(--pri);background:var(--pri-soft);font-weight:600}
+.dsl-example-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 8px}
+.dsl-example-head h3{margin:0}
+.dsl-copy-btn{padding:4px 12px;font-size:12px;border-radius:6px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
+.dsl-copy-btn:hover{border-color:var(--pri);color:var(--pri)}
+.dsl-table-wrap{overflow-x:auto}

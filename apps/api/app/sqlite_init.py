@@ -30,7 +30,7 @@ from app.db_compat import patch_sqlite_partial_indexes, sqlite_audit_trigger_ddl
 
 logger = logging.getLogger(__name__)
 
-SQLITE_SCHEMA_VERSION = 3
+SQLITE_SCHEMA_VERSION = 4
 
 # version -> list of SQL statements, applied in order on upgrade.
 # Version 1 is the initial create_all schema; no statements needed.
@@ -116,6 +116,11 @@ SQLITE_MIGRATIONS: dict[int, list[str]] = {
         "CREATE INDEX IF NOT EXISTS ix_sync_changelog_created_at "
         "ON sync_changelog (created_at)",
     ],
+    # Version 4 adds DSL extension tables (dsl_extensions, dsl_extension_grants,
+    # dsl_extension_consents; alembic 0011 on PostgreSQL). All three tables are
+    # purely additive and created by create_all(checkfirst). Decision 5B: no
+    # extension_tags column is added to charts.
+    4: [],
 }
 
 _VERSION_TABLE_DDL = (

@@ -50,6 +50,10 @@ jobs:
         env:
           VITE_BASE: ./
         run: pnpm run build:web
+      - name: Build mobile
+        run: pnpm --filter @kqstone/perio-chart-mobile run build
+      - name: Verify DSL core clean
+        run: node scripts/verify-dsl-core-clean.mjs
       - name: Verify npm pack contents
         working-directory: packages/perio-chart
         run: |

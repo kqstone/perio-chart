@@ -169,6 +169,7 @@ export function summarize(action, changes, recordNo = '') {
     }
     case 'chart.delete': return `${prefix}删除牙周检查表`;
     case 'chart.force_overwrite': return `冲突强制覆盖检查表（${changes.length} 处变化）`;
+    case 'chart.dsl_apply': return `DSL 批量录入（${changes.length} 处变化）`;
     case 'lock.takeover': return '接管检查表编辑';
     case 'export.qr': return '导出检查表二维码';
     case 'print': return '打印检查表';

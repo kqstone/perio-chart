@@ -10,6 +10,7 @@ const ACTION_TAGS: Record<string, { label: string; color: string }> = {
   'chart.update': { label: '编辑', color: 'blue' },
   'chart.delete': { label: '删除检查表', color: 'red' },
   'chart.force_overwrite': { label: '强制覆盖', color: 'volcano' },
+  'chart.dsl_apply': { label: 'DSL 录入', color: 'cyan' },
   'lock.takeover': { label: '接管编辑', color: 'orange' },
   'export.qr': { label: '导出', color: 'purple' },
   print: { label: '打印', color: 'purple' },
@@ -65,6 +66,23 @@ export function AuditTimeline({
             <div className="audit-meta">
               {fmtTime(item.occurred_at)} · {item.actor_name || '未知'}
               {item.metadata?.source === 'qr_scan' ? ' · 扫码导入' : ''}
+              {item.metadata?.source === 'dsl'
+                ? ` · DSL${item.metadata?.dsl_version ? ` v${String(item.metadata.dsl_version)}` : ''}`
+                : ''}
+              {item.metadata?.synthetic_data ? (
+                <Tag color="orange" style={{ marginInlineStart: 6 }}>
+                  含非临床扩展数据
+                </Tag>
+              ) : null}
+              {Array.isArray(item.metadata?.extensions_used) &&
+              item.metadata.extensions_used.length > 0 ? (
+                <span style={{ marginInlineStart: 4 }}>
+                  · 扩展：
+                  {(item.metadata.extensions_used as Array<{ id?: string; version?: string }>)
+                    .map((e) => `${e.id ?? '?'} v${e.version ?? '?'}`)
+                    .join('、')}
+                </span>
+              ) : null}
               {item.changes.length > 0 ? (
                 <Button type="link" size="small" onClick={() => toggle(item.id)}>
                   {open ? '收起' : `${item.changes.length} 处变化`}

@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { openStore } from './db/sqlite.mjs';
+import { createDesktopDslExtensionManager } from './dslExtensions.mjs';
 import { registerIpc } from './ipc.mjs';
 import {
   buildSystemPrintOptions,
@@ -552,10 +553,21 @@ app.whenReady().then(() => {
   registerPreviewProtocol();
   // Dedicated IPC handlers for the isolated print preview window.
   registerPrintPreviewIpc();
-  // Business + print + sync channels are login-gated inside registerIpc.
+  // Business + print + sync + DSL extension channels are login-gated inside registerIpc.
+  const dslExtManager = createDesktopDslExtensionManager(store);
   registerIpc(ipcMain, store, {
     syncAuth,
     syncEngine,
+    dslExtManager,
+    pickPdslxFile: async () => {
+      const res = await dialog.showOpenDialog(mainWindow, {
+        title: '选择 DSL 扩展包（.pdslx）',
+        properties: ['openFile'],
+        filters: [{ name: 'PerioDSL 扩展包', extensions: ['pdslx'] }],
+      });
+      if (res.canceled || !res.filePaths?.[0]) return null;
+      return res.filePaths[0];
+    },
     printPreview: (event, meta) => openPrintPreview(event.sender, meta),
     consumePendingOpen: () => {
       const request = pendingOpenRequest;

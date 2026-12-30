@@ -1,0 +1,90 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_PERIO_DSL_FIELDS,
+  DSL_MAJOR_VERSION,
+  FURC_LIMITS,
+  GM_SIGN_CONTRACT,
+  KTW_LIMITS,
+  MOB_LIMITS,
+  NORMAL_DEFAULTS,
+  PD_LIMITS,
+  applyPerioDsl,
+} from '@kqstone/perio-chart/dsl';
+import { DSL_PAGE_EXAMPLES } from '../src/dslExamples';
+
+const WEBSITE_DIR = resolve(import.meta.dirname, '..');
+
+describe('website /dsl docs anti-drift and compliance checks', () => {
+  it('executes every documented example cleanly under strict mode', () => {
+    expect(DSL_PAGE_EXAMPLES.length).toBeGreaterThanOrEqual(5);
+    for (const ex of DSL_PAGE_EXAMPLES) {
+      const baseChart = ex.baseDsl
+        ? applyPerioDsl(ex.baseDsl, { mode: 'strict', policy: 'allow-ovr' }).chartData
+        : undefined;
+      const res = applyPerioDsl(ex.dsl, {
+        mode: 'strict',
+        policy: 'allow-ovr',
+        baseChart,
+      });
+      const errors = res.diagnostics.filter((d) => d.severity === 'error');
+      expect(errors, `Example "${ex.id}" produced errors: ${JSON.stringify(errors)}`).toEqual([]);
+      expect(res.applied, `Example "${ex.id}" did not apply`).toBe(true);
+      expect(res.patches.length, `Example "${ex.id}" produced 0 patches`).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps core DSL constants synchronized with Dsl.tsx imports', () => {
+    expect(DSL_MAJOR_VERSION).toBe(2);
+    expect(NORMAL_DEFAULTS.pd).toEqual([3, 2, 3]);
+    expect(NORMAL_DEFAULTS.gm).toEqual([-2, -1, -2]);
+    expect(PD_LIMITS).toEqual({ minMm: 0, maxMm: 19 });
+    expect(GM_SIGN_CONTRACT.minMm).toBe(-19);
+    expect(GM_SIGN_CONTRACT.maxMm).toBe(19);
+    expect(MOB_LIMITS).toEqual({ min: 0, max: 3 });
+    expect(FURC_LIMITS).toEqual({ min: 0, max: 4 });
+    expect(KTW_LIMITS).toEqual({ minMm: 0, maxMm: 15 });
+    expect(ALL_PERIO_DSL_FIELDS).toHaveLength(9);
+
+    const dslSrc = readFileSync(resolve(WEBSITE_DIR, 'src/Dsl.tsx'), 'utf8');
+    for (const sym of [
+      'DSL_MAJOR_VERSION',
+      'PD_LIMITS',
+      'GM_SIGN_CONTRACT',
+      'MOB_LIMITS',
+      'FURC_LIMITS',
+      'KTW_LIMITS',
+      'NORMAL_DEFAULTS',
+      'ALL_PERIO_DSL_FIELDS',
+      'LEGACY_FIELD_ALIASES',
+      'DEFAULT_DSL_LIMITS',
+    ]) {
+      expect(dslSrc, `Dsl.tsx must reference live constant ${sym}`).toContain(sym);
+    }
+  });
+
+  it('passes public wording and compliance forbidden-term scan', () => {
+    const files = ['src/Dsl.tsx', 'src/dslExamples.ts', 'src/Plugin.tsx'];
+    const forbidden = [
+      /医院/,
+      /叫号/,
+      /分诊/,
+      /替代临床/,
+      /用于诊断/,
+      /医疗器械认证通过/,
+      /保证治愈/,
+      /智能补全真实病历/,
+      /dsl-random/i,
+      /createRandomDslExtension/,
+    ];
+    for (const rel of files) {
+      const content = readFileSync(resolve(WEBSITE_DIR, rel), 'utf8');
+      for (const pattern of forbidden) {
+        expect(pattern.test(content), `${rel} matched forbidden pattern ${pattern}`).toBe(false);
+      }
+    }
+    const pluginSrc = readFileSync(resolve(WEBSITE_DIR, 'src/Plugin.tsx'), 'utf8');
+    expect(pluginSrc).toContain('插件');
+  });
+});

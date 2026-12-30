@@ -78,6 +78,17 @@ contextBridge.exposeInMainWorld('perioApi', {
     ipcRenderer.on('perio:sync-data-changed', listener);
     return () => ipcRenderer.removeListener('perio:sync-data-changed', listener);
   },
+  // DSL extensions (.pdslx) — per-local-account enable/consent state in main SQLite.
+  dslExtList: () => ipcRenderer.invoke('perio:dslExtList'),
+  dslExtPickFile: () => ipcRenderer.invoke('perio:dslExtPickFile'),
+  dslExtImportFile: (filePath) => ipcRenderer.invoke('perio:dslExtImportFile', filePath),
+  dslExtImportBase64: (base64) => ipcRenderer.invoke('perio:dslExtImportBase64', base64),
+  dslExtInstallUrl: (url) => ipcRenderer.invoke('perio:dslExtInstallUrl', url),
+  dslExtEnable: (extId, payload) => ipcRenderer.invoke('perio:dslExtEnable', extId, payload),
+  dslExtDisable: (extId) => ipcRenderer.invoke('perio:dslExtDisable', extId),
+  dslExtRollback: (extId) => ipcRenderer.invoke('perio:dslExtRollback', extId),
+  dslExtUninstall: (extId) => ipcRenderer.invoke('perio:dslExtUninstall', extId),
+  dslExtReadPackage: (extId) => ipcRenderer.invoke('perio:dslExtReadPackage', extId),
   // Hospital-queue deep link: live events while running, plus the
   // pending request from a cold start / pre-login click.
   consumePendingOpen: () => ipcRenderer.invoke('perio:consumePendingOpen'),

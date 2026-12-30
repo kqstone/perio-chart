@@ -1,6 +1,7 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+  - 'extensions/*'
   # Desktop keeps its own npm install (electron-builder); it bundles the
   # web build output and server as resources, no workspace deps.
   - '!apps/desktop'

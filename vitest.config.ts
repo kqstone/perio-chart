@@ -3,11 +3,26 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   resolve: {
-    alias: {
-      '@kqstone/perio-chart': resolve(__dirname, 'packages/perio-chart/src/index.ts'),
-    },
+    alias: [
+      {
+        find: '@kqstone/dsl-ext-runtime/node',
+        replacement: resolve(__dirname, 'packages/dsl-ext-runtime/src/node.ts'),
+      },
+      {
+        find: '@kqstone/dsl-ext-runtime',
+        replacement: resolve(__dirname, 'packages/dsl-ext-runtime/src/index.ts'),
+      },
+      {
+        find: '@kqstone/perio-chart/dsl',
+        replacement: resolve(__dirname, 'packages/perio-chart/src/dsl/index.ts'),
+      },
+      {
+        find: '@kqstone/perio-chart',
+        replacement: resolve(__dirname, 'packages/perio-chart/src/index.ts'),
+      },
+    ],
   },
   test: {
-    include: ['packages/*/tests/**/*.test.ts', 'apps/*/tests/**/*.test.ts'],
+    include: ['packages/*/tests/**/*.test.ts', 'apps/*/tests/**/*.test.ts', 'extensions/*/tests/**/*.test.ts'],
   },
 });

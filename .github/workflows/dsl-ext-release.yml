@@ -1,0 +1,95 @@
+name: DSL Extension Release
+
+# Builds and signs `.pdslx` extension packages and `extensions-registry.json`
+# using Plan B (single CI Secret Ed25519 signing key).
+# Manual dispatch or `dsl-ext-*` tags only. Never runs on normal branch pushes.
+# NOTE: Configure signing secrets in a protected Release environment before running.
+on:
+  workflow_dispatch:
+    inputs:
+      extension_id:
+        description: "Extension directory/ID to release (default: perio-dsl-random)"
+        required: false
+        default: "perio-dsl-random"
+  push:
+    tags:
+      - "dsl-ext-*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-sign:
+    runs-on: ubuntu-latest
+    environment: dsl-ext-release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build DSL extension runtime
+        run: pnpm --filter @kqstone/dsl-ext-runtime run build
+      - name: Build perio-dsl-random WASM module
+        run: pnpm --filter @kqstone/dsl-ext-random run build:wasm
+      - name: Sign .pdslx and extensions-registry.json (Plan B single CI Secret)
+        env:
+          DSL_EXT_SIGNING_KEY_ID: ${{ secrets.DSL_EXT_SIGNING_KEY_ID }}
+          DSL_EXT_SIGNING_PRIVATE_KEY_B64: ${{ secrets.DSL_EXT_SIGNING_PRIVATE_KEY_B64 }}
+        run: |
+          if [ -z "$DSL_EXT_SIGNING_KEY_ID" ] || [ -z "$DSL_EXT_SIGNING_PRIVATE_KEY_B64" ]; then
+            echo "Signing secrets not configured; refusing to publish unsigned package."
+            exit 1
+          fi
+          trap 'shred -u /tmp/dsl-ext-key.b64 2>/dev/null || rm -f /tmp/dsl-ext-key.b64' EXIT
+          umask 077
+          printf '%s' "$DSL_EXT_SIGNING_PRIVATE_KEY_B64" > /tmp/dsl-ext-key.b64
+
+          node extensions/dsl-random/scripts/build-pdslx.mjs \
+            --skip-wasm \
+            --key-id "$DSL_EXT_SIGNING_KEY_ID" \
+            --priv /tmp/dsl-ext-key.b64 \
+            --out extensions/dsl-random/build/perio-dsl-random-1.0.0.pdslx
+
+          node -e "
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const manifest = JSON.parse(fs.readFileSync('extensions/dsl-random/manifest.template.json', 'utf8'));
+            const pkgPath = 'extensions/dsl-random/build/' + manifest.id + '-' + manifest.version + '.pdslx';
+            const buf = fs.readFileSync(pkgPath);
+            const registry = {
+              schemaVersion: 1,
+              generatedAt: new Date().toISOString(),
+              extensions: [{
+                id: manifest.id,
+                version: manifest.version,
+                extApiVersion: manifest.extApiVersion,
+                coreVersionRange: manifest.coreVersionRange,
+                name: manifest.name,
+                description: manifest.description,
+                riskLevel: manifest.riskLevel,
+                clinicalDataImpact: manifest.clinicalDataImpact,
+                sizeBytes: buf.byteLength,
+                sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+                urls: []
+              }]
+            };
+            fs.writeFileSync('extensions/dsl-random/build/extensions-registry.json', JSON.stringify(registry, null, 2) + '\n');
+          "
+
+          node scripts/dsl-ext-keys.mjs sign-registry \
+            --registry extensions/dsl-random/build/extensions-registry.json \
+            --key-id "$DSL_EXT_SIGNING_KEY_ID" \
+            --priv /tmp/dsl-ext-key.b64 \
+            --out extensions/dsl-random/build/extensions-registry.sig
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: perio-dsl-random-pdslx
+          path: |
+            extensions/dsl-random/build/*.pdslx
+            extensions/dsl-random/build/extensions-registry.json
+            extensions/dsl-random/build/extensions-registry.sig

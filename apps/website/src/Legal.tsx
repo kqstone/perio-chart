@@ -275,6 +275,8 @@ export function LegalPage({ pathname }: { pathname: string }) {
             PerioChart 牙周检查表
           </a>
           <div className="sp" />
+          <a href="/dsl">DSL</a>
+          <a href="/plugin">{en ? 'Plugin' : '插件'}</a>
           <a href={zhPath}>中文</a>
           <a href={`${zhPath}/en`}>English</a>
           <a className="btn" href="/app/">
@@ -303,6 +305,8 @@ export function LegalPage({ pathname }: { pathname: string }) {
       <footer>
         <div className="foot">
           <span>© 2026 PerioChart</span>
+          <a href="/dsl">DSL</a>
+          <a href="/plugin">{en ? 'Plugin' : '插件'}</a>
           <a href="/terms">用户协议</a>
           <a href="/privacy">隐私政策</a>
           <a href="/terms/en">Terms</a>

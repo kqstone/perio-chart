@@ -36,6 +36,10 @@ import {
   saveStoredChart,
   type LlmConfig,
 } from './storage/localStore';
+import {
+  loadActiveMobileExtensions,
+  type LoadedMobileExtensionsResult,
+} from './storage/extensionStore';
 
 const SHORT_PRESS_MS = 300;
 /** Voice-conversation package (periochart语音录入): same app, continuous dialogue entry. */
@@ -92,6 +96,12 @@ function MobileWorkspace() {
   const [aiInitialTextKey, setAiInitialTextKey] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [loadedExts, setLoadedExts] = useState<LoadedMobileExtensionsResult>(() =>
+    loadActiveMobileExtensions(),
+  );
+  const refreshExtensions = useCallback(() => {
+    setLoadedExts(loadActiveMobileExtensions());
+  }, []);
 
   const [asrStatus, setAsrStatus] = useState<AsrStatusResult>({
     nativeSupported: false,
@@ -310,6 +320,9 @@ function MobileWorkspace() {
     (nextChart: ChartData, summaryText: string) => {
       setUndoSnapshot(chartData);
       setChartData(nextChart);
+      convEngineRef.current?.replaceChart(nextChart);
+      alignerRef.current.reset();
+      setPreviewChart(null);
       message.success(`已填入：${summaryText}`);
     },
     [chartData, message],
@@ -477,6 +490,7 @@ function MobileWorkspace() {
           currentChart: chartData,
           autoFillUnmentionedTeeth: llmConfig.autoFillUnmentionedTeeth,
           autoFillMentionedSites: llmConfig.autoFillMentionedSites,
+          extensions: loadedExts.extensions,
         });
         setVoicePhase('idle');
         handleApplyAiChart(result.chartData, summaryText);
@@ -499,6 +513,7 @@ function MobileWorkspace() {
       chartData,
       handleApplyAiChart,
       llmConfig,
+      loadedExts.extensions,
       message,
       openAiPanel,
       refreshAsrStatus,
@@ -884,6 +899,9 @@ function MobileWorkspace() {
         initialTextKey={aiInitialTextKey}
         currentChart={chartData}
         config={llmConfig}
+        activeExtensions={loadedExts.extensions}
+        versionChanges={loadedExts.versionChanges}
+        onOpenSettings={() => setSettingsOpen(true)}
         onSaveConfig={handleSaveConfig}
         onApplyChart={handleApplyAiChart}
       />
@@ -897,6 +915,7 @@ function MobileWorkspace() {
         onSaveConfig={handleSaveConfig}
         asrStatus={asrStatus}
         onRefreshAsrStatus={refreshAsrStatus}
+        onExtensionsChanged={refreshExtensions}
       />
     </div>
   );

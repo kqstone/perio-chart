@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { GM_MAX, GM_MIN, PD_MAX } from './types';
 
 /**
  * Touch entry keypad for the periodontal chart.
@@ -67,8 +68,8 @@ export function touchDigitValue(
   negative: boolean,
 ): number {
   const base = digit + (plus10 ? 10 : 0);
-  if (kind === 'gm' && negative) return base === 0 ? 0 : Math.max(-19, -base);
-  return Math.min(20, base);
+  if (kind === 'gm' && negative) return base === 0 ? 0 : Math.max(GM_MIN, -base);
+  return kind === 'gm' ? Math.min(GM_MAX, base) : Math.min(PD_MAX, base);
 }
 
 export type KeypadPlacement = 'bottom' | 'top';

@@ -12,6 +12,9 @@ from app.config import settings
 router = APIRouter(tags=["downloads"])
 
 ALLOWED_SUFFIXES = {".exe": "desktop", ".apk": "android", ".zip": "extension"}
+# Direct-download-only suffixes: served by filename but not listed in
+# /api/downloads (DSL extension packages + signed registry).
+DIRECT_SUFFIXES = {".pdslx", ".json", ".sig"}
 
 
 def _kind_for(name: str, suffix: str) -> str | None:
@@ -75,7 +78,7 @@ async def download_file(filename: str):
         filename != os.path.basename(filename)
         or "/" in filename
         or "\\" in filename
-        or Path(filename).suffix.lower() not in ALLOWED_SUFFIXES
+        or Path(filename).suffix.lower() not in set(ALLOWED_SUFFIXES) | DIRECT_SUFFIXES
     ):
         raise HTTPException(status_code=404, detail="not found")
     root = _download_dir().resolve()

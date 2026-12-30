@@ -1,0 +1,283 @@
+export interface CursorTarget {
+  /** FDI tooth number (e.g. 16). */
+  fdi: number;
+  /** Row key from ArchRowSpec (e.g. 'top-pd', 'bottom-bop', 'mob'). */
+  rowKey: string;
+  /** Row kind from ArchRowSpec (e.g. 'pd', 'rec', 'ktw', 'bop', 'sup', 'plq', 'furc', 'mob'). */
+  row: string;
+  /** Side of the arch for side-scoped rows; undefined for tooth-level rows like 'mob'. */
+  side?: 'buccal' | 'lingual';
+}
+
+export interface CursorColumnSpan {
+  startRowIndex: number;
+  endRowIndex: number;
+  startRowKey: string;
+  endRowKey: string;
+  includesFdi: boolean;
+}
+
+export interface CursorGeometryInput {
+  startRowTop: number;
+  endRowTop: number;
+  endRowHeight: number;
+  teethOffsetLeft: number;
+  cellOffsetLeft: number;
+  cellOffsetWidth: number;
+}
+
+export interface CursorBoxRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+export interface CursorRowMeta {
+  key: string;
+  row: string;
+  side?: 'buccal' | 'lingual';
+}
+
+/**
+ * Derive the vertical row span for the active tooth's column outline.
+ * The blue frame wraps the whole tooth: every row of the arch, buccal and
+ * lingual/palatal alike (entry rows, both tooth-chart SVG rows, FDI and
+ * mobility), whichever side or metric is being entered. So the span is
+ * always first row → last row, and moving between sides/metrics of the
+ * same tooth never changes the outline geometry.
+ * Non-entry rows ('svg', 'fdi') or unknown keys return null.
+ */
+export function computeCursorColumnSpan(
+  rows: readonly CursorRowMeta[],
+  activeRowKey: string,
+): CursorColumnSpan | null {
+  const activeIdx = rows.findIndex((r) => r.key === activeRowKey);
+  if (activeIdx < 0) return null;
+
+  const active = rows[activeIdx];
+  if (active.row === 'svg' || active.row === 'fdi') return null;
+
+  return {
+    startRowIndex: 0,
+    endRowIndex: rows.length - 1,
+    startRowKey: rows[0].key,
+    endRowKey: rows[rows.length - 1].key,
+    includesFdi: rows.some((r) => r.row === 'fdi'),
+  };
+}
+
+/**
+ * Pure geometry helper computing the absolute column-outline rect within an ArchRow.
+ * Uses static layout offsets so horizontal scrolling and sticky row labels never skew it.
+ */
+export function computeCursorColumnRect(input: CursorGeometryInput): CursorBoxRect {
+  const top = input.startRowTop;
+  const bottom = input.endRowTop + input.endRowHeight;
+  return {
+    top,
+    left: input.teethOffsetLeft + input.cellOffsetLeft,
+    width: Math.max(0, input.cellOffsetWidth),
+    height: Math.max(0, bottom - top),
+  };
+}
+
+/**
+ * Build a stable cache key for the union outline geometry. The column span is
+ * identical across metrics/sides of the same tooth, but the active row band
+ * moves with the metric, so the row key is part of the key: moving between
+ * sites of the same row needs no DOM layout reads, switching row/tooth does.
+ */
+export function cursorOutlineCacheKey(
+  archIndex: number,
+  fdi: number,
+  span: CursorColumnSpan,
+  rowKey?: string,
+): string {
+  return `${archIndex}|${fdi}|${span.startRowKey}|${span.endRowKey}|${rowKey ?? ''}`;
+}
+
+/**
+ * SVG path for the union (cross) outline of the active tooth column and the
+ * active metric row. The perimeter traces only the outside of the union:
+ * there are no internal edges where row and column intersect, so a shadow
+ * cast from this shape (clipped to outside the union) never falls into the
+ * intersection or inside the frame. Assumes the column lies within the row
+ * horizontally and the row within the column vertically (always true here:
+ * the column spans the whole arch height, the row the whole arch width);
+ * degenerate cases (row at the very top/bottom) still produce a valid path.
+ */
+export function computeCursorUnionPath(col: CursorBoxRect, row: CursorBoxRect): string {
+  const cx0 = col.left;
+  const cx1 = col.left + col.width;
+  const cy0 = col.top;
+  const cy1 = col.top + col.height;
+  const rx0 = row.left;
+  const rx1 = row.left + row.width;
+  const ry0 = row.top;
+  const ry1 = row.top + row.height;
+  const pts: Array<[number, number]> = [
+    [cx0, cy0],
+    [cx1, cy0],
+    [cx1, ry0],
+    [rx1, ry0],
+    [rx1, ry1],
+    [cx1, ry1],
+    [cx1, cy1],
+    [cx0, cy1],
+    [cx0, ry1],
+    [rx0, ry1],
+    [rx0, ry0],
+    [cx0, ry0],
+  ];
+  return `${pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`).join(' ')} Z`;
+}
+
+/**
+ * SVG path for the visible frame: the column rect and the row rect drawn as
+ * two full rectangles, so the edges where row and column intersect stay
+ * visible (unlike the union perimeter used for the shadow, which has no
+ * internal edges). Shadow/clip still use computeCursorUnionPath, so no
+ * shadow falls into the intersection.
+ */
+/** SVG path for a single rectangle (selected-tooth column outline). */
+export function computeCursorRectPath(r: CursorBoxRect): string {
+  return `M${r.left},${r.top} H${r.left + r.width} V${r.top + r.height} H${r.left} Z`;
+}
+
+export function computeCursorFramePath(col: CursorBoxRect, row: CursorBoxRect): string {
+  return `${computeCursorRectPath(col)} ${computeCursorRectPath(row)}`;
+}
+
+/**
+ * Resolve a cursor target from a focused/activated DOM element inside the board.
+ * Returns null if the element is outside the board, not an entry cell, disabled,
+ * or lacks required arch-row / FDI metadata.
+ */
+export function resolveCursorTargetFromElement(
+  el: Element | null,
+  boardEl: Element | null,
+): CursorTarget | null {
+  if (!el || !boardEl || !boardEl.contains(el)) return null;
+  if (!el.matches('[data-perio-entry="true"]')) return null;
+  if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('tabindex') === '-1') {
+    return null;
+  }
+
+  const toothCell = el.closest('.perio-tooth-cell[data-fdi]');
+  const rowEl = el.closest('.perio-arch-row[data-row-key]');
+  if (!toothCell || !rowEl) return null;
+
+  const fdiRaw = toothCell.getAttribute('data-fdi');
+  const fdi = fdiRaw ? Number(fdiRaw) : NaN;
+  const rowKey = rowEl.getAttribute('data-row-key');
+  const row = rowEl.getAttribute('data-row-kind');
+  if (!Number.isInteger(fdi) || fdi <= 0 || !rowKey || !row) return null;
+
+  const sideRaw = rowEl.getAttribute('data-row-side');
+  const side: 'buccal' | 'lingual' | undefined =
+    sideRaw === 'buccal' || sideRaw === 'lingual' ? sideRaw : undefined;
+
+  return { fdi, rowKey, row, side };
+}
+
+/**
+ * Decide whether a focusout event should clear the cursor highlight.
+ * Keep the cursor active when focus moves to another element inside the board
+ * (prevents flicker before focusin) or into the floating touch keypad.
+ */
+export function shouldClearCursorOnFocusOut(
+  nextFocused: EventTarget | null,
+  boardEl: Element | null,
+): boolean {
+  if (nextFocused && typeof (nextFocused as Node).nodeType === 'number') {
+    const node = nextFocused as Node;
+    if (boardEl?.contains(node)) return false;
+    if (typeof Element !== 'undefined' && node instanceof Element && node.closest('.perio-touch-keypad')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Read ArchRowSpec metadata from a single ArchRow's direct child row elements.
+ * Avoids scanning entry cells across the whole table.
+ */
+export function readArchRowMetas(archEl: Element): CursorRowMeta[] {
+  const metas: CursorRowMeta[] = [];
+  const children = archEl.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    const key = child.getAttribute('data-row-key');
+    const row = child.getAttribute('data-row-kind');
+    if (!key || !row) continue;
+    const sideRaw = child.getAttribute('data-row-side');
+    metas.push({
+      key,
+      row,
+      side: sideRaw === 'buccal' || sideRaw === 'lingual' ? sideRaw : undefined,
+    });
+  }
+  return metas;
+}
+
+/**
+ * Paint the outline into an overlay element. With a rowRect the shape is
+ * the column ∪ row cross (entry cursor): the frame draws both rectangles
+ * in full so intersection edges stay visible, while shadow/clip use the
+ * union perimeter so no shadow falls into the intersection. Without a
+ * rowRect the shape is the tooth column alone (selected-tooth indicator).
+ */
+export const paintCursorOutline = (
+  el: HTMLElement,
+  colRect: CursorBoxRect,
+  rowRect: CursorBoxRect | null,
+  archWidth: number,
+  archHeight: number,
+) => {
+  const d = rowRect ? computeCursorUnionPath(colRect, rowRect) : computeCursorRectPath(colRect);
+  el.setAttribute('width', String(archWidth));
+  el.setAttribute('height', String(archHeight));
+  el.querySelectorAll('[data-cursor-shadow]').forEach((p) => p.setAttribute('d', d));
+  el.querySelector('[data-cursor-frame]')
+    ?.setAttribute('d', rowRect ? computeCursorFramePath(colRect, rowRect) : d);
+  // Even-odd clip: huge rect minus the shape = outside only.
+  el.querySelector('[data-cursor-clip]')
+    ?.setAttribute('d', `M-400,-400 H${archWidth + 400} V${archHeight + 400} H-400 Z ${d}`);
+  el.classList.add('is-visible');
+};
+
+export const hideCursorOutline = (el: HTMLElement | null | undefined) => {
+  el?.classList.remove('is-visible');
+};
+
+/**
+ * Measure a tooth column rect within an arch block, spanning startRowKey
+ * → endRowKey (whole arch for both the entry cursor and the selected
+ * tooth). Returns the rect plus the teeth container (for row width), or
+ * null when the tooth/rows are not rendered in this arch.
+ */
+export const measureArchColumn = (
+  archEl: HTMLElement,
+  fdi: number,
+  startRowKey: string,
+  endRowKey: string,
+): { colRect: CursorBoxRect; teethEl: HTMLElement } | null => {
+  const startRow = archEl.querySelector<HTMLElement>(`.perio-arch-row[data-row-key="${startRowKey}"]`);
+  const endRow = archEl.querySelector<HTMLElement>(`.perio-arch-row[data-row-key="${endRowKey}"]`);
+  const teethEl = startRow?.querySelector<HTMLElement>('.perio-arch-row-teeth');
+  const colCell = teethEl?.querySelector<HTMLElement>(`.perio-tooth-cell[data-fdi="${fdi}"]`);
+  if (!startRow || !endRow || !teethEl || !colCell) return null;
+  return {
+    teethEl,
+    colRect: computeCursorColumnRect({
+      startRowTop: startRow.offsetTop,
+      endRowTop: endRow.offsetTop,
+      endRowHeight: endRow.offsetHeight,
+      teethOffsetLeft: teethEl.offsetLeft,
+      cellOffsetLeft: colCell.offsetLeft,
+      cellOffsetWidth: colCell.offsetWidth,
+    }),
+  };
+};

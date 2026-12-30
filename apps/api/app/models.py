@@ -532,3 +532,86 @@ class UserSetting(Base):
         TZDateTime, nullable=False, default=_now, server_default=func.now()
     )
     deleted_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime, nullable=True)
+
+
+class DslExtensionPackage(Base):
+    """Installed `.pdslx` DSL extension package (admin-managed, site-wide).
+
+    Decision 5B: no `extension_tags` column is added to `charts`; usage is
+    recorded solely in `audit_events` metadata.
+    """
+
+    __tablename__ = "dsl_extensions"
+    __table_args__ = (
+        CheckConstraint(
+            "scope IN ('selected_users', 'all_users')", name="dsl_ext_scope"
+        ),
+        CheckConstraint(
+            "trust_level IN ('official', 'custom')", name="dsl_ext_trust_level"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    extension_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    manifest_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    package_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    previous_package_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    trust_level: Mapped[str] = mapped_column(String(16), nullable=False, default="official")
+    signing_key_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    scope: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="selected_users", server_default="selected_users"
+    )
+    installed_by: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class DslExtensionGrant(Base):
+    """Per-user allowlist grant for a DSL extension when scope='selected_users'."""
+
+    __tablename__ = "dsl_extension_grants"
+    __table_args__ = (
+        UniqueConstraint("extension_id", "user_id", name="uq_dsl_ext_grant_ext_user"),
+        Index("ix_dsl_ext_grants_ext", "extension_id"),
+        Index("ix_dsl_ext_grants_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    extension_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    granted_by: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class DslExtensionConsent(Base):
+    """Append-only informed-consent record (Decision 6B: single checkbox)."""
+
+    __tablename__ = "dsl_extension_consents"
+    __table_args__ = (
+        CheckConstraint("actor_type IN ('admin', 'user')", name="dsl_ext_consent_actor"),
+        Index("ix_dsl_ext_consents_actor_ext", "actor_id", "extension_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
+    extension_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    extension_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    package_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    consent_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    consent_text_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )

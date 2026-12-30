@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "perio-dsl-random",
+  "version": "1.0.0",
+  "extApiVersion": 1,
+  "coreVersionRange": ">=2.0.0 <3.0.0",
+  "name": {
+    "zh": "随机区间模拟扩展",
+    "en": "Random Range Simulation Extension"
+  },
+  "description": {
+    "zh": "提供非临床演示、教学与测试用途的确定性区间随机采样语法（a-b、~s、~t、~adj）。",
+    "en": "Deterministic range sampling syntax (a-b, ~s, ~t, ~adj) strictly for non-clinical demos, teaching, and testing."
+  },
+  "author": "PerioChart",
+  "license": "MIT",
+  "homepage": "https://github.com/kqstone/perio-chart",
+  "runtime": "wasm-v1",
+  "capabilities": [
+    "value_expr",
+    "delta_expr",
+    "default_expr",
+    "autofill_provider"
+  ],
+  "riskLevel": "high",
+  "clinicalDataImpact": "synthetic",
+  "consentVersion": 1,
+  "riskSummary": {
+    "zh": "本扩展按算法生成模拟牙周数值，非真实临床测量数据，严禁冒充真实患者病历。",
+    "en": "Generates synthetic periodontal values via algorithm; NOT real clinical measurements."
+  },
+  "deterministicSeedable": true,
+  "promptHints": {
+    "zh": "支持范围区间 a-b（含 GM 负区间如 -3-1）及控制后缀：~s 按位点稳定哈希、~t 逐牙一致随机、~adj 邻牙平滑相关；支持相对增减区间如 @ovr 11 pd-=1-4~s 及默认区间 default pd=2-4~adj。仅限非临床演示/教学。"
+  }
+}
