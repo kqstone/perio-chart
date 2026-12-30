@@ -46,8 +46,13 @@ export function loadLlmConfig(): LlmConfig {
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_LLM_CONFIG };
-    const parsed = JSON.parse(raw) as Partial<LlmConfig> & { autoFillDefaultPd?: boolean };
-    const { autoFillDefaultPd: legacyAutoFill, ...rest } = parsed;
+    const parsed = JSON.parse(raw) as Partial<LlmConfig> & {
+      autoFillDefaultPd?: boolean;
+      // Drop legacy extension flag without inheriting it (must go through consent flow).
+      enableRandom?: unknown;
+    };
+    const { autoFillDefaultPd: legacyAutoFill, enableRandom: _droppedLegacyFlag, ...rest } = parsed;
+    void _droppedLegacyFlag;
     return {
       ...DEFAULT_LLM_CONFIG,
       ...rest,
@@ -67,4 +72,3 @@ export function saveLlmConfig(config: LlmConfig): void {
     // Ignore quota failures
   }
 }
-

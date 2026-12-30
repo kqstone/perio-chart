@@ -47,7 +47,7 @@ function assertTrustedSyncSender(event) {
 // so a compromised or bypassed renderer still cannot reach the data.
 export function createIpcHandlers(
   store,
-  { printPreview, consumePendingOpen, syncAuth, syncEngine } = {}
+  { printPreview, consumePendingOpen, syncAuth, syncEngine, dslExtManager, pickPdslxFile } = {}
 ) {
   const guarded = (fn) => (...args) => {
     store.auth.requireAuth();
@@ -239,6 +239,37 @@ export function createIpcHandlers(
     ),
   };
 
+  if (dslExtManager) {
+    const owner = () => String(store.auth.requireAuth().id);
+    handlers['perio:dslExtList'] = guarded(() => dslExtManager.listForOwner(owner()));
+    handlers['perio:dslExtImportFile'] = guarded((_e, filePath) =>
+      dslExtManager.importFromFile(owner(), filePath)
+    );
+    handlers['perio:dslExtImportBase64'] = guarded((_e, base64) =>
+      dslExtManager.importFromBase64(owner(), base64)
+    );
+    handlers['perio:dslExtInstallUrl'] = guarded((_e, url) =>
+      dslExtManager.installFromUrl(owner(), url)
+    );
+    handlers['perio:dslExtEnable'] = guarded((_e, extId, payload) =>
+      dslExtManager.enableForOwner(owner(), extId, payload || {})
+    );
+    handlers['perio:dslExtDisable'] = guarded((_e, extId) =>
+      dslExtManager.disableForOwner(owner(), extId)
+    );
+    handlers['perio:dslExtRollback'] = guarded((_e, extId) =>
+      dslExtManager.rollback(extId)
+    );
+    handlers['perio:dslExtUninstall'] = guarded((_e, extId) =>
+      dslExtManager.uninstall(extId)
+    );
+    handlers['perio:dslExtReadPackage'] = guarded((_e, extId) =>
+      dslExtManager.readPackageBase64(owner(), extId)
+    );
+  }
+  if (pickPdslxFile) {
+    handlers['perio:dslExtPickFile'] = guarded(() => pickPdslxFile());
+  }
   if (consumePendingOpen) {
     // Login-gated like business channels: the pending hospital-queue
     // request is only handed to a logged-in workbench.

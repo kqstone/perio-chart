@@ -280,6 +280,25 @@ export interface PerioDesktopApi {
   onSyncDataChanged(callback: (info: SyncDataChangedInfo) => void): () => void;
   consumePendingOpen(): Promise<HospitalOpenRequest | null>;
   onOpenPatient(callback: (request: HospitalOpenRequest) => void): () => void;
+  dslExtList?: () => Promise<import('../dslExtensions').AvailableDslExtensionItem[]>;
+  dslExtPickFile?: () => Promise<string | null>;
+  dslExtImportFile?: (filePath: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem>;
+  dslExtImportBase64?: (base64: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem>;
+  dslExtInstallUrl?: (url: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem>;
+  dslExtEnable?: (
+    extId: string,
+    payload: { consent_accepted: boolean; consent_text_sha256: string },
+  ) => Promise<{ ok: boolean; enabled: boolean; extension_id: string; version: string }>;
+  dslExtDisable?: (extId: string) => Promise<{ ok: boolean; enabled: boolean; extension_id: string }>;
+  dslExtRollback?: (extId: string) => Promise<{ ok: boolean; extension_id: string; version: string }>;
+  dslExtUninstall?: (extId: string) => Promise<{ ok: boolean; extension_id: string }>;
+  dslExtReadPackage?: (extId: string) => Promise<{
+    extension_id: string;
+    version: string;
+    package_sha256: string;
+    trust_level: 'official' | 'custom';
+    base64: string;
+  }>;
 }
 
 declare global {

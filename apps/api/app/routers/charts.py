@@ -194,6 +194,57 @@ async def update_chart(
                 base_version=base_version, new_version=int(chart.version or 1),
                 snapshot_id=snap.id, request=request,
             )
+        elif payload.audit_source in ("dsl", "llm_dsl", "voice_dsl"):
+            await flush_chart_buffers(db, chart_id, user=user, request=request)
+            changes = diff_chart_states(before, after)
+            if changes:
+                snap = await save_snapshot(
+                    db, chart=chart, user=user, reason="pre_dsl", state=before
+                )
+                inferred_source = (
+                    "llm"
+                    if payload.audit_source == "llm_dsl"
+                    else ("voice" if payload.audit_source == "voice_dsl" else "manual")
+                )
+                dsl_meta = payload.dsl_meta
+                meta: dict = {
+                    "source": payload.audit_source,
+                    "dsl_version": dsl_meta.dsl_version if dsl_meta else 2,
+                    "dsl_source": dsl_meta.dsl_source if dsl_meta else inferred_source,
+                }
+                if dsl_meta and dsl_meta.patch_count is not None:
+                    meta["patch_count"] = dsl_meta.patch_count
+                if dsl_meta and dsl_meta.dsl_sha256:
+                    meta["dsl_sha256"] = dsl_meta.dsl_sha256.lower()
+                if dsl_meta and dsl_meta.extensions_used is not None:
+                    meta["extensions_used"] = [
+                        {
+                            "id": item.id,
+                            "version": item.version,
+                            "impact": item.impact,
+                            "patch_count": item.patch_count,
+                            **(
+                                {"package_sha256": item.package_sha256.lower()}
+                                if item.package_sha256
+                                else {}
+                            ),
+                        }
+                        for item in dsl_meta.extensions_used
+                    ]
+                if dsl_meta and dsl_meta.synthetic_data is not None:
+                    meta["synthetic_data"] = bool(dsl_meta.synthetic_data)
+                if len(changes) > 200:
+                    meta["truncated"] = True
+                await record_event(
+                    db, owner_id=user.id, user=user, entity_type="chart",
+                    entity_id=chart.id, action="chart.dsl_apply",
+                    patient_id=chart.patient_id, chart_id=chart.id,
+                    changes=changes,
+                    summary=summarize("chart.dsl_apply", changes),
+                    metadata=meta,
+                    base_version=base_version, new_version=int(chart.version or 1),
+                    snapshot_id=snap.id, request=request,
+                )
         else:
             await buffer_chart_edit(
                 db, chart=chart, user=user, before=before, after=after,

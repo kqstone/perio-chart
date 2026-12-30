@@ -52,6 +52,7 @@ import { accountClient, getAuthToken, setAuthToken } from '../api/accountClient'
 import DesktopUserGate from './DesktopUserGate';
 import { adminRedirectTarget } from './roleRedirect';
 import SettingsPage from './SettingsPage';
+import { DesktopDslExtensionsCard } from './DesktopDslExtensionsCard';
 import {
   DesktopAccountSyncRow,
   DesktopDeveloperSettings,
@@ -269,6 +270,7 @@ function UserMenu({
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
           onClose={() => setSettingsOpen(false)}
+          extensionsContent={isDesktopApp ? <DesktopDslExtensionsCard /> : undefined}
           developerContent={
             desktopSync ? <DesktopDeveloperSettings controller={desktopSync} /> : undefined
           }

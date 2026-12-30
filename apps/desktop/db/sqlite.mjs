@@ -26,6 +26,204 @@ const SMOKING_VALUES = new Set(['', 'none', 'light', 'heavy']);
 const SYSTEMIC_VALUES = new Set(['', 'none', 'present']);
 const PERIO_ITEMS = ['pd', 'gm', 'bop', 'pi', 'mob', 'furc', 'ktw', 'sup'];
 const TOOTH_TYPES = new Set(['natural', 'implant', 'crown', 'bridge', 'removable', 'missing']);
+const PD_MIN = 0;
+const PD_MAX = 19;
+const GM_MIN = -19;
+const GM_MAX = 19;
+const MOB_MIN = 0;
+const MOB_MAX = 3;
+const FURC_MIN = 0;
+const FURC_MAX = 4;
+const KTW_MIN = 0;
+const KTW_MAX = 15;
+
+const DSL_SOURCES = new Set(['manual', 'llm', 'voice']);
+const DSL_AUDIT_SOURCES = new Set(['dsl', 'llm_dsl', 'voice_dsl']);
+const DSL_META_KEYS = new Set([
+  'dsl_version',
+  'dsl_source',
+  'patch_count',
+  'dsl_sha256',
+  'extensions_used',
+  'synthetic_data',
+]);
+const DSL_EXT_IMPACTS = new Set(['none', 'derived', 'synthetic']);
+const DSL_EXT_ID_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+
+function normalizeDslAuditMeta(rawMeta, auditSource) {
+  const inferredSource =
+    auditSource === 'llm_dsl' ? 'llm' : auditSource === 'voice_dsl' ? 'voice' : 'manual';
+  const meta = {
+    source: auditSource,
+    dsl_version: 2,
+    dsl_source: inferredSource,
+  };
+  if (rawMeta === undefined || rawMeta === null) return meta;
+  if (typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+    throw new Error('dsl_meta 须为对象');
+  }
+  for (const key of Object.keys(rawMeta)) {
+    if (!DSL_META_KEYS.has(key)) {
+      throw new Error(`dsl_meta 含未知/禁止字段: ${key}`);
+    }
+  }
+  if (rawMeta.dsl_version !== undefined) {
+    if (!isStrictInt(rawMeta.dsl_version) || rawMeta.dsl_version < 1 || rawMeta.dsl_version > 99) {
+      throw new Error('dsl_meta.dsl_version 须为 1-99 整数');
+    }
+    meta.dsl_version = rawMeta.dsl_version;
+  }
+  if (rawMeta.dsl_source !== undefined) {
+    if (typeof rawMeta.dsl_source !== 'string' || !DSL_SOURCES.has(rawMeta.dsl_source)) {
+      throw new Error(`dsl_meta.dsl_source 不合法: ${rawMeta.dsl_source}`);
+    }
+    meta.dsl_source = rawMeta.dsl_source;
+  }
+  if (rawMeta.patch_count !== undefined && rawMeta.patch_count !== null) {
+    if (!isStrictInt(rawMeta.patch_count) || rawMeta.patch_count < 0 || rawMeta.patch_count > 100000) {
+      throw new Error('dsl_meta.patch_count 须为 0-100000 整数');
+    }
+    meta.patch_count = rawMeta.patch_count;
+  }
+  if (rawMeta.dsl_sha256 !== undefined && rawMeta.dsl_sha256 !== null) {
+    if (typeof rawMeta.dsl_sha256 !== 'string' || !SHA256_HEX_RE.test(rawMeta.dsl_sha256)) {
+      throw new Error('dsl_meta.dsl_sha256 须为 64 位十六进制 SHA-256');
+    }
+    meta.dsl_sha256 = rawMeta.dsl_sha256.toLowerCase();
+  }
+  if (rawMeta.extensions_used !== undefined && rawMeta.extensions_used !== null) {
+    if (!Array.isArray(rawMeta.extensions_used) || rawMeta.extensions_used.length > 20) {
+      throw new Error('dsl_meta.extensions_used 须为不超过 20 项的数组');
+    }
+    meta.extensions_used = rawMeta.extensions_used.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new Error('dsl_meta.extensions_used 项须为对象');
+      }
+      if (typeof item.id !== 'string' || !DSL_EXT_ID_RE.test(item.id)) {
+        throw new Error(`dsl_meta.extensions_used.id 不合法: ${String(item.id)}`);
+      }
+      if (typeof item.version !== 'string' || !item.version.trim() || item.version.length > 32) {
+        throw new Error('dsl_meta.extensions_used.version 不合法');
+      }
+      const impact = item.impact ?? 'none';
+      if (typeof impact !== 'string' || !DSL_EXT_IMPACTS.has(impact)) {
+        throw new Error(`dsl_meta.extensions_used.impact 不合法: ${String(impact)}`);
+      }
+      const patchCount = item.patch_count ?? 0;
+      if (!isStrictInt(patchCount) || patchCount < 0 || patchCount > 100000) {
+        throw new Error('dsl_meta.extensions_used.patch_count 须为 0-100000 整数');
+      }
+      const out = { id: item.id, version: item.version.trim(), impact, patch_count: patchCount };
+      if (item.package_sha256 !== undefined && item.package_sha256 !== null) {
+        if (typeof item.package_sha256 !== 'string' || !SHA256_HEX_RE.test(item.package_sha256)) {
+          throw new Error('dsl_meta.extensions_used.package_sha256 须为 64 位十六进制 SHA-256');
+        }
+        out.package_sha256 = item.package_sha256.toLowerCase();
+      }
+      return out;
+    });
+  }
+  if (rawMeta.synthetic_data !== undefined && rawMeta.synthetic_data !== null) {
+    if (typeof rawMeta.synthetic_data !== 'boolean') {
+      throw new Error('dsl_meta.synthetic_data 须为布尔值');
+    }
+    meta.synthetic_data = rawMeta.synthetic_data;
+  }
+  return meta;
+}
+
+function isStrictInt(val) {
+  return typeof val === 'number' && Number.isInteger(val);
+}
+
+/** Validate ToothData metric fields on write payloads, mirroring apps/api/app/schemas.py. */
+export function validateChartDataMetrics(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('检查表 data 须为对象');
+  }
+  for (const [fdi, tooth] of Object.entries(data)) {
+    if (!tooth || typeof tooth !== 'object' || Array.isArray(tooth)) continue;
+    if ('tooth_type' in tooth && tooth.tooth_type != null) {
+      if (typeof tooth.tooth_type !== 'string' || !TOOTH_TYPES.has(tooth.tooth_type)) {
+        throw new Error(`牙位 ${fdi} 的 tooth_type 不合法: ${tooth.tooth_type}`);
+      }
+    }
+    for (const field of ['probing_depth_buccal', 'probing_depth_lingual']) {
+      if (field in tooth && tooth[field] != null) {
+        const arr = tooth[field];
+        if (
+          !Array.isArray(arr) ||
+          arr.length !== 3 ||
+          !arr.every((item) => item === null || (isStrictInt(item) && item >= PD_MIN && item <= PD_MAX))
+        ) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度为 3 的 ${PD_MIN}-${PD_MAX} 整数或 null 数组`);
+        }
+      }
+    }
+    for (const field of ['recession_buccal', 'recession_lingual']) {
+      if (field in tooth && tooth[field] != null) {
+        const arr = tooth[field];
+        if (
+          !Array.isArray(arr) ||
+          arr.length !== 3 ||
+          !arr.every((item) => item === null || (isStrictInt(item) && item >= GM_MIN && item <= GM_MAX))
+        ) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度为 3 的 ${GM_MIN}-${GM_MAX} 整数或 null 数组`);
+        }
+      }
+    }
+    if ('mobility' in tooth && tooth.mobility != null) {
+      const mob = tooth.mobility;
+      if (!isStrictInt(mob) || mob < MOB_MIN || mob > MOB_MAX) {
+        throw new Error(`牙位 ${fdi} 的 mobility 须为 ${MOB_MIN}-${MOB_MAX} 整数或 null`);
+      }
+    }
+    for (const field of ['furcation_buccal', 'furcation_lingual']) {
+      if (field in tooth && tooth[field] != null) {
+        const arr = tooth[field];
+        if (
+          !Array.isArray(arr) ||
+          arr.length < 1 ||
+          arr.length > 2 ||
+          !arr.every((item) => item === null || (isStrictInt(item) && item >= FURC_MIN && item <= FURC_MAX))
+        ) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度 1-2 的 ${FURC_MIN}-${FURC_MAX} 整数或 null 数组`);
+        }
+      }
+    }
+    if ('keratinized_tissue_width' in tooth && tooth.keratinized_tissue_width != null) {
+      const ktw = tooth.keratinized_tissue_width;
+      if (!isStrictInt(ktw) || ktw < KTW_MIN || ktw > KTW_MAX) {
+        throw new Error(`牙位 ${fdi} 的 keratinized_tissue_width 须为 ${KTW_MIN}-${KTW_MAX} 整数或 null`);
+      }
+    }
+    for (const field of [
+      'bleeding_buccal',
+      'bleeding_lingual',
+      'suppuration_buccal',
+      'suppuration_lingual',
+    ]) {
+      if (field in tooth && tooth[field] != null) {
+        const val = tooth[field];
+        if (!Array.isArray(val) || val.length !== 3 || !val.every((item) => typeof item === 'boolean')) {
+          throw new Error(`牙位 ${fdi} 的 ${field} 须为长度为 3 的布尔数组或 null`);
+        }
+      }
+    }
+    if ('plaque' in tooth && tooth.plaque != null) {
+      const plq = tooth.plaque;
+      if (
+        !Array.isArray(plq) ||
+        plq.length !== 4 ||
+        !plq.every((item) => item === null || typeof item === 'boolean')
+      ) {
+        throw new Error(`牙位 ${fdi} 的 plaque 须为长度为 4 的布尔或 null 数组`);
+      }
+    }
+  }
+  return data;
+}
 const VALID_FDI_TEETH = [
   '18', '17', '16', '15', '14', '13', '12', '11',
   '21', '22', '23', '24', '25', '26', '27', '28',
@@ -213,7 +411,7 @@ export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
   }
   runMigrations(db);
 
-  const store = createStore(db, { dbPath, loginDelayMs });
+  const store = createStore(db, { dbPath, dataDir, loginDelayMs });
   // Legacy import is retried on every startup until it succeeds, not only
   // when perio-v2.sqlite is first created: an empty new database may have
   // been created by a build that never saw the old directory (the
@@ -233,7 +431,7 @@ export function openStore({ dataDir, legacyPaths = [], loginDelayMs } = {}) {
   return store;
 }
 
-export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
+export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}) {
   const sync = createSyncStore(db);
   const auth = createDesktopAuth(db, {
     getDbPath: () => dbPath,
@@ -684,9 +882,144 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
   return {
     db,
     dbPath,
+    dataDir,
     auth,
     sync,
     currentOwnerId: ownerId,
+    // Per-account isolated DSL extension state & append-only consent log (Decision 5B/6B).
+    dslExtDb: {
+      listPackages() {
+        return db
+          .prepare('SELECT * FROM dsl_extension_packages ORDER BY extension_id')
+          .all()
+          .map((row) => ({
+            extension_id: row.extension_id,
+            version: row.version,
+            previous_version: row.previous_version ?? null,
+            manifest: JSON.parse(row.manifest_json || '{}'),
+            package_sha256: row.package_sha256,
+            previous_package_sha256: row.previous_package_sha256 ?? null,
+            trust_level: row.trust_level,
+            signing_key_id: row.signing_key_id || '',
+            updated_at: row.updated_at,
+          }));
+      },
+      getPackage(extId) {
+        const row = db
+          .prepare('SELECT * FROM dsl_extension_packages WHERE extension_id = ?')
+          .get(String(extId));
+        if (!row) return null;
+        return {
+          extension_id: row.extension_id,
+          version: row.version,
+          previous_version: row.previous_version ?? null,
+          manifest: JSON.parse(row.manifest_json || '{}'),
+          package_sha256: row.package_sha256,
+          previous_package_sha256: row.previous_package_sha256 ?? null,
+          trust_level: row.trust_level,
+          signing_key_id: row.signing_key_id || '',
+          updated_at: row.updated_at,
+        };
+      },
+      upsertPackage({ extension_id, version, manifest, package_sha256, trust_level, signing_key_id }) {
+        const existing = db
+          .prepare('SELECT version, package_sha256, previous_version, previous_package_sha256 FROM dsl_extension_packages WHERE extension_id = ?')
+          .get(extension_id);
+        const prevVer = existing && existing.version !== version ? existing.version : (existing?.previous_version ?? null);
+        const prevSha =
+          existing && existing.version !== version
+            ? existing.package_sha256
+            : (existing?.previous_package_sha256 ?? null);
+        db.prepare(
+          `INSERT INTO dsl_extension_packages
+             (extension_id, version, previous_version, manifest_json, package_sha256,
+              previous_package_sha256, trust_level, signing_key_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(extension_id) DO UPDATE SET
+             version = excluded.version,
+             previous_version = excluded.previous_version,
+             manifest_json = excluded.manifest_json,
+             package_sha256 = excluded.package_sha256,
+             previous_package_sha256 = excluded.previous_package_sha256,
+             trust_level = excluded.trust_level,
+             signing_key_id = excluded.signing_key_id,
+             updated_at = excluded.updated_at`
+        ).run(
+          extension_id,
+          version,
+          prevVer,
+          JSON.stringify(manifest),
+          package_sha256,
+          prevSha,
+          trust_level,
+          signing_key_id || '',
+          nowIso()
+        );
+      },
+      setPackageAfterRollback({ extension_id, version, manifest, package_sha256, trust_level, signing_key_id }) {
+        db.prepare(
+          `UPDATE dsl_extension_packages
+           SET version = ?, previous_version = NULL, manifest_json = ?,
+               package_sha256 = ?, previous_package_sha256 = NULL,
+               trust_level = ?, signing_key_id = ?, updated_at = ?
+           WHERE extension_id = ?`
+        ).run(version, JSON.stringify(manifest), package_sha256, trust_level, signing_key_id || '', nowIso(), extension_id);
+      },
+      deletePackage(extId) {
+        db.prepare('DELETE FROM user_dsl_extension_state WHERE extension_id = ?').run(String(extId));
+        db.prepare('DELETE FROM dsl_extension_packages WHERE extension_id = ?').run(String(extId));
+      },
+      getUserState(owner, extId) {
+        const row = db
+          .prepare('SELECT * FROM user_dsl_extension_state WHERE owner_id = ? AND extension_id = ?')
+          .get(String(owner), String(extId));
+        if (!row) return { enabled: false, consented_at: null, consented_version: null };
+        return {
+          enabled: Boolean(row.enabled),
+          consented_at: row.consented_at ?? null,
+          consented_version: row.consented_version ?? null,
+        };
+      },
+      setUserEnabled(owner, extId, enabled, consentedVersion = null) {
+        const now = nowIso();
+        const cur = db
+          .prepare('SELECT consented_at, consented_version FROM user_dsl_extension_state WHERE owner_id = ? AND extension_id = ?')
+          .get(String(owner), String(extId));
+        const nextConsentedAt = consentedVersion ? now : (cur?.consented_at ?? null);
+        const nextConsentedVer = consentedVersion || (cur?.consented_version ?? null);
+        db.prepare(
+          `INSERT INTO user_dsl_extension_state
+             (owner_id, extension_id, enabled, consented_at, consented_version, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(owner_id, extension_id) DO UPDATE SET
+             enabled = excluded.enabled,
+             consented_at = excluded.consented_at,
+             consented_version = excluded.consented_version,
+             updated_at = excluded.updated_at`
+        ).run(String(owner), String(extId), enabled ? 1 : 0, nextConsentedAt, nextConsentedVer, now);
+      },
+      appendConsent({ owner_id, extension_id, extension_version, package_sha256, consent_version, consent_text_sha256 }) {
+        db.prepare(
+          `INSERT INTO dsl_extension_consents
+             (id, owner_id, extension_id, extension_version, package_sha256, consent_version, consent_text_sha256, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          randomUUID(),
+          String(owner_id),
+          extension_id,
+          extension_version,
+          package_sha256,
+          Number(consent_version || 1),
+          String(consent_text_sha256).toLowerCase(),
+          nowIso()
+        );
+      },
+      listConsentsForOwner(owner) {
+        return db
+          .prepare('SELECT * FROM dsl_extension_consents WHERE owner_id = ? ORDER BY created_at DESC')
+          .all(String(owner));
+      },
+    },
 
     configGet() {
       // Desktop is always local-auth: startup picks/creates a local
@@ -1297,6 +1630,9 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
       if (!payload.copy_from_chart_id && payload.inherit_tooth_types === true && latest) {
         data = applyInheritedToothTypes(data, parseJsonObject(latest.data_json));
       }
+      if (!payload.copy_from_chart_id && payload.data !== undefined) {
+        validateChartDataMetrics(data);
+      }
       const pra = normalizePra(payload, latest ?? {});
       const id = randomUUID();
       const ts = nowIso();
@@ -1353,6 +1689,12 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
         throw err;
       }
       const pra = normalizePra(payload, row);
+      if (payload.data !== undefined) {
+        validateChartDataMetrics(payload.data);
+      }
+      const dslAuditMeta = DSL_AUDIT_SOURCES.has(payload.audit_source)
+        ? normalizeDslAuditMeta(payload.dsl_meta, payload.audit_source)
+        : null;
       const before = chartState(row);
       const baseVersion = Number(row.version ?? 1);
       const next = {
@@ -1396,6 +1738,19 @@ export function createStore(db, { dbPath = '', loginDelayMs } = {}) {
             action: 'chart.force_overwrite', changes,
             baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
           });
+        } else if (dslAuditMeta) {
+          flushBuffer(id);
+          const changes = diffChartStates(before, after);
+          if (changes.length) {
+            const snapshotId = saveSnapshot(updated, 'pre_dsl', before);
+            recordEvent({
+              patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
+              action: 'chart.dsl_apply', changes,
+              summary: summarize('chart.dsl_apply', changes),
+              metadata: dslAuditMeta,
+              baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
+            });
+          }
         } else {
           bufferChartEdit(updated, before, after, baseVersion, payload.audit_source);
         }

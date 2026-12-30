@@ -50,8 +50,8 @@ test('migration v9: merged_views table, outbox rebuilt for merged_view, rows pre
   legacy.close();
 
   const store = openStore({ dataDir: dir });
-  assert.equal(LATEST_VERSION, 9);
-  assert.equal(currentVersion(store.db), 9);
+  assert.ok(LATEST_VERSION >= 9);
+  assert.equal(currentVersion(store.db), LATEST_VERSION);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS c FROM sync_outbox').get().c, 1);
   // New entity type admitted by the rebuilt CHECK constraint.
   store.db

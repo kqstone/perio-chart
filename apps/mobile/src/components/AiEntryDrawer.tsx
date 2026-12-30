@@ -17,13 +17,14 @@ import {
 import { CheckOutlined, ReloadOutlined, RobotOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import {
   ALL_PERIO_DSL_FIELDS,
-  applyPerioRuleDsl,
+  applyPerioDsl,
   parseToothSpec,
   type ApplyDslResult,
+  type DslExtension,
   type PerioDslField,
-} from '../llm/perioRuleDsl';
+} from '@kqstone/perio-chart/dsl';
 import { convertTextToPerioDsl } from '../llm/llmClient';
-import { guardPdDefault, resolveEntryMode } from '../llm/applyVoiceEntry';
+import { guardDefaultCommands, resolveEntryMode } from '../llm/applyVoiceEntry';
 import {
   buildChartStructureSummary,
   getPreviousRound,
@@ -45,6 +46,9 @@ interface AiEntryDrawerProps {
   initialTextKey?: number;
   currentChart: ChartData;
   config: LlmConfig;
+  activeExtensions?: readonly DslExtension[];
+  versionChanges?: ReadonlyArray<{ id: string; name: string; from: string; to: string }>;
+  onOpenSettings?: () => void;
   onSaveConfig: (next: LlmConfig) => void;
   onApplyChart: (nextChart: ChartData, summaryText: string) => void;
 }
@@ -53,11 +57,11 @@ type ToothScopeMode = 'auto' | 'upper' | 'lower' | 'custom';
 
 const FIELD_LABELS: Record<PerioDslField, string> = {
   PD: 'PD 探诊',
-  REC: 'GM 龈缘',
+  GM: 'GM 龈缘',
   BOP: 'BOP 出血',
-  PLQ: 'PI 菌斑',
-  TM: 'MOB 松动度',
-  FI: 'FURC 根分叉',
+  PI: 'PI 菌斑',
+  MOB: 'MOB 松动度',
+  FURC: 'FURC 根分叉',
   KTW: 'KTW 角化组织',
   SUP: 'SUP 溢脓',
   TYPE: '牙型/缺失',
@@ -70,6 +74,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   initialTextKey = 0,
   currentChart,
   config,
+  activeExtensions = [],
+  versionChanges = [],
+  onOpenSettings,
   onSaveConfig,
   onApplyChart,
 }) => {
@@ -84,6 +91,19 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   );
   const [autoFillMentionedSites, setAutoFillMentionedSites] = useState(
     config.autoFillMentionedSites,
+  );
+  const hasSeedableExtension = useMemo(
+    () => activeExtensions.some((ext) => ext.manifest.deterministicSeedable === true),
+    [activeExtensions],
+  );
+  const activeExtPrompts = useMemo(
+    () =>
+      activeExtensions.map((ext) => ({
+        id: ext.manifest.id,
+        name: ext.manifest.name.zh,
+        promptHints: ext.manifest.promptHints?.zh,
+      })),
+    [activeExtensions],
   );
 
   const [loadingLlm, setLoadingLlm] = useState(false);
@@ -140,16 +160,20 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
 
   const previewResult = useMemo<ApplyDslResult | null>(() => {
     if (!dslText.trim()) return null;
-    return applyPerioRuleDsl(dslText, {
+    return applyPerioDsl(dslText, {
+      mode: 'lenient',
+      atomic: true,
+      policy: 'allow-ovr',
       baseChart: currentChart,
       autoFillUnmentionedTeeth: entryMode.autoFillUnmentionedTeeth,
       autoFillMentionedSites: entryMode.autoFillMentionedSites,
       resetScopedFields: entryMode.resetScopedFields,
       uiScopeTeeth: resolvedUiScopeTeeth,
       uiScopeFields: resolvedUiScopeFields,
+      extensions: activeExtensions,
       seed,
     });
-  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, seed]);
+  }, [dslText, currentChart, entryMode, resolvedUiScopeTeeth, resolvedUiScopeFields, activeExtensions, seed]);
 
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
@@ -163,15 +187,16 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
         uiScopeFields: resolvedUiScopeFields,
         currentChart,
         incremental: entryMode.incremental,
+        activeExtensions: activeExtPrompts,
         previousRound: carriedOver && previousRound ? previousRound : undefined,
         chartStructureSummary: buildChartStructureSummary(currentChart),
       });
-      const guarded = guardPdDefault(output, speechText, entryMode.incremental);
+      const guarded = guardDefaultCommands(output, speechText, entryMode.incremental);
       setDslText(guarded.dslText);
       setSeed((s) => s + 1);
       setPreviousRound({ inputText: speechText, dslText: guarded.dslText });
       if (guarded.stripped) {
-        message.info('增量录入：未明确提及余牙，已忽略余牙默认规则');
+        message.info('增量录入：未明确提及余牙，已忽略默认规则');
       } else {
         message.success('已生成紧凑规则文本，请核对后应用');
       }
@@ -279,6 +304,34 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
               }
             />
           </Flex>
+          {activeExtensions.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={(
+                <Flex justify="space-between" align="center" gap={6} wrap="wrap">
+                  <span>
+                    已启用 DSL 扩展：
+                    {activeExtensions.map((e) => `${e.manifest.name.zh} v${e.manifest.version}`).join('、')}
+                  </span>
+                  {onOpenSettings ? (
+                    <Button size="small" type="link" onClick={onOpenSettings}>
+                      管理扩展
+                    </Button>
+                  ) : null}
+                </Flex>
+              )}
+              description={
+                versionChanges.length > 0
+                  ? versionChanges.map((vc) => `${vc.name} 版本已变更：v${vc.from} → v${vc.to}`).join('；')
+                  : undefined
+              }
+            />
+          ) : onOpenSettings ? (
+            <Button size="small" type="link" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={onOpenSettings}>
+              前往设置管理 DSL 扩展
+            </Button>
+          ) : null}
         </Flex>
 
         <Button
@@ -300,9 +353,9 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
               规则文本（可直接编辑并本地实时展开）
             </Text>
           </Space>
-          {dslText.trim() ? (
+          {hasSeedableExtension && dslText.trim() ? (
             <Button size="small" icon={<ReloadOutlined />} onClick={() => setSeed((s) => s + 1)}>
-              重随区间值
+              换种子重算
             </Button>
           ) : null}
         </Flex>
@@ -311,7 +364,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
           rows={5}
           value={dslText}
           onChange={(e) => setDslText(e.target.value)}
-          placeholder={'云端返回的规则文本会显示在这里，也可直接手写，例如：\nMISSING: 18, 12\nPD: 11, 13-16 PROX = 5-8\nPD_DEFAULT: 2-4'}
+          placeholder={'云端返回的 PerioDSL 2.0 规则会显示在这里，也可直接手写，例如：\n18,12 missing\nseq pd 18-16 b @d2m: 323 334 546\nall where pd>=4 bop=+\npreset normal\ndefault ktw=4'}
           style={{ fontFamily: 'monospace', fontSize: 12 }}
         />
 
@@ -323,7 +376,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
                 showIcon
                 title={previewResult.diagnostics
                   .filter((d) => d.severity === 'error')
-                  .map((d) => `第${d.line}行：${d.message}`)
+                  .map((d) => `第${d.line}行第${d.column}列：${d.message}`)
                   .join('；')}
               />
             ) : null}
@@ -343,6 +396,7 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
                 )}
             <Space wrap size={[6, 6]}>
               <Tag color="blue">影响牙位: {previewResult.affectedTeeth.length} 颗</Tag>
+              <Tag color="cyan">变更项: {previewResult.patches.length} 处</Tag>
               {previewResult.summaryLines.map((line) => (
                 <Tag key={line}>{line}</Tag>
               ))}

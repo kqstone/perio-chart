@@ -287,6 +287,8 @@ def summarize(action: str, changes: list[dict], record_no: str = "") -> str:
         return f"{prefix}删除牙周检查表"
     if action == "chart.force_overwrite":
         return f"冲突强制覆盖检查表（{len(changes)} 处变化）"
+    if action == "chart.dsl_apply":
+        return f"DSL 批量录入（{len(changes)} 处变化）"
     if action == "merged_view.create":
         return f"{prefix}新建合并检查视图"
     if action == "merged_view.update":

@@ -6,6 +6,7 @@ import {
   type PerioItem,
 } from '@kqstone/perio-chart';
 import {
+  AppstoreAddOutlined,
   ArrowLeftOutlined,
   CloudServerOutlined,
   InfoCircleOutlined,
@@ -16,7 +17,7 @@ import {
 import type { DisplayPreferences } from '../preferences';
 import EntryOrderSettingsCard from './EntryOrderSettingsCard';
 
-type SettingsTab = 'account' | 'preferences' | 'developer' | 'about';
+type SettingsTab = 'account' | 'preferences' | 'extensions' | 'developer' | 'about';
 
 const PERIO_ITEM_NAMES: Record<PerioItem, string> = {
   pd: '探诊深度',
@@ -61,6 +62,14 @@ const BASE_TABS: SettingsTabItem[] = [
   },
 ];
 
+const EXTENSIONS_TAB: SettingsTabItem = {
+  key: 'extensions',
+  label: 'DSL 扩展',
+  desc: '离线导入与管理 .pdslx 扩展包',
+  icon: <AppstoreAddOutlined />,
+  color: '#d97706',
+};
+
 const DEVELOPER_TAB: SettingsTabItem = {
   key: 'developer',
   label: '开发者选项',
@@ -101,6 +110,7 @@ export default function SettingsPage({
   preferences,
   onPreferencesChange,
   accountContent,
+  extensionsContent,
   developerContent,
   onClose,
 }: {
@@ -108,12 +118,17 @@ export default function SettingsPage({
   preferences: DisplayPreferences;
   onPreferencesChange: (prefs: DisplayPreferences) => void;
   accountContent: React.ReactNode;
+  extensionsContent?: React.ReactNode;
   developerContent?: React.ReactNode;
   onClose: () => void;
 }) {
-  const tabs: SettingsTabItem[] = developerContent
-    ? [BASE_TABS[0], BASE_TABS[1], DEVELOPER_TAB, BASE_TABS[2]]
-    : BASE_TABS;
+  const tabs: SettingsTabItem[] = [
+    BASE_TABS[0],
+    BASE_TABS[1],
+    ...(extensionsContent ? [EXTENSIONS_TAB] : []),
+    ...(developerContent ? [DEVELOPER_TAB] : []),
+    BASE_TABS[2],
+  ];
   const [tab, setTab] = useState<SettingsTab>('preferences');
   // Mobile only: false = grouped list, true = sub-page (CSS ignores on desktop).
   const [mobileDetail, setMobileDetail] = useState(false);
@@ -170,6 +185,8 @@ export default function SettingsPage({
 
           {tab === 'account' ? (
             <div className="settings-card">{accountContent}</div>
+          ) : tab === 'extensions' && extensionsContent ? (
+            extensionsContent
           ) : tab === 'developer' && developerContent ? (
             developerContent
           ) : tab === 'preferences' ? (

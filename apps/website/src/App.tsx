@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LegalPage } from './Legal';
 import { FaqPage } from './Faq';
 import { PluginPage } from './Plugin';
+import { DslPage } from './Dsl';
 
 const APP_URL = '/app/';
 const DOWNLOADS_URL = '#editions';
@@ -209,6 +210,9 @@ export function App() {
   if (/^\/plugin\/?$/.test(window.location.pathname)) {
     return <PluginPage />;
   }
+  if (/^\/dsl(\/en)?\/?$/.test(window.location.pathname)) {
+    return <DslPage pathname={window.location.pathname} />;
+  }
   return (
     <>
       <header>
@@ -220,6 +224,7 @@ export function App() {
           <a href="#features">功能特点</a>
           <a href="#videos">使用指导</a>
           <a href="#editions">下载使用</a>
+          <a href="/dsl">DSL</a>
           <a href="/plugin">插件</a>
           <a href="/faq">FAQ</a>
           <a className="btn" href={APP_URL}>
@@ -511,6 +516,7 @@ export function App() {
       <footer>
         <div className="foot">
           <span>© 2026 PerioChart</span>
+          <a href="/dsl">DSL</a>
           <a href="/plugin">插件</a>
           <a href="/faq">FAQ</a>
           <a href="/terms">用户协议</a>

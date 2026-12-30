@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { VOICE_HOMOPHONES, normalizeVoiceText } from '../src/llm/voiceNormalize';
-import { buildPerioLlmSystemPrompt } from '../src/llm/perioRuleDsl';
+import { buildPerioLlmSystemPrompt } from '../src/llm/promptBuilder';
 
 describe('voiceNormalize', () => {
   it('corrects key dental homophones from clinic samples and legacy fixes', () => {

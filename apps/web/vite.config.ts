@@ -21,8 +21,16 @@ export default defineConfig({
           ]
         : []),
       {
+        find: '@kqstone/dsl-ext-runtime',
+        replacement: resolve(__dirname, '../../packages/dsl-ext-runtime/src/index.ts'),
+      },
+      {
         find: '@kqstone/perio-chart/css',
         replacement: resolve(__dirname, '../../packages/perio-chart/src/PerioChart.css'),
+      },
+      {
+        find: '@kqstone/perio-chart/dsl',
+        replacement: resolve(__dirname, '../../packages/perio-chart/src/dsl/index.ts'),
       },
       {
         find: /^@kqstone\/perio-chart$/,

@@ -203,15 +203,65 @@ describe('measured zero vs blank', () => {
       ...createDefaultToothData(),
       probing_depth_buccal: [0, 3, null],
       recession_buccal: [0, -3, null],
-      recession_lingual: [-19, -13, 20],
+      recession_lingual: [-19, -13, 19],
     };
     const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
     const decoded = await decodeChartQrPayload(encoded.payload);
     expect(decoded.version).toBe(4);
     expect(decoded.chartData['16'].probing_depth_buccal).toEqual([0, 3, null]);
     expect(decoded.chartData['16'].recession_buccal).toEqual([0, -3, null]);
-    expect(decoded.chartData['16'].recession_lingual).toEqual([-19, -13, 20]);
+    expect(decoded.chartData['16'].recession_lingual).toEqual([-19, -13, 19]);
     expect(decoded.chartData['11'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+
+  it('clamps PD=20 and GM=20 to 19 on encode while decoding legacy 20 values', async () => {
+    const chart = createDefaultChartData();
+    chart['16'] = {
+      ...createDefaultToothData(),
+      probing_depth_buccal: [20, 19, 0],
+      recession_buccal: [20, 19, -19],
+    };
+    const encoded = await encodeChartQrPayload({ chartData: chart, includeMeta: false });
+    const roundtripped = await decodeChartQrPayload(encoded.payload);
+    expect(roundtripped.chartData['16'].probing_depth_buccal).toEqual([19, 19, 0]);
+    expect(roundtripped.chartData['16'].recession_buccal).toEqual([19, 19, -19]);
+
+    const bytes: number[] = [2, 0];
+    let cur = 0;
+    let bits = 0;
+    const writeBits = (value: number, width: number) => {
+      for (let i = width - 1; i >= 0; i -= 1) {
+        cur = (cur << 1) | ((value >>> i) & 1);
+        bits += 1;
+        if (bits === 8) {
+          bytes.push(cur);
+          cur = 0;
+          bits = 0;
+        }
+      }
+    };
+    const allTeeth = [...UPPER_TEETH_LEFT_TO_RIGHT, ...LOWER_TEETH_LEFT_TO_RIGHT];
+    for (const fdi of allTeeth) {
+      writeBits(0, 3);
+      writeBits(1, 1);
+      writeBits(0, 3);
+      writeBits(1, 1);
+      for (const v of fdi === 16 ? [20, 10, 0, 0, 0, 0] : [2, 2, 2, 2, 2, 2]) {
+        writeBits(v + 1, 5);
+      }
+      for (const v of fdi === 16 ? [20, -19, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0]) {
+        writeBits(v + 20, 6);
+      }
+      for (let i = 0; i < 6; i += 1) writeBits(0, 1);
+      for (let i = 0; i < 4; i += 1) writeBits(0, 1);
+      if (isMolar(fdi)) writeBits(0, 1);
+    }
+    if (bits > 0) bytes.push(cur << (8 - bits));
+    const compressed = deflateSync(new Uint8Array(bytes), { level: 9 });
+    const legacyPayload = `${QR_PAYLOAD_PREFIX}${Buffer.from(compressed).toString('base64')}`;
+    const decodedLegacy = await decodeChartQrPayload(legacyPayload);
+    expect(decodedLegacy.chartData['16'].probing_depth_buccal).toEqual([20, 10, 0]);
+    expect(decodedLegacy.chartData['16'].recession_buccal).toEqual([20, -19, 0]);
   });
 });
 

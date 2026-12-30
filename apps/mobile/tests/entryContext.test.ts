@@ -299,15 +299,15 @@ describe('generateAndApplyEntry limited carryover', () => {
   });
 
   it('does not carry previous round by default when no continuation cue is present', async () => {
-    setPreviousRound({ inputText: '16颊侧出血', dslText: 'BOP: 16 B' });
+    setPreviousRound({ inputText: '16颊侧出血', dslText: '16 bop.b=+' });
     const captured: ConvertTextToDslOptions[] = [];
     const mockConvert = vi.fn(async (opts: ConvertTextToDslOptions) => {
       captured.push(opts);
-      return 'PD: 26 PROX = 5-6';
+      return '26 pd.prox=5';
     });
 
     const out = await generateAndApplyEntry({
-      inputText: '26邻面5到6毫米',
+      inputText: '26邻面5毫米',
       config: mockConfig,
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
@@ -318,10 +318,11 @@ describe('generateAndApplyEntry limited carryover', () => {
     expect(out.carriedOver).toBe(false);
     expect(captured).toHaveLength(1);
     expect(captured[0].previousRound).toBeUndefined();
+    expect(captured[0].serializeFormat).toBe('compact');
     expect(captured[0].chartStructureSummary).toContain('空表');
     expect(getPreviousRound()).toEqual({
-      inputText: '26邻面5到6毫米',
-      dslText: 'PD: 26 PROX = 5-6',
+      inputText: '26邻面5毫米',
+      dslText: '26 pd.prox=5',
     });
   });
 
@@ -332,7 +333,7 @@ describe('generateAndApplyEntry limited carryover', () => {
       currentChart: createDefaultChartData(),
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: true,
-      convertFn: vi.fn(async () => 'BOP: 16 B'),
+      convertFn: vi.fn(async () => '16 bop.b=+'),
     });
     expect(first.carriedOver).toBe(false);
 
@@ -345,24 +346,26 @@ describe('generateAndApplyEntry limited carryover', () => {
       autoFillMentionedSites: true,
       convertFn: vi.fn(async (opts: ConvertTextToDslOptions) => {
         captured.push(opts);
-        return 'BOP: 26 B';
+        return '26 bop.b=+';
       }),
     });
 
     expect(second.carriedOver).toBe(true);
     expect(captured[0].previousRound).toEqual({
       inputText: '16颊侧出血',
-      dslText: 'BOP: 16 B',
+      dslText: '16 bop.b=+',
     });
+    expect(captured[0].chartDslSnapshot).toContain('@perio 2');
+    expect(captured[0].chartDslSnapshot).toContain('16 bop.b=+');
     expect(captured[0].chartStructureSummary).toContain('已录1牙(16)');
     expect(getPreviousRound()).toEqual({
       inputText: '还有26颊侧出血',
-      dslText: 'BOP: 26 B',
+      dslText: '26 bop.b=+',
     });
   });
 
   it('does not error or carry over when cue is present but no previous round exists (or after clear)', async () => {
-    setPreviousRound({ inputText: '16颊侧出血', dslText: 'BOP: 16 B' });
+    setPreviousRound({ inputText: '16颊侧出血', dslText: '16 bop.b=+' });
     clearPreviousRound();
 
     const captured: ConvertTextToDslOptions[] = [];
@@ -374,7 +377,7 @@ describe('generateAndApplyEntry limited carryover', () => {
       autoFillMentionedSites: true,
       convertFn: vi.fn(async (opts: ConvertTextToDslOptions) => {
         captured.push(opts);
-        return 'BOP: 26 B';
+        return '26 bop.b=+';
       }),
     });
 
@@ -384,7 +387,7 @@ describe('generateAndApplyEntry limited carryover', () => {
   });
 
   it('does not overwrite previous round when convertFn throws', async () => {
-    setPreviousRound({ inputText: '16颊侧出血', dslText: 'BOP: 16 B' });
+    setPreviousRound({ inputText: '16颊侧出血', dslText: '16 bop.b=+' });
 
     await expect(
       generateAndApplyEntry({
@@ -401,22 +404,21 @@ describe('generateAndApplyEntry limited carryover', () => {
 
     expect(getPreviousRound()).toEqual({
       inputText: '16颊侧出血',
-      dslText: 'BOP: 16 B',
+      dslText: '16 bop.b=+',
     });
   });
 
-  it('passes the same context on the repair loop retry and stores final repaired DSL', async () => {
-    const prev = { inputText: '16颊侧出血', dslText: 'BOP: 16 B' };
+  it('passes structured v2 diagnostics on repair loop retry and stores final repaired DSL', async () => {
+    const prev = { inputText: '16颊侧出血', dslText: '16 bop.b=+' };
     setPreviousRound(prev);
 
     const captured: ConvertTextToDslOptions[] = [];
     const mockConvert = vi.fn(async (opts: ConvertTextToDslOptions) => {
       captured.push(opts);
       if (captured.length === 1) {
-        // Invalid tooth 99 triggers diagnostic error & repair loop.
-        return 'PD: 99 B = 5';
+        return '99 pd.b=5';
       }
-      return 'PD: 26 B = 5';
+      return '26 pd.b=5';
     });
 
     const out = await generateAndApplyEntry({
@@ -434,15 +436,18 @@ describe('generateAndApplyEntry limited carryover', () => {
     expect(captured).toHaveLength(2);
     expect(captured[0].previousRound).toEqual(prev);
     expect(captured[1].previousRound).toEqual(prev);
+    expect(captured[1].inputText).toContain('INVALID_TOOTH');
+    expect(captured[1].inputText).toContain('actual="99"');
+    expect(captured[1].inputText).toContain('fix=');
     expect(captured[1].chartStructureSummary).toBe(captured[0].chartStructureSummary);
     expect(getPreviousRound()).toEqual({
       inputText: '接着刚才那颗旁边26颊侧5毫米',
-      dslText: 'PD: 26 B = 5',
+      dslText: '26 pd.b=5',
     });
   });
 
   it('supports injecting options.previousRound to override the singleton store', async () => {
-    setPreviousRound({ inputText: 'stored', dslText: 'BOP: 11 B' });
+    setPreviousRound({ inputText: 'stored', dslText: '11 bop.b=+' });
     const captured: ConvertTextToDslOptions[] = [];
 
     const outNull = await generateAndApplyEntry({
@@ -454,13 +459,13 @@ describe('generateAndApplyEntry limited carryover', () => {
       previousRound: null,
       convertFn: vi.fn(async (opts: ConvertTextToDslOptions) => {
         captured.push(opts);
-        return 'BOP: 26 B';
+        return '26 bop.b=+';
       }),
     });
     expect(outNull.carriedOver).toBe(false);
     expect(captured[0].previousRound).toBeUndefined();
 
-    const injected = { inputText: 'injected', dslText: 'MOB: 46 = 1' };
+    const injected = { inputText: 'injected', dslText: '46 mob=1' };
     const outInjected = await generateAndApplyEntry({
       inputText: '还有26颊侧出血',
       config: mockConfig,
@@ -470,7 +475,7 @@ describe('generateAndApplyEntry limited carryover', () => {
       previousRound: injected,
       convertFn: vi.fn(async (opts: ConvertTextToDslOptions) => {
         captured.push(opts);
-        return 'BOP: 26 B';
+        return '26 bop.b=+';
       }),
     });
     expect(outInjected.carriedOver).toBe(true);

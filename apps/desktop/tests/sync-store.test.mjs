@@ -86,7 +86,7 @@ test('v7 database migrates to v9 with backup, data intact, and idempotent reopen
 
   const store = open(dir);
   assert.equal(currentVersion(store.db), LATEST_VERSION);
-  assert.equal(LATEST_VERSION, 9);
+  assert.ok(LATEST_VERSION >= 9);
   assert.ok(existsSync(join(dir, 'perio-v2.v7.bak')));
 
   const tableNames = new Set(
@@ -175,7 +175,7 @@ test('v7 database migrates to v9 with backup, data intact, and idempotent reopen
 
   store.db.close();
   const reopened = open(dir);
-  assert.equal(currentVersion(reopened.db), 9);
+  assert.equal(currentVersion(reopened.db), LATEST_VERSION);
   assert.equal(reopened.db.prepare("SELECT name FROM patients WHERE id = 'p-v7'").get().name, '老患者');
 });
 
