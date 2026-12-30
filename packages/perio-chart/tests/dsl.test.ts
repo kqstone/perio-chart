@@ -63,20 +63,20 @@ describe('PerioDSL 2.0 core syntax & clinical presets', () => {
     expect(res.chartData['14'].probing_depth_buccal).toEqual([3, 2, 3]);
     expect(res.chartData['15'].probing_depth_buccal).toEqual([4, 3, 4]);
     // preset normal leaves KTW null (never fills KTW)
-    expect(res.chartData['11'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([2, 1, 2]);
     expect(res.chartData['11'].recession_buccal).toEqual([-2, -1, -2]);
     expect(res.chartData['11'].keratinized_tissue_width).toBeNull();
   });
 
-  it('uses preset normal defaults (pd=323, gm=-2,-1,-2) and rejects preset health', () => {
-    expect(NORMAL_DEFAULTS.pd).toEqual([3, 2, 3]);
+  it('uses preset normal defaults (pd=212, gm=-2,-1,-2) and rejects preset health', () => {
+    expect(NORMAL_DEFAULTS.pd).toEqual([2, 1, 2]);
     expect(NORMAL_DEFAULTS.gm).toEqual([-2, -1, -2]);
 
     const res = applyPerioDsl('18,28,38,48 missing\npreset normal\ndefault ktw=4');
     expect(res.applied).toBe(true);
-    expect(res.chartData['11'].probing_depth_buccal).toEqual([3, 2, 3]);
+    expect(res.chartData['11'].probing_depth_buccal).toEqual([2, 1, 2]);
     expect(res.chartData['11'].recession_buccal).toEqual([-2, -1, -2]);
-    expect(res.chartData['11'].probing_depth_buccal[0]! + res.chartData['11'].recession_buccal[0]!).toBe(1);
+    expect(res.chartData['11'].probing_depth_buccal[0]! + res.chartData['11'].recession_buccal[0]!).toBe(0);
     expect(res.chartData['11'].bleeding_buccal).toEqual([false, false, false]);
     expect(res.chartData['11'].suppuration_buccal).toEqual([false, false, false]);
     expect(res.chartData['11'].plaque).toEqual([false, false, false, false]);

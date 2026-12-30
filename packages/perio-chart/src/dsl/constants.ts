@@ -186,11 +186,11 @@ export const KTW_LIMITS = {
 
 /**
  * Clinical normal baseline defaults used by `preset normal`.
- * Aligns with `CAL = PD + GM` so `[3,2,3] + [-2,-1,-2] = [1,1,1]`.
+ * Aligns with `CAL = PD + GM` so `[2,1,2] + [-2,-1,-2] = [0,0,0]`.
  * KTW is intentionally excluded because it has no universal fixed normal value.
  */
 export const NORMAL_DEFAULTS = {
-  pd: [3, 2, 3] as const,
+  pd: [2, 1, 2] as const,
   gm: [-2, -1, -2] as const,
   bop: false,
   sup: false,

@@ -1838,7 +1838,7 @@ function parsePresetStmt(ctx: ParserCtx, tokens: LexToken[]): PresetNormalStmtNo
       endColumn: tokens[1].endColumn,
       expected: 'normal',
       actual: tokens[1].text,
-      fixSuggestion: '将 preset 名替换为 "preset normal"（默认 pd=323 gm=-2,-1,-2）',
+      fixSuggestion: '将 preset 名替换为 "preset normal"（默认 pd=212 gm=-2,-1,-2）',
     });
     return null;
   }
