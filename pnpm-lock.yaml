@@ -53,6 +53,9 @@ importers:
       '@capacitor/core':
         specifier: ^7.0.0
         version: 7.6.11
+      '@kqstone/dsl-ext-runtime':
+        specifier: workspace:*
+        version: link:../../packages/dsl-ext-runtime
       '@kqstone/perio-chart':
         specifier: workspace:*
         version: link:../../packages/perio-chart
@@ -127,6 +130,9 @@ importers:
       '@kqstone/account-ui-react':
         specifier: 0.8.3
         version: 0.8.3(react@19.3.1)
+      '@kqstone/dsl-ext-runtime':
+        specifier: workspace:*
+        version: link:../../packages/dsl-ext-runtime
       '@kqstone/perio-chart':
         specifier: workspace:*
         version: link:../../packages/perio-chart
@@ -161,6 +167,9 @@ importers:
 
   apps/website:
     dependencies:
+      '@kqstone/perio-chart':
+        specifier: workspace:*
+        version: link:../../packages/perio-chart
       react:
         specifier: ^19.2.5
         version: 19.3.1
