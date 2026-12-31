@@ -1564,6 +1564,7 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         state: extStates.get(stmt.extensionId),
         scopeTeeth: [...scopeTeethSet],
         scopeFields: [...scopeFieldsSet],
+        chartData: cloneChartData(chart),
       });
     } catch (err) {
       emit(
@@ -1574,6 +1575,17 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         `扩展 "${stmt.extensionId}" 展开语句异常：${err instanceof Error ? err.message : String(err)}`,
         { extensionId: stmt.extensionId },
       );
+      return;
+    }
+    if (!expanded.generatedDsl.trim()) {
+      if (expanded.summaryLines?.length) {
+        let rec = extProvenanceTracker.get(stmt.extensionId);
+        if (!rec) {
+          rec = { teeth: new Set(), count: 0, summaries: [] };
+          extProvenanceTracker.set(stmt.extensionId, rec);
+        }
+        rec.summaries.push(...expanded.summaryLines);
+      }
       return;
     }
     // Re-enter core executor with extensions: [] (no recursive extension calls).
@@ -1595,6 +1607,9 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     blockedOps.push(...subResult.blockedOps);
     if (!subResult.applied) return;
     Object.assign(resultMeta, subResult.meta);
+    for (const p of subResult.patches) {
+      recordLine(p.fdi, p.field, stmt.line, p.index);
+    }
     for (const fdi of subResult.affectedTeeth) {
       chart[String(fdi)] = subResult.chartData[String(fdi)];
       mentionedTeeth.add(fdi);
@@ -1615,7 +1630,6 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
     if (stmt.kind === 'tooth') executeToothStmt(stmt);
     else if (stmt.kind === 'metric_list') executeMetricListStmt(stmt);
     else if (stmt.kind === 'seq') executeSeqStmt(stmt);
-    else if (stmt.kind === 'ext_statement') executeExtStmt(stmt);
   }
 
   // =========================================================================
@@ -1823,6 +1837,11 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         applyDefaultAssignment(targets, baseAsgn, true);
       }
     }
+  }
+
+  // Stage 6: Namespaced extension statements in document order (after defaults/presets).
+  for (const stmt of ast.statements) {
+    if (stmt.kind === 'ext_statement') executeExtStmt(stmt);
   }
 
   // Optional host A/B PD auto-fill (strictly deterministic unless an autofill_provider extension is mounted).

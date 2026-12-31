@@ -480,6 +480,58 @@ describe('unified DSL extension interface v1 (core zero-extension contract)', ()
     expect(res2.applied).toBe(false);
     expect(res2.diagnostics.some((d) => d.code === 'EXTENSION_INCOMPATIBLE')).toBe(true);
   });
+
+  it('passes read-only chartData after defaults/presets to expandStatement', () => {
+    let seenPd16: number | null = null;
+    let seenPd26: number | null = null;
+    let seenMob16: number | null = null;
+
+    const mockExt: DslExtension = {
+      manifest: makeMockManifest('demo-mock', { capabilities: ['custom_statement'] }),
+      parseStatement({ verb }) {
+        return verb === 'inspect' ? { handled: true, payload: {} } : { handled: false };
+      },
+      expandStatement({ chartData }) {
+        seenPd16 = chartData?.['16']?.probing_depth_buccal?.[0] ?? null;
+        seenPd26 = chartData?.['26']?.probing_depth_buccal?.[0] ?? null;
+        seenMob16 = chartData?.['16']?.mobility ?? null;
+        // Attempt to mutate snapshot; must not affect core chartData.
+        if (chartData?.['16']) {
+          (chartData['16'] as { mobility: number | null }).mobility = 3;
+        }
+        return { generatedDsl: seenPd16 === 6 ? '@ovr 16 mob=2' : '', summaryLines: ['inspected 16'] };
+      },
+    };
+
+    const res = applyPerioDsl(
+      [
+        '@ext.demo-mock.inspect',
+        '16 pd.b=6',
+        'default pd=4',
+      ].join('\n'),
+      { extensions: [mockExt] },
+    );
+
+    expect(res.applied).toBe(true);
+    expect(seenPd16).toBe(6);
+    expect(seenPd26).toBe(4); // populated by Stage 4 default before Stage 6 expandStatement
+    expect(seenMob16).toBeNull();
+    expect(res.chartData['16'].mobility).toBe(2); // snapshot mutation ignored; generatedDsl applied
+    expect(res.extensionProvenance).toHaveLength(1);
+    expect(res.extensionProvenance[0].affectedTeeth).toEqual([16]);
+    expect(res.extensionProvenance[0].summaryLines).toContain('inspected 16');
+
+    // Empty generatedDsl succeeds cleanly without parse errors.
+    const emptyExt: DslExtension = {
+      manifest: makeMockManifest('demo-noop', { capabilities: ['custom_statement'] }),
+      parseStatement: ({ verb }) => (verb === 'noop' ? { handled: true, payload: {} } : { handled: false }),
+      expandStatement: () => ({ generatedDsl: '', summaryLines: ['no changes'] }),
+    };
+    const noopRes = applyPerioDsl('@ext.demo-noop.noop', { extensions: [emptyExt] });
+    expect(noopRes.applied).toBe(true);
+    expect(noopRes.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(noopRes.patches).toEqual([]);
+  });
 });
 
 describe('diagnostic completeness (line/column/expected/actual/fixSuggestion)', () => {

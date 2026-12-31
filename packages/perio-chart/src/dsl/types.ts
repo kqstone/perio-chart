@@ -282,6 +282,8 @@ export interface DslExtension {
     state: unknown;
     scopeTeeth: readonly number[];
     scopeFields: readonly PerioDslField[];
+    /** Read-only snapshot of the working chart after explicit, default, and preset stages. */
+    chartData?: Readonly<ChartData>;
   }): { generatedDsl: string; summaryLines?: string[] };
 
   /** Read-only post-execution hook; only warning/info diagnostics are permitted. */
