@@ -37,8 +37,13 @@ Project overview: [../../README.md](../../README.md) ·
 - Admin backup/restore: database-only backups with checksum metadata
   (never the `.env` secrets), automatic scheduled backups, upload /
   download / verified restore with an automatic pre-restore backup.
-- Audit log and edit locks for charts; installer packages from the
-  downloads directory served at `/api/downloads`.
+- Signed `.pdslx` DSL extension catalog: admin endpoints fetch the
+  signed registry (NAS mirror first with GitHub Release fallback),
+  verify signatures and compatibility, support install/enable/disable/
+  uninstall with consent audit, and retain offline upload and URL
+  download. Web/Server extension management is admin-only.
+- Audit log and edit locks for charts; installer packages and signed
+  registry files from the downloads directory served at `/api/downloads`.
 
 This is a recording and statistics backend; it provides no diagnosis or
 treatment functionality.
@@ -63,6 +68,7 @@ commit a filled-in `.env`):
 | Public URL / CORS | `PUBLIC_BASE_URL`, `CORS_ORIGINS` |
 | SSO (all five to enable) | `SSO_ENABLED`, `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, `SSO_REDIRECT_URI` |
 | Desktop sync | `SYNC_ENABLED` (master switch), plus optional `SYNC_*` tuning (token lifetimes, changelog retention, push/pull limits — defaults in `app/config.py`) |
+| DSL extensions | Optional registry URL override / cache settings in `app/dsl_ext_service.py` (defaults to NAS mirror with GitHub Release fallback) |
 | Standalone only | `PERIO_STANDALONE`, `PERIO_DATA_DIR`, `PERIO_HOST`, `PERIO_PORT`, `PERIO_WEB_DIST`, `PERIO_WEBSITE_DIST`, `PERIO_ENV_FILE`, `AUTH_STATE_BACKEND` |
 
 ## Local development (PostgreSQL)

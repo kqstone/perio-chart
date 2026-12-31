@@ -6,15 +6,18 @@
 都托管在站点根 `/`，工作台在 `/app/`。项目总览见仓库根
 [README.md](../../README.md)。
 
-## 1.0 要点
+## 现行要点（方案 B 改版）
 
+- 首页采用方案 B 布局（居中标题 + 全宽真实检查表 + 四步工作流闭环 + 下载区与版本对比），所有示例病例与跨图数据源自同一份脱敏虚拟病例。
 - 下载区提供 Client / Server 双按钮与 Android APK，版本来自
   服务器 `/api/downloads`（统一 bundle 正式版，GitHub Latest、
   非预发布；未改动的包复制上一版）。
-- 文案口径：可选指标 KTW/SUP、默认录入指标、合并检查、打印
-  v4、二维码/导出 v3 等与根 README 一致；PRA 只写参考分层，
-  不写成诊断；插件页公开文案只叫「插件」，不提具体使用
-  场景，并带仅受控内网使用的严格警示。
+- 文案口径：npm `@kqstone/perio-chart@2.0.0`（含 `/dsl` 子路径）、
+  八项指标（PD/GM/BOP/PI/MOB/FURC/KTW/SUP，空不等于 0、未检查态语义）、
+  默认录入指标、游标与录入顺序自定义、指标变化双栏、合并检查落库、
+  A4 打印 v4、二维码交换与 PerioDSL 2.0（`preset normal` 为 PD 2,1,2、
+  GM -2,-1,-2）等与根 README 一致；PRA 只写参考分层，不写成诊断；
+  插件页公开文案只叫「插件」，不涉及具体场景，并带仅受控内网使用的严格警示。
 - 页面路由：`/` 首页、`/dsl` 与 `/dsl/en`（PerioDSL 2.0 语法与扩展机制文档页）、
   `/plugin` 插件页、`/faq`、`/terms` 与 `/privacy`（含 `/en` 英文版）。
 
@@ -32,17 +35,16 @@ pnpm --filter @kqstone/perio-chart-website run typecheck
 
 - 截图与教程视频素材在 `public/`，示例病例须为虚拟病例；
   换图时保持等比完整、不裁切关键信息。
-- 宣传片 `public/videos/promo.mp4` 由 `scripts/make-promo.py`
-  生成：时长随分镜内容自然决定、不硬凑固定秒数；背景音乐为
-  脚本程序合成（无第三方音频素材）；输出 H.264 yuv420p +
-  AAC + faststart，保证手机浏览器可播。换截图后重跑脚本即可
-  同步更新视频与 poster。
-- 指导视频 `public/videos/tutorial-full.mp4` 由
-  `scripts/make-tutorial.py` 生成：8 章结构，中文旁白为
+- 宣传片 `public/videos/promo.mp4`（45 秒，含 WebVTT 字幕
+  `public/videos/promo.zh.vtt`）由 `scripts/` 下合成脚本生成：
+  氛围镜头与真实组件录屏混剪，背景音乐为程序合成（无第三方
+  音频素材）；输出 H.264 yuv420p + AAC + faststart，保证手机
+  浏览器可播。换素材后重跑脚本即可同步更新视频与 poster。
+- 指导视频 `public/videos/tutorial-full.mp4`（9 章结构，3 分 37 秒 /
+  216.5 秒）由 `scripts/` 下合成脚本生成：中文旁白为
   edge-tts 神经语音（zh-CN-XiaoxiaoNeural）合成、无背景音乐
-  （2026-12-26 用户定：只留旁白）；时长随旁白自然决定。
-  脚本带音轨时长校验，旁白混音失败会直接报错不产出。
-  重跑后须把脚本输出的章节起始时间同步到 `src/App.tsx`。
+  （只留纯中文旁白）。脚本带音轨时长校验，旁白混音失败会直接
+  报错不产出。重跑后须把脚本输出的章节起始时间同步到 `src/App.tsx`。
 - 下载按钮依赖部署侧 `/api/downloads` 返回的安装包清单，
   本地纯前端开发时下载区可能为空，属正常。
 - 改功能文案前先对根 README 与实际行为核对，不把小修包装

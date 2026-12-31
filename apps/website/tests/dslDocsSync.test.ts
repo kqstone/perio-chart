@@ -15,6 +15,7 @@ import {
 import { DSL_PAGE_EXAMPLES } from '../src/dslExamples';
 
 const WEBSITE_DIR = resolve(import.meta.dirname, '..');
+const PKG_JSON_PATH = resolve(WEBSITE_DIR, '../../packages/perio-chart/package.json');
 
 describe('website /dsl docs anti-drift and compliance checks', () => {
   it('executes every documented example cleanly under strict mode', () => {
@@ -64,19 +65,39 @@ describe('website /dsl docs anti-drift and compliance checks', () => {
     }
   });
 
-  it('passes public wording and compliance forbidden-term scan', () => {
-    const files = ['src/Dsl.tsx', 'src/dslExamples.ts', 'src/Plugin.tsx'];
+  it('passes full-site wording, compliance and unmerged-voice forbidden-term scan', () => {
+    const files = [
+      'index.html',
+      'src/index.css',
+      'src/App.tsx',
+      'src/Dsl.tsx',
+      'src/dslExamples.ts',
+      'src/Plugin.tsx',
+      'src/Faq.tsx',
+      'src/Legal.tsx',
+      'src/demoSummary.ts',
+      'src/components/SiteHeader.tsx',
+      'src/components/SiteFooter.tsx',
+      'src/components/LightboxImage.tsx',
+    ];
     const forbidden = [
       /医院/,
       /叫号/,
       /分诊/,
-      /替代临床/,
+      /hospital/i,
+      /PRA\s*风险评估/,
+      /(?<!不能)替代临床/,
       /用于诊断/,
       /医疗器械认证通过/,
       /保证治愈/,
+      /疗效/,
       /智能补全真实病历/,
       /dsl-random/i,
       /createRandomDslExtension/,
+      /百炼/,
+      /小周/,
+      /唤醒词/,
+      /云端\s*ASR/i,
     ];
     for (const rel of files) {
       const content = readFileSync(resolve(WEBSITE_DIR, rel), 'utf8');
@@ -86,5 +107,24 @@ describe('website /dsl docs anti-drift and compliance checks', () => {
     }
     const pluginSrc = readFileSync(resolve(WEBSITE_DIR, 'src/Plugin.tsx'), 'utf8');
     expect(pluginSrc).toContain('插件');
+  });
+
+  it('keeps npm version references, Plugin download kind compat, and CSS custom properties valid', () => {
+    const pkg = JSON.parse(readFileSync(PKG_JSON_PATH, 'utf8')) as { version: string };
+    const faqSrc = readFileSync(resolve(WEBSITE_DIR, 'src/Faq.tsx'), 'utf8');
+    const appSrc = readFileSync(resolve(WEBSITE_DIR, 'src/App.tsx'), 'utf8');
+    expect(faqSrc).toContain(`v${pkg.version}`);
+    expect(faqSrc).not.toContain('v0.8.0');
+    expect(appSrc).toContain(`@kqstone/perio-chart@${pkg.version}`);
+
+    const pluginSrc = readFileSync(resolve(WEBSITE_DIR, 'src/Plugin.tsx'), 'utf8');
+    expect(pluginSrc).toContain('downloads.client');
+
+    const css = readFileSync(resolve(WEBSITE_DIR, 'src/index.css'), 'utf8');
+    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+    const definedVars = new Set(Array.from(rootBlock.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g), (m) => m[1]));
+    const usedVars = new Set(Array.from(css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*\)/g), (m) => m[1]));
+    const missing = [...usedVars].filter((v) => !definedVars.has(v));
+    expect(missing, `Undefined CSS custom properties in index.css: ${missing.join(', ')}`).toEqual([]);
   });
 });
