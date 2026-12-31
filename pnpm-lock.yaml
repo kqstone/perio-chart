@@ -199,6 +199,12 @@ importers:
         specifier: ^0.28.21
         version: 0.28.21
 
+  extensions/dsl-rules:
+    devDependencies:
+      assemblyscript:
+        specifier: ^0.28.21
+        version: 0.28.21
+
   packages/dsl-ext-runtime:
     dependencies:
       '@kqstone/perio-chart':
