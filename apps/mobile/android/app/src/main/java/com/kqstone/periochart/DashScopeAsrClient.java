@@ -30,7 +30,7 @@ public class DashScopeAsrClient {
     private static final String WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference/";
     private static final String MODEL = "paraformer-realtime-v2";
     // Dental hotword vocabulary (v1, steadiest terms on the long clinic sample).
-    private static final String VOCABULARY_ID = "vocab-perio-830f5a50bf3c490fbbe29ef57e71b303";
+    private static final String VOCABULARY_ID = "vocab-perio4-dd2cacae4dac4e349ae27dd75fca0643";
     // Buffer at most ~5 s of PCM while the task is starting.
     private static final int MAX_QUEUED_BYTES = 16000 * 2 * 5;
 
