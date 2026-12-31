@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import {
   AudioOutlined,
@@ -16,13 +16,19 @@ import {
   VoiceSessionEngine,
   VoiceTtsDegradeNotice,
   VoiceTtsScheduler,
+  boardCursorToVoiceCursorPatch,
   buildVoiceTtsAnnouncement,
   buildVoiceTtsSystemAlert,
   createDefaultChartData,
   normalizeVoiceTranscript,
+  resolveDisplayedVoiceCursor,
+  voiceCursorToBoardCursor,
   type ChartData,
+  type CursorTarget,
   type ToothData,
   type ToothFieldValue,
+  type VoiceCursor,
+  type VoiceDslSiteWrite,
   type VoiceTtsAnnouncement,
   type VoiceTtsConfig,
 } from '@kqstone/perio-chart';
@@ -31,6 +37,7 @@ import './mobile.css';
 import { AiEntryDrawer } from './components/AiEntryDrawer';
 import { QrExportModal } from './components/QrExportModal';
 import { SettingsModal } from './components/SettingsModal';
+import { VoicePanel } from './components/VoicePanel';
 import { ZoomableBoard } from './components/ZoomableBoard';
 import { AndroidTts, type TtsStatusResult } from './native/androidTts';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
@@ -50,6 +57,15 @@ import {
   loadActiveMobileExtensions,
   type LoadedMobileExtensionsResult,
 } from './storage/extensionStore';
+import { computeMobileLayout, type MobileLayoutMode } from './voice/layoutMode';
+import {
+  deriveVoicePanelViewModel,
+  formatLastCommitSummary,
+  type VoiceHistoryItem,
+  type VoiceLastCommitSummary,
+  type VoicePauseUiReason,
+} from './voice/voicePanelModel';
+import { createWaveformBuffer, pushWaveformSample } from './voice/waveform';
 
 const SHORT_PRESS_MS = 300;
 /** Voice-conversation package (periochart语音录入): same app, continuous dialogue entry. */
@@ -95,8 +111,39 @@ function cloneChartSnapshot(chart: ChartData): ChartData {
   return JSON.parse(JSON.stringify(chart)) as ChartData;
 }
 
+function readViewportLayout(): MobileLayoutMode {
+  if (typeof window === 'undefined') {
+    return computeMobileLayout(412, 915);
+  }
+  return computeMobileLayout(window.innerWidth, window.innerHeight);
+}
+
+function useViewportLayout(): MobileLayoutMode {
+  const [layout, setLayout] = useState<MobileLayoutMode>(() => readViewportLayout());
+  useEffect(() => {
+    const update = () => {
+      const next = readViewportLayout();
+      setLayout((prev) =>
+        prev.isLandscape === next.isLandscape &&
+        prev.isCompactHeight === next.isCompactHeight &&
+        prev.showLandscapeRowLabels === next.showLandscapeRowLabels
+          ? prev
+          : next,
+      );
+    };
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+  return layout;
+}
+
 function MobileWorkspace() {
   const { message, modal } = AntdApp.useApp();
+  const layout = useViewportLayout();
   const [chartData, setChartData] = useState<ChartData>(() => loadStoredChart());
   const [undoSnapshot, setUndoSnapshot] = useState<ChartData | null>(null);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() => loadLlmConfig());
@@ -110,6 +157,7 @@ function MobileWorkspace() {
     reason: '',
   });
   const [ttsSpeaking, setTtsSpeaking] = useState(false);
+  const [ttsSpeakingText, setTtsSpeakingText] = useState<string | null>(null);
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInitialText, setAiInitialText] = useState('');
@@ -144,8 +192,18 @@ function MobileWorkspace() {
   const [convState, setConvState] = useState<'off' | 'standby' | 'active' | 'paused'>('off');
   const convOn = convState !== 'off';
   const [convStatus, setConvStatus] = useState('待机 · 喊「小周小周」或点按钮开始录入');
+  const [pauseReason, setPauseReason] = useState<VoicePauseUiReason | undefined>(undefined);
   const [previewChart, setPreviewChart] = useState<ChartData | null>(null);
-  const [voiceCursorFdi, setVoiceCursorFdi] = useState<number | null>(null);
+  const [previewCursor, setPreviewCursor] = useState<VoiceCursor | null>(null);
+  const [previewLastWrite, setPreviewLastWrite] = useState<VoiceDslSiteWrite | null>(null);
+  const [voiceCursor, setVoiceCursor] = useState<VoiceCursor | null>(null);
+  const [sessionElapsedSec, setSessionElapsedSec] = useState(0);
+  const [rawTranscript, setRawTranscript] = useState('');
+  const [calibratedTranscript, setCalibratedTranscript] = useState('');
+  const [isPartialTranscript, setIsPartialTranscript] = useState(false);
+  const [lastCommitSummary, setLastCommitSummary] = useState<VoiceLastCommitSummary | null>(null);
+  const [recentCommits, setRecentCommits] = useState<VoiceHistoryItem[]>([]);
+  const [canUndoVoice, setCanUndoVoice] = useState(false);
   const convEngineRef = useRef<VoiceSessionEngine | null>(null);
   const convOnRef = useRef(false);
   const convStateRef = useRef<'off' | 'standby' | 'active' | 'paused'>('off');
@@ -153,6 +211,9 @@ function MobileWorkspace() {
   chartDataRef.current = chartData;
   const alignerRef = useRef(new VoicePreviewAligner());
   const fallbackSeqRef = useRef(0);
+  const historySeqRef = useRef(0);
+  const waveformSamplesRef = useRef<number[]>(createWaveformBuffer());
+  const waveformLastAtRef = useRef<number>(0);
   const ttsConfigRef = useRef(ttsConfig);
   ttsConfigRef.current = ttsConfig;
   const ttsStatusRef = useRef(ttsStatus);
@@ -226,6 +287,7 @@ function MobileWorkspace() {
       echoGateRef.current.setTailGuardMs(cfg.tailGuardMs);
       echoGateRef.current.onSpeakStart(utteranceId, Date.now());
       setTtsSpeaking(true);
+      setTtsSpeakingText(decision.announcement.text);
 
       void AndroidTts.speak({
         text: decision.announcement.text,
@@ -240,6 +302,7 @@ function MobileWorkspace() {
             echoGateRef.current.onSpeakEnd(utteranceId, Date.now());
             ttsSchedulerRef.current.onSpeakEnd(utteranceId);
             setTtsSpeaking(false);
+            setTtsSpeakingText(null);
             if (res.reason) notifyTtsDegradedOnce(res.reason);
           }
         })
@@ -247,6 +310,7 @@ function MobileWorkspace() {
           echoGateRef.current.onSpeakEnd(utteranceId, Date.now());
           ttsSchedulerRef.current.onSpeakEnd(utteranceId);
           setTtsSpeaking(false);
+          setTtsSpeakingText(null);
           notifyTtsDegradedOnce('系统语音插件不可用');
         });
     },
@@ -265,6 +329,7 @@ function MobileWorkspace() {
         echoGateRef.current.reset();
         ttsSchedulerRef.current.reset();
         setTtsSpeaking(false);
+        setTtsSpeakingText(null);
       } else {
         void refreshTtsStatus();
       }
@@ -289,6 +354,7 @@ function MobileWorkspace() {
         echoGateRef.current.onSpeakEnd(ev.utteranceId, Date.now());
         ttsSchedulerRef.current.onSpeakEnd(ev.utteranceId);
         setTtsSpeaking(false);
+        setTtsSpeakingText(null);
       }),
     ];
     return () => {
@@ -310,14 +376,34 @@ function MobileWorkspace() {
     [asrStatus.wakeWatchAvailable],
   );
 
+  const resetWaveform = useCallback(() => {
+    waveformSamplesRef.current.fill(0);
+    waveformLastAtRef.current = 0;
+  }, []);
+
+  const clearPreview = useCallback(() => {
+    setPreviewChart(null);
+    setPreviewCursor(null);
+    setPreviewLastWrite(null);
+  }, []);
+
   /** Back to standby: cloud disconnects, local wake watch continues. */
   const toStandby = useCallback(async () => {
     const prevState = convStateRef.current;
     convEngineRef.current?.standby();
     alignerRef.current.reset();
+    resetWaveform();
+    clearPreview();
     setConvState('standby');
-    setPreviewChart(null);
-    setVoiceCursorFdi(null);
+    setPauseReason(undefined);
+    setVoiceCursor(null);
+    setSessionElapsedSec(0);
+    setRawTranscript('');
+    setCalibratedTranscript('');
+    setIsPartialTranscript(false);
+    setLastCommitSummary(null);
+    setRecentCommits([]);
+    setCanUndoVoice(false);
     setConvStatus(standbyStatus());
     await SherpaAsr.pauseDictation().catch(() => undefined);
     if (IS_VOICE_APP && prevState !== 'off' && prevState !== 'standby') {
@@ -329,12 +415,21 @@ function MobileWorkspace() {
         coalesceKey: 'state',
       });
     }
-  }, [standbyStatus, speakAnnouncement]);
+  }, [clearPreview, resetWaveform, standbyStatus, speakAnnouncement]);
 
   useEffect(() => {
     convOnRef.current = convOn;
     convStateRef.current = convState;
   }, [convOn, convState]);
+
+  // Session elapsed timer (only increments while actively dictating).
+  useEffect(() => {
+    if (!IS_VOICE_APP || convState !== 'active') return;
+    const timer = window.setInterval(() => {
+      setSessionElapsedSec((sec) => sec + 1);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [convState]);
 
   // Auto-pause fallback timer: native audio thread is the primary 30s
   // idle timer (per-chunk RMS) and emits autoPaused; this host tick covers
@@ -349,8 +444,11 @@ function MobileWorkspace() {
       if (!engine || convStateRef.current !== 'active') return;
       const event = engine.checkAutoPause();
       if (!event) return;
+      alignerRef.current.reset();
+      resetWaveform();
+      clearPreview();
       setConvState('paused');
-      setPreviewChart(null);
+      setPauseReason('auto');
       setConvStatus(AUTO_PAUSED_STATUS);
       void SherpaAsr.pauseDictation()
         .then((res) => {
@@ -364,7 +462,7 @@ function MobileWorkspace() {
         });
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [convState, speakAnnouncement]);
+  }, [clearPreview, convState, resetWaveform, speakAnnouncement]);
 
   // Pause & disconnect cloud when the app goes to background so quota is
   // never burned silently while the user is away.
@@ -376,10 +474,13 @@ function MobileWorkspace() {
       echoGateRef.current.reset();
       ttsSchedulerRef.current.reset();
       setTtsSpeaking(false);
+      setTtsSpeakingText(null);
       convEngineRef.current?.autoPause();
       alignerRef.current.reset();
+      resetWaveform();
+      clearPreview();
       setConvState('paused');
-      setPreviewChart(null);
+      setPauseReason('bg');
       setConvStatus(BACKGROUND_PAUSED_STATUS);
       void SherpaAsr.pauseDictation()
         .then((res) => {
@@ -391,7 +492,7 @@ function MobileWorkspace() {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, []);
+  }, [clearPreview, resetWaveform]);
 
   // Standby wake watch on entry (voice package only): local model hears
   // 小周小周, cloud stays disconnected until then. Never prompts for the
@@ -453,7 +554,15 @@ function MobileWorkspace() {
 
   const handleToothChange = useCallback(
     (fdi: number, field: keyof ToothData, value: ToothFieldValue) => {
-      convEngineRef.current?.patchTooth(fdi, field, value);
+      const engine = convEngineRef.current;
+      engine?.patchTooth(fdi, field, value);
+      if (
+        IS_VOICE_APP &&
+        engine &&
+        (convStateRef.current === 'active' || convStateRef.current === 'paused')
+      ) {
+        setVoiceCursor({ ...engine.cursor });
+      }
       const key = String(fdi);
       setChartData((prev) => ({
         ...prev,
@@ -466,24 +575,51 @@ function MobileWorkspace() {
     [],
   );
 
+  const handleManualCursorChange = useCallback(
+    (target: CursorTarget) => {
+      if (!IS_VOICE_APP) return;
+      const state = convStateRef.current;
+      const engine = convEngineRef.current;
+      if (!engine || (state !== 'active' && state !== 'paused')) return;
+      const patch = boardCursorToVoiceCursorPatch(target);
+      if (!patch) return;
+      const next = engine.setCursor(patch);
+      alignerRef.current.reset();
+      clearPreview();
+      setVoiceCursor(next);
+    },
+    [clearPreview],
+  );
+
   const handleApplyAiChart = useCallback(
     (nextChart: ChartData, summaryText: string) => {
       setUndoSnapshot(chartData);
       setChartData(nextChart);
       convEngineRef.current?.replaceChart(nextChart);
       alignerRef.current.reset();
-      setPreviewChart(null);
+      clearPreview();
+      setCanUndoVoice(false);
+      setLastCommitSummary(null);
       message.success(`已填入：${summaryText}`);
     },
-    [chartData, message],
+    [chartData, clearPreview, message],
   );
 
   const handleUndo = () => {
     if (!undoSnapshot) return;
     convEngineRef.current?.replaceChart(undoSnapshot);
     alignerRef.current.reset();
-    setPreviewChart(null);
+    clearPreview();
     setChartData(undoSnapshot);
+    if (
+      IS_VOICE_APP &&
+      convEngineRef.current &&
+      (convStateRef.current === 'active' || convStateRef.current === 'paused')
+    ) {
+      setVoiceCursor({ ...convEngineRef.current.cursor });
+      setCanUndoVoice(convEngineRef.current.canUndo);
+      setLastCommitSummary(null);
+    }
     setUndoSnapshot(null);
     message.info('已撤回上一次操作');
   };
@@ -501,9 +637,12 @@ function MobileWorkspace() {
         setChartData(fresh);
         convEngineRef.current?.replaceChart(fresh);
         alignerRef.current.reset();
-        setPreviewChart(null);
+        clearPreview();
         if (convStateRef.current === 'active' || convStateRef.current === 'paused') {
-          setVoiceCursorFdi(convEngineRef.current?.cursor.fdi ?? null);
+          setVoiceCursor(convEngineRef.current ? { ...convEngineRef.current.cursor } : null);
+          setCanUndoVoice(false);
+          setLastCommitSummary(null);
+          setRecentCommits([]);
         }
         clearPreviousRound();
         message.success('已新建空白检查表');
@@ -533,25 +672,36 @@ function MobileWorkspace() {
     if (!asrStatus.cloudKeySet) {
       message.info('未填百炼 API Key，本次使用本地离线识别');
     }
-    if (convStateRef.current !== 'paused' || !convEngineRef.current) {
+    const isResuming = convStateRef.current === 'paused' && Boolean(convEngineRef.current);
+    if (!isResuming) {
       convEngineRef.current = new VoiceSessionEngine(chartDataRef.current);
       fallbackSeqRef.current = 0;
+      setSessionElapsedSec(0);
+      setRawTranscript('');
+      setCalibratedTranscript('');
+      setIsPartialTranscript(false);
+      setLastCommitSummary(null);
+      setRecentCommits([]);
+      setCanUndoVoice(false);
     }
-    const prevEngineState = convStateRef.current === 'paused' ? 'PAUSED' : 'STANDBY';
+    const prevEngineState = isResuming ? 'PAUSED' : 'STANDBY';
     alignerRef.current.reset();
-    convEngineRef.current.activate();
+    clearPreview();
+    resetWaveform();
+    convEngineRef.current!.activate();
     setConvState('active');
-    setVoiceCursorFdi(convEngineRef.current.cursor.fdi);
+    setPauseReason(undefined);
+    setVoiceCursor({ ...convEngineRef.current!.cursor });
     setConvStatus('录入中 · 直接报数，说「暂停」可暂停（暂停即断开云端，30秒无录入自动暂停）');
     try {
       await SherpaAsr.resumeDictation();
       if (IS_VOICE_APP) {
-        const cursor = convEngineRef.current.cursor;
+        const cursor = convEngineRef.current!.cursor;
         speakAnnouncement(
           buildVoiceTtsAnnouncement({
             event: {
               schemaVersion: 1,
-              sessionId: convEngineRef.current.sessionId,
+              sessionId: convEngineRef.current!.sessionId,
               utteranceId: 0,
               revision: 1,
               commitState: 'COMMITTED',
@@ -568,6 +718,8 @@ function MobileWorkspace() {
       }
     } catch (err) {
       setConvState('standby');
+      setPauseReason(undefined);
+      setVoiceCursor(null);
       setConvStatus(standbyStatus());
       message.error(err instanceof Error ? err.message : '启动语音对话失败');
     }
@@ -575,10 +727,74 @@ function MobileWorkspace() {
     asrStatus.cloudKeySet,
     asrStatus.modelReady,
     asrStatus.nativeSupported,
+    clearPreview,
     message,
+    resetWaveform,
     standbyStatus,
     speakAnnouncement,
   ]);
+
+  const handlePauseVoice = useCallback(async () => {
+    const engine = convEngineRef.current;
+    if (!engine || convStateRef.current !== 'active') return;
+    const prevState = engine.state;
+    const event = engine.pause('manual');
+    if (!event) return;
+    alignerRef.current.reset();
+    resetWaveform();
+    clearPreview();
+    setConvState('paused');
+    setPauseReason('manual');
+    setVoiceCursor({ ...event.cursor });
+    setConvStatus('已暂停（云端已断开，说「小周继续」或「小周小周」恢复）');
+    await SherpaAsr.pauseDictation()
+      .then((res) => {
+        if (!res.wakeWatchAvailable && convStateRef.current === 'paused') {
+          setConvStatus(MANUAL_PAUSED_NO_MODEL_STATUS);
+        }
+      })
+      .catch(() => undefined);
+    speakAnnouncement(
+      buildVoiceTtsAnnouncement({
+        event,
+        prevState,
+        toothStyle: ttsConfigRef.current.toothStyle,
+      }),
+    );
+  }, [clearPreview, resetWaveform, speakAnnouncement]);
+
+  const handleUndoVoice = useCallback(() => {
+    const engine = convEngineRef.current;
+    if (!engine) return;
+    const prevCanUndo = engine.canUndo;
+    const event = engine.undo();
+    if (!event) {
+      speakAnnouncement({
+        text: '没有可撤销的操作',
+        priority: 'high',
+        category: 'undo_redo',
+        interrupt: true,
+        coalesceKey: 'undo_redo',
+      });
+      return;
+    }
+    alignerRef.current.reset();
+    clearPreview();
+    const cloned = cloneChartSnapshot(engine.chart);
+    setChartData(cloned);
+    setVoiceCursor({ ...event.cursor });
+    setCanUndoVoice(engine.canUndo);
+    setLastCommitSummary(formatLastCommitSummary(engine.lastCommittedWrites, cloned));
+    setIsPartialTranscript(false);
+    setConvStatus(`已撤销 · 当前 ${event.cursor.fdi} ${event.cursor.metric}`);
+    speakAnnouncement(
+      buildVoiceTtsAnnouncement({
+        event,
+        historyApplied: prevCanUndo,
+        toothStyle: ttsConfigRef.current.toothStyle,
+      }),
+    );
+  }, [clearPreview, speakAnnouncement]);
 
   const toggleConversation = async () => {
     if (convStateRef.current === 'active') {
@@ -723,6 +939,12 @@ function MobileWorkspace() {
         ) {
           convEngineRef.current?.noteAudioActivity();
         }
+        if (IS_VOICE_APP && convStateRef.current === 'active') {
+          const level = Number.isFinite(ev.level) ? ev.level : 0;
+          const rms = Number.isFinite(ev.rms) ? ev.rms : 0;
+          pushWaveformSample(waveformSamplesRef.current, level, rms);
+          waveformLastAtRef.current = Date.now();
+        }
         const session = voiceSessionRef.current;
         if (!session?.recording) return;
         const level = Math.max(0, Math.min(1, Number.isFinite(ev.level) ? ev.level : 0));
@@ -742,7 +964,8 @@ function MobileWorkspace() {
         }
         // Display calibrated text; the engine still receives the raw ASR
         // transcript and calibrates internally for parsing.
-        if (voiceSessionRef.current?.recording) setPartialText(normalizeVoiceTranscript(ev.text));
+        const calibrated = normalizeVoiceTranscript(ev.text);
+        if (voiceSessionRef.current?.recording) setPartialText(calibrated);
         const engine = convEngineRef.current;
         if (convStateRef.current === 'active' && engine && ev.text.trim()) {
           // Recognized text: auxiliary auto-pause activity signal.
@@ -750,9 +973,15 @@ function MobileWorkspace() {
           // 边报边填, capped to stable prefix so token bursts never jump past one tooth.
           const seq = ev.seq ?? fallbackSeqRef.current + 1;
           if (alignerRef.current.feedPartial(seq, ev.text)) {
-            setPreviewChart(engine.previewPartials(alignerRef.current.pendingPreviews()));
+            const preview = engine.previewPartialsWithCursor(alignerRef.current.pendingPreviews());
+            setPreviewChart(preview.chart);
+            setPreviewCursor(preview.cursor);
+            setPreviewLastWrite(preview.lastWrite ?? null);
           }
-          setConvStatus(normalizeVoiceTranscript(ev.text));
+          setRawTranscript(ev.text);
+          setCalibratedTranscript(calibrated);
+          setIsPartialTranscript(true);
+          setConvStatus(calibrated);
         }
       }),
       SherpaAsr.addListener('segmentResult', (ev) => {
@@ -772,20 +1001,59 @@ function MobileWorkspace() {
         const event = engine.feedFinal(ev.text);
         // Keep later segments' previews, replayed on the new committed state.
         const pending = alignerRef.current.pendingPreviews();
-        if (pending.length) {
-          setPreviewChart(engine.previewPartials(pending));
+        if (pending.length && event.state === 'ACTIVE') {
+          const preview = engine.previewPartialsWithCursor(pending);
+          setPreviewChart(preview.chart);
+          setPreviewCursor(preview.cursor);
+          setPreviewLastWrite(preview.lastWrite ?? null);
         } else {
-          setPreviewChart(null);
+          clearPreview();
         }
         // Clone snapshot so PerioChartBoard memo comparators (#106) always detect mutations.
-        setChartData(cloneChartSnapshot(engine.chart));
+        const clonedChart = cloneChartSnapshot(engine.chart);
+        setChartData(clonedChart);
         const cursor = event.cursor;
         if (event.state === 'STANDBY') {
-          setVoiceCursorFdi(null);
+          setVoiceCursor(null);
+          setPauseReason(undefined);
           alignerRef.current.reset();
+          resetWaveform();
+          setSessionElapsedSec(0);
+          setLastCommitSummary(null);
+          setRecentCommits([]);
+          setCanUndoVoice(false);
         } else {
-          setVoiceCursorFdi(cursor.fdi);
-          if (event.state === 'PAUSED') alignerRef.current.reset();
+          setVoiceCursor({ ...cursor });
+          setCanUndoVoice(engine.canUndo);
+          if (event.state === 'PAUSED') {
+            setPauseReason(event.pauseReason === 'auto' ? 'auto' : 'manual');
+            alignerRef.current.reset();
+            resetWaveform();
+          } else {
+            setPauseReason(undefined);
+          }
+        }
+        const calibrated = normalizeVoiceTranscript(ev.text);
+        setRawTranscript(ev.text);
+        setCalibratedTranscript(calibrated);
+        setIsPartialTranscript(false);
+        const commitSummary = formatLastCommitSummary(engine.lastCommittedWrites, clonedChart);
+        if (event.commitState === 'COMMITTED' && event.dslText) {
+          setLastCommitSummary(commitSummary);
+          const itemSummary = commitSummary
+            ? `${commitSummary.label} ${commitSummary.valuesText}`
+            : `${cursor.fdi} ${cursor.metric}`;
+          historySeqRef.current += 1;
+          setRecentCommits((prev) =>
+            [{ id: historySeqRef.current, summary: itemSummary, text: calibrated, status: 'committed' as const }, ...prev].slice(0, 2),
+          );
+        } else if (event.commitState === 'ROLLED_BACK' && event.dslDiagnostics?.length) {
+          historySeqRef.current += 1;
+          setRecentCommits((prev) =>
+            [{ id: historySeqRef.current, summary: `${cursor.fdi} ${cursor.metric}`, text: calibrated, status: 'rejected' as const }, ...prev].slice(0, 2),
+          );
+        } else if (event.kind === 'ROLLBACK') {
+          setLastCommitSummary(commitSummary);
         }
         const stateLabel = {
           ACTIVE: '录入中',
@@ -798,7 +1066,6 @@ function MobileWorkspace() {
         setConvState(
           event.state === 'ACTIVE' ? 'active' : event.state === 'PAUSED' ? 'paused' : 'standby',
         );
-        const calibrated = normalizeVoiceTranscript(ev.text);
         const cursorSummary = `${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`;
         setConvStatus(
           event.answer ??
@@ -863,8 +1130,10 @@ function MobileWorkspace() {
         const autoEvent = engine.autoPause();
         if (!autoEvent) return;
         alignerRef.current.reset();
+        resetWaveform();
+        clearPreview();
         setConvState('paused');
-        setPreviewChart(null);
+        setPauseReason('auto');
         setConvStatus(ev.wakeWatchAvailable ? AUTO_PAUSED_STATUS : AUTO_PAUSED_NO_MODEL_STATUS);
         speakAnnouncement(buildVoiceTtsAnnouncement({ event: autoEvent, prevState: 'ACTIVE' }));
       }),
@@ -907,7 +1176,7 @@ function MobileWorkspace() {
         void p.then((h) => h.remove());
       });
     };
-  }, [message, enterDictation, speakAnnouncement]);
+  }, [clearPreview, message, enterDictation, resetWaveform, speakAnnouncement]);
 
   const handleVoicePressStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (voicePhase !== 'idle') return;
@@ -982,125 +1251,232 @@ function MobileWorkspace() {
       : '上滑打开面板 · 松手自动生成并填入'
     : null;
 
+  const displayedVoiceCursor = useMemo(() => {
+    if (!IS_VOICE_APP || !voiceCursor) return null;
+    if (convState !== 'active' && convState !== 'paused') return null;
+    return resolveDisplayedVoiceCursor(
+      voiceCursor,
+      previewCursor
+        ? { cursor: previewCursor, lastWrite: previewLastWrite ?? undefined }
+        : null,
+    );
+  }, [convState, previewCursor, previewLastWrite, voiceCursor]);
+
+  const boardExternalCursor = useMemo(
+    () => (displayedVoiceCursor ? voiceCursorToBoardCursor(displayedVoiceCursor) : null),
+    [displayedVoiceCursor],
+  );
+
+  const voicePanelModel = useMemo(
+    () =>
+      deriveVoicePanelViewModel({
+        convState,
+        asrMode,
+        wakeWatchAvailable: asrStatus.wakeWatchAvailable,
+        pauseReason,
+        ttsSpeaking,
+        ttsText: ttsSpeakingText,
+        elapsedSec: sessionElapsedSec,
+        cursor: displayedVoiceCursor,
+        committedChart: chartData,
+        previewChart,
+        rawTranscript,
+        calibratedTranscript,
+        isPartialTranscript,
+        lastCommitSummary,
+        recentCommits,
+        canUndo: canUndoVoice,
+        statusMessage: convStatus,
+      }),
+    [
+      asrMode,
+      asrStatus.wakeWatchAvailable,
+      calibratedTranscript,
+      canUndoVoice,
+      chartData,
+      convState,
+      convStatus,
+      displayedVoiceCursor,
+      isPartialTranscript,
+      lastCommitSummary,
+      pauseReason,
+      previewChart,
+      rawTranscript,
+      recentCommits,
+      sessionElapsedSec,
+      ttsSpeaking,
+      ttsSpeakingText,
+    ],
+  );
+
+  const showVoicePanel = IS_VOICE_APP && (convState === 'active' || convState === 'paused');
+  const shellClasses = [
+    'mobile-shell',
+    layout.isLandscape ? 'is-landscape' : 'is-portrait',
+    layout.isCompactHeight ? 'compact-height' : '',
+    IS_VOICE_APP ? 'voice-app' : 'standard-app',
+    showVoicePanel ? 'has-voice-panel' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className="mobile-shell">
-      <button
-        type="button"
-        className="mobile-settings-button"
-        aria-label="设置"
-        onClick={() => setSettingsOpen(true)}
-      >
-        <SettingOutlined />
-      </button>
+    <div className={shellClasses}>
+      <div className="mobile-board-stage">
+        {!layout.isLandscape && (
+          <button
+            type="button"
+            className="mobile-settings-button"
+            aria-label="设置"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingOutlined />
+          </button>
+        )}
 
-      <ZoomableBoard>
-        <PerioChartBoard
-          chartData={previewChart ?? chartData}
-          hideRowLabels
-          // Voice package records every metric (incl. KTW/SUP); the board
-          // default excludes ktw/sup, so pass all items explicitly. Mobile
-          // has no stored visible-items setting to migrate.
-          visibleItems={IS_VOICE_APP ? ALL_PERIO_ITEMS : undefined}
-          selectedTooth={IS_VOICE_APP ? voiceCursorFdi : undefined}
-          onToothChange={handleToothChange}
-        />
-      </ZoomableBoard>
+        <ZoomableBoard>
+          <PerioChartBoard
+            chartData={previewChart ?? chartData}
+            hideRowLabels={!layout.showLandscapeRowLabels}
+            // Voice package records every metric (incl. KTW/SUP); the board
+            // default excludes ktw/sup, so pass all items explicitly. Mobile
+            // has no stored visible-items setting to migrate.
+            visibleItems={IS_VOICE_APP ? ALL_PERIO_ITEMS : undefined}
+            externalCursor={IS_VOICE_APP ? boardExternalCursor : null}
+            onManualCursorChange={IS_VOICE_APP ? handleManualCursorChange : undefined}
+            onToothChange={handleToothChange}
+          />
+        </ZoomableBoard>
 
-      {voicePhase !== 'idle' && (
-        <div className={`mobile-voice-overlay${swipeUp ? ' swipe-up' : ''}`}>
-          {activeNativeRecording && (
-            <div className="mobile-voice-meter-row">
-              <div className="mobile-voice-meter" aria-hidden="true">
-                {METER_BAR_WEIGHTS.map((weight, idx) => {
-                  const pct = Math.min(100, Math.max(16, Math.round(volumeLevel * weight * 100)));
-                  return (
-                    <span
-                      key={idx}
-                      className={`mobile-voice-meter-bar${volumeLevel >= QUIET_LEVEL_THRESHOLD ? ' active' : ''}`}
-                      style={{ height: `${pct}%` }}
-                    />
-                  );
-                })}
+        {voicePhase !== 'idle' && (
+          <div className={`mobile-voice-overlay${swipeUp ? ' swipe-up' : ''}`}>
+            {activeNativeRecording && (
+              <div className="mobile-voice-meter-row">
+                <div className="mobile-voice-meter" aria-hidden="true">
+                  {METER_BAR_WEIGHTS.map((weight, idx) => {
+                    const pct = Math.min(100, Math.max(16, Math.round(volumeLevel * weight * 100)));
+                    return (
+                      <span
+                        key={idx}
+                        className={`mobile-voice-meter-bar${volumeLevel >= QUIET_LEVEL_THRESHOLD ? ' active' : ''}`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    );
+                  })}
+                </div>
+                <span className={`mobile-voice-timer${isNearTimeout ? ' warn' : ''}`}>
+                  {formatElapsed(elapsedMs)}
+                </span>
               </div>
-              <span className={`mobile-voice-timer${isNearTimeout ? ' warn' : ''}`}>
-                {formatElapsed(elapsedMs)}
-              </span>
-            </div>
-          )}
-          <div className={`mobile-voice-status${statusWarn ? ' warn' : ''}`}>{voiceHint}</div>
-          {gestureHint && <div className="mobile-voice-gesture">{gestureHint}</div>}
+            )}
+            <div className={`mobile-voice-status${statusWarn ? ' warn' : ''}`}>{voiceHint}</div>
+            {gestureHint && <div className="mobile-voice-gesture">{gestureHint}</div>}
+          </div>
+        )}
+
+        {undoSnapshot && voicePhase === 'idle' && (
+          <button type="button" className="mobile-undo-button" onClick={handleUndo}>
+            <RollbackOutlined /> 撤回
+          </button>
+        )}
+      </div>
+
+      {showVoicePanel && (
+        <VoicePanel
+          variant={layout.isLandscape ? 'landscape' : 'portrait'}
+          model={voicePanelModel}
+          samplesRef={waveformSamplesRef}
+          lastSampleAtRef={waveformLastAtRef}
+          onPause={() => void handlePauseVoice()}
+          onResume={() => void enterDictation()}
+          onStart={() => void enterDictation()}
+          onUndo={handleUndoVoice}
+          onEnd={() => void toStandby()}
+        />
+      )}
+
+      {IS_VOICE_APP && !showVoicePanel && !layout.isLandscape && (
+        <div className={`mobile-standby-strip${convOn ? ' is-listening' : ''}`}>
+          <span className="mobile-standby-dot" />
+          <span className="mobile-standby-text">{convStatus}</span>
         </div>
       )}
 
-      {IS_VOICE_APP && (
-        <div className={`mobile-conv-bar${convOn ? ' on' : ''}`}>
-          {ttsSpeaking ? '播报中 · ' : ''}
-          {convState === 'active'
-            ? `${asrMode === 'cloud' ? '云端' : '本地'} · ${convStatus}`
-            : convStatus}
-        </div>
-      )}
-
-      {undoSnapshot && voicePhase === 'idle' && (
-        <button type="button" className="mobile-undo-button" onClick={handleUndo}>
-          <RollbackOutlined /> 撤回
-        </button>
-      )}
-
-      <div className="mobile-fab-bar">
-        <div className="mobile-fab-item">
+      <div className={layout.isLandscape ? 'mobile-tool-rail' : 'mobile-fab-bar'}>
+        {layout.isLandscape && (
           <button
             type="button"
-            className="mobile-fab"
-            aria-label="新建检查表"
-            onClick={handleNewChart}
+            className="mobile-rail-settings"
+            aria-label="设置"
+            onClick={() => setSettingsOpen(true)}
           >
-            <FileAddOutlined />
+            <SettingOutlined />
           </button>
-          <span>新建</span>
+        )}
+
+        <div className={layout.isLandscape ? 'mobile-rail-mid' : 'mobile-fab-group'}>
+          <div className="mobile-fab-item">
+            <button
+              type="button"
+              className="mobile-fab"
+              aria-label="新建检查表"
+              onClick={handleNewChart}
+            >
+              <FileAddOutlined />
+            </button>
+            <span>新建</span>
+          </div>
+          <div className={`mobile-fab-item${IS_VOICE_APP && convState === 'active' ? ' is-recording' : IS_VOICE_APP ? ' is-primary' : ''}`}>
+            {IS_VOICE_APP ? (
+              <>
+                <button
+                  type="button"
+                  className={`mobile-fab mobile-fab-voice${convState === 'active' ? ' holding' : ''}`}
+                  aria-label="语音对话"
+                  onClick={() => void toggleConversation()}
+                >
+                  <AudioOutlined />
+                </button>
+                <span>{convState === 'active' ? '结束录入' : '开始录入'}</span>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`mobile-fab mobile-fab-voice${voicePhase !== 'idle' ? ' holding' : ''}`}
+                  aria-label="长按语音录入"
+                  onPointerDown={handleVoicePressStart}
+                  onPointerMove={handleVoicePressMove}
+                  onPointerUp={() => void finishVoiceSession(false)}
+                  onPointerCancel={() => void finishVoiceSession(false)}
+                  onContextMenu={(event) => event.preventDefault()}
+                >
+                  <AudioOutlined />
+                </button>
+                <span>语音录入</span>
+              </>
+            )}
+          </div>
+          <div className="mobile-fab-item">
+            <button
+              type="button"
+              className="mobile-fab"
+              aria-label="导出二维码"
+              onClick={() => setQrOpen(true)}
+            >
+              <QrcodeOutlined />
+            </button>
+            <span>{layout.isLandscape ? '二维码' : '导出二维码'}</span>
+          </div>
         </div>
-        <div className="mobile-fab-item">
-          {IS_VOICE_APP ? (
-            <>
-              <button
-                type="button"
-                className={`mobile-fab mobile-fab-voice${convState === 'active' ? ' holding' : ''}`}
-                aria-label="语音对话"
-                onClick={() => void toggleConversation()}
-              >
-                <AudioOutlined />
-              </button>
-              <span>{convState === 'active' ? '结束录入' : '开始录入'}</span>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={`mobile-fab mobile-fab-voice${voicePhase !== 'idle' ? ' holding' : ''}`}
-                aria-label="长按语音录入"
-                onPointerDown={handleVoicePressStart}
-                onPointerMove={handleVoicePressMove}
-                onPointerUp={() => void finishVoiceSession(false)}
-                onPointerCancel={() => void finishVoiceSession(false)}
-                onContextMenu={(event) => event.preventDefault()}
-              >
-                <AudioOutlined />
-              </button>
-              <span>语音录入</span>
-            </>
-          )}
-        </div>
-        <div className="mobile-fab-item">
-          <button
-            type="button"
-            className="mobile-fab"
-            aria-label="导出二维码"
-            onClick={() => setQrOpen(true)}
-          >
-            <QrcodeOutlined />
-          </button>
-          <span>导出二维码</span>
-        </div>
+
+        {layout.isLandscape && IS_VOICE_APP && (
+          <div className={`mobile-rail-foot tone-${voicePanelModel.railStatusTone}`}>
+            <span className="mobile-rail-foot-dot" />
+            <span className="mobile-rail-foot-text">{voicePanelModel.railStatusLabel}</span>
+          </div>
+        )}
+        {layout.isLandscape && !IS_VOICE_APP && <div className="mobile-rail-spacer" />}
       </div>
 
       <AiEntryDrawer

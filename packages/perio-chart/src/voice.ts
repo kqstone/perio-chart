@@ -59,6 +59,20 @@ export interface VoiceCursor {
   direction: VoiceDirection;
 }
 
+export interface SetVoiceCursorInput {
+  fdi?: number;
+  metric?: VoiceMetric;
+  side?: VoiceSide;
+  siteIndex?: number;
+  direction?: VoiceDirection;
+}
+
+export interface VoicePreviewResult {
+  chart: ChartData;
+  cursor: VoiceCursor;
+  lastWrite?: VoiceDslSiteWrite;
+}
+
 export type VoiceIntent =
   | { type: 'WAKE' }
   | { type: 'PAUSE' } | { type: 'RESUME' } | { type: 'END_SESSION' }
@@ -1139,6 +1153,7 @@ interface Tx {
   cursor: VoiceCursor;
   label: string;
   lastWrites: Array<{ fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric }>;
+  lastCommitWrites: VoiceDslSiteWrite[];
   listMetric?: VoiceMetric;
   lastListFdi?: number;
   lastListSide?: VoiceSide;
@@ -1150,6 +1165,7 @@ interface Tx {
 interface UtteranceDslCollector {
   lines: string[];
   patches: ChartPatchOp[];
+  writes: VoiceDslSiteWrite[];
   affectedTeeth: Set<number>;
   diagnostics: DslDiagnostic[];
   failed: boolean;
@@ -1177,6 +1193,8 @@ export class VoiceSessionEngine {
   private auditLog: VoiceDslAuditEntry[] = [];
   private activeDslCollector: UtteranceDslCollector | null = null;
   private lastWrites: Array<{ fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric }> = [];
+  /** Writes committed by the most recent data-writing utterance (for UI last-committed summary). */
+  private lastCommitWrites: VoiceDslSiteWrite[] = [];
   /** Announced correction awaiting values; valid for the next final only. */
   private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
   /** Quadrant head split by ASR （左上的。); valid for the next final only. */
@@ -1245,6 +1263,166 @@ export class VoiceSessionEngine {
    *  ACTIVE (standby/paused never accumulate or re-trigger). */
   noteAudioActivity(now: number = Date.now()): void {
     if (this.state === 'ACTIVE') this.lastActivityAt = now;
+  }
+
+  /** Host-side manual pause (e.g. voice panel Pause button): matches spoken 暂停
+   *  — switches ACTIVE -> PAUSED with disconnect directive, keeps cursor, no DSL. */
+  pause(reason: VoicePauseReason = 'manual'): VoiceProtocolEvent | null {
+    if (this.state !== 'ACTIVE') return null;
+    this.state = 'PAUSED';
+    this.pauseReason = reason;
+    this.lastActivityAt = null;
+    this.utteranceSeq++;
+    return {
+      schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
+      commitState: 'COMMITTED', kind: 'STATE', intents: [{ type: 'PAUSE' }],
+      state: this.state, connectionAction: 'disconnect', pauseReason: reason,
+      cursor: clone(this.cursor),
+    };
+  }
+
+  /** Host-side manual cursor navigation (unified cursor): moves the engine
+   *  cursor to a clicked board cell without altering chart data, pushing
+   *  undo history, or emitting DSL. Clears active exception-list and
+   *  one-utterance pending contexts so subsequent dictation starts cleanly
+   *  at the new location. */
+  setCursor(input: SetVoiceCursorInput): VoiceCursor {
+    const prev = this.cursor;
+    const prevQuad = Math.floor(prev.fdi / 10);
+    const nextMetric: VoiceMetric = input.metric ?? prev.metric;
+    const nextFdi =
+      input.fdi !== undefined && this.tooth(input.fdi) ? input.fdi : prev.fdi;
+    const nextQuad = Math.floor(nextFdi / 10);
+    const nextSide: VoiceSide =
+      nextMetric === 'KTW'
+        ? 'buccal'
+        : input.side ?? prev.side;
+
+    let nextDirection: VoiceDirection = input.direction ?? prev.direction;
+    if (!input.direction && (nextSide !== prev.side || nextQuad !== prevQuad)) {
+      const stage = VOICE_ROUTE.find(
+        (st) => st.side === nextSide && Math.floor(st.teeth[0] / 10) === nextQuad,
+      );
+      if (stage) nextDirection = stage.direction;
+    }
+
+    let nextSiteIndex: number;
+    if (nextMetric === 'KTW') {
+      nextSiteIndex = 1;
+    } else if (nextMetric === 'MOB') {
+      nextSiteIndex = 0;
+    } else if (nextMetric === 'PI' && nextSide === 'lingual') {
+      nextSiteIndex = 0;
+    } else if (nextMetric === 'FURC') {
+      nextSiteIndex =
+        nextSide === 'lingual' && isUpperMolar(nextFdi) && input.siteIndex === 1 ? 1 : 0;
+    } else if (
+      input.siteIndex !== undefined &&
+      Number.isInteger(input.siteIndex) &&
+      input.siteIndex >= 0 &&
+      input.siteIndex <= 2
+    ) {
+      nextSiteIndex = input.siteIndex;
+    } else {
+      nextSiteIndex = siteOrder(nextDirection)[0];
+    }
+
+    this.cursor = {
+      fdi: nextFdi,
+      side: nextSide,
+      siteIndex: nextSiteIndex,
+      metric: nextMetric,
+      direction: nextDirection,
+    };
+
+    // Clear exception-list and pending cross-utterance contexts so old
+    // utterance fragments never hijack dictation from the manually chosen cell.
+    this.listMetric = undefined;
+    this.listPolarity = true;
+    this.lastListFdi = undefined;
+    this.lastListSide = undefined;
+    this.lastListSiteIndex = undefined;
+    this.pendingCorrection = undefined;
+    this.pendingQuadrant = undefined;
+    this.pendingToothList = [];
+    this.pendingPlanTail = false;
+    this.pendingRangeFill = undefined;
+    this.pendingAllDefault = undefined;
+    this.pendingDegreeTeeth = undefined;
+    this.collectingListTeeth = false;
+    this.pendingListTeeth = [];
+    this.queryFdi = undefined;
+    this.querySide = undefined;
+    this.queryMetric = undefined;
+    this.lastRun = undefined;
+    this.justWrapped = false;
+
+    for (let guard = 0; guard < 40 && this.skippable(this.cursor.fdi, this.cursor.metric); guard++) {
+      this.advance();
+    }
+    return clone(this.cursor);
+  }
+
+  /** Apply one undo or redo transaction without emitting DSL (Decision 4A). */
+  private applyHistoryStep(isUndo: boolean, label: string, now: number): boolean {
+    const from = isUndo ? this.undoStack : this.redoStack;
+    const to = isUndo ? this.redoStack : this.undoStack;
+    const tx = from.pop();
+    if (!tx) return false;
+    to.push({
+      chart: clone(this.chart),
+      cursor: clone(this.cursor),
+      label,
+      lastWrites: clone(this.lastWrites),
+      lastCommitWrites: clone(this.lastCommitWrites),
+      listMetric: this.listMetric,
+      lastListFdi: this.lastListFdi,
+      lastListSide: this.lastListSide,
+      lastListSiteIndex: this.lastListSiteIndex,
+      dslText: tx.dslText,
+      patches: tx.patches ? clone(tx.patches) : undefined,
+    });
+    this.chart = tx.chart;
+    this.cursor = tx.cursor;
+    this.lastWrites = clone(tx.lastWrites);
+    this.lastCommitWrites = clone(tx.lastCommitWrites);
+    this.listMetric = tx.listMetric;
+    this.lastListFdi = tx.lastListFdi;
+    this.lastListSide = tx.lastListSide;
+    this.lastListSiteIndex = tx.lastListSiteIndex;
+    this.auditLog.push({
+      utteranceId: this.utteranceSeq,
+      timestamp: now,
+      kind: isUndo ? 'undo' : 'redo',
+      dslSource: 'voice',
+      dslVersion: DSL_MAJOR_VERSION,
+      dslText: '',
+      patchCount: tx.patches?.length ?? 0,
+      affectedTeeth: [],
+      extensionsUsed: [],
+    });
+    return true;
+  }
+
+  /** Host-side undo (e.g. voice panel Undo button): allowed while ACTIVE or
+   *  PAUSED, preserves session state, returns null when STANDBY or stack empty. */
+  undo(now: number = Date.now()): VoiceProtocolEvent | null {
+    if (this.state === 'STANDBY' || this.undoStack.length === 0) return null;
+    this.utteranceSeq++;
+    const applied = this.applyHistoryStep(true, '撤销', now);
+    if (!applied) return null;
+    return {
+      schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq, revision: 1,
+      commitState: 'COMMITTED', kind: 'ROLLBACK', intents: [{ type: 'UNDO' }],
+      state: this.state, connectionAction: 'none',
+      pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+      cursor: clone(this.cursor),
+    };
+  }
+
+  /** Read-only copy of writes committed by the most recent data-writing utterance. */
+  get lastCommittedWrites(): readonly VoiceDslSiteWrite[] {
+    return this.lastCommitWrites.map((w) => ({ ...w }));
   }
 
   /** Auto-pause now (native audio-thread timer fired): same path as a
@@ -1319,6 +1497,7 @@ export class VoiceSessionEngine {
     this.redoStack = [];
     this.auditLog = [];
     this.lastWrites = [];
+    this.lastCommitWrites = [];
     this.pendingCorrection = undefined;
     this.pendingQuadrant = undefined;
     this.pendingToothList = [];
@@ -1432,6 +1611,9 @@ export class VoiceSessionEngine {
     if (recordedWrites?.length) {
       for (const w of recordedWrites) {
         this.lastWrites.push({ fdi: w.fdi, side: w.side, siteIndex: w.siteIndex, metric: w.metric });
+      }
+      if (collector) {
+        for (const w of recordedWrites) collector.writes.push({ ...w });
       }
     }
     if (collector) {
@@ -1945,6 +2127,7 @@ export class VoiceSessionEngine {
     ghost.pauseReason = this.pauseReason;
     ghost.lastActivityAt = this.lastActivityAt;
     ghost.lastWrites = clone(this.lastWrites);
+    ghost.lastCommitWrites = clone(this.lastCommitWrites);
     ghost.pendingCorrection = this.pendingCorrection ? clone(this.pendingCorrection) : undefined;
     ghost.pendingQuadrant = this.pendingQuadrant;
     ghost.pendingToothList = [...this.pendingToothList];
@@ -1998,17 +2181,32 @@ export class VoiceSessionEngine {
     };
   }
 
-  /** Replay several pending segment previews in order on committed state. */
-  previewPartials(texts: string[]): ChartData {
-    if (this.state !== 'ACTIVE' || !texts.length) return clone(this.chart);
+  /** Replay several pending segment previews in order on committed state, returning chart + cursor + last write. */
+  previewPartialsWithCursor(texts: string[]): VoicePreviewResult {
+    if (this.state !== 'ACTIVE' || !texts.length) {
+      return { chart: clone(this.chart), cursor: clone(this.cursor) };
+    }
     const ghost = this.createGhostEngine();
+    const prevCommitLen = ghost.lastWrites.length;
     for (const text of texts) {
       if (/^[1-4][1-8](?:录|错|改|不|应|号|颊|舌|腭)?$/.test(normalizeVoiceText(text))) continue;
       const previewIntents = parseVoiceUtterance(text, ghost.parseContext());
       if (this.isControlOnlyPreview(previewIntents)) continue;
       ghost.feedFinal(text);
     }
-    return ghost.chart;
+    const lastWrite = ghost.lastWrites.length > prevCommitLen
+      ? ghost.lastCommitWrites[ghost.lastCommitWrites.length - 1]
+      : undefined;
+    return {
+      chart: ghost.chart,
+      cursor: clone(ghost.cursor),
+      ...(lastWrite ? { lastWrite: { ...lastWrite } } : {}),
+    };
+  }
+
+  /** Replay several pending segment previews in order on committed state. */
+  previewPartials(texts: string[]): ChartData {
+    return this.previewPartialsWithCursor(texts).chart;
   }
 
   private parseContext() {
@@ -2124,42 +2322,7 @@ export class VoiceSessionEngine {
     }
     if (isUndoRedo) {
       const undo = intents.some((i) => i.type === 'UNDO');
-      const from = undo ? this.undoStack : this.redoStack;
-      const to = undo ? this.redoStack : this.undoStack;
-      const tx = from.pop();
-      if (tx) {
-        to.push({
-          chart: clone(this.chart),
-          cursor: clone(this.cursor),
-          label: text,
-          lastWrites: clone(this.lastWrites),
-          listMetric: this.listMetric,
-          lastListFdi: this.lastListFdi,
-          lastListSide: this.lastListSide,
-          lastListSiteIndex: this.lastListSiteIndex,
-          dslText: tx.dslText,
-          patches: tx.patches ? clone(tx.patches) : undefined,
-        });
-        this.chart = tx.chart;
-        this.cursor = tx.cursor;
-        this.lastWrites = clone(tx.lastWrites);
-        this.listMetric = tx.listMetric;
-        this.lastListFdi = tx.lastListFdi;
-        this.lastListSide = tx.lastListSide;
-        this.lastListSiteIndex = tx.lastListSiteIndex;
-        // Decision 4A: undo/redo are host transaction operations; no DSL emitted.
-        this.auditLog.push({
-          utteranceId: this.utteranceSeq,
-          timestamp: now,
-          kind: undo ? 'undo' : 'redo',
-          dslSource: 'voice',
-          dslVersion: DSL_MAJOR_VERSION,
-          dslText: '',
-          patchCount: tx.patches?.length ?? 0,
-          affectedTeeth: [],
-          extensionsUsed: [],
-        });
-      }
+      this.applyHistoryStep(undo, text, now);
       kind = 'ROLLBACK';
     } else {
       const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'FILL_RANGE', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_LIST_TEETH', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT'].includes(i.type));
@@ -2167,6 +2330,7 @@ export class VoiceSessionEngine {
         chart: clone(this.chart),
         cursor: clone(this.cursor),
         lastWrites: clone(this.lastWrites),
+        lastCommitWrites: clone(this.lastCommitWrites),
         listMetric: this.listMetric,
         listPolarity: this.listPolarity,
         lastListFdi: this.lastListFdi,
@@ -2182,7 +2346,7 @@ export class VoiceSessionEngine {
         queryMetric: this.queryMetric,
       } : null;
       const collector: UtteranceDslCollector | null = writes
-        ? { lines: [], patches: [], affectedTeeth: new Set<number>(), diagnostics: [], failed: false }
+        ? { lines: [], patches: [], writes: [], affectedTeeth: new Set<number>(), diagnostics: [], failed: false }
         : null;
       this.activeDslCollector = collector;
       try {
@@ -2209,6 +2373,7 @@ export class VoiceSessionEngine {
           this.chart = preSnapshot.chart;
           this.cursor = preSnapshot.cursor;
           this.lastWrites = preSnapshot.lastWrites;
+          this.lastCommitWrites = preSnapshot.lastCommitWrites;
           this.listMetric = preSnapshot.listMetric;
           this.listPolarity = preSnapshot.listPolarity;
           this.lastListFdi = preSnapshot.lastListFdi;
@@ -2238,11 +2403,15 @@ export class VoiceSessionEngine {
             diagnostics: collector.diagnostics,
           });
         } else {
+          if (collector.writes.length) {
+            this.lastCommitWrites = collector.writes.map((w) => ({ ...w }));
+          }
           this.undoStack.push({
             chart: preSnapshot.chart,
             cursor: preSnapshot.cursor,
             label: text,
             lastWrites: preSnapshot.lastWrites,
+            lastCommitWrites: preSnapshot.lastCommitWrites,
             listMetric: preSnapshot.listMetric,
             lastListFdi: preSnapshot.lastListFdi,
             lastListSide: preSnapshot.lastListSide,

@@ -216,6 +216,17 @@ export type {
   PerioTryRecognizeResult,
 } from './templates/templateTypes';
 export {
+  findCursorElement,
+  findCursorRowFallback,
+  isSameCursorTarget,
+  resolveCursorTargetFromElement,
+} from './cursorHighlight';
+export type {
+  CursorTarget,
+  PerioCursorPosition,
+  PerioCursorRowKind,
+} from './cursorHighlight';
+export {
   VOICE_ACTIVITY_RMS_THRESHOLD,
   VOICE_AUTO_PAUSE_MS,
   VOICE_HOMOPHONES,
@@ -233,6 +244,7 @@ export {
   parseVoiceUtterance,
 } from './voice';
 export type {
+  SetVoiceCursorInput,
   VoiceCommitState,
   VoiceConnectionAction,
   VoiceCursor,
@@ -240,10 +252,16 @@ export type {
   VoiceIntent,
   VoiceMetric,
   VoicePauseReason,
+  VoicePreviewResult,
   VoiceProtocolEvent,
   VoiceSessionState,
   VoiceSide,
 } from './voice';
+export {
+  boardCursorToVoiceCursorPatch,
+  resolveDisplayedVoiceCursor,
+  voiceCursorToBoardCursor,
+} from './voiceCursor';
 export {
   applyVoiceOpsViaDsl,
   compileVoiceOpsToDsl,

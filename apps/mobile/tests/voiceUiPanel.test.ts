@@ -1,0 +1,292 @@
+import { describe, expect, it } from 'vitest';
+import { createDefaultChartData, type VoiceCursor } from '@kqstone/perio-chart';
+import { computeMobileLayout } from '../src/voice/layoutMode';
+import {
+  deriveVoicePanelViewModel,
+  deriveVoiceSiteCards,
+  extractCalibrationDiff,
+  formatLastCommitSummary,
+  formatSessionElapsed,
+} from '../src/voice/voicePanelModel';
+import {
+  WAVEFORM_SAMPLE_COUNT,
+  buildWaveformSvgGeometry,
+  createWaveformBuffer,
+  decayWaveformBuffer,
+  pushWaveformSample,
+} from '../src/voice/waveform';
+
+describe('computeMobileLayout', () => {
+  it('detects landscape tablet, portrait phone, and compact landscape phone accurately', () => {
+    expect(computeMobileLayout(1280, 800)).toEqual({
+      isLandscape: true,
+      isCompactHeight: false,
+      showLandscapeRowLabels: true,
+    });
+    expect(computeMobileLayout(412, 915)).toEqual({
+      isLandscape: false,
+      isCompactHeight: false,
+      showLandscapeRowLabels: false,
+    });
+    expect(computeMobileLayout(844, 390)).toEqual({
+      isLandscape: true,
+      isCompactHeight: true,
+      showLandscapeRowLabels: true,
+    });
+    expect(computeMobileLayout(640, 480)).toEqual({
+      isLandscape: true,
+      isCompactHeight: true,
+      showLandscapeRowLabels: false,
+    });
+    expect(computeMobileLayout(800, 800).isLandscape).toBe(false);
+  });
+});
+
+describe('waveform pure transforms', () => {
+  it('clamps, sanitizes NaN, shifts ring buffer, and decays silence', () => {
+    const buf = createWaveformBuffer();
+    expect(buf).toHaveLength(WAVEFORM_SAMPLE_COUNT);
+    expect(buf.every((v) => v === 0)).toBe(true);
+
+    pushWaveformSample(buf, 0.72, 0.04);
+    expect(buf[buf.length - 1]).toBeCloseTo(0.72, 2);
+
+    pushWaveformSample(buf, Number.NaN, -1);
+    expect(buf[buf.length - 1]).toBe(0);
+    expect(buf[buf.length - 2]).toBeCloseTo(0.72, 2);
+
+    pushWaveformSample(buf, 2.5, 1.5);
+    expect(buf[buf.length - 1]).toBe(1);
+
+    decayWaveformBuffer(buf, 0.5);
+    expect(buf[buf.length - 1]).toBeCloseTo(0.5, 2);
+  });
+
+  it('produces distinct geometry across active, tts, paused, and standby modes', () => {
+    const buf = createWaveformBuffer(24);
+    pushWaveformSample(buf, 0.9, 0.1);
+    pushWaveformSample(buf, 0.4, 0.05);
+    pushWaveformSample(buf, 0.85, 0.09);
+
+    const active = buildWaveformSvgGeometry(buf, { width: 240, height: 40, mode: 'active', phase: 0.4 });
+    const silentActive = buildWaveformSvgGeometry(createWaveformBuffer(24), {
+      width: 240,
+      height: 40,
+      mode: 'active',
+      phase: 0.4,
+    });
+    expect(active.dashed).toBe(false);
+    expect(active.areaPath.length).toBeGreaterThan(0);
+    expect(active.linePath).not.toBe(silentActive.linePath);
+
+    const paused = buildWaveformSvgGeometry(buf, { width: 240, height: 40, mode: 'paused' });
+    expect(paused.dashed).toBe(true);
+    expect(paused.areaPath).toBe('');
+    expect(paused.linePath).toBe('M6,20 L234,20');
+
+    const tts = buildWaveformSvgGeometry(buf, { width: 240, height: 40, mode: 'tts', phase: 1.2 });
+    expect(tts.dashed).toBe(false);
+    expect(tts.areaPath.length).toBeGreaterThan(0);
+
+    const standby = buildWaveformSvgGeometry(buf, { width: 240, height: 40, mode: 'standby', phase: 0.5 });
+    expect(standby.dashed).toBe(false);
+    expect(standby.areaPath).toBe('');
+  });
+});
+
+describe('voicePanelModel pure derivations', () => {
+  it('derives all session states: active(cloud/local/tts), paused(manual/auto/bg), standby', () => {
+    const chart = createDefaultChartData();
+    const cursor: VoiceCursor = {
+      fdi: 26,
+      metric: 'PD',
+      side: 'buccal',
+      siteIndex: 2,
+      direction: 'mesialToDistal',
+    };
+    const base = {
+      convState: 'active' as const,
+      asrMode: 'cloud' as const,
+      wakeWatchAvailable: true,
+      ttsSpeaking: false,
+      elapsedSec: 84,
+      cursor,
+      committedChart: chart,
+      previewChart: null,
+      rawTranscript: '左上六颊侧五四六',
+      calibratedTranscript: '左上六颊侧五四六',
+      isPartialTranscript: true,
+      lastCommitSummary: null,
+      recentCommits: [],
+      canUndo: true,
+    };
+
+    const cloud = deriveVoicePanelViewModel(base);
+    expect(cloud.theme).toBe('active');
+    expect(cloud.channelLabel).toBe('云端');
+    expect(cloud.channelTone).toBe('cloud');
+    expect(cloud.elapsedText).toBe('01:24');
+    expect(cloud.primaryAction).toBe('pause');
+    expect(cloud.tooth?.zhName).toBe('左上 6');
+    expect(cloud.tooth?.directionLabel).toBe('近→远');
+
+    const local = deriveVoicePanelViewModel({ ...base, asrMode: 'local' });
+    expect(local.channelLabel).toBe('本地');
+    expect(local.channelTone).toBe('local');
+    expect(local.railStatusTone).toBe('local');
+
+    const tts = deriveVoicePanelViewModel({ ...base, ttsSpeaking: true, ttsText: '转至左上六，颊侧' });
+    expect(tts.theme).toBe('tts');
+    expect(tts.waveformMode).toBe('tts');
+    expect(tts.showTtsStrip).toBe(true);
+    expect(tts.ttsStripText).toBe('转至左上六，颊侧');
+
+    const pausedManual = deriveVoicePanelViewModel({
+      ...base,
+      convState: 'paused',
+      pauseReason: 'manual',
+    });
+    expect(pausedManual.theme).toBe('paused');
+    expect(pausedManual.waveformMode).toBe('paused');
+    expect(pausedManual.stateTitle).toBe('已暂停');
+    expect(pausedManual.primaryAction).toBe('resume');
+    expect(pausedManual.showEndButton).toBe(true);
+    expect(pausedManual.tooth?.muted).toBe(true);
+
+    const pausedAuto = deriveVoicePanelViewModel({
+      ...base,
+      convState: 'paused',
+      pauseReason: 'auto',
+    });
+    expect(pausedAuto.stateTitle).toBe('已自动暂停');
+    expect(pausedAuto.channelLabel).toBe('云端已断');
+
+    const pausedBg = deriveVoicePanelViewModel({
+      ...base,
+      convState: 'paused',
+      pauseReason: 'bg',
+    });
+    expect(pausedBg.stateTitle).toContain('切后台');
+
+    const standby = deriveVoicePanelViewModel({
+      ...base,
+      convState: 'standby',
+      wakeWatchAvailable: false,
+      cursor: null,
+    });
+    expect(standby.theme).toBe('standby');
+    expect(standby.waveformMode).toBe('standby');
+    expect(standby.channelLabel).toBe('云端未连');
+    expect(standby.standbyHint).toContain('唤醒词不可用');
+  });
+
+  it('orders sites by quadrant, marks draft/committed/current/empty, and reuses PD severity scale', () => {
+    const committed = createDefaultChartData();
+    committed['26'].probing_depth_buccal = [4, null, null];
+    committed['26'].bleeding_buccal = [true, false, false];
+    const preview = JSON.parse(JSON.stringify(committed)) as typeof committed;
+    preview['26'].probing_depth_buccal = [4, 5, 6];
+
+    const leftCards = deriveVoiceSiteCards(
+      { fdi: 26, metric: 'PD', side: 'buccal', siteIndex: 2, direction: 'mesialToDistal' },
+      committed,
+      preview,
+    );
+    expect(leftCards.map((c) => c.siteIndex)).toEqual([0, 1, 2]);
+    expect(leftCards[0]).toMatchObject({ valueText: '4', status: 'committed', severity: 'warning' });
+    expect(leftCards[1]).toMatchObject({ valueText: '5', status: 'draft', severity: 'light' });
+    expect(leftCards[2]).toMatchObject({ valueText: '6', status: 'current', severity: 'deep' });
+
+    // Right quadrant displays distal -> mid -> mesial (2, 1, 0)
+    const rightCards = deriveVoiceSiteCards(
+      { fdi: 16, metric: 'PD', side: 'buccal', siteIndex: 2, direction: 'distalToMesial' },
+      committed,
+      null,
+    );
+    expect(rightCards.map((c) => c.siteIndex)).toEqual([2, 1, 0]);
+    expect(rightCards[0].status).toBe('current');
+    expect(rightCards[1]).toMatchObject({ valueText: '—', status: 'empty' });
+  });
+
+  it('preserves empty !== negative/0 invariant for BOP/SUP/PI and supports single/dual-cell metrics', () => {
+    const chart = createDefaultChartData();
+    const bopNull = deriveVoiceSiteCards(
+      { fdi: 26, metric: 'BOP', side: 'buccal', siteIndex: 0, direction: 'mesialToDistal' },
+      chart,
+      null,
+    );
+    expect(bopNull.map((c) => c.valueText)).toEqual(['—', '—', '—']);
+
+    chart['26'].bleeding_buccal = [true, false, false];
+    const bopSet = deriveVoiceSiteCards(
+      { fdi: 26, metric: 'BOP', side: 'buccal', siteIndex: 1, direction: 'mesialToDistal' },
+      chart,
+      null,
+    );
+    expect(bopSet.map((c) => c.valueText)).toEqual(['+', '−', '−']);
+
+    const ktwCards = deriveVoiceSiteCards(
+      { fdi: 26, metric: 'KTW', side: 'buccal', siteIndex: 1, direction: 'mesialToDistal' },
+      chart,
+      null,
+    );
+    expect(ktwCards).toHaveLength(1);
+    expect(ktwCards[0].valueText).toBe('—');
+
+    const mobCards = deriveVoiceSiteCards(
+      { fdi: 26, metric: 'MOB', side: 'buccal', siteIndex: 0, direction: 'mesialToDistal' },
+      chart,
+      null,
+    );
+    expect(mobCards).toHaveLength(1);
+
+    const upperPalatalFurc = deriveVoiceSiteCards(
+      { fdi: 16, metric: 'FURC', side: 'lingual', siteIndex: 0, direction: 'mesialToDistal' },
+      chart,
+      null,
+    );
+    expect(upperPalatalFurc).toHaveLength(2);
+    expect(upperPalatalFurc.map((c) => c.siteIndex)).toEqual([1, 0]);
+
+    const premolarFurc = deriveVoiceSiteCards(
+      { fdi: 15, metric: 'FURC', side: 'buccal', siteIndex: 0, direction: 'distalToMesial' },
+      chart,
+      null,
+    );
+    expect(premolarFurc).toHaveLength(1);
+    expect(premolarFurc[0].statusLabel).toBe('不适用');
+  });
+
+  it('extracts genuine calibration diffs only and formats real last committed summary', () => {
+    expect(extractCalibrationDiff('左上六颊侧五四六', '左上六颊侧五四六')).toEqual([]);
+    expect(extractCalibrationDiff('左上六夹侧五四六', '左上六颊侧五四六')).toEqual([
+      { from: '夹', to: '颊' },
+    ]);
+    expect(formatSessionElapsed(125)).toBe('02:05');
+
+    const chart = createDefaultChartData();
+    expect(formatLastCommitSummary([], chart)).toBeNull();
+    chart['25'].probing_depth_buccal = [3, 2, 3];
+    expect(
+      formatLastCommitSummary(
+        [{ fdi: 25, side: 'buccal', siteIndex: 2, metric: 'PD', value: 3 }],
+        chart,
+      ),
+    ).toEqual({
+      label: '25 颊侧 PD',
+      valuesText: '3 · 2 · 3',
+    });
+
+    // Upper-right molar palatal FURC follows display order (distal -> mesial: 1, 0)
+    chart['16'].furcation_lingual = [1, 2];
+    expect(
+      formatLastCommitSummary(
+        [{ fdi: 16, side: 'lingual', siteIndex: 0, metric: 'FURC', value: 1 }],
+        chart,
+      ),
+    ).toEqual({
+      label: '16 腭侧 FURC',
+      valuesText: 'II · I',
+    });
+  });
+});

@@ -4,6 +4,8 @@ import { getArchRowSpecs, type ArchRowSpec } from './boardRows';
 import {
   computeCursorColumnSpan,
   cursorOutlineCacheKey,
+  findCursorElement,
+  findCursorRowFallback,
   hideCursorOutline,
   measureArchColumn,
   paintCursorOutline,
@@ -12,6 +14,8 @@ import {
   shouldClearCursorOnFocusOut,
   type CursorBoxRect,
   type CursorColumnSpan,
+  type CursorTarget,
+  type PerioCursorPosition,
 } from './cursorHighlight';
 import { CursorOutlineOverlay } from './CursorOutline';
 import { TouchKeypadProvider } from './TouchKeypad';
@@ -262,10 +266,15 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
 
   // Selected-tooth indicator (history / single-tooth compare): same
   // frame + outer-shadow overlay as the entry cursor, column only.
+  // Never painted on editable boards (single-cursor invariant).
   useEffect(() => {
     const archEl = archRef.current;
     if (!archEl) return undefined;
     const overlay = archEl.querySelector<HTMLElement>('[data-selected-outline="true"]');
+    if (cursorEnabled) {
+      hideCursorOutline(overlay);
+      return undefined;
+    }
     const fdiCell = archEl.querySelector<HTMLElement>(
       `.perio-arch-row[data-row-kind="fdi"] .perio-tooth-cell[data-fdi="${selectedTooth}"]`,
     );
@@ -289,7 +298,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
       hideCursorOutline(overlay);
       fdiCell?.classList.remove('perio-cursor-active-fdi');
     };
-  }, [selectedTooth, rows, hideRowLabels]);
+  }, [cursorEnabled, selectedTooth, rows, hideRowLabels]);
 
   return (
     <div ref={archRef} className="perio-arch-block" data-arch={isUpper ? 'upper' : 'lower'} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -368,7 +377,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
         </div>
       ))}
       {cursorEnabled && <CursorOutlineOverlay dataAttr="data-cursor-outline" />}
-      {selectedTooth != null && <CursorOutlineOverlay dataAttr="data-selected-outline" />}
+      {selectedTooth != null && !cursorEnabled && <CursorOutlineOverlay dataAttr="data-selected-outline" />}
     </div>
   );
 });
@@ -404,10 +413,21 @@ export const PerioChartBoard: React.FC<{
   chartOnly?: boolean;
   /** Restrict the board to these FDI teeth (e.g. one tooth for compare). */
   teeth?: readonly number[];
-  /** Highlighted tooth column (chart-only selection). */
+  /** Highlighted tooth column (chart-only selection). Ignored on editable boards to preserve single-cursor invariant. */
   selectedTooth?: number | null;
   /** Click on any tooth cell (chart-only selection). */
   onToothSelect?: (fdi: number) => void;
+  /**
+   * Optional controlled cursor position (e.g. voice dictation session).
+   * Rendered through the same cross-outline overlay as manual entry so the
+   * board never shows two vertical cursors.
+   */
+  externalCursor?: PerioCursorPosition | null;
+  /**
+   * Fired when the user manually moves the cursor to a cell (focus / touch keypad).
+   * Not fired for programmatic updates driven by `externalCursor`.
+   */
+  onManualCursorChange?: (target: CursorTarget) => void;
   uncertainByTooth?: ReturnType<typeof groupUncertainByTooth>;
   /**
    * Custom entry progression habit (scope, quadrant order, snake/same-dir,
@@ -419,7 +439,7 @@ export const PerioChartBoard: React.FC<{
   /** Override individual UI strings. */
   messages?: Partial<PerioMessages>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, entryOrder, chartOnly = false, teeth, selectedTooth, onToothSelect, uncertainByTooth = {}, onToothChange }) => {
+}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, entryOrder, chartOnly = false, teeth, selectedTooth, onToothSelect, externalCursor = null, onManualCursorChange, uncertainByTooth = {}, onToothChange }) => {
   const outer = usePerioI18n();
   const items = normalizeVisibleItems(visibleItems);
   const only = teeth ? new Set(teeth) : null;
@@ -432,6 +452,17 @@ export const PerioChartBoard: React.FC<{
   const showLower = lowerRight.length + lowerLeft.length > 0;
   const cursorEnabled = !readOnly && !chartOnly;
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const touchKeypadCloseRef = useRef<(() => void) | null>(null);
+  const suppressingExternalRef = useRef(false);
+  const externalCursorRef = useRef<PerioCursorPosition | null>(externalCursor);
+  const onManualCursorChangeRef = useRef(onManualCursorChange);
+  const lastManualKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    externalCursorRef.current = externalCursor;
+  }, [externalCursor]);
+  useEffect(() => {
+    onManualCursorChangeRef.current = onManualCursorChange;
+  }, [onManualCursorChange]);
   const cursorStateRef = useRef<{
     activeEl: HTMLElement | null;
     activeRowEl: HTMLElement | null;
@@ -478,9 +509,10 @@ export const PerioChartBoard: React.FC<{
     st.rowKey = null;
     st.span = null;
     st.outlineKey = null;
+    lastManualKeyRef.current = null;
   }, []);
 
-  const applyCursor = useCallback((el: Element | null, forceMeasure = false) => {
+  const applyCursor = useCallback((el: Element | null, forceMeasure = false, fromExternal = false) => {
     const boardEl = boardRef.current;
     if (!cursorEnabled || !boardEl) {
       clearCursor();
@@ -493,6 +525,13 @@ export const PerioChartBoard: React.FC<{
     }
 
     const st = cursorStateRef.current;
+    const manualKey = `${target.fdi}|${target.rowKey}|${target.siteIndex ?? ''}`;
+    if (!fromExternal && manualKey !== lastManualKeyRef.current) {
+      lastManualKeyRef.current = manualKey;
+      onManualCursorChangeRef.current?.(target);
+    } else if (fromExternal) {
+      lastManualKeyRef.current = manualKey;
+    }
     if (!forceMeasure && st.activeEl === el) return;
 
     const rowEl = el.closest<HTMLElement>('.perio-arch-row[data-row-key]');
@@ -586,19 +625,144 @@ export const PerioChartBoard: React.FC<{
     st.outlineKey = nextOutlineKey;
   }, [clearCursor, cursorEnabled]);
 
+  const applyExternalCursor = useCallback((pos: PerioCursorPosition | null, forceMeasure = false) => {
+    const boardEl = boardRef.current;
+    if (!cursorEnabled || !boardEl) {
+      clearCursor();
+      return;
+    }
+    if (!pos) {
+      const st = cursorStateRef.current;
+      const touchEl = st.touchActiveEl;
+      if (touchEl && touchEl.isConnected && boardEl.contains(touchEl)) {
+        applyCursor(touchEl, forceMeasure, true);
+      } else if (document.activeElement && boardEl.contains(document.activeElement)) {
+        applyCursor(document.activeElement, forceMeasure, true);
+      } else {
+        clearCursor();
+      }
+      return;
+    }
+
+    const el = findCursorElement(boardEl, pos);
+    const st = cursorStateRef.current;
+    if (el) {
+      if (el !== st.activeEl) {
+        suppressingExternalRef.current = true;
+        try {
+          touchKeypadCloseRef.current?.();
+          if (
+            document.activeElement instanceof HTMLElement &&
+            boardEl.contains(document.activeElement) &&
+            document.activeElement !== el
+          ) {
+            document.activeElement.blur();
+          }
+        } finally {
+          suppressingExternalRef.current = false;
+        }
+      }
+      applyCursor(el, forceMeasure, true);
+      return;
+    }
+
+    const fallback = findCursorRowFallback(boardEl, pos);
+    if (!fallback) {
+      clearCursor();
+      return;
+    }
+
+    suppressingExternalRef.current = true;
+    try {
+      touchKeypadCloseRef.current?.();
+      if (document.activeElement instanceof HTMLElement && boardEl.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    } finally {
+      suppressingExternalRef.current = false;
+    }
+    st.activeEl?.classList.remove('perio-cursor-active-cell');
+    st.activeEl = null;
+
+    const { archEl, rowEl } = fallback;
+    const rowKey = rowEl.getAttribute('data-row-key');
+    if (!rowKey) {
+      clearCursor();
+      return;
+    }
+    if (st.activeRowEl !== rowEl) {
+      st.activeRowEl?.classList.remove('perio-cursor-active-row');
+      rowEl.classList.add('perio-cursor-active-row');
+      st.activeRowEl = rowEl;
+    }
+    const fdiRow = archEl.querySelector<HTMLElement>('.perio-arch-row[data-row-kind="fdi"]');
+    const nextFdiEl = fdiRow?.querySelector<HTMLElement>(`.perio-tooth-cell[data-fdi="${pos.fdi}"]`) ?? null;
+    if (st.activeFdiEl !== nextFdiEl) {
+      st.activeFdiEl?.classList.remove('perio-cursor-active-fdi');
+      nextFdiEl?.classList.add('perio-cursor-active-fdi');
+      st.activeFdiEl = nextFdiEl;
+    }
+
+    const archIndex = archEl.getAttribute('data-arch') === 'lower' ? 1 : 0;
+    let metas = st.archMetasCache.get(archEl);
+    if (!metas || forceMeasure) {
+      metas = readArchRowMetas(archEl);
+      st.archMetasCache.set(archEl, metas);
+    }
+    const span = computeCursorColumnSpan(metas, rowKey);
+    const nextOutlineEl = archEl.querySelector<HTMLElement>('[data-cursor-outline="true"]');
+    if (st.activeOutlineEl && st.activeOutlineEl !== nextOutlineEl) {
+      st.activeOutlineEl.classList.remove('is-visible');
+    }
+    st.activeOutlineEl = nextOutlineEl;
+    st.archEl = archEl;
+    st.archIndex = archIndex;
+    st.fdi = pos.fdi;
+    st.rowKey = rowKey;
+    st.span = span;
+    lastManualKeyRef.current = `${pos.fdi}|${rowKey}|${pos.siteIndex ?? ''}`;
+
+    if (!nextOutlineEl || !span) {
+      nextOutlineEl?.classList.remove('is-visible');
+      st.outlineKey = null;
+      return;
+    }
+    const measured = measureArchColumn(archEl, pos.fdi, span.startRowKey, span.endRowKey);
+    if (!measured) {
+      nextOutlineEl.classList.remove('is-visible');
+      st.outlineKey = null;
+      return;
+    }
+    const { colRect, teethEl } = measured;
+    const rowRect: CursorBoxRect = {
+      top: rowEl.offsetTop,
+      left: 0,
+      width: teethEl.offsetLeft + teethEl.offsetWidth,
+      height: rowEl.offsetHeight,
+    };
+    paintCursorOutline(nextOutlineEl, colRect, rowRect, archEl.offsetWidth, archEl.offsetHeight);
+    st.outlineKey = cursorOutlineCacheKey(archIndex, pos.fdi, span, rowKey);
+  }, [applyCursor, clearCursor, cursorEnabled]);
+
   const handleTouchActiveElement = useCallback((el: HTMLElement | null) => {
+    if (suppressingExternalRef.current) return;
     const st = cursorStateRef.current;
     st.touchActiveEl = el;
     if (el) {
       applyCursor(el);
+    } else if (externalCursorRef.current) {
+      applyExternalCursor(externalCursorRef.current, false);
     } else if (document.activeElement && boardRef.current?.contains(document.activeElement)) {
       applyCursor(document.activeElement);
     } else {
       clearCursor();
     }
-  }, [applyCursor, clearCursor]);
+  }, [applyCursor, applyExternalCursor, clearCursor]);
 
   const layoutSig = `${items.join(',')}|${hideToothChart ? 1 : 0}|${invertLingual ? 1 : 0}|${showCalRow ? 1 : 0}|${hideRowLabels ? 1 : 0}|${upperRight.join(',')}|${upperLeft.join(',')}|${lowerRight.join(',')}|${lowerLeft.join(',')}`;
+  const externalCursorKey = externalCursor
+    ? `${externalCursor.fdi}|${externalCursor.row}|${externalCursor.side ?? ''}|${externalCursor.siteIndex ?? ''}`
+    : '';
 
   useEffect(() => {
     const boardEl = boardRef.current;
@@ -611,10 +775,15 @@ export const PerioChartBoard: React.FC<{
       if (e.target instanceof Element) applyCursor(e.target);
     };
     const onFocusOut = (e: FocusEvent) => {
+      if (suppressingExternalRef.current) return;
       if (!shouldClearCursorOnFocusOut(e.relatedTarget, boardEl)) return;
       const touchEl = cursorStateRef.current.touchActiveEl;
       if (touchEl && touchEl.isConnected && boardEl.contains(touchEl)) {
         applyCursor(touchEl);
+        return;
+      }
+      if (externalCursorRef.current) {
+        applyExternalCursor(externalCursorRef.current, false);
         return;
       }
       clearCursor();
@@ -622,11 +791,15 @@ export const PerioChartBoard: React.FC<{
     let raf = 0;
     const onResize = () => {
       const current = cursorStateRef.current.activeEl;
-      if (!current) return;
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        if (current.isConnected) applyCursor(current, true);
-        else clearCursor();
+        if (externalCursorRef.current) {
+          applyExternalCursor(externalCursorRef.current, true);
+        } else if (current && current.isConnected) {
+          applyCursor(current, true);
+        } else {
+          clearCursor();
+        }
       });
     };
 
@@ -634,7 +807,9 @@ export const PerioChartBoard: React.FC<{
     boardEl.addEventListener('focusout', onFocusOut);
     window.addEventListener('resize', onResize);
 
-    if (document.activeElement && boardEl.contains(document.activeElement)) {
+    if (externalCursorRef.current) {
+      applyExternalCursor(externalCursorRef.current, true);
+    } else if (document.activeElement && boardEl.contains(document.activeElement)) {
       applyCursor(document.activeElement, true);
     }
 
@@ -645,7 +820,7 @@ export const PerioChartBoard: React.FC<{
       window.removeEventListener('resize', onResize);
       clearCursor();
     };
-  }, [applyCursor, clearCursor, cursorEnabled]);
+  }, [applyCursor, applyExternalCursor, clearCursor, cursorEnabled]);
 
   useEffect(() => {
     const st = cursorStateRef.current;
@@ -653,6 +828,10 @@ export const PerioChartBoard: React.FC<{
     st.outlineKey = null;
     if (!cursorEnabled) {
       clearCursor();
+      return;
+    }
+    if (externalCursorRef.current) {
+      applyExternalCursor(externalCursorRef.current, true);
       return;
     }
     const candidate = st.activeEl && st.activeEl.isConnected
@@ -665,7 +844,24 @@ export const PerioChartBoard: React.FC<{
     } else {
       clearCursor();
     }
-  }, [applyCursor, clearCursor, cursorEnabled, layoutSig]);
+  }, [applyCursor, applyExternalCursor, clearCursor, cursorEnabled, layoutSig]);
+
+  useEffect(() => {
+    if (!cursorEnabled) return;
+    if (externalCursorRef.current) {
+      applyExternalCursor(externalCursorRef.current, false);
+    } else {
+      const st = cursorStateRef.current;
+      const touchEl = st.touchActiveEl;
+      if (touchEl && touchEl.isConnected && boardRef.current?.contains(touchEl)) {
+        applyCursor(touchEl, false, true);
+      } else if (document.activeElement && boardRef.current?.contains(document.activeElement)) {
+        applyCursor(document.activeElement, false, true);
+      } else {
+        clearCursor();
+      }
+    }
+  }, [applyCursor, applyExternalCursor, clearCursor, cursorEnabled, externalCursorKey]);
 
   return (
   <PerioI18nProvider locale={locale ?? outer.locale} messages={locale || messages ? messages : outer.messages}>
@@ -674,6 +870,7 @@ export const PerioChartBoard: React.FC<{
     key={readOnly ? 'readonly' : 'editable'}
     enabled={!readOnly}
     onActiveElementChange={cursorEnabled ? handleTouchActiveElement : undefined}
+    closeRef={touchKeypadCloseRef}
   >
     <ToothTypePickerHost enabled={!readOnly}>
     <div
@@ -708,7 +905,10 @@ export const PerioChartBoard: React.FC<{
         />
         )}
         {showUpper && showLower && (
-        <div style={{ height: 2, background: '#1677ff', margin: '16px 0', marginLeft: hideRowLabels ? 0 : 80, width: (upperRight.length + upperLeft.length) * TOOTH_COL_WIDTH + (upperLeft.length > 0 ? 1 : 0) }} />
+        <div
+          className={`perio-arch-divider${hideRowLabels ? ' no-labels' : ''}`}
+          style={{ width: (upperRight.length + upperLeft.length) * TOOTH_COL_WIDTH + (upperLeft.length > 0 ? 1 : 0) }}
+        />
         )}
         {showLower && (
         <ArchRow
