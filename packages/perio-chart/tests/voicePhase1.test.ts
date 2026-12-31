@@ -44,9 +44,15 @@ describe('voice L0 dictionary', () => {
     expect(parseVoiceUtterance('牙龈退缩0-1 0')).toContainEqual(
       { type: 'FILL_SEQUENCE', values: [0, -1, 0] });
     expect(extractVoiceNumbers('0-2-1')).toEqual([0, -2, -1]);
-    // -24 is a misheard digit pair, never a PD value: split per site.
+    // -24 is kept as a single out-of-range token and atomically rejected by the strict DSL core.
     expect(parseVoiceUtterance('探诊深度334。-24。535')).toContainEqual(
-      { type: 'FILL_SEQUENCE', values: [3, 3, 4, -2, 4, 5, 3, 5] });
+      { type: 'FILL_SEQUENCE', values: [3, 3, 4, -24, 5, 3, 5] });
+    const eNeg = new VoiceSessionEngine();
+    eNeg.activate();
+    const negEv = eNeg.feedFinal('探诊深度334。-24。535');
+    expect(negEv.commitState).toBe('ROLLED_BACK');
+    expect(negEv.dslDiagnostics?.some((d) => d.code === 'VALUE_OUT_OF_RANGE')).toBe(true);
+    expect(eNeg.chart['18'].probing_depth_buccal).toEqual([null, null, null]);
   });
   it('extracts dictation numbers', () => {
     expect(extractVoiceNumbers('三二三')).toEqual([3, 2, 3]);
@@ -1319,5 +1325,300 @@ describe('orchestrator optimizations (cross-utterance, reverse lists, preview & 
     Object.keys(blank).forEach((k) => { blank[k].probing_depth_buccal = [null, null, null]; });
     e.replaceChart(blank);
     expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+  });
+});
+
+describe('PD/GM two-digit values (10..19, -19..-10), disambiguation, and strict >19 rejection', () => {
+  const startMetric = (metric: 'PD' | 'GM', side: 'buccal' | 'lingual' = 'buccal') => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    const sideZh = side === 'buccal' ? '颊侧' : '舌侧';
+    const metricZh = metric === 'PD' ? '探诊深度' : '牙龈退缩';
+    e.feedFinal(`右上${sideZh}${metricZh}`);
+    return e;
+  };
+
+  it('extracts PD/GM Chinese teens and chained teens without greedy 十 absorption or dropped 负', () => {
+    expect(extractVoiceNumbers('十十二九')).toEqual([10, 12, 9]);
+    expect(extractVoiceNumbers('十二十十一')).toEqual([12, 10, 11]);
+    expect(extractVoiceNumbers('十十十')).toEqual([10, 10, 10]);
+    expect(extractVoiceNumbers('十九十十一')).toEqual([19, 10, 11]);
+    expect(extractVoiceNumbers('十二三四')).toEqual([12, 3, 4]);
+    expect(extractVoiceNumbers('三十二四')).toEqual([3, 12, 4]);
+    expect(extractVoiceNumbers('三四十二')).toEqual([3, 4, 12]);
+    expect(extractVoiceNumbers('三、十、四')).toEqual([3, 10, 4]);
+    expect(extractVoiceNumbers('一二')).toEqual([1, 2]);
+    expect(extractVoiceNumbers('十二')).toEqual([12]);
+    expect(extractVoiceNumbers('负十负十二负九')).toEqual([-10, -12, -9]);
+    expect(extractVoiceNumbers('负十二负十负十一')).toEqual([-12, -10, -11]);
+    expect(extractVoiceNumbers('负十九零十九')).toEqual([-19, 0, 19]);
+    expect(extractVoiceNumbers('十零')).toEqual([10, 0]);
+    expect(extractVoiceNumbers('负零')).toEqual([0]);
+    expect(extractVoiceNumbers('二十')).toEqual([20]);
+    expect(extractVoiceNumbers('二十五')).toEqual([25]);
+    expect(extractVoiceNumbers('负二十')).toEqual([-20]);
+    expect(extractVoiceNumbers('负二十五')).toEqual([-25]);
+    expect(extractVoiceNumbers('负二十零')).toEqual([-20, 0]);
+    expect(extractVoiceNumbers('三个十二')).toEqual([12, 12, 12]);
+    expect(extractVoiceNumbers('3个10')).toEqual([10, 10, 10]);
+    expect(extractVoiceNumbers('2个-12')).toEqual([-12, -12]);
+    expect(extractVoiceNumbers('3个 -10')).toEqual([-10, -10, -10]);
+    // 3+ digit runs are not captured by repeat syntax (never [12, 12, 12, 3]).
+    expect(extractVoiceNumbers('三个123')).toEqual([3, 1, 2, 3]);
+    expect(parseVoiceUtterance('10 12 9，其他都是，零', { metric: 'PD' })).toEqual([
+      { type: 'FILL_SEQUENCE', values: [10, 12, 9] },
+      { type: 'FILL_DEFAULT', value: 0 },
+    ]);
+    expect(parseVoiceUtterance('3 4 5 其他都是 0', { metric: 'PD' })).toEqual([
+      { type: 'FILL_SEQUENCE', values: [3, 4, 5] },
+      { type: 'FILL_DEFAULT', value: 0 },
+    ]);
+  });
+
+  it('parses PD sequential dictation with 10/11/12/19 in Chinese, Arabic, and mixed forms', () => {
+    const cases: Array<[string, [number | null, number | null, number | null]]> = [
+      ['十十二九', [9, 12, 10]],
+      ['十二十十一', [11, 10, 12]],
+      ['十十十', [10, 10, 10]],
+      ['十九十十一', [11, 10, 19]],
+      ['十二三四', [4, 3, 12]],
+      ['三十二四', [4, 12, 3]],
+      ['三四十二', [12, 4, 3]],
+      ['三、十、四', [4, 10, 3]],
+      ['10 12 9', [9, 12, 10]],
+      ['10,12,9', [9, 12, 10]],
+      ['10、12、9', [9, 12, 10]],
+      ['10。12。9。', [9, 12, 10]],
+      ['12 3 4', [4, 3, 12]],
+      ['3 12 4', [4, 12, 3]],
+      ['19 10 11', [11, 10, 19]],
+      ['12三四', [4, 3, 12]],
+      ['3十二4', [4, 12, 3]],
+      ['十12九', [9, 12, 10]],
+      ['三个十二', [12, 12, 12]],
+      ['3个10', [10, 10, 10]],
+    ];
+    for (const [text, expected18] of cases) {
+      const e = startMetric('PD');
+      const ev = e.feedFinal(text);
+      expect(ev.commitState, text).toBe('COMMITTED');
+      expect(e.chart['18'].probing_depth_buccal, text).toEqual(expected18);
+      expect(e.cursor.fdi, text).toBe(17);
+      expect(e.cursor.siteIndex, text).toBe(2);
+    }
+
+    // Single-value utterances advance exactly one site.
+    for (const [text, v] of [['12', 12], ['10', 10], ['19', 19], ['十二', 12], ['十', 10]] as const) {
+      const e = startMetric('PD');
+      e.feedFinal(text);
+      expect(e.chart['18'].probing_depth_buccal, text).toEqual([null, null, v]);
+      expect(e.cursor.fdi, text).toBe(18);
+      expect(e.cursor.siteIndex, text).toBe(1);
+    }
+
+    // 一二 / 1 2 remain two separate sites, while 十二 / 12 remain one site.
+    const eSplit = startMetric('PD');
+    eSplit.feedFinal('一二');
+    expect(eSplit.chart['18'].probing_depth_buccal).toEqual([null, 2, 1]);
+    const eSplitAr = startMetric('PD');
+    eSplitAr.feedFinal('1 2');
+    expect(eSplitAr.chart['18'].probing_depth_buccal).toEqual([null, 2, 1]);
+  });
+
+  it('parses GM sequential dictation with positive and negative two-digit values', () => {
+    const cases: Array<[string, [number | null, number | null, number | null]]> = [
+      ['负十负十二负九', [-9, -12, -10]],
+      ['负十二负十负十一', [-11, -10, -12]],
+      ['负十九零十九', [19, 0, -19]],
+      ['十十二九', [9, 12, 10]],
+      ['-10 -12 -9', [-9, -12, -10]],
+      ['负10 负12 负9', [-9, -12, -10]],
+      ['0 -10 0', [0, -10, 0]],
+      ['0-10-2', [-2, -10, 0]],
+      ['0-1 0', [0, -1, 0]],
+    ];
+    for (const [text, expected18] of cases) {
+      const e = startMetric('GM');
+      const ev = e.feedFinal(text);
+      expect(ev.commitState, text).toBe('COMMITTED');
+      expect(e.chart['18'].recession_buccal, text).toEqual(expected18);
+      expect(e.cursor.fdi, text).toBe(17);
+    }
+
+    const eSingle = startMetric('GM');
+    eSingle.feedFinal('-19');
+    expect(eSingle.chart['18'].recession_buccal).toEqual([null, null, -19]);
+    expect(eSingle.cursor.fdi).toBe(18);
+    expect(eSingle.cursor.siteIndex).toBe(1);
+  });
+
+  it('supports two-digit values in correction sentences, split pending corrections, and self-correction', () => {
+    const prepPd = () => {
+      const e = startMetric('PD');
+      e.feedFinal('三三三'); // 18
+      e.feedFinal('二二二'); // 17, cursor -> 16
+      return e;
+    };
+
+    for (const s of ['17录错了应该是10 12 9', '17录错了应该是十十二九']) {
+      const e = prepPd();
+      e.feedFinal(s);
+      expect(e.chart['17'].probing_depth_buccal, s).toEqual([9, 12, 10]);
+      expect(e.cursor.fdi, s).toBe(16);
+    }
+
+    const ePut = prepPd();
+    ePut.feedFinal('把17改成12 10 9');
+    expect(ePut.chart['17'].probing_depth_buccal).toEqual([9, 10, 12]);
+
+    const eNoTrigger = prepPd();
+    eNoTrigger.feedFinal('17号颊侧10 12 9');
+    expect(eNoTrigger.chart['17'].probing_depth_buccal).toEqual([9, 12, 10]);
+
+    const eLastGrp = prepPd();
+    eLastGrp.feedFinal('刚才录错了应该是十十二九');
+    expect(eLastGrp.chart['17'].probing_depth_buccal).toEqual([9, 12, 10]);
+
+    const eLast = prepPd();
+    eLast.feedFinal('不对是12');
+    expect(eLast.chart['17'].probing_depth_buccal).toEqual([12, 2, 2]);
+
+    const eGm = startMetric('GM');
+    eGm.feedFinal('零零零');
+    eGm.feedFinal('不对是负十二');
+    expect(eGm.chart['18'].recession_buccal).toEqual([-12, 0, 0]);
+
+    // Split pending corrections
+    const eSplit1 = prepPd();
+    eSplit1.feedFinal('17录错了');
+    eSplit1.feedFinal('十十二九');
+    expect(eSplit1.chart['17'].probing_depth_buccal).toEqual([9, 12, 10]);
+    expect(eSplit1.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
+
+    const eSplit2 = prepPd();
+    eSplit2.feedFinal('17录错了');
+    eSplit2.feedFinal('应该是10 12 9');
+    expect(eSplit2.chart['17'].probing_depth_buccal).toEqual([9, 12, 10]);
+
+    // In-utterance self-correction
+    const eSelf = startMetric('PD');
+    eSelf.feedFinal('十十二九不对不对十十一九');
+    expect(eSelf.chart['18'].probing_depth_buccal).toEqual([9, 11, 10]);
+  });
+
+  it('supports two-digit values in PD/GM exception lists without moving cursor or filling defaults', () => {
+    const ePdZh = new VoiceSessionEngine();
+    ePdZh.activate();
+    ePdZh.feedFinal('探诊深度右上六颊侧远中十二中央十近中九');
+    expect(ePdZh.chart['16'].probing_depth_buccal).toEqual([9, 10, 12]);
+    expect(ePdZh.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(ePdZh.cursor.fdi).toBe(18);
+
+    const ePdAr = new VoiceSessionEngine();
+    ePdAr.activate();
+    ePdAr.feedFinal('探诊深度右上六颊侧远中12中央10近中9');
+    expect(ePdAr.chart['16'].probing_depth_buccal).toEqual([9, 10, 12]);
+    expect(ePdAr.chart['11'].probing_depth_buccal).toEqual([null, null, null]);
+    expect(ePdAr.cursor.fdi).toBe(18);
+
+    const eGmZh = new VoiceSessionEngine();
+    eGmZh.activate();
+    eGmZh.feedFinal('牙龈退缩左上五颊侧远中负十二中央负十近中零');
+    expect(eGmZh.chart['25'].recession_buccal).toEqual([0, -10, -12]);
+    expect(eGmZh.chart['11'].recession_buccal).toEqual([null, null, null]);
+
+    const eGmAr = new VoiceSessionEngine();
+    eGmAr.activate();
+    eGmAr.feedFinal('牙龈退缩左上五颊侧远中-12中央-10近中11');
+    expect(eGmAr.chart['25'].recession_buccal).toEqual([11, -10, -12]);
+    expect(eGmAr.chart['11'].recession_buccal).toEqual([null, null, null]);
+  });
+
+  it('applies cursor-aware partitioning strategy for ambiguous unseparated Arabic runs', () => {
+    // remainingSites = 3
+    expect(extractVoiceNumbers('123', { metric: 'PD', remainingSites: 3 })).toEqual([1, 2, 3]);
+    expect(extractVoiceNumbers('104', { metric: 'PD', remainingSites: 3 })).toEqual([1, 0, 4]);
+    expect(extractVoiceNumbers('1234', { metric: 'PD', remainingSites: 3 })).toEqual([12, 3, 4]);
+    expect(extractVoiceNumbers('3124', { metric: 'PD', remainingSites: 3 })).toEqual([3, 12, 4]);
+    expect(extractVoiceNumbers('3412', { metric: 'PD', remainingSites: 3 })).toEqual([3, 4, 12]);
+    expect(extractVoiceNumbers('10129', { metric: 'PD', remainingSites: 3 })).toEqual([10, 12, 9]);
+    expect(extractVoiceNumbers('91012', { metric: 'PD', remainingSites: 3 })).toEqual([9, 10, 12]);
+    expect(extractVoiceNumbers('1012', { metric: 'PD', remainingSites: 3 })).toEqual([10, 1, 2]);
+    expect(extractVoiceNumbers('1123', { metric: 'PD', remainingSites: 3 })).toEqual([11, 2, 3]);
+    expect(extractVoiceNumbers('121011', { metric: 'PD', remainingSites: 3 })).toEqual([12, 10, 11]);
+    expect(extractVoiceNumbers('121314', { metric: 'PD', remainingSites: 3 })).toEqual([1, 2, 1, 3, 1, 4]);
+    expect(extractVoiceNumbers('345632', { metric: 'PD', remainingSites: 3 })).toEqual([3, 4, 5, 6, 3, 2]);
+
+    // remainingSites = 2
+    expect(extractVoiceNumbers('123', { metric: 'PD', remainingSites: 2 })).toEqual([12, 3]);
+    expect(extractVoiceNumbers('312', { metric: 'PD', remainingSites: 2 })).toEqual([3, 12]);
+    expect(extractVoiceNumbers('104', { metric: 'PD', remainingSites: 2 })).toEqual([10, 4]);
+    expect(extractVoiceNumbers('1210', { metric: 'PD', remainingSites: 2 })).toEqual([12, 10]);
+    expect(extractVoiceNumbers('456', { metric: 'PD', remainingSites: 2 })).toEqual([4, 5, 6]);
+
+    // remainingSites = 1
+    expect(extractVoiceNumbers('12', { metric: 'PD', remainingSites: 1 })).toEqual([12]);
+    expect(extractVoiceNumbers('123', { metric: 'PD', remainingSites: 1 })).toEqual([1, 2, 3]);
+  });
+
+  it('strictly rejects out-of-range PD/GM values (>19 / <-19) without writing chart or moving cursor', () => {
+    const pdBad = [
+      '20', '25', '二十', '二十五', '20 4 5', '二十、四、五',
+      '17录错了应该是20 4 5', '探诊深度右上六颊侧远中20', '探诊深度右上六颊侧远中二十',
+    ];
+    for (const s of pdBad) {
+      const e = startMetric('PD');
+      const preCursor = { ...e.cursor };
+      const ev = e.feedFinal(s);
+      expect(ev.commitState, s).toBe('ROLLED_BACK');
+      expect(ev.dslDiagnostics?.some((d) => d.code === 'VALUE_OUT_OF_RANGE'), s).toBe(true);
+      expect(e.chart['18'].probing_depth_buccal, s).toEqual([null, null, null]);
+      expect(e.chart['17'].probing_depth_buccal, s).toEqual([null, null, null]);
+      expect(e.chart['16'].probing_depth_buccal, s).toEqual([null, null, null]);
+      expect(e.cursor, s).toEqual(preCursor);
+    }
+
+    const gmBad = [
+      '20', '二十', '-20', '负20', '负二十', '负二十五',
+      '牙龈退缩左上五颊侧远中负20', '牙龈退缩左上五颊侧远中负二十',
+    ];
+    for (const s of gmBad) {
+      const e = startMetric('GM');
+      const preCursor = { ...e.cursor };
+      const ev = e.feedFinal(s);
+      expect(ev.commitState, s).toBe('ROLLED_BACK');
+      expect(ev.dslDiagnostics?.some((d) => d.code === 'VALUE_OUT_OF_RANGE'), s).toBe(true);
+      expect(e.chart['18'].recession_buccal, s).toEqual([null, null, null]);
+      expect(e.chart['25'].recession_buccal, s).toEqual([null, null, null]);
+      expect(e.cursor, s).toEqual(preCursor);
+    }
+  });
+
+  it('preserves KTW, MOB/FURC, BOP/PI/SUP, FDI tooth refs, and preview capping for two-digit values', () => {
+    const eKtw = new VoiceSessionEngine();
+    eKtw.activate();
+    eKtw.feedFinal('角化龈宽度');
+    eKtw.feedFinal('十二三');
+    expect(eKtw.chart['18'].keratinized_tissue_width).toBe(12);
+    expect(eKtw.chart['17'].keratinized_tissue_width).toBe(3);
+
+    const eBop = new VoiceSessionEngine();
+    eBop.activate();
+    eBop.feedFinal('探诊出血');
+    eBop.feedFinal('101010');
+    expect(eBop.chart['18'].bleeding_buccal).toEqual([true, false, true]);
+    expect(eBop.chart['17'].bleeding_buccal).toEqual([false, true, false]);
+
+    expect(parseVoiceUtterance('17缺失')).toContainEqual(
+      expect.objectContaining({ type: 'MARK_TOOTH_TYPE', fdi: 17, toothType: 'missing' }),
+    );
+    expect(parseVoiceUtterance('17录错了应该是455')).toContainEqual(
+      { type: 'CORRECT_TARGET', fdi: 17, side: undefined, metric: undefined, values: [4, 5, 5] },
+    );
+
+    expect(capPreviewText('三三四四三三四')).toBe('三三四');
+    expect(capPreviewText('十二三四')).toBe('十二三四');
+    expect(capPreviewText('10 12 9')).toBe('10 12 9');
+    expect(capPreviewText('10 12 9 8')).toBe('10 12 9 ');
   });
 });

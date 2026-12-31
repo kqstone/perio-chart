@@ -201,6 +201,13 @@ export function isResumeWord(raw: string): boolean {
 }
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const NONZERO_DIGITS: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+
+export interface ExtractVoiceNumbersOptions {
+  metric?: VoiceMetric;
+  /** Remaining sites on the current tooth (1..3); disambiguates unseparated Arabic runs of length >= 3 in PD/GM. */
+  remainingSites?: number;
+}
 
 /**
  * Shared homophone / contextual corrections, used by both the parser
@@ -268,39 +275,218 @@ export function normalizeVoiceTranscript(raw: string): string {
   return applyVoiceCorrections((raw || '').trim());
 }
 
-/** Extract spoken numbers: 三二三->[3,2,3], 十一->[11], 负二->[-2], 一度->[1]. */
-export function extractVoiceNumbers(text: string): number[] {
-  let t = normalizeVoiceText(text);
-  // Repeat syntax: 三个二 -> 二二二 (sample: 3个2左上5三个2).
-  t = t.replace(/([一二三四五六七八九\d])个(负?[零一二三四五六七八九\d])/g, (_m, n: string, v: string) => {
-    const count = DIGITS[n] ?? Number(n);
-    return count > 0 && count <= 9 ? v.repeat(count) : _m;
-  });
+/**
+ * Parser normalization preserving separators (whitespace/punctuation collapsed to
+ * single spaces) so multi-digit Arabic numbers like "10 12 9" or "10,12,9" and
+ * Chinese values like "三，十二，四" never fuse before tokenization.
+ */
+function normalizeVoiceKeepingSeparators(raw: string): string {
+  let t = (raw || '')
+    // Expand English ASR "Send 13" into separate digit tokens before applyVoiceCorrections.
+    .replace(/send\s*(\d+)/gi, (_m, d: string) => `三 ${[...d].join(' ')}`)
+    // Preserve ASCII negative signs with a leading space boundary.
+    .replace(/[-−](\d)/g, ' 负$1');
+  t = applyVoiceCorrections(t);
+  t = t.replace(/负号/g, '负').replace(/减/g, '负');
+  t = t.replace(/[\s，。,.、；;：:！!？?·…—\-~～]+/g, ' ').trim();
+  // Re-attach 负 to an immediately following separated numeral (e.g. "负 12" / "负，十二").
+  t = t.replace(/负\s+(?=[零〇一二两三四五六七八九十\d])/g, '负');
+  return t;
+}
+
+/** Remaining sites on the current tooth in walking order (1..3). */
+function computeRemainingSites(siteIndex?: number, direction?: VoiceDirection): number {
+  if (siteIndex === undefined || siteIndex < 0 || siteIndex > 2) return 3;
+  const order = direction === 'mesialToDistal' ? [0, 1, 2] : [2, 1, 0];
+  const pos = order.indexOf(siteIndex);
+  return pos >= 0 ? 3 - pos : 3;
+}
+
+/**
+ * Cursor-aware partitioner for unseparated unsigned Arabic runs of length >= 3
+ * in PD/GM dictation, where single values are in 0..19 (PD) or -19..19 (GM).
+ */
+function partitionArabicRunForDepth(
+  digits: string,
+  metric: 'PD' | 'GM',
+  remainingSites: number,
+): number[] {
+  const target = Math.max(1, Math.min(3, Math.round(remainingSites)));
+  const len = digits.length;
+  if (len === target) return [...digits].map(Number);
+
+  if (len > target && len <= 2 * target) {
+    const partitions: number[][] = [];
+    const backtrack = (pos: number, acc: number[]) => {
+      if (pos === len) {
+        if (acc.length === target) partitions.push([...acc]);
+        return;
+      }
+      const leftDigits = len - pos;
+      const leftSlots = target - acc.length;
+      if (leftSlots <= 0 || leftDigits < leftSlots || leftDigits > 2 * leftSlots) return;
+      // Left-to-right greedy ordering: explore 2-digit teen (10..19) first, then 1-digit (0..9).
+      if (
+        leftDigits >= 2 &&
+        digits[pos] === '1' &&
+        Number(digits.slice(pos, pos + 2)) <= PD_MAX
+      ) {
+        acc.push(Number(digits.slice(pos, pos + 2)));
+        backtrack(pos + 2, acc);
+        acc.pop();
+      }
+      acc.push(Number(digits[pos]));
+      backtrack(pos + 1, acc);
+      acc.pop();
+    };
+    backtrack(0, []);
+
+    if (len % 3 !== 0 || target !== 3) {
+      if (partitions.length === 1) return partitions[0];
+      if (partitions.length > 1) {
+        if (metric === 'PD') {
+          let best = partitions[0];
+          let bestZeros = best.filter((v) => v === 0).length;
+          for (let i = 1; i < partitions.length; i++) {
+            const z = partitions[i].filter((v) => v === 0).length;
+            if (z < bestZeros) { best = partitions[i]; bestZeros = z; }
+          }
+          return best;
+        }
+        return partitions[0];
+      }
+      return [...digits].map(Number);
+    }
+
+    if (len === 6 && target === 3) {
+      if (partitions.length === 1 && metric === 'PD' && partitions[0].includes(10)) {
+        return partitions[0];
+      }
+      return [...digits].map(Number);
+    }
+  }
+
+  return [...digits].map(Number);
+}
+
+/**
+ * Extract spoken numbers while preserving separators:
+ * 三二三->[3,2,3], 十十二九->[10,12,9], 10 12 9->[10,12,9],
+ * 负十负十二负九->[-10,-12,-9], 负二->[-2], 一度->[1].
+ */
+export function extractVoiceNumbers(text: string, options?: ExtractVoiceNumbersOptions): number[] {
+  let t = normalizeVoiceKeepingSeparators(text);
+  // Repeat syntax: 三个二 -> 二 二 二, 三个十二 -> 十二 十二 十二, 2个-12 -> 负12 负12 (spaced so teens never fuse).
+  t = t.replace(
+    /([一二三四五六七八九\d])个\s*(负?(?:[二三四五六七八九]?十[一二两三四五六七八九]?|[零〇一二两三四五六七八九]|\d{1,2}(?!\d)))/g,
+    (_m, n: string, v: string) => {
+      const count = DIGITS[n] ?? Number(n);
+      return count > 0 && count <= 9 ? ` ${Array(count).fill(v).join(' ')} ` : _m;
+    },
+  );
   const out: number[] = [];
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i];
-    if (ch === '负' && (DIGITS[t[i + 1]] !== undefined || /\d/.test(t[i + 1] || ''))) {
-      const n = extractVoiceNumbers(t.slice(i + 1, i + 4));
-      if (n.length) { out.push(-n[0]); i += String(Math.abs(n[0])).length; continue; }
+  let rem = options?.remainingSites ?? 3;
+  const isDepthMetric = options?.metric === 'PD' || options?.metric === 'GM';
+  const chunkRe = /负\d+|\d+|(?:负(?=[零〇一二两三四五六七八九十])|[零〇一二两三四五六七八九十])+/g;
+
+  for (const m of t.matchAll(chunkRe)) {
+    const chunk = m[0];
+    const emitted: number[] = [];
+
+    if (/^负?\d+$/.test(chunk)) {
+      const negative = chunk.startsWith('负');
+      const digits = negative ? chunk.slice(1) : chunk;
+      if (digits.length === 1) {
+        const val = Number(digits);
+        emitted.push(negative && val !== 0 ? -val : val);
+      } else if (digits.length === 2) {
+        if (digits[0] === '0') {
+          emitted.push(0, Number(digits[1]));
+        } else {
+          const val = Number(digits);
+          emitted.push(negative ? -val : val);
+        }
+      } else if (negative) {
+        if (isDepthMetric && digits.length === 3 && rem === 2 && digits[0] === '1') {
+          emitted.push(-Number(digits.slice(0, 2)), Number(digits[2]));
+        } else {
+          for (let idx = 0; idx < digits.length; idx++) {
+            const val = Number(digits[idx]);
+            emitted.push(idx === 0 && val !== 0 ? -val : val);
+          }
+        }
+      } else if (isDepthMetric && options?.metric) {
+        emitted.push(...partitionArabicRunForDepth(digits, options.metric as 'PD' | 'GM', rem));
+      } else {
+        for (const d of digits) emitted.push(Number(d));
+      }
+    } else {
+      const compound = chunk.match(/^(负?)([二三四五六七八九])十([一二两三四五六七八九]?)$/);
+      if (compound) {
+        const sign = compound[1] ? -1 : 1;
+        const val = DIGITS[compound[2]] * 10 + (compound[3] ? DIGITS[compound[3]] : 0);
+        emitted.push(sign * val);
+      } else {
+        let sign = 1;
+        for (let i = 0; i < chunk.length; i++) {
+          const ch = chunk[i];
+          if (ch === '负') {
+            sign = -1;
+            continue;
+          }
+          if (ch === '十') {
+            const next = NONZERO_DIGITS[chunk[i + 1]];
+            emitted.push(sign * (10 + (next ?? 0)));
+            if (next !== undefined) i++;
+            sign = 1;
+            continue;
+          }
+          if (ch in DIGITS) {
+            if (
+              sign === -1 &&
+              ch !== '零' &&
+              ch !== '〇' &&
+              ch !== '一' &&
+              chunk[i + 1] === '十'
+            ) {
+              const next = NONZERO_DIGITS[chunk[i + 2]];
+              emitted.push(-(DIGITS[ch] * 10 + (next ?? 0)));
+              i += next !== undefined ? 2 : 1;
+              sign = 1;
+              continue;
+            }
+            const val = DIGITS[ch];
+            emitted.push(sign < 0 && val !== 0 ? -val : val);
+            sign = 1;
+          }
+        }
+      }
     }
-    if (ch === '十') {
-      const prev = out.length && t[i - 1] in DIGITS ? out.pop()! : 1;
-      const next = DIGITS[t[i + 1]];
-      out.push(prev * 10 + (next ?? 0));
-      if (next !== undefined) i++;
-      continue;
-    }
-    if (ch in DIGITS) { out.push(DIGITS[ch]); continue; }
-    if (/\d/.test(ch)) {
-      let j = i; while (j < t.length && /\d/.test(t[j])) j++;
-      const s = t.slice(i, j);
-      // Long digit runs are site-by-site dictation, not one big number.
-      if (s.length >= 3) for (const d of s) out.push(Number(d));
-      else out.push(Number(s));
-      i = j - 1;
+
+    if (emitted.length) {
+      out.push(...emitted);
+      rem = ((rem - emitted.length) % 3 + 3) % 3 || 3;
     }
   }
   return out;
+}
+
+/**
+ * Normalize extracted values according to the effective clinical metric:
+ * - PD / GM keep all two-digit (and illegal >= 20 / <= -20) values intact so
+ *   valid 10..19 / -19..-10 commit and illegal values are rejected atomically.
+ * - KTW keeps 0..15 intact (54 splits to 5, 4).
+ * - BOP / PI / SUP / MOB / FURC and metric-less parses split multi-digit numbers.
+ */
+function normalizeValuesForMetric(values: number[], effectiveMetric?: VoiceMetric): number[] {
+  return values.flatMap((v) => {
+    if (Math.abs(v) <= 9) return [v];
+    if (effectiveMetric === 'PD' || effectiveMetric === 'GM') return [v];
+    if (effectiveMetric === 'KTW' && v >= 0 && v <= 15) return [v];
+    const digits = String(Math.abs(v)).split('').map(Number);
+    if (v < 0 && digits[0] !== 0) digits[0] = -digits[0];
+    return digits;
+  });
 }
 
 const QUADRANT: Record<string, number> = { 右上: 1, 左上: 2, 左下: 3, 右下: 4 };
@@ -361,6 +547,7 @@ export function parseAllToothRefs(t: string): number[] {
   return out;
 }
 const stripToothRefs = (t: string) => t.replace(/(右上|左上|左下|右下)[一二三四五六七八1-8]/g, '');
+const stripToothRefsSpaced = (t: string) => t.replace(/(右上|左上|左下|右下)\s*[一二三四五六七八1-8]/g, ' ');
 
 /**
  * Complex correction sentences (field feedback build.45):
@@ -377,10 +564,12 @@ const stripToothRefs = (t: string) => t.replace(/(右上|左上|左下|右下)[�
  * tooth corrects the last written site (CORRECT_LAST).
  */
 function parseCorrectionSentence(
-  t: string, side: VoiceSide | undefined, metric: VoiceMetric | undefined,
+  t: string, ts: string, side: VoiceSide | undefined, metric: VoiceMetric | undefined,
+  effectiveMetric: VoiceMetric | undefined,
   pendingQuadrant?: number,
 ): VoiceIntent[] | null {
   const trigger = [...t.matchAll(/应该是|改成|改为/g)].pop();
+  const triggerTs = [...ts.matchAll(/应该是|改成|改为/g)].pop();
   const announced = /录错|错了|不对$|要改|需要改|改一下/.test(t);
   const fdiRef = matchFdiDigitRef(t);
   // ASR split 左上的。| 五应该是4: bare tooth digit + pending quadrant.
@@ -393,8 +582,14 @@ function parseCorrectionSentence(
   const modifyPrefix = /修改|把|将/.test(t.slice(0, (fdiRef?.index ?? 0) + 1));
 
   // Values spoken after the correction trigger, tooth digits excluded.
-  const valuesAfterTrigger = trigger
-    ? extractVoiceNumbers(stripToothRefs(t.slice((trigger.index ?? 0) + trigger[0].length)))
+  const valuesAfterTrigger = triggerTs
+    ? normalizeValuesForMetric(
+        extractVoiceNumbers(stripToothRefsSpaced(ts.slice((triggerTs.index ?? 0) + triggerTs[0].length)), {
+          metric: effectiveMetric,
+          remainingSites: 3,
+        }),
+        effectiveMetric,
+      )
     : [];
 
   if (trigger && valuesAfterTrigger.length) {
@@ -407,10 +602,16 @@ function parseCorrectionSentence(
     return [{ type: 'CORRECT_LAST', value: valuesAfterTrigger[valuesAfterTrigger.length - 1] }];
   }
 
-  // Targeted fill without a trigger word: 17号颊侧455 / 修改17舌侧121.
+  // Targeted fill without a trigger word: 17号颊侧455 / 修改17舌侧121 / 17号颊侧10 12 9.
   if (fdiRef && (side || modifyPrefix || t[fdiRef.end] === '号')) {
-    const rest = t.slice(fdiRef.end).replace(/^号/, '');
-    const values = extractVoiceNumbers(stripToothRefs(rest));
+    const fdiTsMatch = ts.match(new RegExp(String.raw`(?:修改|把|将)?\s*${fdiRef.fdi}\s*号?`));
+    const rest = fdiTsMatch && fdiTsMatch.index !== undefined
+      ? ts.slice(fdiTsMatch.index + fdiTsMatch[0].length)
+      : t.slice(fdiRef.end).replace(/^号/, '');
+    const values = normalizeValuesForMetric(
+      extractVoiceNumbers(stripToothRefsSpaced(rest), { metric: effectiveMetric, remainingSites: 3 }),
+      effectiveMetric,
+    );
     if (values.length) return [{ type: 'CORRECT_TARGET', fdi: fdiRef.fdi, side, metric, values }];
     if (side || metric) return [{ type: 'SET_CONTEXT', fdi: fdiRef.fdi, side, metric }];
     return null;
@@ -470,9 +671,10 @@ export function parseSiteList(
   return intents.length ? intents : null;
 }
 
-// Digit values are 0–19 and never part of a longer run: 远中455 is an
-// anchor plus sequential 4、5、5, not a list value of 45.
-const VALUE_TOKEN = String.raw`负(?:十[一二三四五六七八九]?|[零一二三四五六七八九]|\d)|十[一二三四五六七八九]?|[零一二三四五六七八九]|(?:1\d|\d)(?!\d)`;
+// Digit values are 1-2 digits (0–19 valid, 20–99 passed to DSL for strict
+// rejection) and never part of a longer run: 远中455 is an anchor plus
+// sequential 4、5、5, not a list value of 45.
+const VALUE_TOKEN = String.raw`负(?:[二三四五六七八九]?十[一二两三四五六七八九]?|[零〇一二两三四五六七八九]|\d{1,2}(?!\d))|[二三四五六七八九]?十[一二两三四五六七八九]?|[零〇一二两三四五六七八九]|\d{1,2}(?!\d)`;
 const parseValueToken = (s: string): number => extractVoiceNumbers(s)[0] ?? 0;
 
 /**
@@ -585,6 +787,7 @@ export function parseVoiceUtterance(
   raw: string,
   context?: {
     metric?: VoiceMetric; fdi?: number; side?: VoiceSide; quadrant?: number;
+    siteIndex?: number; direction?: VoiceDirection;
     listMetric?: VoiceMetric; listFdi?: number; listSide?: VoiceSide;
     listSiteIndex?: number; listPolarity?: boolean;
     queryFdi?: number; querySide?: VoiceSide; queryMetric?: VoiceMetric;
@@ -599,6 +802,7 @@ export function parseVoiceUtterance(
 ): VoiceIntent[] {
   const t = normalizeVoiceText(raw);
   if (!t) return [];
+  const ts = normalizeVoiceKeepingSeparators(raw);
   const intents: VoiceIntent[] = [];
   if (t.includes('小周')) intents.push({ type: 'WAKE' });
   if (/结束录入|结束$|休息吧/.test(t) && !/没结束/.test(t)) { intents.push({ type: 'END_SESSION' }); return intents; }
@@ -627,8 +831,12 @@ export function parseVoiceUtterance(
 
   // Pending range fill continuation: 右上一到右上五腭侧出血都是 | 101.
   if (context?.pendingRangeFill) {
-    const cleanVal = t.replace(/阳性/g, '一').replace(/阴性/g, '零').replace(/都是|是/g, '');
-    const vals = extractVoiceNumbers(cleanVal);
+    const cleanVal = ts.replace(/阳性/g, '一').replace(/阴性/g, '零').replace(/都是|是/g, ' ');
+    const rangeMetric = context.pendingRangeFill.metric ?? context.metric;
+    const vals = normalizeValuesForMetric(
+      extractVoiceNumbers(cleanVal, { metric: rangeMetric, remainingSites: 3 }),
+      rangeMetric,
+    );
     if (vals.length && !fdi && !metric && !side) {
       return [...intents, {
         type: 'FILL_RANGE',
@@ -818,7 +1026,7 @@ export function parseVoiceUtterance(
   }
 
   // Range uniform fill: 右上一到右上五腭侧出血都是101 / 右上一到右上五腭侧出血都是 | 101.
-  const uniformRange = t.match(/(右上|左上|左下|右下)([一二三四五六七八1-8])到(?:右上|左上|左下|右下)?([一二三四五六七八1-8]).*?都是(.*)$/);
+  const uniformRange = ts.match(/(右上|左上|左下|右下)\s*([一二三四五六七八1-8])\s*到\s*(?:右上|左上|左下|右下)?\s*([一二三四五六七八1-8]).*?都是(.*)$/);
   if (uniformRange) {
     const q = QUADRANT[uniformRange[1]];
     const a = DIGITS[uniformRange[2]] ?? Number(uniformRange[2]);
@@ -827,7 +1035,11 @@ export function parseVoiceUtterance(
     const step = a <= b ? 1 : -1;
     for (let d = a; step > 0 ? d <= b : d >= b; d += step) teeth.push(q * 10 + d);
     const tail = uniformRange[4].replace(/阳性/g, '一').replace(/阴性/g, '零');
-    const vals = extractVoiceNumbers(tail);
+    const rangeMetric = metric ?? context?.metric;
+    const vals = normalizeValuesForMetric(
+      extractVoiceNumbers(tail, { metric: rangeMetric, remainingSites: 3 }),
+      rangeMetric,
+    );
     if (vals.length) {
       return [...intents, { type: 'FILL_RANGE', teeth, side, metric, values: vals }];
     }
@@ -872,8 +1084,10 @@ export function parseVoiceUtterance(
     // legacyBare with no list in progress: fall through to FILL_DEFAULT.
   }
 
+  const effectiveMetric = metric ?? context?.metric;
+
   // Complex correction sentences / announced corrections (17录错了应该是455…).
-  const correction = parseCorrectionSentence(t, side, metric, context?.quadrant);
+  const correction = parseCorrectionSentence(t, ts, side, metric, effectiveMetric, context?.quadrant);
   if (correction) return [...intents, ...correction];
 
   // Exception-list finish spoken alone: 报完了 / 录完了 / 记完了 / 就这些 / 没了.
@@ -968,10 +1182,22 @@ export function parseVoiceUtterance(
   }
 
   // In-utterance self-correction: 534哦不对不对536 -> keep only the corrected group.
-  const corrSplit = t.split(/不对不对|不对是|不对/);
+  const corrSplit = ts.split(/不对不对|不对是|不对/);
   if (corrSplit.length > 1 && !fdi) {
-    const after = extractVoiceNumbers(stripToothRefs(corrSplit[corrSplit.length - 1]));
-    const before = extractVoiceNumbers(stripToothRefs(corrSplit[0]));
+    const remSites = (metric || side || fdi || direction)
+      ? 3
+      : computeRemainingSites(context?.siteIndex, context?.direction);
+    const after = normalizeValuesForMetric(
+      extractVoiceNumbers(stripToothRefsSpaced(corrSplit[corrSplit.length - 1]), {
+        metric: effectiveMetric,
+        remainingSites: remSites,
+      }),
+      effectiveMetric,
+    );
+    const before = extractVoiceNumbers(stripToothRefsSpaced(corrSplit[0]), {
+      metric: effectiveMetric,
+      remainingSites: remSites,
+    });
     if (after.length && before.length) {
       // Corrected group replaces the just-dictated group of the same length:
       // fill corrected values only (cursor has not advanced past them yet).
@@ -981,10 +1207,19 @@ export function parseVoiceUtterance(
     if (after.length === 1) { intents.push({ type: 'CORRECT_LAST', value: after[0] }); return intents; }
   }
 
-  const afterChange = t.split(/改成|改为/)[1];
-  const numbers = extractVoiceNumbers(stripToothRefs(afterChange ?? t)
-    .replace(/有一个|有一颗|一个牙/g, '')
-    .replace(/(?:其他|其余|余下|剩下|剩余)(?:的)?(?:位点|位置|部位|牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])度?/, ''));
+  const afterChangeTs = ts.split(/改成|改为/)[1];
+  const cursorRemainingSites = (metric || side || fdi || direction)
+    ? 3
+    : computeRemainingSites(context?.siteIndex, context?.direction);
+  const numbers = normalizeValuesForMetric(
+    extractVoiceNumbers(stripToothRefsSpaced(afterChangeTs ?? ts)
+      .replace(/有一个|有一颗|一个牙/g, ' ')
+      .replace(/(?:其他|其余|余下|剩下|剩余)(?:的)?(?:位点|位置|部位|牙齿|牙)?(?:都)?(?:是|为)?\s*(阳性|阴性|负?(?:[二三四五六七八九]?十[一二两三四五六七八九]?|[零〇一二两三四五六七八九]|\d{1,2}))度?/, ' '), {
+      metric: effectiveMetric,
+      remainingSites: cursorRemainingSites,
+    }),
+    effectiveMetric,
+  );
 
   // Targeted correction: 左下五舌侧牙龈退缩改成121 / 修改左下五舌侧121
   if (fdi && /(改|不对|错了|错误)/.test(t) && numbers.length && !(/继续/.test(t) && !/改成|改为/.test(t))) {
@@ -1010,9 +1245,15 @@ export function parseVoiceUtterance(
     return intents;
   }
   // All-zero default after dictation: …左上7553现在到腭侧所有的都是零
-  const allDef = t.match(/(?:所有|全部)(?:的)?(?:这个)?(?:都)?是(阳性|阴性|负?[零一二三四五六七八九\d])/);
+  const allDef = ts.match(/(?:所有|全部)(?:的)?(?:这个)?(?:都)?\s*是\s*(阳性|阴性|负?(?:[二三四五六七八九]?十[一二两三四五六七八九]?|[零〇一二两三四五六七八九]|\d{1,2}))/);
   if (allDef) {
-    const before = extractVoiceNumbers(stripToothRefs(t.slice(0, allDef.index)));
+    const before = normalizeValuesForMetric(
+      extractVoiceNumbers(stripToothRefsSpaced(ts.slice(0, allDef.index)), {
+        metric: context?.metric,
+        remainingSites: computeRemainingSites(context?.siteIndex, context?.direction),
+      }),
+      context?.metric,
+    );
     if (before.length) intents.push({ type: 'FILL_SEQUENCE', values: before });
     if (side || metric) intents.push({ type: 'SET_CONTEXT', metric, side, jaw });
     const v = allDef[1] === '阳性' ? 1 : allDef[1] === '阴性' ? 0 : extractVoiceNumbers(allDef[1])[0] ?? 0;
@@ -1022,7 +1263,7 @@ export function parseVoiceUtterance(
 
   // Exception default, possibly with a specific exception in the same breath:
   // 左下4二度松动其他牙都是零度 / 上颌其余都是一度 / 其他都是零
-  const def = t.match(/(?:其他|其余|余下|剩下|剩余)(?:的)?(?:位点|位置|部位|牙齿|牙)?(?:都)?(?:是|为)?(阳性|阴性|负?[零一二三四五六七八九\d])/);
+  const def = ts.match(/(?:其他|其余|余下|剩下|剩余)(?:的)?(?:位点|位置|部位|牙齿|牙)?(?:都)?(?:是|为)?\s*(阳性|阴性|负?(?:[二三四五六七八九]?十[一二两三四五六七八九]?|[零〇一二两三四五六七八九]|\d{1,2}))/);
   if (def) {
     const v = def[1] === '阳性' ? 1 : def[1] === '阴性' ? 0 : extractVoiceNumbers(def[1])[0] ?? 0;
     if (metric || side || direction) {
@@ -1034,8 +1275,7 @@ export function parseVoiceUtterance(
       intents.push({ type: 'CORRECT_TARGET', fdi, side, metric, values: numbers });
       except.push(fdi);
     } else if (numbers.length) {
-      intents.push({ type: 'FILL_SEQUENCE', values: numbers.flatMap((v) => Math.abs(v) > 9 && metric !== 'PD'
-        ? String(Math.abs(v)).split('').map((d, i) => (v < 0 && i === 0 ? -Number(d) : Number(d))) : [v]) });
+      intents.push({ type: 'FILL_SEQUENCE', values: normalizeValuesForMetric(numbers, effectiveMetric) });
     }
     intents.push({ type: 'FILL_DEFAULT', value: v, exceptTeeth: except.length ? except : undefined, jaw });
     return intents;
@@ -1060,12 +1300,18 @@ export function parseVoiceUtterance(
 
   // Numbers spoken before a context anchor belong to the previous tooth:
   // 101现在开始抱右上一额侧 -> fill 101, then switch context to 11 lingual.
-  const anchorWord = t.match(/现在开始|现在到|开始报|现在准备报/);
+  const anchorWord = ts.match(/现在开始|现在到|开始报|现在准备报/);
   const lastQuad = [...t.matchAll(/(右上|左上|左下|右下)/g)].pop();
   const planTail = /(?:然后|再|接着)到$/.test(t);
   if (anchorWord && anchorWord.index !== undefined && anchorWord.index > 0 && (metric || side || contextFdi || direction || jaw)) {
-    const beforeAnchor = extractVoiceNumbers(stripToothRefs(t.slice(0, anchorWord.index)));
-    const afterAnchor = extractVoiceNumbers(stripToothRefs(t.slice(anchorWord.index + anchorWord[0].length)));
+    const beforeAnchor = normalizeValuesForMetric(
+      extractVoiceNumbers(stripToothRefsSpaced(ts.slice(0, anchorWord.index)), {
+        metric: context?.metric,
+        remainingSites: computeRemainingSites(context?.siteIndex, context?.direction),
+      }),
+      context?.metric,
+    );
+    const afterAnchor = extractVoiceNumbers(stripToothRefsSpaced(ts.slice(anchorWord.index + anchorWord[0].length)));
     if (beforeAnchor.length && !afterAnchor.length) {
       intents.push({ type: 'FILL_SEQUENCE', values: beforeAnchor });
       intents.push({
@@ -1079,29 +1325,32 @@ export function parseVoiceUtterance(
 
   // Numbers spoken before a metric switch belong to the previous metric:
   // 132好现在开始记牙龈 -> fill 132 (old metric), then switch to GM.
-  const metricWord = [...t.matchAll(/角化龈宽度|角化龈|溢脓|探诊深度|牙周袋|深度|牙龈退缩|龈缘|牙龈|探诊出血|出血|菌斑|松动度|松动|根分叉/g)].pop();
-  const valueText = stripToothRefs(t
-    .replace(/(右上|左上|左下|右下)[一二三四五六七八1-8]到[一二三四五六七八1-8]/g, '')
-    .replace(/从[一二三四五六七八1-8]的?(远中|近中)往[一二三四五六七八1-8]/g, ''))
-    .replace(/小周小周|小周|开始录|开始|现在到|现在|准备报|报|从|往|近中|远中|颊侧|唇侧|舌侧|腭侧/g, '')
-    .replace(/角化龈宽度|角化龈|溢脓|位点|探诊深度|牙龈退缩|探诊出血|菌斑|松动度|根分叉|出血|退缩|深度|牙龈|龈缘|牙周袋/g, '')
-    .replace(/(右上|左上|左下|右下)/g, '')
-    .replace(/上颌|下颌/g, '')
-    .replace(/有一个|有一颗|一个牙|一个|一点/g, '')
-    .replace(/阳性/g, '一').replace(/阴性/g, '零').replace(/度/g, '');
-  let values = extractVoiceNumbers(valueText);
-  values = values.flatMap((v) => {
-    if (Math.abs(v) <= 9) return [v];
-    if (metric === 'PD' && v >= 0 && v <= PD_MAX) return [v];
-    // KTW is one value per tooth, 0-15mm: 12 stays 12, 54 is two teeth 5、4.
-    if ((metric === 'KTW' || context?.metric === 'KTW') && v >= 0 && v <= 15) return [v];
-    // GM/BOP/PI/MOB/FURC dictation is single-digit per site: 12 -> 1,2; -10 -> -1,0.
-    const digits = String(Math.abs(v)).split('').map(Number);
-    if (v < 0) digits[0] = -digits[0];
-    return digits;
-  });
-  const numbersBeforeMetric = metricWord && metricWord.index !== undefined
-    ? extractVoiceNumbers(stripToothRefs(t.slice(0, metricWord.index))) : [];
+  const metricWordTs = [...ts.matchAll(/角化龈宽度|角化龈|溢脓|探诊深度|牙周袋|深度|牙龈退缩|龈缘|牙龈|探诊出血|出血|菌斑|松动度|松动|根分叉/g)].pop();
+  const valueText = stripToothRefsSpaced(ts
+    .replace(/(右上|左上|左下|右下)\s*[一二三四五六七八1-8]\s*到\s*[一二三四五六七八1-8]/g, ' ')
+    .replace(/从\s*[一二三四五六七八1-8]\s*的?\s*(远中|近中)\s*往\s*[一二三四五六七八1-8]/g, ' '))
+    .replace(/小周小周|小周|开始录|开始|现在到|现在|准备报|报|从|往|近中|远中|颊侧|唇侧|舌侧|腭侧/g, ' ')
+    .replace(/角化龈宽度|角化龈|溢脓|位点|探诊深度|牙龈退缩|探诊出血|菌斑|松动度|根分叉|出血|退缩|深度|牙龈|龈缘|牙周袋/g, ' ')
+    .replace(/(右上|左上|左下|右下)/g, ' ')
+    .replace(/上颌|下颌/g, ' ')
+    .replace(/有一个|有一颗|一个牙|一个|一点/g, ' ')
+    .replace(/阳性/g, ' 一 ').replace(/阴性/g, ' 零 ').replace(/度/g, ' ');
+  const values = normalizeValuesForMetric(
+    extractVoiceNumbers(valueText, {
+      metric: effectiveMetric,
+      remainingSites: cursorRemainingSites,
+    }),
+    effectiveMetric,
+  );
+  const numbersBeforeMetric = metricWordTs && metricWordTs.index !== undefined
+    ? normalizeValuesForMetric(
+        extractVoiceNumbers(stripToothRefsSpaced(ts.slice(0, metricWordTs.index)), {
+          metric: context?.metric,
+          remainingSites: computeRemainingSites(context?.siteIndex, context?.direction),
+        }),
+        context?.metric,
+      )
+    : [];
   if (metric && numbersBeforeMetric.length && values.length === numbersBeforeMetric.length) {
     intents.push({ type: 'FILL_SEQUENCE', values: numbersBeforeMetric });
     intents.push({ type: 'SET_CONTEXT', metric, side, quadrant: lastQuad ? QUADRANT[lastQuad[1]] : undefined, direction, jaw });
@@ -2106,10 +2355,18 @@ export class VoiceSessionEngine {
     const pending = this.pendingCorrection;
     if (!pending) return intents;
     const t = normalizeVoiceText(text);
-    const continuation = t.match(/^(?:应该是|改成|改为|是)(.+)$/);
-    const bareValues = /^[负零一二两三四五六七八九\d]+度?$/.test(t);
+    const ts = normalizeVoiceKeepingSeparators(text);
+    const continuation = ts.match(/^(?:应该是|改成|改为|是)\s*(.+)$/);
+    const bareValues = /^[负零〇一二两三四五六七八九十\d]+度?$/.test(t);
     if (!continuation && !bareValues) return intents;
-    const values = extractVoiceNumbers(continuation ? continuation[1] : t);
+    const targetMetric = pending.metric ?? this.cursor.metric;
+    const values = normalizeValuesForMetric(
+      extractVoiceNumbers(continuation ? continuation[1] : ts, {
+        metric: targetMetric,
+        remainingSites: 3,
+      }),
+      targetMetric,
+    );
     if (!values.length) return intents;
     if (pending.fillAtCursor) return [{ type: 'FILL_SEQUENCE', values }];
     if (pending.fdi) {
@@ -2212,6 +2469,7 @@ export class VoiceSessionEngine {
   private parseContext() {
     return {
       metric: this.cursor.metric, fdi: this.cursor.fdi, side: this.cursor.side,
+      siteIndex: this.cursor.siteIndex, direction: this.cursor.direction,
       quadrant: this.pendingQuadrant, listMetric: this.listMetric,
       listFdi: this.lastListFdi, listSide: this.lastListSide,
       listSiteIndex: this.lastListSiteIndex, listPolarity: this.listPolarity,
@@ -2474,14 +2732,56 @@ export class VoiceSessionEngine {
  *   later seqs survive an earlier segment commit (replayed on the new
  *   committed snapshot instead of being cleared wholesale).
  */
-const PREVIEW_DIGIT_CHARS = new Set('0123456789零一二两三四五六七八九十负'.split(''));
+const PREVIEW_SINGLE_CHINESE_DIGIT = new Set('零〇一二两三四五六七八九'.split(''));
 
+/**
+ * Cap a streaming partial preview to at most `maxDigits` spoken values (not
+ * raw characters), so two-digit PD/GM values like "十二" or "10 12 9" are not
+ * cut in half while duplicate single-digit bursts ("三三四四三三四") still cap.
+ */
 export function capPreviewText(text: string, maxDigits = 3): string {
-  let digits = 0;
+  let values = 0;
   for (let i = 0; i < text.length; i++) {
-    if (PREVIEW_DIGIT_CHARS.has(text[i])) {
-      digits++;
-      if (digits > maxDigits) return text.slice(0, i);
+    const ch = text[i];
+    if (ch === '负' || ch === '-' || ch === '−') {
+      continue;
+    }
+    if (ch === '十') {
+      values++;
+      if (values > maxDigits) {
+        let cut = i;
+        while (cut > 0 && (text[cut - 1] === '负' || text[cut - 1] === '-' || text[cut - 1] === '−')) cut--;
+        return text.slice(0, cut);
+      }
+      if (NONZERO_DIGITS[text[i + 1]] !== undefined) i++;
+      continue;
+    }
+    if (PREVIEW_SINGLE_CHINESE_DIGIT.has(ch)) {
+      values++;
+      if (values > maxDigits) {
+        let cut = i;
+        while (cut > 0 && (text[cut - 1] === '负' || text[cut - 1] === '-' || text[cut - 1] === '−')) cut--;
+        return text.slice(0, cut);
+      }
+      continue;
+    }
+    if (ch >= '0' && ch <= '9') {
+      // Separated 2-digit Arabic value in 10..19 counts as one spoken value.
+      const next = text[i + 1];
+      const afterNext = text[i + 2];
+      const isTwoDigitTeen =
+        ch === '1' &&
+        next !== undefined &&
+        next >= '0' &&
+        next <= '9' &&
+        (afterNext === undefined || afterNext < '0' || afterNext > '9');
+      values++;
+      if (values > maxDigits) {
+        let cut = i;
+        while (cut > 0 && (text[cut - 1] === '负' || text[cut - 1] === '-' || text[cut - 1] === '−')) cut--;
+        return text.slice(0, cut);
+      }
+      if (isTwoDigitTeen) i++;
     }
   }
   return text;

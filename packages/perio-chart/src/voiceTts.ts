@@ -204,8 +204,9 @@ export function formatQueryAnswerTts(answer: string): string {
       } else if (/^(?:右下|左下)/.test(s)) {
         s = s.replace(/舌腭侧/g, '舌侧');
       }
-      // Guard against any accidental ASCII metric abbreviation.
+      // Guard against any accidental ASCII metric abbreviation and ASCII minus signs.
       s = s
+        .replace(/(?<!\d)-(\d+)/g, '负$1')
         .replace(/\bPD\b/gi, '探诊深度')
         .replace(/\bGM\b/gi, '牙龈退缩')
         .replace(/\bBOP\b/gi, '探诊出血')

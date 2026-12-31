@@ -311,4 +311,25 @@ describe('VoiceSessionEngine PerioDSL 2.0 integration', () => {
     expect(e.getAuditLog().every((x) => x.extensionsUsed.length === 0)).toBe(true);
     expect(ev.dslText ?? '').not.toContain('~s');
   });
+
+  it('compiles separated two-digit PD and negative GM triples accurately via PerioDSL 2.0', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上八缺失');
+    e.feedFinal('右上颊侧探诊深度');
+    const prePd = cloneChartData(e.chart);
+    const evPd = e.feedFinal('345 10,4,6');
+    assertValidVoiceDsl(evPd.dslText, prePd, e.chart);
+    expect(evPd.dslText).toBe('seq pd 17-16 b @d2m: 345 10,4,6');
+    expect(e.chart['17'].probing_depth_buccal).toEqual([5, 4, 3]);
+    expect(e.chart['16'].probing_depth_buccal).toEqual([6, 4, 10]);
+    expect(e.chart['15'].probing_depth_buccal).toEqual([null, null, null]);
+
+    e.feedFinal('右上颊侧牙龈退缩');
+    const preGm = cloneChartData(e.chart);
+    const evGm = e.feedFinal('负十二 负十 零');
+    assertValidVoiceDsl(evGm.dslText, preGm, e.chart);
+    expect(evGm.dslText).toBe('seq gm 17 b @d2m: -12,-10,0');
+    expect(e.chart['17'].recession_buccal).toEqual([0, -10, -12]);
+  });
 });

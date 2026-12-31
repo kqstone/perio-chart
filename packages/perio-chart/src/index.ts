@@ -244,6 +244,7 @@ export {
   parseVoiceUtterance,
 } from './voice';
 export type {
+  ExtractVoiceNumbersOptions,
   SetVoiceCursorInput,
   VoiceCommitState,
   VoiceConnectionAction,

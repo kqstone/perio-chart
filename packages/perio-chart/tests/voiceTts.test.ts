@@ -444,4 +444,36 @@ describe('voiceTts config normalization and degrade notice', () => {
     notice.reset();
     expect(notice.consume('')).toBe('语音播报不可用，已静默降级');
   });
+
+  it('speaks two-digit PD/GM values, negative query answers, and >19 rejection alerts cleanly', () => {
+    expect(formatNumberTts(10)).toBe('十');
+    expect(formatNumberTts(11)).toBe('十一');
+    expect(formatNumberTts(12)).toBe('十二');
+    expect(formatNumberTts(19)).toBe('十九');
+    expect(formatNumberTts(-10)).toBe('负十');
+    expect(formatNumberTts(-12)).toBe('负十二');
+    expect(formatNumberTts(-19)).toBe('负十九');
+
+    expect(formatValuesTts([10, 12, 9], 'PD')).toBe('十、十二、九');
+    expect(formatValuesTts([-10, -12, 19], 'GM')).toBe('负十、负十二、十九');
+
+    expect(formatQueryAnswerTts('右上八颊侧牙龈退缩-12、-10、9')).toBe('右上八颊侧牙龈退缩负12、负10、9');
+    expect(formatQueryAnswerTts('右上八颊侧探诊深度12、10、9')).toBe('右上八颊侧探诊深度12、10、9');
+
+    const engine = new VoiceSessionEngine();
+    engine.activate();
+    engine.feedFinal('右上颊侧探诊深度');
+    engine.feedFinal('三三三');
+    engine.feedFinal('二二二');
+    const corr = engine.feedFinal('17录错了应该是10 12 9');
+    expect(buildVoiceTtsAnnouncement({ event: corr, prevState: 'ACTIVE' })?.text)
+      .toBe('已改右上七，十、十二、九');
+
+    for (const bad of ['20', '二十', '负20']) {
+      const rej = engine.feedFinal(bad);
+      expect(rej.commitState, bad).toBe('ROLLED_BACK');
+      expect(buildVoiceTtsAnnouncement({ event: rej, prevState: 'ACTIVE' })?.text, bad)
+        .toBe('数值超出范围，已退回');
+    }
+  });
 });
