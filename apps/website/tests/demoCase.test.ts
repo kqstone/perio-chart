@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { applyPerioDsl } from '@kqstone/perio-chart/dsl';
 import { DEMO_EXAMS, DEMO_PATIENT, buildDemoCase, formatDemoSummaryRow } from '../scripts/demoCase';
+import { DEMO_SUMMARY } from '../src/demoSummary';
 
 const WEBSITE_DIR = resolve(import.meta.dirname, '..');
 
@@ -100,5 +101,40 @@ describe('website canonical virtual demo case baseline (Decision 7A)', () => {
     expect(generated.patient).toEqual(live.patient);
     expect(generated.summary).toEqual(live.exams.map((e) => formatDemoSummaryRow(e)));
     expect(generated.tooth16Timeline).toEqual(live.tooth16Timeline);
+  });
+
+  it('keeps lightweight src/demoSummary.ts synchronized with live DEMO-001 calculation', () => {
+    const live = buildDemoCase();
+    const latest = live.latest;
+    expect(DEMO_SUMMARY.recordNo).toBe(live.patient.recordNo);
+    expect(DEMO_SUMMARY.patientLabel).toBe(live.patient.name);
+    expect(DEMO_SUMMARY.date).toBe(latest.date);
+    expect(DEMO_SUMMARY.pdMean).toBe(latest.stats.pdMean);
+    expect(DEMO_SUMMARY.pd4Plus).toBe(latest.stats.pd4Plus);
+    expect(DEMO_SUMMARY.pd5Plus).toBe(latest.stats.pd5Plus);
+    expect(DEMO_SUMMARY.pd6Plus).toBe(latest.stats.pd6Plus);
+    expect(DEMO_SUMMARY.bopPercent).toBe(latest.stats.bopPercent);
+    expect(DEMO_SUMMARY.bopSites).toBe(latest.stats.bopSites);
+    expect(DEMO_SUMMARY.bopTotalSites).toBe(latest.stats.bopTotalSites);
+    expect(DEMO_SUMMARY.supPercent).toBe(Math.round((latest.stats.sup.percent ?? 0) * 10) / 10);
+    expect(DEMO_SUMMARY.supPositiveSites).toBe(latest.stats.sup.positiveSites);
+    expect(DEMO_SUMMARY.supTotalSites).toBe(latest.stats.sup.totalSites);
+    expect(DEMO_SUMMARY.plaquePercent).toBe(latest.stats.plaquePercent);
+    expect(DEMO_SUMMARY.missingTeeth).toBe(latest.stats.missingTeeth);
+    expect(DEMO_SUMMARY.ktwMean).toBe(latest.stats.ktw.mean);
+    expect(DEMO_SUMMARY.ktwLt2Count).toBe(latest.stats.ktw.lt2Count);
+    expect(DEMO_SUMMARY.ktwEq0Count).toBe(latest.stats.ktw.eq0Count);
+    expect(DEMO_SUMMARY.mobilityTeeth).toBe(latest.stats.mobilityTeeth);
+    expect(DEMO_SUMMARY.furcationTeeth).toBe(latest.stats.furcationTeeth);
+    expect(DEMO_SUMMARY.psrMax).toBe(latest.stats.psrMax);
+    expect(DEMO_SUMMARY.praOverall).toBe(latest.pra.overall);
+    expect(DEMO_SUMMARY.recallMonths).toBe(latest.pra.recallMonths);
+    expect(DEMO_SUMMARY.recallDate).toBe(latest.recallDate);
+    expect(DEMO_SUMMARY.tooth16MaxPdSeries).toEqual(live.tooth16Timeline.map((t) => t.maxPd));
+    expect(DEMO_SUMMARY.compactDslLines).toBe(latest.compactDsl.split('\n').length);
+    expect(DEMO_SUMMARY.compactDslSnippet).toBe(latest.compactDsl.split('\n').slice(0, 12).join('\n'));
+    expect(DEMO_SUMMARY.praRows.map((r) => ({ key: r.key, value: r.value, level: r.level }))).toEqual(
+      latest.pra.parameters.map((p) => ({ key: p.key, value: p.value, level: p.level })),
+    );
   });
 });
