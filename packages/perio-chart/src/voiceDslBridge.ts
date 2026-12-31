@@ -18,6 +18,7 @@ import {
   type ChartData,
   type ToothType,
 } from './types';
+import { getNonNullToothDslFields } from './voiceRisk';
 
 export type VoiceBridgeMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP';
 export type VoiceBridgeSide = 'buccal' | 'lingual';
@@ -80,18 +81,23 @@ export type VoiceDslWriteOp =
       teeth: number[];
       side: VoiceBridgeSide;
       value: number;
+    }
+  | {
+      kind: 'clear_teeth';
+      teeth: number[];
     };
 
 export interface VoiceDslAuditEntry {
   utteranceId: number;
   timestamp: number;
-  kind: 'apply' | 'undo' | 'redo' | 'rejected';
-  dslSource: 'voice';
+  kind: 'apply' | 'undo' | 'redo' | 'rejected' | 'suspend' | 'confirm' | 'cancel' | 'timeout' | 'readonly_blocked';
+  dslSource: 'voice' | 'voice_llm';
   dslVersion: number;
   dslText: string;
   patchCount: number;
   affectedTeeth: number[];
   extensionsUsed: readonly string[];
+  riskLevel?: 'low' | 'medium' | 'high';
   diagnostics?: DslDiagnostic[];
 }
 
@@ -659,6 +665,16 @@ export function compileVoiceOpsToDsl(
         break;
       case 'scoped_default':
         lines.push(...emitScopedDefaultLines(op, baseChart));
+        break;
+      case 'clear_teeth':
+        for (const fdi of op.teeth) {
+          const tooth = baseChart?.[String(fdi)];
+          if (!tooth) continue;
+          const clears = getNonNullToothDslFields(tooth, fdi);
+          if (clears.length > 0) {
+            lines.push(`@ovr ${fdi} ${clears.join(' ')}`);
+          }
+        }
         break;
     }
   }

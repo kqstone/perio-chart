@@ -13,10 +13,13 @@ import {
 } from './types';
 import type { ChartData, ToothData, ToothFieldValue, ToothType } from './types';
 import {
+  ALL_FDI_TEETH,
   DSL_MAJOR_VERSION,
+  applyPerioDsl,
   serializeChartToDsl,
   type ChartPatchOp,
   type DslDiagnostic,
+  type DslExtension,
   type SerializeDslOptions,
 } from './dsl';
 import {
@@ -25,6 +28,19 @@ import {
   type VoiceDslSiteWrite,
   type VoiceDslWriteOp,
 } from './voiceDslBridge';
+import {
+  VOICE_CONFIRM_TIMEOUT_MS,
+  assessVoiceWriteRisk,
+  detectLowConfidenceSignal,
+  matchCancelCommand,
+  matchConfirmCommand,
+  patchCellKey,
+  type VoiceConfirmOutcome,
+  type VoiceLowConfReason,
+  type VoicePendingAction,
+  type VoiceRiskFinding,
+  type VoiceRiskLevel,
+} from './voiceRisk';
 
 export type VoiceMetric = 'PD' | 'GM' | 'BOP' | 'PI' | 'MOB' | 'FURC' | 'KTW' | 'SUP';
 export type VoiceSide = 'buccal' | 'lingual';
@@ -122,6 +138,8 @@ export type VoiceIntent =
    *  it for exactly the next final utterance, which may carry 应该是455. */
   | { type: 'PENDING_CORRECTION'; fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean }
   | { type: 'MARK_TOOTH_TYPE'; fdi: number; toothType: ToothType }
+  | { type: 'CLEAR_TOOTH'; fdi?: number }
+  | { type: 'CLEAR_ALL' }
   | { type: 'QUERY'; fdi: number; side?: VoiceSide; metric: VoiceMetric }
   | { type: 'IGNORE'; reason: 'chitchat' | 'unparsed' };
 
@@ -145,6 +163,22 @@ export interface VoiceProtocolEvent {
   dslPatches?: ChartPatchOp[];
   /** Diagnostics returned by the PerioDSL 2.0 parser/executor (strict mode). */
   dslDiagnostics?: DslDiagnostic[];
+  /** M3 risk grading level for data-write events. */
+  riskLevel?: VoiceRiskLevel;
+  /** M3 risk findings (medium warnings or high-risk confirmation triggers). */
+  riskFindings?: VoiceRiskFinding[];
+  /** Active pending confirmation/clarification action (if NEEDS_CONFIRM). */
+  pendingAction?: VoicePendingAction | null;
+  /** Outcome when resolving a pending confirmation. */
+  confirmOutcome?: VoiceConfirmOutcome;
+  /** True when blocked by read-only hard gate. */
+  readOnlyBlocked?: boolean;
+  /** Origin of the write event. */
+  source?: 'voice_rule' | 'voice_llm' | 'voice_system';
+  /** Extension IDs participating in an LLM/external DSL write. */
+  extensionsUsed?: readonly string[];
+  /** Low-confidence signal code detected for rule parsing / DSL rejection. */
+  lowConfReason?: VoiceLowConfReason;
 }
 
 /** Hotwords for ASR (sherpa-onnx) — term + boost weight. */
@@ -810,6 +844,18 @@ export function parseVoiceUtterance(
   if (/继续/.test(t)) intents.push({ type: 'RESUME' });
   if (/撤销|撤回|不对重来/.test(t)) { intents.push({ type: 'UNDO' }); return intents; }
   if (/重做|恢复刚才/.test(t)) { intents.push({ type: 'REDO' }); return intents; }
+  // P6A: explicit destructive clear commands (always gated by high-risk double confirmation).
+  if (/(?:清空全口|全部清空|清零全口)/.test(t)) {
+    return [...intents, { type: 'CLEAR_ALL' }];
+  }
+  if (/清空/.test(t)) {
+    const clearDigit = t.match(/清空(?:把|将)?([1-4][1-8])(?:号)?/);
+    const clearFdi = clearDigit ? Number(clearDigit[1]) : parseToothRef(t);
+    if (clearFdi) return [...intents, { type: 'CLEAR_TOOTH', fdi: clearFdi }];
+    if (/这(?:一)?颗|当前牙|此牙|这个牙/.test(t)) {
+      return [...intents, { type: 'CLEAR_TOOTH', fdi: context?.fdi }];
+    }
+  }
   if (CHITCHAT.test(t) && extractVoiceNumbers(t).length === 0) return [{ type: 'IGNORE', reason: 'chitchat' }];
   if (/报一就是阳性|一就是阳性零就是阴性/.test(t)) return [{ type: 'IGNORE', reason: 'chitchat' }];
   // Echo / confirmation phrase (e.g. 刚刚报的78是左上漆的颊侧): never overwrite.
@@ -1444,6 +1490,17 @@ export class VoiceSessionEngine {
   private lastWrites: Array<{ fdi: number; side: VoiceSide; siteIndex: number; metric: VoiceMetric }> = [];
   /** Writes committed by the most recent data-writing utterance (for UI last-committed summary). */
   private lastCommitWrites: VoiceDslSiteWrite[] = [];
+  /** M3 read-only hard gate: locks engine to STANDBY and blocks all wake/writes. */
+  readOnly = false;
+  readOnlyReason: string | undefined;
+  /** M3 pending confirmation / low-confidence suspend slot. */
+  pendingConfirm: VoicePendingAction | null = null;
+  private pendingSeq = 0;
+  /** M3 monotonic revision incremented on every committed chart mutation (for P3A conflict detection). */
+  private _chartRevision = 0;
+  private revisionWrites: Array<{ revision: number; keys: string[] }> = [];
+  /** M3 recent site edit timestamps for M6 repeated-edit risk detection. */
+  private recentSiteEdits = new Map<string, number[]>();
   /** Announced correction awaiting values; valid for the next final only. */
   private pendingCorrection: { fdi?: number; side?: VoiceSide; metric?: VoiceMetric; fillAtCursor?: boolean } | undefined;
   /** Quadrant head split by ASR （左上的。); valid for the next final only. */
@@ -1491,10 +1548,410 @@ export class VoiceSessionEngine {
   /** Host button press: enter dictation directly from STANDBY/PAUSED.
    *  Cursor/chart are kept. The host connects cloud ASR alongside.
    *  Entering ACTIVE starts the 30s auto-pause idle timer. */
-  activate(now: number = Date.now()): void {
+  activate(now: number = Date.now()): boolean {
+    if (this.readOnly) {
+      this.auditLog.push({
+        utteranceId: this.utteranceSeq,
+        timestamp: now,
+        kind: 'readonly_blocked',
+        dslSource: 'voice',
+        dslVersion: DSL_MAJOR_VERSION,
+        dslText: '',
+        patchCount: 0,
+        affectedTeeth: [],
+        extensionsUsed: [],
+      });
+      return false;
+    }
     this.state = 'ACTIVE';
     this.pauseReason = undefined;
     this.lastActivityAt = now;
+    return true;
+  }
+
+  /** M3 read-only hard gate (P9A): entering read-only disconnects cloud,
+   *  locks engine in STANDBY, clears drafts/pending confirms, and blocks all writes. */
+  setReadOnly(flag: boolean, reason?: string, now: number = Date.now()): VoiceProtocolEvent | null {
+    const prevState = this.state;
+    this.readOnly = flag;
+    this.readOnlyReason = flag ? (reason || '当前检查表已锁定只读') : undefined;
+    if (!flag) return null;
+    this.state = 'STANDBY';
+    this.pauseReason = undefined;
+    this.lastActivityAt = null;
+    this.pendingConfirm = null;
+    this.pendingCorrection = undefined;
+    this.pendingQuadrant = undefined;
+    this.pendingToothList = [];
+    this.pendingPlanTail = false;
+    this.pendingRangeFill = undefined;
+    this.pendingAllDefault = undefined;
+    this.pendingDegreeTeeth = undefined;
+    this.collectingListTeeth = false;
+    this.pendingListTeeth = [];
+    if (prevState !== 'STANDBY') {
+      this.utteranceSeq++;
+      return {
+        schemaVersion: 1,
+        sessionId: this.sessionId,
+        utteranceId: this.utteranceSeq,
+        revision: 1,
+        commitState: 'COMMITTED',
+        kind: 'STATE',
+        intents: [{ type: 'END_SESSION' }],
+        state: 'STANDBY',
+        connectionAction: 'disconnect',
+        cursor: clone(this.cursor),
+        source: 'voice_system',
+      };
+    }
+    return null;
+  }
+
+  get chartRevision(): number {
+    return this._chartRevision;
+  }
+
+  /** Cell keys committed strictly after `sinceRevision` (for P3A LLM conflict detection). */
+  getWritesSince(sinceRevision: number): Set<string> {
+    const out = new Set<string>();
+    for (const entry of this.revisionWrites) {
+      if (entry.revision > sinceRevision) {
+        for (const k of entry.keys) out.add(k);
+      }
+    }
+    return out;
+  }
+
+  private recordRevisionWrites(patches: readonly ChartPatchOp[], now: number): void {
+    this._chartRevision += 1;
+    const keys = patches.map((p) => patchCellKey(p));
+    this.revisionWrites.push({ revision: this._chartRevision, keys });
+    if (this.revisionWrites.length > 120) {
+      this.revisionWrites.splice(0, this.revisionWrites.length - 120);
+    }
+    for (const key of keys) {
+      const prev = this.recentSiteEdits.get(key) ?? [];
+      const fresh = prev.filter((ts) => now - ts <= 60_000);
+      fresh.push(now);
+      this.recentSiteEdits.set(key, fresh);
+    }
+  }
+
+  /** Store a pending confirmation or low-confidence suspend action. */
+  setPendingAction(
+    action: Omit<VoicePendingAction, 'id' | 'createdAt' | 'expiresAt'> & { timeoutMs?: number },
+    now: number = Date.now(),
+  ): VoicePendingAction {
+    this.pendingSeq += 1;
+    const timeoutMs = action.timeoutMs ?? VOICE_CONFIRM_TIMEOUT_MS;
+    const pending: VoicePendingAction = {
+      id: `${this.sessionId}-p${this.pendingSeq}`,
+      kind: action.kind,
+      reasonCode: action.reasonCode,
+      reasonText: action.reasonText,
+      rawText: action.rawText,
+      calibratedText: action.calibratedText,
+      candidateDsl: action.candidateDsl,
+      candidateSummary: action.candidateSummary,
+      affectedTeeth: action.affectedTeeth,
+      canConfirm: action.canConfirm,
+      createdAt: now,
+      expiresAt: now + timeoutMs,
+      source: action.source,
+      riskFindings: action.riskFindings,
+      extensions: action.extensions,
+      seed: action.seed,
+    };
+    this.pendingConfirm = pending;
+    this.auditLog.push({
+      utteranceId: this.utteranceSeq,
+      timestamp: now,
+      kind: 'suspend',
+      dslSource: action.source === 'voice_llm' ? 'voice_llm' : 'voice',
+      dslVersion: DSL_MAJOR_VERSION,
+      dslText: action.candidateDsl ?? '',
+      patchCount: 0,
+      affectedTeeth: action.affectedTeeth ?? [],
+      extensionsUsed: action.extensions?.map((e) => `${e.manifest.id}@${e.manifest.version}`) ?? [],
+      riskLevel: action.kind === 'high_risk' ? 'high' : undefined,
+    });
+    return pending;
+  }
+
+  /** Expire pending confirmation if timeout elapsed. */
+  checkPendingTimeout(now: number = Date.now()): VoiceProtocolEvent | null {
+    if (!this.pendingConfirm || now < this.pendingConfirm.expiresAt) return null;
+    return this.cancelPending('timeout', now);
+  }
+
+  /** Cancel the active pending action without modifying chart or cursor. */
+  cancelPending(
+    outcome: Exclude<VoiceConfirmOutcome, 'accepted'> = 'rejected',
+    now: number = Date.now(),
+  ): VoiceProtocolEvent | null {
+    const pending = this.pendingConfirm;
+    if (!pending) return null;
+    this.pendingConfirm = null;
+    this.utteranceSeq++;
+    this.auditLog.push({
+      utteranceId: this.utteranceSeq,
+      timestamp: now,
+      kind: outcome === 'timeout' ? 'timeout' : 'cancel',
+      dslSource: pending.source === 'voice_llm' ? 'voice_llm' : 'voice',
+      dslVersion: DSL_MAJOR_VERSION,
+      dslText: pending.candidateDsl ?? '',
+      patchCount: 0,
+      affectedTeeth: pending.affectedTeeth ?? [],
+      extensionsUsed: pending.extensions?.map((e) => `${e.manifest.id}@${e.manifest.version}`) ?? [],
+    });
+    return {
+      schemaVersion: 1,
+      sessionId: this.sessionId,
+      utteranceId: this.utteranceSeq,
+      revision: 1,
+      commitState: 'ROLLED_BACK',
+      kind: 'STATE',
+      intents: [],
+      state: this.state,
+      connectionAction: 'none',
+      pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+      cursor: clone(this.cursor),
+      pendingAction: null,
+      confirmOutcome: outcome,
+      source: pending.source,
+    };
+  }
+
+  /** Confirm and commit the active pending action atomically. */
+  confirmPending(now: number = Date.now()): VoiceProtocolEvent | null {
+    if (this.readOnly) {
+      return this.makeReadOnlyBlockedEvent(now);
+    }
+    const pending = this.pendingConfirm;
+    if (!pending || !pending.canConfirm || !pending.candidateDsl) return null;
+    this.pendingConfirm = null;
+    const ev = this.applyExternalDsl(pending.candidateDsl, {
+      rawText: pending.rawText,
+      calibratedText: pending.calibratedText,
+      extensions: pending.extensions,
+      seed: pending.seed,
+      source: pending.source === 'voice_llm' ? 'voice_llm' : undefined,
+      now,
+      skipRiskCheck: true,
+    });
+    return {
+      ...ev,
+      pendingAction: null,
+      confirmOutcome: ev.commitState === 'COMMITTED' ? 'accepted' : 'rejected',
+    };
+  }
+
+  private makeReadOnlyBlockedEvent(now: number): VoiceProtocolEvent {
+    this.utteranceSeq++;
+    this.auditLog.push({
+      utteranceId: this.utteranceSeq,
+      timestamp: now,
+      kind: 'readonly_blocked',
+      dslSource: 'voice',
+      dslVersion: DSL_MAJOR_VERSION,
+      dslText: '',
+      patchCount: 0,
+      affectedTeeth: [],
+      extensionsUsed: [],
+    });
+    return {
+      schemaVersion: 1,
+      sessionId: this.sessionId,
+      utteranceId: this.utteranceSeq,
+      revision: 1,
+      commitState: 'ROLLED_BACK',
+      kind: 'STATE',
+      intents: [{ type: 'IGNORE', reason: 'chitchat' }],
+      state: this.state,
+      connectionAction: 'none',
+      cursor: clone(this.cursor),
+      readOnlyBlocked: true,
+      source: 'voice_system',
+    };
+  }
+
+  /**
+   * Commit an external PerioDSL 2.0 program (e.g. from LLM fallback or confirmed
+   * pending card) through strict validation, unified risk grading, and the
+   * shared utterance undo stack.
+   */
+  applyExternalDsl(
+    dslText: string,
+    options: {
+      rawText: string;
+      calibratedText: string;
+      extensions?: readonly DslExtension[];
+      seed?: number;
+      source?: 'voice_llm';
+      now?: number;
+      forceConfirm?: boolean;
+      skipRiskCheck?: boolean;
+    },
+  ): VoiceProtocolEvent {
+    const now = options.now ?? Date.now();
+    const source: 'voice_rule' | 'voice_llm' = options.source ?? 'voice_rule';
+    if (this.readOnly) {
+      return this.makeReadOnlyBlockedEvent(now);
+    }
+    this.utteranceSeq++;
+    const extensions = options.extensions ?? [];
+    const extIds = extensions.map((e) => `${e.manifest.id}@${e.manifest.version}`);
+    const preChart = clone(this.chart);
+    const result = applyPerioDsl(dslText, {
+      baseChart: this.chart,
+      mode: 'strict',
+      policy: 'allow-ovr',
+      atomic: true,
+      extensions,
+      seed: options.seed,
+      autoFillUnmentionedTeeth: false,
+      autoFillMentionedSites: false,
+    });
+    if (!result.applied) {
+      this.auditLog.push({
+        utteranceId: this.utteranceSeq,
+        timestamp: now,
+        kind: 'rejected',
+        dslSource: source === 'voice_llm' ? 'voice_llm' : 'voice',
+        dslVersion: DSL_MAJOR_VERSION,
+        dslText,
+        patchCount: 0,
+        affectedTeeth: [],
+        extensionsUsed: extIds,
+        diagnostics: result.diagnostics,
+      });
+      return {
+        schemaVersion: 1,
+        sessionId: this.sessionId,
+        utteranceId: this.utteranceSeq,
+        revision: 1,
+        commitState: 'ROLLED_BACK',
+        kind: 'FINAL_INTENT',
+        intents: [],
+        state: this.state,
+        connectionAction: 'none',
+        pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+        cursor: clone(this.cursor),
+        dslText,
+        dslDiagnostics: result.diagnostics,
+        lowConfReason: 'DSL_REJECTED',
+        source,
+        extensionsUsed: extIds,
+      };
+    }
+
+    const risk = assessVoiceWriteRisk({
+      preChart,
+      postChart: result.chartData,
+      patches: result.patches,
+      recentSiteEdits: this.recentSiteEdits,
+      now,
+    });
+
+    if (!options.skipRiskCheck && (options.forceConfirm || risk.level === 'high')) {
+      const highMessages = risk.findings.filter((f) => f.level === 'high').map((f) => f.message);
+      const pending = this.setPendingAction(
+        {
+          kind: risk.level === 'high' ? 'high_risk' : 'llm_preview',
+          reasonCode: risk.findings[0]?.code ?? 'LLM_PREVIEW',
+          reasonText:
+            highMessages.join('；') ||
+            result.summaryLines.join('；') ||
+            `将更新 ${result.affectedTeeth.length} 颗牙`,
+          rawText: options.rawText,
+          calibratedText: options.calibratedText,
+          candidateDsl: dslText,
+          candidateSummary:
+            result.summaryLines.join('；') || `影响 ${result.affectedTeeth.length} 颗牙`,
+          affectedTeeth: result.affectedTeeth,
+          canConfirm: true,
+          source,
+          riskFindings: risk.findings,
+          extensions,
+          seed: options.seed,
+        },
+        now,
+      );
+      return {
+        schemaVersion: 1,
+        sessionId: this.sessionId,
+        utteranceId: this.utteranceSeq,
+        revision: 1,
+        commitState: 'NEEDS_CONFIRM',
+        kind: 'FINAL_INTENT',
+        intents: [],
+        state: this.state,
+        connectionAction: 'none',
+        pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+        cursor: clone(this.cursor),
+        dslText,
+        dslPatches: result.patches,
+        riskLevel: risk.level,
+        riskFindings: risk.findings,
+        pendingAction: pending,
+        source,
+        extensionsUsed: extIds,
+      };
+    }
+
+    const preCursor = clone(this.cursor);
+    const preLastWrites = clone(this.lastWrites);
+    const preLastCommitWrites = clone(this.lastCommitWrites);
+    this.chart = result.chartData;
+    this.recordRevisionWrites(result.patches, now);
+    this.undoStack.push({
+      chart: preChart,
+      cursor: preCursor,
+      label: options.calibratedText || options.rawText,
+      lastWrites: preLastWrites,
+      lastCommitWrites: preLastCommitWrites,
+      listMetric: this.listMetric,
+      lastListFdi: this.lastListFdi,
+      lastListSide: this.lastListSide,
+      lastListSiteIndex: this.lastListSiteIndex,
+      dslText,
+      patches: clone(result.patches),
+    });
+    this.redoStack = [];
+    this.auditLog.push({
+      utteranceId: this.utteranceSeq,
+      timestamp: now,
+      kind: 'apply',
+      dslSource: source === 'voice_llm' ? 'voice_llm' : 'voice',
+      dslVersion: DSL_MAJOR_VERSION,
+      dslText,
+      patchCount: result.patches.length,
+      affectedTeeth: result.affectedTeeth,
+      extensionsUsed: extIds,
+      riskLevel: risk.level,
+      ...(result.diagnostics.length ? { diagnostics: result.diagnostics } : {}),
+    });
+    return {
+      schemaVersion: 1,
+      sessionId: this.sessionId,
+      utteranceId: this.utteranceSeq,
+      revision: 1,
+      commitState: 'COMMITTED',
+      kind: 'FINAL_INTENT',
+      intents: [],
+      state: this.state,
+      connectionAction: 'none',
+      pauseReason: this.state === 'PAUSED' ? this.pauseReason : undefined,
+      cursor: clone(this.cursor),
+      dslText,
+      dslPatches: result.patches,
+      ...(result.diagnostics.length ? { dslDiagnostics: result.diagnostics } : {}),
+      riskLevel: risk.level,
+      riskFindings: risk.findings.length ? risk.findings : undefined,
+      source,
+      extensionsUsed: extIds,
+    };
   }
 
   /** Host-side return to standby (button stop): cloud disconnects, local
@@ -1633,6 +2090,7 @@ export class VoiceSessionEngine {
     });
     this.chart = tx.chart;
     this.cursor = tx.cursor;
+    this._chartRevision += 1;
     this.lastWrites = clone(tx.lastWrites);
     this.lastCommitWrites = clone(tx.lastCommitWrites);
     this.listMetric = tx.listMetric;
@@ -1707,6 +2165,8 @@ export class VoiceSessionEngine {
     const existing = this.chart[key];
     if (!existing) return;
     this.chart[key] = { ...existing, [field]: clone(value) } as ToothData;
+    this._chartRevision += 1;
+    this.revisionWrites.push({ revision: this._chartRevision, keys: [`${fdi}.${field}`] });
     if (field === 'tooth_type' && value === 'missing' && this.cursor.fdi === fdi) {
       while (this.skippable(this.cursor.fdi, this.cursor.metric)) this.advance();
     }
@@ -1745,6 +2205,9 @@ export class VoiceSessionEngine {
     this.undoStack = [];
     this.redoStack = [];
     this.auditLog = [];
+    this.pendingConfirm = null;
+    this._chartRevision += 1;
+    this.revisionWrites = [];
     this.lastWrites = [];
     this.lastCommitWrites = [];
     this.pendingCorrection = undefined;
@@ -2138,6 +2601,17 @@ export class VoiceSessionEngine {
         }
         break;
       }
+      case 'CLEAR_TOOTH': {
+        const fdi = intent.fdi ?? this.cursor.fdi;
+        if (this.tooth(fdi)) {
+          this.executeDslOps([{ kind: 'clear_teeth', teeth: [fdi] }]);
+        }
+        break;
+      }
+      case 'CLEAR_ALL': {
+        this.executeDslOps([{ kind: 'clear_teeth', teeth: [...ALL_FDI_TEETH] }]);
+        break;
+      }
       case 'FILL_SEQUENCE': {
         if (this.listMetric === this.cursor.metric) this.listMetric = undefined;
         this.queryFdi = undefined;
@@ -2488,6 +2962,15 @@ export class VoiceSessionEngine {
    *  Recognized text is auxiliary auto-pause activity (audio RMS is
    *  primary, via noteAudioActivity). */
   feedPartial(text: string, now: number = Date.now()): VoiceProtocolEvent {
+    if (this.readOnly) {
+      return {
+        schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq + 1,
+        revision: 1, commitState: 'ROLLED_BACK', kind: 'PARTIAL_INTENT',
+        intents: [{ type: 'IGNORE', reason: 'chitchat' }], state: this.state,
+        connectionAction: 'none', cursor: clone(this.cursor), readOnlyBlocked: true,
+        source: 'voice_system',
+      };
+    }
     if (text.trim()) this.noteAudioActivity(now);
     const intents = this.resolvePendingCorrection(text, parseVoiceUtterance(text, this.parseContext()));
     return {
@@ -2501,9 +2984,55 @@ export class VoiceSessionEngine {
 
   /** Final transcript: commit as one undoable transaction. */
   feedFinal(text: string, now: number = Date.now()): VoiceProtocolEvent {
+    // M3 read-only hard gate: block wake, control, and writes entirely.
+    if (this.readOnly) {
+      return this.makeReadOnlyBlockedEvent(now);
+    }
+    // Check pending confirmation timeout before parsing this utterance.
+    if (this.pendingConfirm && now >= this.pendingConfirm.expiresAt) {
+      this.cancelPending('timeout', now);
+    }
+    // Handle active pending confirmation (cancel / confirm / smart supersede).
+    if (this.pendingConfirm && this.state === 'ACTIVE') {
+      const pending = this.pendingConfirm;
+      if (matchCancelCommand(text)) {
+        return this.cancelPending('rejected', now)!;
+      }
+      if (pending.canConfirm && matchConfirmCommand(text, pending.kind)) {
+        return this.confirmPending(now)!;
+      }
+      // Pause/End/Undo remain immediately usable even while pending.
+      const quickControl = parseVoiceUtterance(text, this.parseContext());
+      const isControl = quickControl.some((i) =>
+        i.type === 'PAUSE' || i.type === 'END_SESSION' || i.type === 'UNDO',
+      );
+      if (isControl) {
+        this.cancelPending('superseded', now);
+      } else if (pending.kind === 'high_risk') {
+        // High-risk pending MUST NOT be silently superseded or confirmed by single-char words.
+        this.utteranceSeq++;
+        return {
+          schemaVersion: 1, sessionId: this.sessionId, utteranceId: this.utteranceSeq,
+          revision: 1, commitState: 'NEEDS_CONFIRM', kind: 'STATE',
+          intents: [{ type: 'IGNORE', reason: 'chitchat' }],
+          state: this.state, connectionAction: 'none',
+          cursor: clone(this.cursor), pendingAction: pending,
+          riskLevel: 'high', riskFindings: pending.riskFindings,
+          source: pending.source,
+        };
+      } else if (
+        pending.kind === 'low_confidence' &&
+        quickControl.length > 0 &&
+        !quickControl.every((i) => i.type === 'IGNORE')
+      ) {
+        // Smart re-dictation supersede: clear old low-conf suspend and execute new utterance.
+        this.cancelPending('superseded', now);
+      }
+    }
     // Recognized text while ACTIVE resets the auto-pause idle timer
     // (auxiliary signal; speech-level RMS via noteAudioActivity is primary).
     if (this.state === 'ACTIVE' && text.trim()) this.lastActivityAt = now;
+    const preCursorForRisk = clone(this.cursor);
     const prevPendingCorrection = this.pendingCorrection;
     const intents = this.state === 'ACTIVE'
       ? this.resolvePendingCorrection(text, parseVoiceUtterance(text, this.parseContext()))
@@ -2534,6 +3063,10 @@ export class VoiceSessionEngine {
     let eventDslText: string | undefined;
     let eventDslPatches: ChartPatchOp[] | undefined;
     let eventDslDiagnostics: DslDiagnostic[] | undefined;
+    let eventRiskLevel: VoiceRiskLevel | undefined;
+    let eventRiskFindings: VoiceRiskFinding[] | undefined;
+    let eventPendingAction: VoicePendingAction | null | undefined;
+    let eventLowConfReason: VoiceLowConfReason | undefined;
     const isUndoRedo = intents.some((i) => i.type === 'UNDO' || i.type === 'REDO');
     const prevState: VoiceSessionState = this.state;
     // Standby/pause gate: cloud is disconnected and only the local model
@@ -2583,7 +3116,22 @@ export class VoiceSessionEngine {
       this.applyHistoryStep(undo, text, now);
       kind = 'ROLLBACK';
     } else {
-      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'FILL_RANGE', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_LIST_TEETH', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT'].includes(i.type));
+      const writes = intents.some((i) => ['FILL_SEQUENCE', 'FILL_DEFAULT', 'FILL_RANGE', 'CORRECT_LAST', 'CORRECT_LAST_GROUP', 'CORRECT_TARGET', 'MARK_TOOTH_TYPE', 'SET_LIST_SITE', 'SET_LIST_TEETH', 'SET_MOB_TOOTH', 'SET_LIST_VALUE', 'FILL_LIST_DEFAULT', 'CLEAR_TOOTH', 'CLEAR_ALL'].includes(i.type));
+      const calibratedText = normalizeVoiceTranscript(text);
+      const hasContextShiftInSentence = intents.some((i) => i.type === 'SET_CONTEXT');
+      const remSitesForCheck = hasContextShiftInSentence
+        ? 3
+        : computeRemainingSites(preCursorForRisk.siteIndex, preCursorForRisk.direction);
+      const seqMetricForCheck = intents.find((i): i is Extract<VoiceIntent, { type: 'SET_CONTEXT' }> => i.type === 'SET_CONTEXT')?.metric ?? preCursorForRisk.metric;
+      const preWriteLowConf = writes
+        ? detectLowConfidenceSignal({
+            rawText: text,
+            calibratedText,
+            intents,
+            metric: seqMetricForCheck,
+            remainingSites: remSitesForCheck,
+          })
+        : null;
       const preSnapshot = writes ? {
         chart: clone(this.chart),
         cursor: clone(this.cursor),
@@ -2603,6 +3151,26 @@ export class VoiceSessionEngine {
         querySide: this.querySide,
         queryMetric: this.queryMetric,
       } : null;
+      const restorePreSnapshot = () => {
+        if (!preSnapshot) return;
+        this.chart = preSnapshot.chart;
+        this.cursor = preSnapshot.cursor;
+        this.lastWrites = preSnapshot.lastWrites;
+        this.lastCommitWrites = preSnapshot.lastCommitWrites;
+        this.listMetric = preSnapshot.listMetric;
+        this.listPolarity = preSnapshot.listPolarity;
+        this.lastListFdi = preSnapshot.lastListFdi;
+        this.lastListSide = preSnapshot.lastListSide;
+        this.lastListSiteIndex = preSnapshot.lastListSiteIndex;
+        this.lastRun = preSnapshot.lastRun;
+        this.justWrapped = preSnapshot.justWrapped;
+        this.pendingToothList = preSnapshot.pendingToothList;
+        this.collectingListTeeth = preSnapshot.collectingListTeeth;
+        this.pendingListTeeth = preSnapshot.pendingListTeeth;
+        this.queryFdi = preSnapshot.queryFdi;
+        this.querySide = preSnapshot.querySide;
+        this.queryMetric = preSnapshot.queryMetric;
+      };
       const collector: UtteranceDslCollector | null = writes
         ? { lines: [], patches: [], writes: [], affectedTeeth: new Set<number>(), diagnostics: [], failed: false }
         : null;
@@ -2628,26 +3196,11 @@ export class VoiceSessionEngine {
         const compiledText = collector.lines.join('\n');
         if (collector.failed) {
           // Atomic rollback of entire utterance if DSL core rejects any op.
-          this.chart = preSnapshot.chart;
-          this.cursor = preSnapshot.cursor;
-          this.lastWrites = preSnapshot.lastWrites;
-          this.lastCommitWrites = preSnapshot.lastCommitWrites;
-          this.listMetric = preSnapshot.listMetric;
-          this.listPolarity = preSnapshot.listPolarity;
-          this.lastListFdi = preSnapshot.lastListFdi;
-          this.lastListSide = preSnapshot.lastListSide;
-          this.lastListSiteIndex = preSnapshot.lastListSiteIndex;
-          this.lastRun = preSnapshot.lastRun;
-          this.justWrapped = preSnapshot.justWrapped;
-          this.pendingToothList = preSnapshot.pendingToothList;
-          this.collectingListTeeth = preSnapshot.collectingListTeeth;
-          this.pendingListTeeth = preSnapshot.pendingListTeeth;
-          this.queryFdi = preSnapshot.queryFdi;
-          this.querySide = preSnapshot.querySide;
-          this.queryMetric = preSnapshot.queryMetric;
+          restorePreSnapshot();
           commitState = 'ROLLED_BACK';
           eventDslText = compiledText || undefined;
           eventDslDiagnostics = collector.diagnostics;
+          eventLowConfReason = 'DSL_REJECTED';
           this.auditLog.push({
             utteranceId: this.utteranceSeq,
             timestamp: now,
@@ -2660,41 +3213,120 @@ export class VoiceSessionEngine {
             extensionsUsed: [],
             diagnostics: collector.diagnostics,
           });
+        } else if (
+          preWriteLowConf &&
+          (preWriteLowConf.reason === 'SITE_COUNT_MISMATCH' ||
+            preWriteLowConf.reason === 'LONG_NUMBER_BURST')
+        ) {
+          // P7A: Hold chart & cursor untouched and suspend for re-dictation or explicit confirm.
+          const candidateTeeth = [...collector.affectedTeeth].sort((a, b) => a - b);
+          restorePreSnapshot();
+          commitState = 'NEEDS_CONFIRM';
+          eventLowConfReason = preWriteLowConf.reason;
+          eventDslText = compiledText || undefined;
+          eventPendingAction = this.setPendingAction(
+            {
+              kind: 'low_confidence',
+              reasonCode: preWriteLowConf.reason,
+              reasonText: preWriteLowConf.message,
+              rawText: text,
+              calibratedText,
+              candidateDsl: compiledText || undefined,
+              candidateSummary: candidateTeeth.length
+                ? `涉及 ${candidateTeeth.join('、')}`
+                : undefined,
+              affectedTeeth: candidateTeeth,
+              canConfirm: Boolean(compiledText),
+              source: 'voice_rule',
+            },
+            now,
+          );
         } else {
-          if (collector.writes.length) {
-            this.lastCommitWrites = collector.writes.map((w) => ({ ...w }));
-          }
-          this.undoStack.push({
-            chart: preSnapshot.chart,
-            cursor: preSnapshot.cursor,
-            label: text,
-            lastWrites: preSnapshot.lastWrites,
-            lastCommitWrites: preSnapshot.lastCommitWrites,
-            listMetric: preSnapshot.listMetric,
-            lastListFdi: preSnapshot.lastListFdi,
-            lastListSide: preSnapshot.lastListSide,
-            lastListSiteIndex: preSnapshot.lastListSiteIndex,
-            dslText: compiledText || undefined,
-            patches: clone(collector.patches),
+          // Unified risk grading (Low / Medium / High) on committed patches.
+          const risk = assessVoiceWriteRisk({
+            preChart: preSnapshot.chart,
+            postChart: this.chart,
+            patches: collector.patches,
+            intentTypes: intents.map((i) => i.type),
+            recentSiteEdits: this.recentSiteEdits,
+            now,
           });
-          this.redoStack = [];
-          if (compiledText) {
+          eventRiskLevel = risk.level;
+          if (risk.findings.length) eventRiskFindings = risk.findings;
+          if (risk.level === 'high' && compiledText) {
+            const candidateTeeth = [...collector.affectedTeeth].sort((a, b) => a - b);
+            const highMsgs = risk.findings.filter((f) => f.level === 'high').map((f) => f.message);
+            restorePreSnapshot();
+            commitState = 'NEEDS_CONFIRM';
             eventDslText = compiledText;
             eventDslPatches = collector.patches;
-            if (collector.diagnostics.length) eventDslDiagnostics = collector.diagnostics;
-            this.auditLog.push({
-              utteranceId: this.utteranceSeq,
-              timestamp: now,
-              kind: 'apply',
-              dslSource: 'voice',
-              dslVersion: DSL_MAJOR_VERSION,
-              dslText: compiledText,
-              patchCount: collector.patches.length,
-              affectedTeeth: [...collector.affectedTeeth].sort((a, b) => a - b),
-              extensionsUsed: [],
-              ...(collector.diagnostics.length ? { diagnostics: collector.diagnostics } : {}),
+            eventPendingAction = this.setPendingAction(
+              {
+                kind: 'high_risk',
+                reasonCode: risk.findings.find((f) => f.level === 'high')?.code ?? 'HIGH_RISK',
+                reasonText: highMsgs.join('；') || '高风险操作需二次确认',
+                rawText: text,
+                calibratedText,
+                candidateDsl: compiledText,
+                candidateSummary: highMsgs.join('；'),
+                affectedTeeth: candidateTeeth,
+                canConfirm: true,
+                source: 'voice_rule',
+                riskFindings: risk.findings,
+              },
+              now,
+            );
+          } else {
+            if (collector.writes.length) {
+              this.lastCommitWrites = collector.writes.map((w) => ({ ...w }));
+            }
+            if (compiledText) {
+              this.recordRevisionWrites(collector.patches, now);
+            }
+            this.undoStack.push({
+              chart: preSnapshot.chart,
+              cursor: preSnapshot.cursor,
+              label: text,
+              lastWrites: preSnapshot.lastWrites,
+              lastCommitWrites: preSnapshot.lastCommitWrites,
+              listMetric: preSnapshot.listMetric,
+              lastListFdi: preSnapshot.lastListFdi,
+              lastListSide: preSnapshot.lastListSide,
+              lastListSiteIndex: preSnapshot.lastListSiteIndex,
+              dslText: compiledText || undefined,
+              patches: clone(collector.patches),
             });
+            this.redoStack = [];
+            if (compiledText) {
+              eventDslText = compiledText;
+              eventDslPatches = collector.patches;
+              if (collector.diagnostics.length) eventDslDiagnostics = collector.diagnostics;
+              this.auditLog.push({
+                utteranceId: this.utteranceSeq,
+                timestamp: now,
+                kind: 'apply',
+                dslSource: 'voice',
+                dslVersion: DSL_MAJOR_VERSION,
+                dslText: compiledText,
+                patchCount: collector.patches.length,
+                affectedTeeth: [...collector.affectedTeeth].sort((a, b) => a - b),
+                extensionsUsed: [],
+                riskLevel: risk.level,
+                ...(collector.diagnostics.length ? { diagnostics: collector.diagnostics } : {}),
+              });
+            }
           }
+        }
+      } else if (!writes) {
+        const nonWriteLowConf = detectLowConfidenceSignal({
+          rawText: text,
+          calibratedText,
+          intents,
+          metric: preCursorForRisk.metric,
+          remainingSites: computeRemainingSites(preCursorForRisk.siteIndex, preCursorForRisk.direction),
+        });
+        if (nonWriteLowConf) {
+          eventLowConfReason = nonWriteLowConf.reason;
         }
       }
       if (answer) kind = 'QUERY_ANSWER';
@@ -2710,6 +3342,11 @@ export class VoiceSessionEngine {
       ...(eventDslText !== undefined ? { dslText: eventDslText } : {}),
       ...(eventDslPatches !== undefined ? { dslPatches: eventDslPatches } : {}),
       ...(eventDslDiagnostics !== undefined ? { dslDiagnostics: eventDslDiagnostics } : {}),
+      ...(eventRiskLevel !== undefined ? { riskLevel: eventRiskLevel } : {}),
+      ...(eventRiskFindings !== undefined ? { riskFindings: eventRiskFindings } : {}),
+      ...(eventPendingAction !== undefined ? { pendingAction: eventPendingAction } : {}),
+      ...(eventLowConfReason !== undefined ? { lowConfReason: eventLowConfReason } : {}),
+      source: 'voice_rule',
     };
   }
 }

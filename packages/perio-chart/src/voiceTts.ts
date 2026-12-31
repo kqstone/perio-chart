@@ -21,7 +21,10 @@ export type VoiceTtsCategory =
   | 'list_default'
   | 'reject'
   | 'error'
-  | 'state';
+  | 'state'
+  | 'confirm'
+  | 'readonly'
+  | 'llm';
 export type VoiceTtsToothStyle = 'quadrant' | 'fdi';
 
 export interface VoiceTtsConfig {
@@ -253,7 +256,7 @@ function isMeaningfulIntent(intent: VoiceIntent): boolean {
 }
 
 export function buildVoiceTtsSystemAlert(
-  kind: 'cloud_fallback' | 'asr_error',
+  kind: 'cloud_fallback' | 'asr_error' | 'save_failed' | 'readonly_locked' | 'lock_lost',
   _detail?: string,
 ): VoiceTtsAnnouncement {
   if (kind === 'cloud_fallback') {
@@ -263,6 +266,33 @@ export function buildVoiceTtsSystemAlert(
       category: 'error',
       interrupt: true,
       coalesceKey: 'cloud_fallback',
+    };
+  }
+  if (kind === 'save_failed') {
+    return {
+      text: '本地保存失败，请检查存储空间',
+      priority: 'alert',
+      category: 'error',
+      interrupt: true,
+      coalesceKey: 'save_failed',
+    };
+  }
+  if (kind === 'readonly_locked') {
+    return {
+      text: '当前检查表已锁定只读，无法语音录入',
+      priority: 'alert',
+      category: 'readonly',
+      interrupt: true,
+      coalesceKey: 'readonly',
+    };
+  }
+  if (kind === 'lock_lost') {
+    return {
+      text: '编辑锁已失效，已停止语音录入',
+      priority: 'alert',
+      category: 'readonly',
+      interrupt: true,
+      coalesceKey: 'lock_lost',
     };
   }
   return {
@@ -283,6 +313,60 @@ export function buildVoiceTtsAnnouncement(
 
   // 1. Draft partials are never spoken.
   if (event.kind === 'PARTIAL_INTENT') return null;
+
+  // 1b. Read-only hard gate block -> alert.
+  if (event.readOnlyBlocked) {
+    return {
+      text: '当前检查表已锁定只读，无法语音录入',
+      priority: 'alert',
+      category: 'readonly',
+      interrupt: true,
+      coalesceKey: 'readonly',
+    };
+  }
+
+  // 1c. Pending confirmation / low-confidence suspend.
+  if (event.commitState === 'NEEDS_CONFIRM' && event.pendingAction) {
+    if (event.pendingAction.kind === 'high_risk') {
+      return {
+        text: `高危操作需确认，${event.pendingAction.reasonText}，请说确认执行或点击确认`,
+        priority: 'alert',
+        category: 'confirm',
+        interrupt: true,
+        coalesceKey: 'confirm',
+      };
+    }
+    return {
+      text: `${event.pendingAction.reasonText}，请重报或确认`,
+      priority: 'high',
+      category: 'confirm',
+      interrupt: true,
+      coalesceKey: 'confirm',
+    };
+  }
+  if (event.confirmOutcome === 'rejected' && !event.dslText) {
+    return {
+      text: '已取消',
+      priority: 'high',
+      category: 'confirm',
+      interrupt: true,
+      coalesceKey: 'confirm',
+    };
+  }
+  if (event.confirmOutcome === 'timeout') {
+    return null;
+  }
+
+  // 1d. LLM fallback committed result (P2A / P5A).
+  if (event.source === 'voice_llm' && event.commitState === 'COMMITTED') {
+    return {
+      text: 'AI 已填入',
+      priority: 'high',
+      category: 'llm',
+      interrupt: true,
+      coalesceKey: 'llm',
+    };
+  }
 
   // 2. DSL strict rejection -> alert; standby/paused ignored chitchat -> silent.
   if (event.commitState === 'ROLLED_BACK') {

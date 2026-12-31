@@ -272,10 +272,17 @@ describe('voiceTts announcement decisions with VoiceSessionEngine', () => {
     expect(buildVoiceTtsAnnouncement({ event: redo, prevState: 'ACTIVE', historyApplied: canRedoNow })?.text)
       .toContain('已重做，当前');
 
-    // Missing tooth mark (single vs >=3).
+    // Missing tooth mark (single vs >=3): non-empty 18 triggers M3 high-risk confirm first;
+    // empty 26/27/28 commit immediately.
     const miss1 = engine.feedFinal('右上八缺失');
-    expect(buildVoiceTtsAnnouncement({ event: miss1, prevState: 'ACTIVE' })?.text)
-      .toBe('已标右上八缺牙');
+    expect(miss1.commitState).toBe('NEEDS_CONFIRM');
+    expect(buildVoiceTtsAnnouncement({ event: miss1, prevState: 'ACTIVE' })?.category)
+      .toBe('confirm');
+    engine.feedFinal('取消');
+
+    const missEmpty = engine.feedFinal('左上五缺失');
+    expect(buildVoiceTtsAnnouncement({ event: missEmpty, prevState: 'ACTIVE' })?.text)
+      .toBe('已标左上五缺牙');
 
     const miss3 = engine.feedFinal('左上六七八种植体');
     expect(buildVoiceTtsAnnouncement({ event: miss3, prevState: 'ACTIVE' })?.text)

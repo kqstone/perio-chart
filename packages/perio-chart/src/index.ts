@@ -305,3 +305,29 @@ export type {
   VoiceTtsTargetRef,
   VoiceTtsToothStyle,
 } from './voiceTts';
+export {
+  VOICE_BULK_OVERWRITE_CELLS_THRESHOLD,
+  VOICE_BULK_OVERWRITE_TEETH_THRESHOLD,
+  VOICE_CONFIRM_TIMEOUT_MS,
+  VOICE_LONG_NUMBER_BURST_THRESHOLD,
+  VOICE_REPEATED_EDIT_WINDOW_MS,
+  assessVoiceWriteRisk,
+  detectLowConfidenceSignal,
+  getNonNullToothDslFields,
+  matchCancelCommand,
+  matchConfirmCommand,
+  patchCellKey,
+} from './voiceRisk';
+export type {
+  AssessVoiceWriteRiskInput,
+  DetectLowConfidenceInput,
+  LowConfidenceSignal,
+  VoiceConfirmOutcome,
+  VoiceLowConfReason,
+  VoicePendingAction,
+  VoicePendingActionKind,
+  VoiceRiskAssessment,
+  VoiceRiskCode,
+  VoiceRiskFinding,
+  VoiceRiskLevel,
+} from './voiceRisk';

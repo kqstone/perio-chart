@@ -586,7 +586,12 @@ describe('sync-main adaptations (#109 null unexamined, #91 display order, #111 p
     e.chart['18'].suppuration_buccal = [true, false, false];
     e.chart['18'].plaque = [true, null, false, null];
     e.chart['18'].keratinized_tissue_width = 3;
-    e.feedFinal('右上八缺失');
+    const missEv = e.feedFinal('右上八缺失');
+    // M3 H2: non-empty tooth marked missing requires explicit multi-char confirmation.
+    expect(missEv.commitState).toBe('NEEDS_CONFIRM');
+    expect(missEv.riskLevel).toBe('high');
+    const confirmEv = e.feedFinal('确认标记');
+    expect(confirmEv.commitState).toBe('COMMITTED');
     expect(e.chart['18'].tooth_type).toBe('missing');
     expect(e.chart['18'].bleeding_buccal).toBeNull();
     expect(e.chart['18'].suppuration_buccal).toBeNull();
