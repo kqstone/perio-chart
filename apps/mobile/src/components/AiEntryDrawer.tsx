@@ -23,14 +23,9 @@ import {
   type DslExtension,
   type PerioDslField,
 } from '@kqstone/perio-chart/dsl';
-import { convertTextToPerioDsl } from '../llm/llmClient';
-import { guardDefaultCommands, resolveEntryMode } from '../llm/applyVoiceEntry';
-import {
-  buildChartStructureSummary,
-  getPreviousRound,
-  hasContinuationCue,
-  setPreviousRound,
-} from '../llm/entryContext';
+import { generateAndApplyEntry, resolveEntryMode } from '../llm/applyVoiceEntry';
+import { setPreviousRound } from '../llm/entryContext';
+import { redactOutboundPii } from '../llm/llmDslCore';
 import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
 
@@ -94,15 +89,6 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   );
   const hasSeedableExtension = useMemo(
     () => activeExtensions.some((ext) => ext.manifest.deterministicSeedable === true),
-    [activeExtensions],
-  );
-  const activeExtPrompts = useMemo(
-    () =>
-      activeExtensions.map((ext) => ({
-        id: ext.manifest.id,
-        name: ext.manifest.name.zh,
-        promptHints: ext.manifest.promptHints?.zh,
-      })),
     [activeExtensions],
   );
 
@@ -178,25 +164,22 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const handleConvertWithLlm = async () => {
     setLoadingLlm(true);
     try {
-      const previousRound = getPreviousRound();
-      const carriedOver = Boolean(previousRound) && hasContinuationCue(speechText);
-      const output = await convertTextToPerioDsl({
+      const out = await generateAndApplyEntry({
         inputText: speechText,
         config,
+        currentChart,
+        autoFillUnmentionedTeeth,
+        autoFillMentionedSites,
+        extensions: activeExtensions,
         uiScopeTeeth: resolvedUiScopeTeeth,
         uiScopeFields: resolvedUiScopeFields,
-        currentChart,
-        incremental: entryMode.incremental,
-        activeExtensions: activeExtPrompts,
-        previousRound: carriedOver && previousRound ? previousRound : undefined,
-        chartStructureSummary: buildChartStructureSummary(currentChart),
       });
-      const guarded = guardDefaultCommands(output, speechText, entryMode.incremental);
-      setDslText(guarded.dslText);
+      setDslText(out.dslText);
       setSeed((s) => s + 1);
-      setPreviousRound({ inputText: speechText, dslText: guarded.dslText });
-      if (guarded.stripped) {
+      if (out.pdDefaultStripped) {
         message.info('增量录入：未明确提及余牙，已忽略默认规则');
+      } else if (!out.dslText.trim()) {
+        message.warning('未生成有效规则文本，请重试或补充描述');
       } else {
         message.success('已生成紧凑规则文本，请核对后应用');
       }
@@ -210,7 +193,10 @@ export const AiEntryDrawer: React.FC<AiEntryDrawerProps> = ({
   const handleApply = () => {
     if (!previewResult) return;
     if (speechText.trim() && dslText.trim()) {
-      setPreviousRound({ inputText: speechText, dslText });
+      setPreviousRound({
+        inputText: redactOutboundPii(speechText),
+        dslText: redactOutboundPii(dslText),
+      });
     }
     onApplyChart(
       previewResult.chartData,
