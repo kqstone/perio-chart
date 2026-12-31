@@ -33,16 +33,16 @@
 ```
 按位点独立判断；仅当对应位点 `PD` 非空且满足比较条件时触发。
 
-### 2.2 PI 阳性标 BOP（4 位点 → 6 位点 BOP 映射）
+### 2.2 PI 阳性标 BOP（4 位点 → 6 位点 BOP 映射，与核心 `where` 口径一致）
 
 | PI 4 位点索引 | 含义 | 对应的 BOP 位点 |
 | --- | --- | --- |
-| `PI[0]` (`M`) | 近中 | 颊侧近中 `BOP.MB` (`bleeding_buccal[0]`) |
+| `PI[0]` (`M`) | 近中 | 颊/舌侧近中 `BOP.MB`, `BOP.ML` (`bleeding_buccal[0]`, `bleeding_lingual[0]`) |
 | `PI[1]` (`B`) | 颊侧 | 颊侧中央 `BOP.BC` (`bleeding_buccal[1]`) |
-| `PI[2]` (`D`) | 远中 | 颊侧远中 `BOP.DB` (`bleeding_buccal[2]`) |
-| `PI[3]` (`L`) | 舌侧 | 舌侧整侧 `BOP.ML`, `BOP.LC`, `BOP.DL` (`bleeding_lingual[0..2]`) |
+| `PI[2]` (`D`) | 远中 | 颊/舌侧远中 `BOP.DB`, `BOP.DL` (`bleeding_buccal[2]`, `bleeding_lingual[2]`) |
+| `PI[3]` (`L`) | 舌侧 | 舌侧中央 `BOP.LC` (`bleeding_lingual[1]`) |
 
-未检查的 `PI` 位点（`null`）不会触发规则；阴性（`false`）不会触发 `pi+`，但可触发 `pi-`。
+映射口径与核心 `where` 一致。若对应侧当前为 `null`，仅初始化实际触发的一侧（例如：`B` 仅初始化颊侧、`L` 仅初始化舌侧；`M`/`D` 因同时映射至颊/舌侧邻面位点而会初始化两侧）。未检查的 `PI` 位点（`null`）不会触发规则；阴性（`false`）不会触发 `pi+`，但可触发 `pi-`。
 
 ```dsl
 @ext.perio-dsl-rules.apply pi+ => bop+

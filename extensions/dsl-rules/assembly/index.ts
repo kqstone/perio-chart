@@ -11,7 +11,7 @@
  *   MOB, KTW, FURC; boolean checks on PI, BOP, SUP.
  * - Null preservation: null values never match conditions; CAL is null if either
  *   PD or GM is null.
- * - PI 4-site [M, B, D, L] -> BOP 6-site mapping: M->MB, B->BC, D->DB, L->ML/LC/DL.
+ * - PI 4-site [M, B, D, L] -> BOP 6-site mapping: M->MB+ML, B->BC, D->DB+DL, L->LC.
  * - Explicit BOP/SUP rule actions initialize ONLY the triggered side if null.
  * - Multi-root non-implant guard for FURC (single-rooted teeth & implants skipped).
  * - Multi-rule sequential execution with later-rule override.
@@ -871,10 +871,10 @@ function parseSingleRule(base: i32, start: i32, end: i32): bool {
       rPiSiteMask = pm;
       // Map PI site mask to BOP site mask as well
       let sm = 0;
-      if ((pm & 1) != 0) sm |= 0x01; // M -> MB
+      if ((pm & 1) != 0) sm |= 0x09; // M -> MB, ML
       if ((pm & 2) != 0) sm |= 0x02; // B -> BC
-      if ((pm & 4) != 0) sm |= 0x04; // D -> DB
-      if ((pm & 8) != 0) sm |= 0x38; // L -> ML,LC,DL
+      if ((pm & 4) != 0) sm |= 0x24; // D -> DB, DL
+      if ((pm & 8) != 0) sm |= 0x10; // L -> LC
       rSiteMask = hasStandaloneSite ? (rSiteMask & sm) : sm;
     } else {
       const sm = parseSiteMask(base, dot + 1, metricEnd);
@@ -883,10 +883,10 @@ function parseSingleRule(base: i32, start: i32, end: i32): bool {
     }
   } else if (fCode == 7 && hasStandaloneSite) {
     let pm = 0;
-    if ((rSiteMask & 0x01) != 0) pm |= 1;
-    if ((rSiteMask & 0x02) != 0) pm |= 2;
-    if ((rSiteMask & 0x04) != 0) pm |= 4;
-    if ((rSiteMask & 0x38) != 0) pm |= 8;
+    if ((rSiteMask & 0x09) != 0) pm |= 1; // MB, ML -> M
+    if ((rSiteMask & 0x02) != 0) pm |= 2; // BC -> B
+    if ((rSiteMask & 0x24) != 0) pm |= 4; // DB, DL -> D
+    if ((rSiteMask & 0x10) != 0) pm |= 8; // LC -> L
     rPiSiteMask = pm;
   }
 
@@ -1122,17 +1122,17 @@ function applyCurrentRule(): void {
     let toothMatched = false;
 
     if (rCondField == 7) {
-      // PI 4-site -> 6-site BOP mapping:
-      // M(0)->MB(0), B(1)->BC(1), D(2)->DB(2), L(3)->ML(3),LC(4),DL(5)
+      // PI 4-site -> 6-site BOP mapping (matches core `where` semantics):
+      // M(0)->MB(0)+ML(3), B(1)->BC(1), D(2)->DB(2)+DL(5), L(3)->LC(4)
       for (let pi = 0; pi < 4; pi++) {
         if (((rPiSiteMask >> pi) & 1) == 0) continue;
         const pv = unchecked(tPi[ti * 4 + pi]);
         if (pv != -1 && (pv == 1) == rCondBoolVal) {
           toothMatched = true;
-          if (pi == 0) matchedSites |= 0x01;
+          if (pi == 0) matchedSites |= 0x09;
           else if (pi == 1) matchedSites |= 0x02;
-          else if (pi == 2) matchedSites |= 0x04;
-          else matchedSites |= 0x38;
+          else if (pi == 2) matchedSites |= 0x24;
+          else matchedSites |= 0x10;
         }
       }
       matchedSites &= rSiteMask;
@@ -1168,7 +1168,7 @@ function applyCurrentRule(): void {
           if (pi == 0 && (matchedSites & 0x09) != 0) hit = true;
           else if (pi == 1 && (matchedSites & 0x02) != 0) hit = true;
           else if (pi == 2 && (matchedSites & 0x24) != 0) hit = true;
-          else if (pi == 3 && (matchedSites & 0x38) != 0) hit = true;
+          else if (pi == 3 && (matchedSites & 0x10) != 0) hit = true;
           if (hit) {
             unchecked((tPi[ti * 4 + pi] = <i8>v));
             unchecked((tDirty[ti] = unchecked(tDirty[ti]) | (1 << 6)));

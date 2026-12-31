@@ -79,6 +79,10 @@ describe('perio-dsl-rules (.pdslx + wasm-v1)', () => {
     expect(verified.manifest.capabilities).toEqual(['custom_statement']);
     expect(verified.manifest.promptHints?.zh).toContain('=>');
     expect(verified.manifest.promptHints?.en).toContain('=>');
+    expect(verified.manifest.promptHints?.zh).toContain('M→MB+ML');
+    expect(verified.manifest.promptHints?.zh).toContain('L→LC');
+    expect(verified.manifest.promptHints?.en).toContain('M->MB+ML');
+    expect(verified.manifest.promptHints?.en).toContain('L->LC');
     expect((verified.manifest.promptHints?.zh ?? '').length).toBeLessThanOrEqual(2000);
     expect((verified.manifest.promptHints?.en ?? '').length).toBeLessThanOrEqual(2000);
     expect(wasmBytes.byteLength).toBeLessThan(64 * 1024);
@@ -124,26 +128,51 @@ describe('perio-dsl-rules (.pdslx + wasm-v1)', () => {
     expect(res2.chartData['16'].bleeding_buccal).toEqual([false, false, false]);
   });
 
-  it('Rule 2: PI 4-site maps to BOP 6-site (M->MB, B->BC, D->DB, L->ML/LC/DL) and skips null PI', () => {
+  it('Rule 2: PI 4-site maps to BOP 6-site (M->MB+ML, B->BC, D->DB+DL, L->LC), skips null PI, and initializes only triggered side(s)', () => {
     const { extension } = loadExtensionFromDir(EXT_DIR, 'test-rules-key');
     const base = baseChart();
-    base['11'].plaque = [true, false, null, null]; // only M positive; L unexamined
-    base['12'].plaque = [null, true, null, true];  // B and L positive
-    base['13'].plaque = [null, null, null, null];  // all unexamined -> never triggers
-    base['14'].plaque = [false, false, false, false]; // all negative -> never triggers pi+
+    base['11'].plaque = [true, null, null, null];     // M only -> MB + ML
+    base['12'].plaque = [null, true, null, null];     // B only -> BC (buccal only)
+    base['13'].plaque = [null, null, true, null];     // D only -> DB + DL
+    base['14'].plaque = [null, null, null, true];     // L only -> LC (lingual only)
+    base['15'].plaque = [null, null, null, null];     // all unexamined -> never triggers
+    base['16'].plaque = [false, false, false, false]; // all negative -> never triggers pi+
+    base['17'].plaque = [true, true, true, true];     // all positive (used with site filters below)
 
-    const res = applyPerioDsl('@ext.perio-dsl-rules.apply pi+ => bop+', {
+    const res = applyPerioDsl('@ext.perio-dsl-rules.apply 11-16 pi+ => bop+', {
       baseChart: base,
       extensions: [extension],
     });
     expect(res.applied).toBe(true);
     expect(res.chartData['11'].bleeding_buccal).toEqual([true, false, false]);
-    expect(res.chartData['11'].bleeding_lingual).toBeNull();
+    expect(res.chartData['11'].bleeding_lingual).toEqual([true, false, false]);
     expect(res.chartData['12'].bleeding_buccal).toEqual([false, true, false]);
-    expect(res.chartData['12'].bleeding_lingual).toEqual([true, true, true]);
-    expect(res.chartData['13'].bleeding_buccal).toBeNull();
-    expect(res.chartData['13'].bleeding_lingual).toBeNull();
+    expect(res.chartData['12'].bleeding_lingual).toBeNull();
+    expect(res.chartData['13'].bleeding_buccal).toEqual([false, false, true]);
+    expect(res.chartData['13'].bleeding_lingual).toEqual([false, false, true]);
     expect(res.chartData['14'].bleeding_buccal).toBeNull();
+    expect(res.chartData['14'].bleeding_lingual).toEqual([false, true, false]);
+    expect(res.chartData['15'].bleeding_buccal).toBeNull();
+    expect(res.chartData['15'].bleeding_lingual).toBeNull();
+    expect(res.chartData['16'].bleeding_buccal).toBeNull();
+    expect(res.chartData['16'].bleeding_lingual).toBeNull();
+
+    // Site-filtered PI rules verify parseSingleRule masks and single-side initialization
+    const resFiltered = applyPerioDsl(
+      [
+        '@ext.perio-dsl-rules.apply 11 .b pi.m+ => bop+',
+        '@ext.perio-dsl-rules.apply 14 pi.l+ => bop+',
+        '@ext.perio-dsl-rules.apply 17 .l pi+ => bop+',
+      ].join('\n'),
+      { baseChart: base, extensions: [extension] },
+    );
+    expect(resFiltered.applied).toBe(true);
+    expect(resFiltered.chartData['11'].bleeding_buccal).toEqual([true, false, false]);
+    expect(resFiltered.chartData['11'].bleeding_lingual).toBeNull();
+    expect(resFiltered.chartData['14'].bleeding_buccal).toBeNull();
+    expect(resFiltered.chartData['14'].bleeding_lingual).toEqual([false, true, false]);
+    expect(resFiltered.chartData['17'].bleeding_buccal).toBeNull();
+    expect(resFiltered.chartData['17'].bleeding_lingual).toEqual([true, true, true]);
   });
 
   it('Rule 3: CAL = PD + GM threshold sets MOB; null PD or GM never triggers', () => {

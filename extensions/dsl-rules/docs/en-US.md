@@ -24,12 +24,12 @@ Aliases: `.rule` or bare `@ext.perio-dsl-rules <rule>`.
 ## 2. Rule Categories
 
 1. **PD threshold -> BOP**: `pd>4 => bop+`, `16,26 pd.prox>=5 => bop+`, `pd<=2 => bop-`.
-2. **PI positive -> BOP** (4-site `[M, B, D, L]` mapping to 6-site BOP):
-   - `PI[0]` (`M`) -> `BOP.MB` (`bleeding_buccal[0]`)
+2. **PI positive -> BOP** (4-site `[M, B, D, L]` mapping to 6-site BOP, aligned with core `where` semantics):
+   - `PI[0]` (`M`) -> `BOP.MB`, `BOP.ML` (`bleeding_buccal[0]`, `bleeding_lingual[0]`)
    - `PI[1]` (`B`) -> `BOP.BC` (`bleeding_buccal[1]`)
-   - `PI[2]` (`D`) -> `BOP.DB` (`bleeding_buccal[2]`)
-   - `PI[3]` (`L`) -> `BOP.ML`, `BOP.LC`, `BOP.DL` (`bleeding_lingual[0..2]`)
-   - Unexamined `PI` (`null`) never triggers.
+   - `PI[2]` (`D`) -> `BOP.DB`, `BOP.DL` (`bleeding_buccal[2]`, `bleeding_lingual[2]`)
+   - `PI[3]` (`L`) -> `BOP.LC` (`bleeding_lingual[1]`)
+   - Only the triggered side(s) are initialized when currently `null` (e.g., `B` initializes only buccal; `L` initializes only lingual; `M`/`D` initialize both sides because they map to both buccal and lingual proximal sites). Unexamined `PI` (`null`) never triggers.
 3. **CAL threshold -> MOB**: `cal>=5 => mob=2`, `cal>=4 => mob=1; cal>=6 => mob=3`. Null `PD` or `GM` never triggers.
 4. **CAL threshold -> FURC**: `cal>=5 => furc=2`, `cal.b>=6 => furc.b=3`. Applies **only** to multi-rooted non-implant molars (`16-18, 26-28, 36-38, 46-48`); single-rooted teeth, implants, and non-probable teeth are silently skipped. `furc.ml`/`furc.dl` skip lower molars.
 
