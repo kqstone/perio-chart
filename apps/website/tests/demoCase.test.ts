@@ -124,6 +124,8 @@ describe('website canonical virtual demo case baseline (Decision 7A)', () => {
     expect(DEMO_SUMMARY.ktwMean).toBe(latest.stats.ktw.mean);
     expect(DEMO_SUMMARY.ktwLt2Count).toBe(latest.stats.ktw.lt2Count);
     expect(DEMO_SUMMARY.ktwEq0Count).toBe(latest.stats.ktw.eq0Count);
+    expect(DEMO_SUMMARY.ktwRecordedTeeth).toBe(latest.stats.ktw.recordedTeeth);
+    expect(DEMO_SUMMARY.ktwEligibleTeeth).toBe(latest.stats.ktw.eligibleTeeth);
     expect(DEMO_SUMMARY.mobilityTeeth).toBe(latest.stats.mobilityTeeth);
     expect(DEMO_SUMMARY.furcationTeeth).toBe(latest.stats.furcationTeeth);
     expect(DEMO_SUMMARY.psrMax).toBe(latest.stats.psrMax);

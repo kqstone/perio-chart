@@ -348,7 +348,8 @@ export function App() {
             <p>
               当次结果与首屏检查表完全一致：PD 均值 {DEMO_SUMMARY.pdMean}mm、BOP{' '}
               {DEMO_SUMMARY.bopPercent}%（{DEMO_SUMMARY.bopSites}/{DEMO_SUMMARY.bopTotalSites}）、PD≥5 共{' '}
-              {DEMO_SUMMARY.pd5Plus} 位点、缺失牙 {DEMO_SUMMARY.missingTeeth} 颗、KTW 覆盖 28/28。
+              {DEMO_SUMMARY.pd5Plus} 位点、缺失牙 {DEMO_SUMMARY.missingTeeth} 颗、KTW 覆盖{' '}
+              {DEMO_SUMMARY.ktwRecordedTeeth}/{DEMO_SUMMARY.ktwEligibleTeeth}。
             </p>
           </div>
           <div className="wf-grid-2" style={{ marginBottom: 56 }}>
@@ -450,7 +451,7 @@ export function App() {
             <div className="card">
               <i>⎙</i>
               <h3>A4 打印 v4</h3>
-              <p>检查表、推导 CAL 行、当次统计与 PRA 一页纯白排版；桌面端自绘预览单弹窗控制。</p>
+              <p>检查表、推导 CAL 行、当次统计与 PRA 参考分层一页纯白排版；桌面端自绘预览单弹窗控制。</p>
             </div>
             <div className="card">
               <i>⧉</i>

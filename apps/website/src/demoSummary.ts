@@ -32,6 +32,8 @@ export const DEMO_SUMMARY = {
   ktwMean: 3.8,
   ktwLt2Count: 3,
   ktwEq0Count: 1,
+  ktwRecordedTeeth: 28,
+  ktwEligibleTeeth: 28,
   mobilityTeeth: 2,
   furcationTeeth: 4,
   psrMax: 4,
