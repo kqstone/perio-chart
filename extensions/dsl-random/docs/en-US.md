@@ -46,9 +46,25 @@
 @ext.perio-dsl-random.pi  [<teeth>] <0..100>% [init=all|none]
 ```
 
+- **Target `<teeth>`** (optional, default `ALL`, intersected with `@scope`): supports single FDI (`16`), explicit tooth lists (`16,26,36`), same-quadrant ranges (`16-18`), mixed list/range (`16-18,26`), and existing group selectors (`UPPER`, `LOWER`, `ALL`, `Q1`-`Q4`, `UR`/`UL`/`LL`/`LR`, `MOLARS`, `PREMOLARS`, `ANTERIOR`, `POSTERIOR`, etc.). Invalid FDI numbers and cross-quadrant ranges are rejected.
+- **Strict scoping & unexamined safety**: `round(N * pct / 100)` is computed and sampled strictly within examined sides/sites of the specified teeth. Out-of-target teeth are completely untouched, unexamined sides/sites are not initialized by default (`init=none`), and `init=all` initializes **only** the probable teeth inside the specified target (skipping `missing`/`bridge`/`removable`).
 - Uses deterministic Mulberry32 Fisher-Yates shuffle to mark exact `round(N * pct / 100)` eligible sites positive.
 - **BOP%**: default `init=none` operates **only on examined sides** (`bleeding_buccal !== null` / `bleeding_lingual !== null`). Pass `init=all` to initialize both sides on all probable target teeth.
 - **PI% (4-site `[M, B, D, L]`)**: default `init=none` operates **only on examined sites** (`plaque[i] !== null`), keeping unexamined sites `_` (`null`). Pass `init=all` to initialize all 4 sites.
+
+Examples:
+```dsl
+@ext.perio-dsl-random.bop 16,26,36 50%
+@ext.perio-dsl-random.bop 16-18 50% init=all
+@ext.perio-dsl-random.bop UPPER 25% init=all
+@ext.perio-dsl-random.bop LOWER 40%
+@ext.perio-dsl-random.bop ALL 30%
+@ext.perio-dsl-random.pi 16,26,36 50%
+@ext.perio-dsl-random.pi 16-18 50% init=all
+@ext.perio-dsl-random.pi UPPER 40%
+@ext.perio-dsl-random.pi LOWER 50% init=all
+@ext.perio-dsl-random.pi ALL 35.5% init=all
+```
 
 ## 4. Determinism & Composition
 

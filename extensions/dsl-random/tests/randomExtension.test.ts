@@ -68,6 +68,10 @@ describe('perio-dsl-random (.pdslx + wasm-v1)', () => {
     expect(verified.manifest.capabilities).toContain('custom_statement');
     expect(verified.manifest.promptHints?.zh).toContain('.delta');
     expect(verified.manifest.promptHints?.en).toContain('.delta');
+    expect(verified.manifest.promptHints?.zh).toContain('16,26,36');
+    expect(verified.manifest.promptHints?.zh).toContain('16-18');
+    expect(verified.manifest.promptHints?.en).toContain('16,26,36');
+    expect(verified.manifest.promptHints?.en).toContain('16-18');
     expect((verified.manifest.promptHints?.zh ?? '').length).toBeLessThanOrEqual(2000);
     expect((verified.manifest.promptHints?.en ?? '').length).toBeLessThanOrEqual(2000);
     expect(wasmBytes.byteLength).toBeLessThan(64 * 1024);
@@ -487,10 +491,327 @@ describe('perio-dsl-random v1.1.0 (deltas, GM->KTW linkage, BOP%/PI%)', () => {
     }
   });
 
+  it('supports explicit tooth list (16,26,36) for .bop and .pi without touching other teeth', () => {
+    const { extension } = loadRandomExtensionFromPdslx();
+    const base = buildSampleChart();
+    // Match normalizeChartData semantics for the missing tooth fixture
+    base['18'].bleeding_buccal = null;
+    base['18'].bleeding_lingual = null;
+    base['18'].suppuration_buccal = null;
+    base['18'].suppuration_lingual = null;
+    base['18'].plaque = [null, null, null, null];
+    base['18'].keratinized_tissue_width = null;
+    // Out-of-range sentinel positives and unexamined teeth
+    base['11'].bleeding_buccal = [true, false, true];
+    base['11'].bleeding_lingual = [false, true, false];
+    base['11'].plaque = [true, false, true, false];
+    for (const f of ['12', '46']) {
+      base[f].bleeding_buccal = null;
+      base[f].bleeding_lingual = null;
+      base[f].plaque = [null, null, null, null];
+    }
+    // Inside target {16,26,36}: 16 fully examined, 26 partial, 36 unexamined
+    base['26'].bleeding_lingual = null;
+    base['26'].plaque = [false, null, false, null];
+    base['36'].bleeding_buccal = null;
+    base['36'].bleeding_lingual = null;
+    base['36'].plaque = [null, null, null, null];
+
+    const targets = new Set(['16', '26', '36']);
+    const assertOutsideUnchanged = (chart: ChartData) => {
+      for (const f of Object.keys(base)) {
+        if (!targets.has(f)) expect(chart[f]).toEqual(base[f]);
+      }
+    };
+    const countBop = (chart: ChartData, fdis: string[]) => {
+      let pos = 0; let total = 0;
+      for (const f of fdis) {
+        for (const side of [chart[f].bleeding_buccal, chart[f].bleeding_lingual]) {
+          if (!Array.isArray(side)) continue;
+          for (const v of side) { total += 1; if (v) pos += 1; }
+        }
+      }
+      return { pos, total };
+    };
+    const countPi = (chart: ChartData, fdis: string[]) => {
+      let pos = 0; let total = 0;
+      for (const f of fdis) {
+        for (const v of chart[f].plaque ?? []) {
+          if (v !== null) { total += 1; if (v) pos += 1; }
+        }
+      }
+      return { pos, total };
+    };
+
+    const bopDef = applyPerioDsl('@ext.perio-dsl-random.bop 16,26,36 50%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopDef.applied).toBe(true);
+    expect(countBop(bopDef.chartData, ['16', '26', '36'])).toEqual({ pos: 5, total: 9 });
+    expect(bopDef.chartData['26'].bleeding_lingual).toBeNull();
+    expect(bopDef.chartData['36'].bleeding_buccal).toBeNull();
+    expect(bopDef.chartData['36'].bleeding_lingual).toBeNull();
+    expect(bopDef.affectedTeeth).toEqual([16, 26]);
+    assertOutsideUnchanged(bopDef.chartData);
+
+    const bopAll = applyPerioDsl('@ext.perio-dsl-random.bop 16,26,36 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopAll.applied).toBe(true);
+    expect(countBop(bopAll.chartData, ['16', '26', '36'])).toEqual({ pos: 9, total: 18 });
+    expect(bopAll.affectedTeeth).toEqual([16, 26, 36]);
+    assertOutsideUnchanged(bopAll.chartData);
+
+    const piDef = applyPerioDsl('@ext.perio-dsl-random.pi 16,26,36 50%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piDef.applied).toBe(true);
+    expect(countPi(piDef.chartData, ['16', '26', '36'])).toEqual({ pos: 3, total: 6 });
+    expect(piDef.chartData['26'].plaque?.[1]).toBeNull();
+    expect(piDef.chartData['26'].plaque?.[3]).toBeNull();
+    expect(piDef.chartData['36'].plaque).toEqual([null, null, null, null]);
+    expect(piDef.affectedTeeth).toEqual([16, 26]);
+    assertOutsideUnchanged(piDef.chartData);
+
+    const piAll = applyPerioDsl('@ext.perio-dsl-random.pi 16,26,36 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piAll.applied).toBe(true);
+    expect(countPi(piAll.chartData, ['16', '26', '36'])).toEqual({ pos: 6, total: 12 });
+    expect(piAll.affectedTeeth).toEqual([16, 26, 36]);
+    assertOutsideUnchanged(piAll.chartData);
+  });
+
+  it('supports tooth range (16-18) for .bop and .pi, respecting unexamined and missing teeth', () => {
+    const { extension } = loadRandomExtensionFromPdslx();
+    const base = buildSampleChart();
+    base['18'].tooth_type = 'natural';
+    base['15'].bleeding_buccal = [true, false, true];
+    base['15'].bleeding_lingual = [false, true, false];
+    base['15'].plaque = [true, false, true, false];
+    for (const f of ['26', '48']) {
+      base[f].bleeding_buccal = null;
+      base[f].bleeding_lingual = null;
+      base[f].plaque = [null, null, null, null];
+    }
+    base['17'].bleeding_lingual = null;
+    base['17'].plaque = [false, null, false, null];
+    base['18'].bleeding_buccal = null;
+    base['18'].bleeding_lingual = null;
+    base['18'].plaque = [null, null, null, null];
+
+    const targets = new Set(['16', '17', '18']);
+    const assertOutsideUnchanged = (chart: ChartData) => {
+      for (const f of Object.keys(base)) {
+        if (!targets.has(f)) expect(chart[f]).toEqual(base[f]);
+      }
+    };
+    const countBop = (chart: ChartData, fdis: string[]) => {
+      let pos = 0; let total = 0;
+      for (const f of fdis) {
+        for (const side of [chart[f].bleeding_buccal, chart[f].bleeding_lingual]) {
+          if (!Array.isArray(side)) continue;
+          for (const v of side) { total += 1; if (v) pos += 1; }
+        }
+      }
+      return { pos, total };
+    };
+    const countPi = (chart: ChartData, fdis: string[]) => {
+      let pos = 0; let total = 0;
+      for (const f of fdis) {
+        for (const v of chart[f].plaque ?? []) {
+          if (v !== null) { total += 1; if (v) pos += 1; }
+        }
+      }
+      return { pos, total };
+    };
+
+    const bopDef = applyPerioDsl('@ext.perio-dsl-random.bop 16-18 50%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopDef.applied).toBe(true);
+    expect(countBop(bopDef.chartData, ['16', '17', '18'])).toEqual({ pos: 5, total: 9 });
+    expect(bopDef.chartData['17'].bleeding_lingual).toBeNull();
+    expect(bopDef.chartData['18'].bleeding_buccal).toBeNull();
+    expect(bopDef.chartData['18'].bleeding_lingual).toBeNull();
+    expect(bopDef.affectedTeeth).toEqual([16, 17]);
+    assertOutsideUnchanged(bopDef.chartData);
+
+    const bopAll = applyPerioDsl('@ext.perio-dsl-random.bop 16-18 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopAll.applied).toBe(true);
+    expect(countBop(bopAll.chartData, ['16', '17', '18'])).toEqual({ pos: 9, total: 18 });
+    expect(bopAll.affectedTeeth).toEqual([16, 17, 18]);
+    assertOutsideUnchanged(bopAll.chartData);
+
+    const piDef = applyPerioDsl('@ext.perio-dsl-random.pi 16-18 50%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piDef.applied).toBe(true);
+    expect(countPi(piDef.chartData, ['16', '17', '18'])).toEqual({ pos: 3, total: 6 });
+    expect(piDef.chartData['17'].plaque?.[1]).toBeNull();
+    expect(piDef.chartData['17'].plaque?.[3]).toBeNull();
+    expect(piDef.chartData['18'].plaque).toEqual([null, null, null, null]);
+    expect(piDef.affectedTeeth).toEqual([16, 17]);
+    assertOutsideUnchanged(piDef.chartData);
+
+    const piAll = applyPerioDsl('@ext.perio-dsl-random.pi 16-18 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piAll.applied).toBe(true);
+    expect(countPi(piAll.chartData, ['16', '17', '18'])).toEqual({ pos: 6, total: 12 });
+    expect(piAll.affectedTeeth).toEqual([16, 17, 18]);
+    assertOutsideUnchanged(piAll.chartData);
+
+    const missingBase = structuredClone(base);
+    missingBase['18'].tooth_type = 'missing';
+    missingBase['18'].bleeding_buccal = null;
+    missingBase['18'].bleeding_lingual = null;
+    missingBase['18'].suppuration_buccal = null;
+    missingBase['18'].suppuration_lingual = null;
+    missingBase['18'].plaque = [null, null, null, null];
+    missingBase['18'].keratinized_tissue_width = null;
+    const bopMissing = applyPerioDsl('@ext.perio-dsl-random.bop 16-18 50% init=all', {
+      baseChart: missingBase, extensions: [extension], seed: 2026,
+    });
+    expect(bopMissing.applied).toBe(true);
+    expect(countBop(bopMissing.chartData, ['16', '17'])).toEqual({ pos: 6, total: 12 });
+    expect(bopMissing.affectedTeeth).toEqual([16, 17]);
+    expect(bopMissing.chartData['18']).toEqual(missingBase['18']);
+  });
+
+  it('supports UPPER, LOWER, and ALL selectors for .bop and .pi with exact pool math', () => {
+    const { extension } = loadRandomExtensionFromPdslx();
+    const base = buildSampleChart();
+    for (const f of ['11', '31']) {
+      base[f].bleeding_buccal = [true, false, true];
+      base[f].bleeding_lingual = [false, true, false];
+      base[f].plaque = [true, false, true, false];
+    }
+    for (const f of ['12', '32']) {
+      base[f].bleeding_buccal = null;
+      base[f].bleeding_lingual = null;
+      base[f].plaque = [null, null, null, null];
+    }
+    const isUpper = (f: string) => {
+      const n = Number(f);
+      return (n >= 11 && n <= 18) || (n >= 21 && n <= 28);
+    };
+    const upperFdis = Object.keys(base).filter((f) => isUpper(f) && base[f].tooth_type !== 'missing');
+    const lowerFdis = Object.keys(base).filter((f) => !isUpper(f) && base[f].tooth_type !== 'missing');
+    const allFdis = [...upperFdis, ...lowerFdis];
+    const countBop = (chart: ChartData, fdis: string[]) => {
+      let pos = 0; let total = 0;
+      for (const f of fdis) {
+        for (const side of [chart[f].bleeding_buccal, chart[f].bleeding_lingual]) {
+          if (!Array.isArray(side)) continue;
+          for (const v of side) { total += 1; if (v) pos += 1; }
+        }
+      }
+      return { pos, total };
+    };
+    const countPi = (chart: ChartData, fdis: string[]) => {
+      let pos = 0; let total = 0;
+      for (const f of fdis) {
+        for (const v of chart[f].plaque ?? []) {
+          if (v !== null) { total += 1; if (v) pos += 1; }
+        }
+      }
+      return { pos, total };
+    };
+
+    const bopUp = applyPerioDsl('@ext.perio-dsl-random.bop UPPER 40%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopUp.applied).toBe(true);
+    const bopUpCnt = countBop(bopUp.chartData, upperFdis);
+    expect(bopUpCnt.pos).toBe(Math.round(bopUpCnt.total * 0.4));
+    expect(bopUp.chartData['12'].bleeding_buccal).toBeNull();
+    expect(bopUp.chartData['12'].bleeding_lingual).toBeNull();
+    for (const f of lowerFdis) expect(bopUp.chartData[f]).toEqual(base[f]);
+
+    const piUp = applyPerioDsl('@ext.perio-dsl-random.pi UPPER 50%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piUp.applied).toBe(true);
+    const piUpCnt = countPi(piUp.chartData, upperFdis);
+    expect(piUpCnt.pos).toBe(Math.round(piUpCnt.total * 0.5));
+    expect(piUp.chartData['12'].plaque).toEqual([null, null, null, null]);
+    for (const f of lowerFdis) expect(piUp.chartData[f]).toEqual(base[f]);
+
+    const bopUpAll = applyPerioDsl('@ext.perio-dsl-random.bop UPPER 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopUpAll.chartData['12'].bleeding_buccal).not.toBeNull();
+    expect(bopUpAll.chartData['12'].bleeding_lingual).not.toBeNull();
+    expect(bopUpAll.chartData['32'].bleeding_buccal).toBeNull();
+    for (const f of lowerFdis) expect(bopUpAll.chartData[f]).toEqual(base[f]);
+
+    const piUpAll = applyPerioDsl('@ext.perio-dsl-random.pi UPPER 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piUpAll.chartData['12'].plaque?.every((v) => v !== null)).toBe(true);
+    expect(piUpAll.chartData['32'].plaque).toEqual([null, null, null, null]);
+    for (const f of lowerFdis) expect(piUpAll.chartData[f]).toEqual(base[f]);
+
+    const bopLo = applyPerioDsl('@ext.perio-dsl-random.bop LOWER 40%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopLo.applied).toBe(true);
+    const bopLoCnt = countBop(bopLo.chartData, lowerFdis);
+    expect(bopLoCnt.pos).toBe(Math.round(bopLoCnt.total * 0.4));
+    expect(bopLo.chartData['32'].bleeding_buccal).toBeNull();
+    expect(bopLo.chartData['32'].bleeding_lingual).toBeNull();
+    for (const f of upperFdis) expect(bopLo.chartData[f]).toEqual(base[f]);
+
+    const piLo = applyPerioDsl('@ext.perio-dsl-random.pi LOWER 50%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piLo.applied).toBe(true);
+    const piLoCnt = countPi(piLo.chartData, lowerFdis);
+    expect(piLoCnt.pos).toBe(Math.round(piLoCnt.total * 0.5));
+    expect(piLo.chartData['32'].plaque).toEqual([null, null, null, null]);
+    for (const f of upperFdis) expect(piLo.chartData[f]).toEqual(base[f]);
+
+    const bopLoAll = applyPerioDsl('@ext.perio-dsl-random.bop LOWER 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(bopLoAll.chartData['32'].bleeding_buccal).not.toBeNull();
+    expect(bopLoAll.chartData['32'].bleeding_lingual).not.toBeNull();
+    expect(bopLoAll.chartData['12'].bleeding_buccal).toBeNull();
+    for (const f of upperFdis) expect(bopLoAll.chartData[f]).toEqual(base[f]);
+
+    const piLoAll = applyPerioDsl('@ext.perio-dsl-random.pi LOWER 50% init=all', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    expect(piLoAll.chartData['32'].plaque?.every((v) => v !== null)).toBe(true);
+    expect(piLoAll.chartData['12'].plaque).toEqual([null, null, null, null]);
+    for (const f of upperFdis) expect(piLoAll.chartData[f]).toEqual(base[f]);
+
+    const bopAll = applyPerioDsl('@ext.perio-dsl-random.bop ALL 30%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    const bopAllCnt = countBop(bopAll.chartData, allFdis);
+    expect(bopAllCnt.pos).toBe(Math.round(bopAllCnt.total * 0.3));
+    expect(bopAll.chartData['12'].bleeding_buccal).toBeNull();
+    expect(bopAll.chartData['32'].bleeding_buccal).toBeNull();
+
+    const piAll = applyPerioDsl('@ext.perio-dsl-random.pi ALL 40%', {
+      baseChart: base, extensions: [extension], seed: 2026,
+    });
+    const piAllCnt = countPi(piAll.chartData, allFdis);
+    expect(piAllCnt.pos).toBe(Math.round(piAllCnt.total * 0.4));
+    expect(piAll.chartData['12'].plaque).toEqual([null, null, null, null]);
+    expect(piAll.chartData['32'].plaque).toEqual([null, null, null, null]);
+  });
+
   it('rejects invalid statement syntax, out-of-range percentages, and bad probabilities', () => {
     const { extension } = loadRandomExtensionFromPdslx();
     expect(applyPerioDsl('@ext.perio-dsl-random.unknown 16', { extensions: [extension] }).applied).toBe(false);
     expect(applyPerioDsl('@ext.perio-dsl-random.bop 120%', { extensions: [extension] }).applied).toBe(false);
+    expect(applyPerioDsl('@ext.perio-dsl-random.bop 16-26 50%', { extensions: [extension] }).applied).toBe(false);
+    expect(applyPerioDsl('@ext.perio-dsl-random.pi 19 50%', { extensions: [extension] }).applied).toBe(false);
     expect(applyPerioDsl('@ext.perio-dsl-random.delta pd=5..2~s', { extensions: [extension] }).applied).toBe(false);
     expect(applyPerioDsl('@ext.perio-dsl-random.delta pd=-1..1~s p=1.5', { extensions: [extension] }).applied).toBe(false);
   });

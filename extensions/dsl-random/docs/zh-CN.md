@@ -56,6 +56,8 @@ default pd=3-5~s gm=-1-2~s
 @ext.perio-dsl-random.pi  [<teeth>] <0..100>% [init=all|none]
 ```
 
+- **牙位范围 `<teeth>`**（可选，默认 `ALL`，始终与当前 `@scope` 取交集）：支持单牙（`16`）、明确牙位列表（`16,26,36`）、同象限范围（`16-18`）、组合写法（`16-18,26`）及既有牙群选择器（`UPPER`、`LOWER`、`ALL`、`Q1`-`Q4`、`UR`/`UL`/`LL`/`LR`、`MOLARS`、`PREMOLARS`、`ANTERIOR`、`POSTERIOR` 等）；非法 FDI 或跨象限范围会被拒绝。
+- **作用域与未检查保护**：目标阳性数 `round(N * pct / 100)` **只在指定牙位的已检查侧/位点内计算与采样**；范围外牙位完全不动，未检查侧/位点默认不初始化（`init=none`）；显式传入 `init=all` 时，也**只初始化指定牙位**内的可探诊牙（缺失牙/桥体/活动义齿自动跳过）。
 - **BOP%**：在目标牙 ∩ `@scope` 内的可探诊牙位点中，使用确定性种子 Fisher-Yates 洗牌精确挑选 `round(N * pct / 100)` 个阳性位点，使实际阳性率尽可能接近目标百分比。
   - 默认 `init=none`：**仅在已检查侧**（`bleeding_buccal !== null` / `bleeding_lingual !== null`）随机标阳/阴，未检查侧保持 `null`。
   - `init=all`：显式初始化目标范围内所有可探诊牙的颊/舌双侧 BOP。
@@ -65,9 +67,15 @@ default pd=3-5~s gm=-1-2~s
 
 示例：
 ```dsl
-@ext.perio-dsl-random.bop 30%
+@ext.perio-dsl-random.bop 16,26,36 50%
+@ext.perio-dsl-random.bop 16-18 50% init=all
 @ext.perio-dsl-random.bop UPPER 25% init=all
-@ext.perio-dsl-random.pi 40%
+@ext.perio-dsl-random.bop LOWER 40%
+@ext.perio-dsl-random.bop ALL 30%
+@ext.perio-dsl-random.pi 16,26,36 50%
+@ext.perio-dsl-random.pi 16-18 50% init=all
+@ext.perio-dsl-random.pi UPPER 40%
+@ext.perio-dsl-random.pi LOWER 50% init=all
 @ext.perio-dsl-random.pi ALL 35.5% init=all
 ```
 
