@@ -1473,6 +1473,11 @@ body,
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.75);
 }
+.voice-app .vp-m3-timer.is-paused {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
 .voice-app .vp-m3-pending-reason {
   font-size: 11.5px;
   line-height: 1.4;
@@ -1487,6 +1492,18 @@ body,
   background: rgba(255, 255, 255, 0.7);
   border-radius: 4px;
   padding: 2px 6px;
+}
+.voice-app .vp-m3-pending-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #475569;
+  background: rgba(255, 255, 255, 0.65);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.voice-app .vp-m3-pending-hint.is-paused {
+  background: #eff6ff;
+  color: #1e40af;
 }
 .voice-app .vp-m3-pending-actions {
   display: flex;
@@ -1507,6 +1524,11 @@ body,
 .voice-app .vp-m3-btn.is-confirm {
   background: #dc2626;
   border-color: #dc2626;
+  color: #ffffff;
+}
+.voice-app .vp-m3-btn.is-retry {
+  background: #2563eb;
+  border-color: #2563eb;
   color: #ffffff;
 }
 .voice-app .vp-m3-btn.is-ai {

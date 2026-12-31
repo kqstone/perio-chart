@@ -330,10 +330,82 @@ describe('voicePanelModel pure derivations', () => {
 
     expect(vm.pendingAction?.kind).toBe('high_risk');
     expect(vm.pendingRemainingSec).toBe(8);
+    expect(vm.pendingTimerPaused).toBe(false);
+    expect(vm.pendingVoiceHint).toContain('确认执行');
     expect(vm.llmBusy).toBe(true);
     expect(vm.mediumRiskWarnings).toEqual(['深牙周袋 PD≥7mm（16）']);
     expect(vm.saveStatusLabel).toBe('已保存 14:20');
     expect(vm.readOnly).toBe(true);
     expect(vm.readOnlyReason).toBe('已手动锁定只读');
+
+    // During TTS playback, pending card clearly shows paused countdown and voice hint.
+    const pausedVm = deriveVoicePanelViewModel({
+      convState: 'active',
+      asrMode: 'cloud',
+      wakeWatchAvailable: true,
+      ttsSpeaking: true,
+      ttsText: '高危操作需确认',
+      elapsedSec: 12,
+      cursor: { fdi: 16, metric: 'PD', side: 'buccal', siteIndex: 2, direction: 'distalToMesial' },
+      committedChart: chart,
+      previewChart: null,
+      rawTranscript: '清空右上六',
+      calibratedTranscript: '清空右上六',
+      isPartialTranscript: false,
+      lastCommitSummary: null,
+      recentCommits: [],
+      canUndo: true,
+      pendingAction: {
+        id: 'p1',
+        kind: 'high_risk',
+        reasonCode: 'CLEAR_DATA',
+        reasonText: '将清空 16 已有数据',
+        rawText: '清空右上六',
+        calibratedText: '清空右上六',
+        canConfirm: true,
+        timerPaused: true,
+        createdAt: 0,
+        expiresAt: 10_000,
+        source: 'voice_rule',
+      },
+      pendingRemainingSec: 10,
+    });
+    expect(pausedVm.pendingTimerPaused).toBe(true);
+    expect(pausedVm.pendingVoiceHint).toContain('播报结束后');
+    expect(pausedVm.pendingVoiceHint).toContain('确认执行');
+
+    // Failed LLM fallback card hints retry and AI drawer entry.
+    const llmFailedVm = deriveVoicePanelViewModel({
+      convState: 'active',
+      asrMode: 'cloud',
+      wakeWatchAvailable: true,
+      ttsSpeaking: false,
+      elapsedSec: 12,
+      cursor: { fdi: 16, metric: 'PD', side: 'buccal', siteIndex: 2, direction: 'distalToMesial' },
+      committedChart: chart,
+      previewChart: null,
+      rawTranscript: '复杂句',
+      calibratedTranscript: '复杂句',
+      isPartialTranscript: false,
+      lastCommitSummary: null,
+      recentCommits: [],
+      canUndo: true,
+      pendingAction: {
+        id: 'p2',
+        kind: 'low_confidence',
+        reasonCode: 'EMPTY_DSL',
+        reasonText: 'LLM 未生成有效 DSL，可点击重试或进入 AI 面板',
+        rawText: '复杂句',
+        calibratedText: '复杂句',
+        canConfirm: false,
+        source: 'voice_llm',
+        createdAt: 0,
+        expiresAt: 10_000,
+      },
+      pendingRemainingSec: 10,
+    });
+    expect(llmFailedVm.pendingTimerPaused).toBe(false);
+    expect(llmFailedVm.pendingVoiceHint).toContain('重试 AI');
+    expect(llmFailedVm.pendingVoiceHint).toContain('AI 面板');
   });
 });

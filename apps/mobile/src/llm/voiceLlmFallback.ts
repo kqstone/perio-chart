@@ -22,9 +22,10 @@ import { computeDeterministicSeed, guardDefaultCommands } from './applyVoiceEntr
 import { buildChartStructureSummary, hasContinuationCue, type PreviousRound } from './entryContext';
 import { convertTextToPerioDsl } from './llmClient';
 
-export const VOICE_LLM_MAX_TOKENS = 256;
-export const VOICE_LLM_TOTAL_BUDGET_MS = 8_000;
-export const VOICE_LLM_MIN_REPAIR_BUDGET_MS = 2_000;
+export const VOICE_LLM_MAX_TOKENS = 512;
+export const VOICE_LLM_UPGRADE_MAX_TOKENS = 1024;
+export const VOICE_LLM_TOTAL_BUDGET_MS = 15_000;
+export const VOICE_LLM_MIN_REPAIR_BUDGET_MS = 3_000;
 export const VOICE_LLM_CACHE_TTL_MS = 60_000;
 
 export type LlmRouteReason =
@@ -69,11 +70,144 @@ export function redactOutboundPii(text: string): string {
     .replace(/sk-[A-Za-z0-9_-]{10,}/g, '[已脱敏]');
 }
 
-/** Strip accidental Markdown code fences around LLM-emitted PerioDSL text. */
+/** Strip accidental Markdown code fences (even when surrounded by prose or truncated). */
 export function stripDslCodeFences(raw: string): string {
   const trimmed = (raw || '').trim();
-  const fenced = trimmed.match(/^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n?```$/);
-  return (fenced ? fenced[1] : trimmed).trim();
+  if (!trimmed) return '';
+
+  // Extract all closed fenced blocks, ignoring surrounding prose.
+  const blocks: string[] = [];
+  const blockRe = /```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)```/g;
+  for (const match of trimmed.matchAll(blockRe)) {
+    const inner = match[1].trim();
+    if (inner) blocks.push(inner);
+  }
+  if (blocks.length > 0) {
+    return blocks.join('\n').trim();
+  }
+
+  // Handle truncated output with an opening fence and no closing fence.
+  const openFenceMatch = trimmed.match(/```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*)$/);
+  if (openFenceMatch) {
+    return openFenceMatch[1].trim();
+  }
+
+  return trimmed;
+}
+
+const FULLWIDTH_TO_ASCII: Readonly<Record<string, string>> = {
+  '：': ':',
+  '，': ',',
+  '；': ';',
+  '＝': '=',
+  '＋': '+',
+  '－': '-',
+  '—': '-',
+  '–': '-',
+  '／': '/',
+  '！': '!',
+  '．': '.',
+  '（': '(',
+  '）': ')',
+  '＞': '>',
+  '＜': '<',
+  '～': '~',
+  '　': ' ',
+};
+
+const DSL_LINE_START_RE =
+  /^(?:@|(?:1[1-8]|2[1-8]|3[1-8]|4[1-8])\b|(?:all|upper|lower|q[1-4]|wisdom|molars|premolars|anterior|posterior|seq|default|preset|skip|bop|sup|pi|mob|ktw|pd|gm|furc)\b)/i;
+const LIST_BULLET_RE = /^(?:[-*•]|\d+[.)])\s+/;
+const CJK_RE = /[\u4e00-\u9fff]/;
+
+/**
+ * Normalize noisy LLM text into clean PerioDSL 2.0 lines without weakening any
+ * clinical rule (ranges, tooth validity, `cm` rejection, and `strict` checks remain enforced).
+ */
+export function normalizeLlmDslOutput(raw: string): string {
+  const unfenced = stripDslCodeFences(raw);
+  if (!unfenced) return '';
+
+  const outLines: string[] = [];
+  for (const rawLine of unfenced.replace(/\r\n?/g, '\n').split('\n')) {
+    let ascii = '';
+    for (let i = 0; i < rawLine.length; i += 1) {
+      const ch = rawLine[i];
+      ascii += FULLWIDTH_TO_ASCII[ch] ?? ch;
+    }
+    let line = ascii.trim();
+    if (!line) continue;
+    // Drop pure comment lines without executable DSL statements.
+    if (line.startsWith('#')) continue;
+
+    // Strip Markdown list bullets only when followed by a valid DSL line start.
+    const bulletStripped = line.replace(LIST_BULLET_RE, '').trim();
+    if (bulletStripped !== line && DSL_LINE_START_RE.test(bulletStripped)) {
+      line = bulletStripped;
+    }
+
+    // Separate inline comment to inspect the executable body for prose.
+    const hashIdx = line.indexOf('#');
+    const body = (hashIdx >= 0 ? line.slice(0, hashIdx) : line).trim();
+    const comment = hashIdx >= 0 ? line.slice(hashIdx) : '';
+    if (!body) continue;
+
+    // Drop natural-language prose lines (keep @meta directives if any).
+    if (CJK_RE.test(body) && !/^@meta\b/i.test(body)) {
+      continue;
+    }
+
+    // Harmless formatting parity with lenient mode: `where pd==4` -> `where pd=4`.
+    let normalizedBody = body;
+    while (/\b(where\b[^#\n]*?)==/i.test(normalizedBody)) {
+      normalizedBody = normalizedBody.replace(/\b(where\b[^#\n]*?)==/gi, '$1=');
+    }
+    // Strip trailing `mm` units on numeric values (never touch `cm`).
+    normalizedBody = normalizedBody.replace(
+      /(=|\+=|-=|>=|<=|!=|>|<)\s*(-?\d+(?:,-?\d+)*)mm\b/gi,
+      '$1$2',
+    );
+    // Drop trailing semicolon to stay tidy.
+    normalizedBody = normalizedBody.replace(/;+\s*$/, '').trim();
+    if (!normalizedBody) continue;
+
+    outLines.push(comment ? `${normalizedBody} ${comment}` : normalizedBody);
+  }
+
+  return outLines.join('\n').trim();
+}
+
+const VOICE_DEFAULT_CUE_RE = /余|剩下|剩余|其余|默认/;
+const VOICE_NORMAL_CUE_RE = /余|剩下|剩余|其余|健康|正常/;
+const DEFAULT_CMD_LINE_RE = /^\s*(?:@(?:ovr|keep)\s+)?default\b/i;
+const PRESET_NORMAL_LINE_RE = /^\s*(?:@(?:ovr|keep)\s+)?preset\s+normal\b/i;
+
+/**
+ * Voice-fallback wrapper around guardDefaultCommands: accepts colloquial
+ * remainder phrases (剩下/剩余/其余/默认) in incremental mode without touching
+ * shared applyVoiceEntry.ts (standard package untouched).
+ */
+function guardVoiceDefaultCommands(
+  dslText: string,
+  inputText: string,
+  incremental: boolean,
+): { dslText: string; stripped: boolean } {
+  if (!incremental) return { dslText, stripped: false };
+  const allowDefaults = VOICE_DEFAULT_CUE_RE.test(inputText);
+  const allowNormal = VOICE_NORMAL_CUE_RE.test(inputText);
+  if (allowDefaults && allowNormal) return { dslText, stripped: false };
+
+  // Reuse shared guard for base rules when neither extended cue applies.
+  if (!allowDefaults && !allowNormal) {
+    return guardDefaultCommands(dslText, inputText, incremental);
+  }
+  const lines = dslText.split('\n');
+  const kept = lines.filter((line) => {
+    if (!allowDefaults && DEFAULT_CMD_LINE_RE.test(line)) return false;
+    if (!allowNormal && PRESET_NORMAL_LINE_RE.test(line)) return false;
+    return true;
+  });
+  return { dslText: kept.join('\n'), stripped: kept.length !== lines.length };
 }
 
 /**
@@ -199,6 +333,8 @@ export interface RunVoiceLlmFallbackOptions {
   sessionUsedCount?: number;
   dailyUsedCount?: number;
   isOnline?: boolean;
+  /** Skip P10A compact-first path and send full compact chart snapshot + higher maxTokens immediately. */
+  forceFullContext?: boolean;
   signal?: AbortSignal;
   convertFn?: typeof convertTextToPerioDsl;
   nowFn?: () => number;
@@ -212,6 +348,7 @@ export type VoiceLlmFallbackOutcome =
       latencyMs: number;
       repairAttempted: boolean;
       repairSucceeded: boolean;
+      contextUpgraded?: boolean;
       extensionsUsed: string[];
       touchedCells: Set<string>;
       model: string;
@@ -283,16 +420,28 @@ export async function runVoiceLlmFallback(
   const localSnippet = needsLocalSnippet
     ? buildLocalChartSnippet(options.currentChart, options.cursor.fdi)
     : null;
+  const fullCompactSnapshot = incremental
+    ? serializeChartToDsl(options.currentChart, { compact: true })
+    : null;
   const carriedPreviousRound =
     options.previousRound && hasContinuationCue(sanitizedInput)
       ? options.previousRound
       : undefined;
 
+  const initialSnapshot = options.forceFullContext ? fullCompactSnapshot : localSnippet;
+  const initialMaxTokens = options.forceFullContext
+    ? VOICE_LLM_UPGRADE_MAX_TOKENS
+    : VOICE_LLM_MAX_TOKENS;
+
   const convert = options.convertFn ?? convertTextToPerioDsl;
   const perCallTimeout = Math.max(1_000, Math.min(m3Config.llmTimeoutMs, VOICE_LLM_TOTAL_BUDGET_MS));
   let callsMade = 0;
 
-  const invokeWithTimeout = async (promptText: string, timeoutMs: number): Promise<string> => {
+  const invokeWithTimeout = async (
+    promptText: string,
+    timeoutMs: number,
+    callOpts: { chartDslSnapshot: string | null; maxTokens: number },
+  ): Promise<string> => {
     const localAbort = new AbortController();
     const timer = setTimeout(() => localAbort.abort(new Error('timeout')), timeoutMs);
     const onExternalAbort = () => localAbort.abort(options.signal?.reason ?? new Error('aborted'));
@@ -313,9 +462,9 @@ export async function runVoiceLlmFallback(
         activeExtensions: activeExtPrompts,
         serializeFormat: 'compact',
         chartStructureSummary,
-        chartDslSnapshot: localSnippet,
+        chartDslSnapshot: callOpts.chartDslSnapshot,
         previousRound: carriedPreviousRound,
-        maxTokens: VOICE_LLM_MAX_TOKENS,
+        maxTokens: callOpts.maxTokens,
         voiceCursorContext: cursorJson,
         signal: localAbort.signal,
       });
@@ -325,9 +474,18 @@ export async function runVoiceLlmFallback(
     }
   };
 
-  const validateStrict = (rawOutput: string) => {
-    const stripped = stripDslCodeFences(rawOutput);
-    const guarded = guardDefaultCommands(stripped, sanitizedInput, incremental);
+  type StrictValidation = {
+    dslText: string;
+    emptyDsl: boolean;
+    result: ApplyDslResult | null;
+  };
+
+  const validateStrict = (rawOutput: string): StrictValidation => {
+    const normalized = normalizeLlmDslOutput(rawOutput);
+    const guarded = guardVoiceDefaultCommands(normalized, sanitizedInput, incremental);
+    if (!guarded.dslText.trim()) {
+      return { dslText: '', emptyDsl: true, result: null };
+    }
     const result = applyPerioDsl(guarded.dslText, {
       baseChart: options.currentChart,
       mode: 'strict',
@@ -338,53 +496,99 @@ export async function runVoiceLlmFallback(
       autoFillUnmentionedTeeth: false,
       autoFillMentionedSites: false,
     });
-    return { dslText: guarded.dslText, result };
+    const emptyDsl = result.ast.statements.length === 0;
+    return { dslText: guarded.dslText, emptyDsl, result };
   };
 
-  let rawDsl: string;
+  let rawDsl = '';
+  let firstEmptyResponse = false;
   try {
-    rawDsl = await invokeWithTimeout(sanitizedInput, perCallTimeout);
+    rawDsl = await invokeWithTimeout(sanitizedInput, perCallTimeout, {
+      chartDslSnapshot: initialSnapshot,
+      maxTokens: initialMaxTokens,
+    });
   } catch (err) {
     if (options.signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
       return { status: 'aborted', message: '已取消 AI 解析', callsMade };
     }
-    const isTimeout = err instanceof Error && (err.name === 'AbortError' || /timeout/i.test(err.message));
     const msg = err instanceof Error ? err.message : 'LLM 请求失败';
-    const statusCodeMatch = msg.match(/\((\d{3})\)/);
-    return {
-      status: 'failed',
-      errorCode: isTimeout ? 'TIMEOUT' : statusCodeMatch ? `HTTP_${statusCodeMatch[1]}` : 'NETWORK_OR_API',
-      message: isTimeout ? 'AI 解析超时，已降级挂起' : msg,
-      latencyMs: Math.max(0, nowFn() - startedAt),
-      repairAttempted: false,
-      callsMade,
-    };
+    if (msg.includes('未返回有效规则文本')) {
+      // Reasoning/empty content error: eligible for 1x upgraded retry below.
+      firstEmptyResponse = true;
+    } else {
+      const isTimeout = err instanceof Error && (err.name === 'AbortError' || /timeout/i.test(err.message));
+      const statusCodeMatch = msg.match(/\((\d{3})\)/);
+      return {
+        status: 'failed',
+        errorCode: isTimeout ? 'TIMEOUT' : statusCodeMatch ? `HTTP_${statusCodeMatch[1]}` : 'NETWORK_OR_API',
+        message: isTimeout ? 'AI 解析超时，已降级挂起' : msg,
+        latencyMs: Math.max(0, nowFn() - startedAt),
+        repairAttempted: false,
+        callsMade,
+      };
+    }
   }
 
-  let validated = validateStrict(rawDsl);
+  let validated: StrictValidation = firstEmptyResponse
+    ? { dslText: '', emptyDsl: true, result: null }
+    : validateStrict(rawDsl);
   let repairAttempted = false;
   let repairSucceeded = false;
+  let contextUpgraded = false;
 
-  const firstErrors = validated.result.diagnostics.filter((d) => d.severity === 'error');
+  const firstErrors = validated.result
+    ? validated.result.diagnostics.filter((d) => d.severity === 'error')
+    : [];
+  const shouldRetryUpgrade =
+    firstEmptyResponse || validated.emptyDsl || firstErrors.length > 0;
   const remainingBudget = VOICE_LLM_TOTAL_BUDGET_MS - (nowFn() - startedAt);
-  if (firstErrors.length > 0 && remainingBudget >= VOICE_LLM_MIN_REPAIR_BUDGET_MS && !options.signal?.aborted) {
+  if (
+    shouldRetryUpgrade &&
+    remainingBudget >= VOICE_LLM_MIN_REPAIR_BUDGET_MS &&
+    !options.signal?.aborted
+  ) {
     repairAttempted = true;
-    const repairPrompt = [
-      `原始口述：${sanitizedInput}`,
-      '',
-      '上次生成的 PerioDSL 2.0 规则：',
-      validated.dslText,
-      '',
-      '严格模式报错诊断（仅修复报错行，只输出纯文本 PerioDSL 2.0）：',
-      formatDiagnosticsForRepair(firstErrors),
-    ].join('\n');
+    const upgradedSnapshot = fullCompactSnapshot;
+    const upgradedMaxTokens = VOICE_LLM_UPGRADE_MAX_TOKENS;
+    const didUpgrade =
+      upgradedSnapshot !== initialSnapshot || upgradedMaxTokens > initialMaxTokens;
+    const repairPrompt =
+      firstErrors.length > 0
+        ? [
+            `原始口述：${sanitizedInput}`,
+            '',
+            '上次生成的 PerioDSL 2.0 规则：',
+            validated.dslText,
+            '',
+            '严格模式报错诊断（请结合完整检查表状态仅修复报错行，只输出纯文本 PerioDSL 2.0）：',
+            formatDiagnosticsForRepair(firstErrors),
+          ].join('\n')
+        : [
+            `原始口述：${sanitizedInput}`,
+            '',
+            '上次未生成有效 PerioDSL 2.0 语句，请结合完整检查表状态直接输出纯文本 PerioDSL 2.0 语句，不要输出解释文字或空白。',
+          ].join('\n');
     try {
-      const repairedRaw = await invokeWithTimeout(repairPrompt, remainingBudget);
+      const repairedRaw = await invokeWithTimeout(repairPrompt, remainingBudget, {
+        chartDslSnapshot: upgradedSnapshot,
+        maxTokens: upgradedMaxTokens,
+      });
       const candidate = validateStrict(repairedRaw);
-      const repairedErrors = candidate.result.diagnostics.filter((d) => d.severity === 'error');
-      if (repairedErrors.length === 0 && candidate.result.applied) {
+      const repairedErrors = candidate.result
+        ? candidate.result.diagnostics.filter((d) => d.severity === 'error')
+        : [];
+      if (
+        !candidate.emptyDsl &&
+        candidate.result &&
+        repairedErrors.length === 0 &&
+        candidate.result.applied
+      ) {
         validated = candidate;
         repairSucceeded = true;
+        contextUpgraded = didUpgrade;
+      } else if (!candidate.emptyDsl && candidate.result) {
+        // Prefer more informative diagnostic output when both attempts fail.
+        validated = candidate;
       }
     } catch (err) {
       if (options.signal?.aborted || (err instanceof Error && err.message === 'ABORTED')) {
@@ -392,6 +596,18 @@ export async function runVoiceLlmFallback(
       }
       // Keep original failed diagnostic result for clear fallback reporting.
     }
+  }
+
+  if (validated.emptyDsl || !validated.result) {
+    return {
+      status: 'failed',
+      errorCode: 'EMPTY_DSL',
+      message: 'LLM 未生成有效 DSL，可点击重试或进入 AI 面板',
+      latencyMs: Math.max(0, nowFn() - startedAt),
+      repairAttempted,
+      callsMade,
+      dslText: validated.dslText || undefined,
+    };
   }
 
   if (!validated.result.applied || validated.result.diagnostics.some((d) => d.severity === 'error')) {
@@ -415,6 +631,7 @@ export async function runVoiceLlmFallback(
     latencyMs: Math.max(0, nowFn() - startedAt),
     repairAttempted,
     repairSucceeded,
+    contextUpgraded,
     extensionsUsed: extIds,
     touchedCells,
     model: llmConfig.model.trim(),
@@ -462,7 +679,9 @@ export class VoiceLlmFallbackController {
   }
 
   async run(
-    options: Omit<RunVoiceLlmFallbackOptions, 'signal' | 'sessionUsedCount'>,
+    options: Omit<RunVoiceLlmFallbackOptions, 'signal' | 'sessionUsedCount'> & {
+      bypassCache?: boolean;
+    },
     onQuotaConsumed?: (callsMade: number) => void,
   ): Promise<{ requestId: number; stale: boolean; outcome: VoiceLlmFallbackOutcome }> {
     // Supersede any existing in-flight request cleanly.
@@ -470,7 +689,7 @@ export class VoiceLlmFallbackController {
     const requestId = this.activeRequestId;
     const nowFn = options.nowFn ?? Date.now;
     const key = this.cacheKey(options.calibratedText || options.rawText, options.cursor, options.extensions);
-    const cached = this.cache.get(key);
+    const cached = options.bypassCache ? undefined : this.cache.get(key);
     if (cached && nowFn() - cached.at <= VOICE_LLM_CACHE_TTL_MS) {
       const extensions = options.extensions ?? [];
       const res = applyPerioDsl(cached.dslText, {

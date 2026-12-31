@@ -47,7 +47,7 @@ import { ZoomableBoard } from './components/ZoomableBoard';
 import { AndroidTts, type TtsStatusResult } from './native/androidTts';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
 import { generateAndApplyEntry } from './llm/applyVoiceEntry';
-import { clearPreviousRound } from './llm/entryContext';
+import { clearPreviousRound, getPreviousRound, setPreviousRound } from './llm/entryContext';
 import {
   VoiceLlmFallbackController,
   hasCellConflict,
@@ -279,6 +279,15 @@ function MobileWorkspace() {
   const ttsSchedulerRef = useRef(new VoiceTtsScheduler());
   const echoGateRef = useRef(new VoiceEchoGate(ttsConfig.tailGuardMs));
   const degradeNoticeRef = useRef(new VoiceTtsDegradeNotice());
+  const activeTtsUtteranceIdRef = useRef<string | null>(null);
+  const launchLlmFallbackRef = useRef<
+    | ((
+        rawText: string,
+        calibratedText: string,
+        opts?: { forceFullContext?: boolean; bypassCache?: boolean },
+      ) => void)
+    | null
+  >(null);
   const [partialText, setPartialText] = useState('');
   const [volumeLevel, setVolumeLevel] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -342,10 +351,16 @@ function MobileWorkspace() {
       if (decision.action !== 'speak') return;
 
       const { utteranceId, flush } = decision;
+      const now = Date.now();
+      activeTtsUtteranceIdRef.current = utteranceId;
       echoGateRef.current.setTailGuardMs(cfg.tailGuardMs);
-      echoGateRef.current.onSpeakStart(utteranceId, Date.now());
+      echoGateRef.current.onSpeakStart(utteranceId, now);
       setTtsSpeaking(true);
       setTtsSpeakingText(decision.announcement.text);
+      if (convEngineRef.current?.pendingConfirm) {
+        const paused = convEngineRef.current.pausePendingTimeout(now);
+        if (paused) setPendingAction({ ...paused });
+      }
 
       void AndroidTts.speak({
         text: decision.announcement.text,
@@ -357,23 +372,45 @@ function MobileWorkspace() {
       })
         .then((res) => {
           if (!res.spoken) {
-            echoGateRef.current.onSpeakEnd(utteranceId, Date.now());
+            const endNow = Date.now();
+            echoGateRef.current.onSpeakEnd(utteranceId, endNow);
             ttsSchedulerRef.current.onSpeakEnd(utteranceId);
-            setTtsSpeaking(false);
-            setTtsSpeakingText(null);
+            if (activeTtsUtteranceIdRef.current === utteranceId) {
+              activeTtsUtteranceIdRef.current = null;
+              setTtsSpeaking(false);
+              setTtsSpeakingText(null);
+              const resumed = convEngineRef.current?.resumePendingTimeout(endNow, 0);
+              if (resumed) setPendingAction({ ...resumed });
+            }
             if (res.reason) notifyTtsDegradedOnce(res.reason);
           }
         })
         .catch(() => {
-          echoGateRef.current.onSpeakEnd(utteranceId, Date.now());
+          const endNow = Date.now();
+          echoGateRef.current.onSpeakEnd(utteranceId, endNow);
           ttsSchedulerRef.current.onSpeakEnd(utteranceId);
-          setTtsSpeaking(false);
-          setTtsSpeakingText(null);
+          if (activeTtsUtteranceIdRef.current === utteranceId) {
+            activeTtsUtteranceIdRef.current = null;
+            setTtsSpeaking(false);
+            setTtsSpeakingText(null);
+            const resumed = convEngineRef.current?.resumePendingTimeout(endNow, 0);
+            if (resumed) setPendingAction({ ...resumed });
+          }
           notifyTtsDegradedOnce('系统语音插件不可用');
         });
     },
     [notifyTtsDegradedOnce],
   );
+
+  const stopActiveTts = useCallback(() => {
+    if (!IS_VOICE_APP) return;
+    activeTtsUtteranceIdRef.current = null;
+    void AndroidTts.stop().catch(() => undefined);
+    echoGateRef.current.reset();
+    ttsSchedulerRef.current.reset();
+    setTtsSpeaking(false);
+    setTtsSpeakingText(null);
+  }, []);
 
   const handleSaveTtsConfig = useCallback(
     (next: VoiceTtsConfig) => {
@@ -383,16 +420,16 @@ function MobileWorkspace() {
       degradeNoticeRef.current.reset();
       saveVoiceTtsConfig(next);
       if (!next.enabled) {
-        void AndroidTts.stop().catch(() => undefined);
-        echoGateRef.current.reset();
-        ttsSchedulerRef.current.reset();
-        setTtsSpeaking(false);
-        setTtsSpeakingText(null);
+        stopActiveTts();
+        if (convEngineRef.current?.pendingConfirm?.timerPaused) {
+          const resumed = convEngineRef.current.resumePendingTimeout(Date.now(), 0);
+          if (resumed) setPendingAction({ ...resumed });
+        }
       } else {
         void refreshTtsStatus();
       }
     },
-    [refreshTtsStatus],
+    [refreshTtsStatus, stopActiveTts],
   );
 
   useEffect(() => {
@@ -400,19 +437,38 @@ function MobileWorkspace() {
     if (IS_VOICE_APP) void refreshTtsStatus();
   }, [refreshAsrStatus, refreshTtsStatus]);
 
-  // Sync TTS native playback lifecycle to JS anti-echo gate & scheduler.
+  // Sync TTS native playback lifecycle to JS anti-echo gate, scheduler & confirm timer.
   useEffect(() => {
     if (!IS_VOICE_APP) return;
     const handles: Array<Promise<{ remove: () => Promise<void> }>> = [
       AndroidTts.addListener('speakStart', (ev) => {
-        echoGateRef.current.onSpeakStart(ev.utteranceId, Date.now());
+        const now = Date.now();
+        activeTtsUtteranceIdRef.current = ev.utteranceId;
+        echoGateRef.current.onSpeakStart(ev.utteranceId, now);
         setTtsSpeaking(true);
+        if (convEngineRef.current?.pendingConfirm) {
+          const paused = convEngineRef.current.pausePendingTimeout(now);
+          if (paused) setPendingAction({ ...paused });
+        }
       }),
       AndroidTts.addListener('speakEnd', (ev) => {
-        echoGateRef.current.onSpeakEnd(ev.utteranceId, Date.now());
+        const now = Date.now();
+        echoGateRef.current.onSpeakEnd(ev.utteranceId, now);
         ttsSchedulerRef.current.onSpeakEnd(ev.utteranceId);
-        setTtsSpeaking(false);
-        setTtsSpeakingText(null);
+        if (
+          activeTtsUtteranceIdRef.current === null ||
+          activeTtsUtteranceIdRef.current === ev.utteranceId
+        ) {
+          activeTtsUtteranceIdRef.current = null;
+          setTtsSpeaking(false);
+          setTtsSpeakingText(null);
+          const tailMs =
+            typeof ev.tailGuardMs === 'number' && Number.isFinite(ev.tailGuardMs)
+              ? ev.tailGuardMs
+              : ttsConfigRef.current.tailGuardMs;
+          const resumed = convEngineRef.current?.resumePendingTimeout(now, tailMs);
+          if (resumed) setPendingAction({ ...resumed });
+        }
       }),
     ];
     return () => {
@@ -478,6 +534,7 @@ function MobileWorkspace() {
     setM3Config(next);
     m3ConfigRef.current = next;
     saveVoiceM3Config(next);
+    convEngineRef.current?.setConfirmTimeoutMs(next.confirmTimeoutMs);
   }, []);
 
   // M3 auto-saver (IS_VOICE_APP only; standard keeps synchronous saveStoredChart).
@@ -540,7 +597,7 @@ function MobileWorkspace() {
     }
   }, [chartData]);
 
-  // Pending confirmation 1s countdown & automatic timeout expiry.
+  // Pending confirmation countdown & automatic timeout expiry (respects TTS pause).
   useEffect(() => {
     if (!IS_VOICE_APP || !pendingAction) {
       setPendingRemainingSec(0);
@@ -564,7 +621,14 @@ function MobileWorkspace() {
         });
         return;
       }
-      setPendingRemainingSec(Math.max(0, (pendingAction.expiresAt - now) / 1000));
+      if (engine?.pendingConfirm) {
+        if (engine.pendingConfirm.timerPaused !== pendingAction.timerPaused) {
+          setPendingAction({ ...engine.pendingConfirm });
+        }
+        setPendingRemainingSec(engine.getPendingRemainingMs(now) / 1000);
+      } else {
+        setPendingRemainingSec(Math.max(0, (pendingAction.expiresAt - now) / 1000));
+      }
     };
     tick();
     const timer = window.setInterval(tick, 250);
@@ -732,6 +796,7 @@ function MobileWorkspace() {
     const onVisibilityChange = () => {
       if (!document.hidden || convStateRef.current !== 'active') return;
       void AndroidTts.stop().catch(() => undefined);
+      activeTtsUtteranceIdRef.current = null;
       llmCtrlRef.current.abort();
       setLlmBusy(false);
       autoSaverRef.current?.flush();
@@ -739,6 +804,10 @@ function MobileWorkspace() {
       ttsSchedulerRef.current.reset();
       setTtsSpeaking(false);
       setTtsSpeakingText(null);
+      if (convEngineRef.current?.pendingConfirm?.timerPaused) {
+        const resumed = convEngineRef.current.resumePendingTimeout(Date.now(), 0);
+        if (resumed) setPendingAction({ ...resumed });
+      }
       convEngineRef.current?.autoPause();
       alignerRef.current.reset();
       resetWaveform();
@@ -970,6 +1039,9 @@ function MobileWorkspace() {
     const isResuming = convStateRef.current === 'paused' && Boolean(convEngineRef.current);
     if (!isResuming) {
       convEngineRef.current = new VoiceSessionEngine(chartDataRef.current);
+      if (IS_VOICE_APP) {
+        convEngineRef.current.setConfirmTimeoutMs(m3ConfigRef.current.confirmTimeoutMs);
+      }
       fallbackSeqRef.current = 0;
       setSessionElapsedSec(0);
       setRawTranscript('');
@@ -1261,7 +1333,13 @@ function MobileWorkspace() {
           setPauseReason(undefined);
         }
       }
-      setPendingAction(event.pendingAction ?? engine.pendingConfirm ?? null);
+      const nextPending = event.pendingAction ?? engine.pendingConfirm ?? null;
+      if (nextPending && IS_VOICE_APP && echoGateRef.current.isSpeaking(Date.now())) {
+        const paused = engine.pausePendingTimeout(Date.now());
+        setPendingAction(paused ? { ...paused } : nextPending);
+      } else {
+        setPendingAction(nextPending);
+      }
       if (event.riskLevel === 'medium' && event.riskFindings?.length) {
         setMediumRiskWarnings(event.riskFindings.map((f) => f.message));
       } else if (event.commitState === 'COMMITTED' && event.dslText) {
@@ -1387,7 +1465,11 @@ function MobileWorkspace() {
       }
     };
 
-    const launchVoiceLlmFallback = (rawText: string, calibratedText: string) => {
+    const launchVoiceLlmFallback = (
+      rawText: string,
+      calibratedText: string,
+      opts?: { forceFullContext?: boolean; bypassCache?: boolean },
+    ) => {
       const engine = convEngineRef.current;
       if (!IS_VOICE_APP || !engine || !editLockStateRef.current.canEdit) return;
       const baseRevision = engine.chartRevision;
@@ -1405,7 +1487,10 @@ function MobileWorkspace() {
             llmConfig: llmConfigRef.current,
             m3Config: m3ConfigRef.current,
             extensions: activeExtensions,
+            previousRound: getPreviousRound(),
             dailyUsedCount: loadLlmDailyUsage(),
+            forceFullContext: opts?.forceFullContext,
+            bypassCache: opts?.bypassCache,
           },
           (callsMade) => incrementLlmDailyUsage(callsMade),
         )
@@ -1416,7 +1501,7 @@ function MobileWorkspace() {
           if (!liveEngine) return;
           if (outcome.status === 'aborted') return;
           if (outcome.status !== 'ok') {
-            const pending = liveEngine.setPendingAction(
+            const created = liveEngine.setPendingAction(
               {
                 kind: 'low_confidence',
                 reasonCode: outcome.status === 'failed' ? outcome.errorCode : outcome.status.toUpperCase(),
@@ -1430,7 +1515,10 @@ function MobileWorkspace() {
               },
               Date.now(),
             );
-            setPendingAction(pending);
+            const pending = echoGateRef.current.isSpeaking(Date.now())
+              ? (liveEngine.pausePendingTimeout(Date.now()) ?? created)
+              : created;
+            setPendingAction({ ...pending });
             setConvStatus(outcome.message);
             recordVoiceAudit('llm_fallback_failed', {
               utteranceId: 0,
@@ -1455,7 +1543,7 @@ function MobileWorkspace() {
           // P3A: check whether interim rule writes collided with LLM patches.
           const interimCells = liveEngine.getWritesSince(baseRevision);
           if (interimCells.size > 0 && hasCellConflict(outcome.touchedCells, interimCells)) {
-            const pending = liveEngine.setPendingAction(
+            const created = liveEngine.setPendingAction(
               {
                 kind: 'llm_conflict',
                 reasonCode: 'LLM_CONFLICT',
@@ -1473,7 +1561,10 @@ function MobileWorkspace() {
               },
               Date.now(),
             );
-            setPendingAction(pending);
+            const pending = echoGateRef.current.isSpeaking(Date.now())
+              ? (liveEngine.pausePendingTimeout(Date.now()) ?? created)
+              : created;
+            setPendingAction({ ...pending });
             setConvStatus('AI 结果与新录入冲突，待确认');
             recordVoiceAudit('confirm_prompt', {
               utteranceId: 0,
@@ -1503,6 +1594,9 @@ function MobileWorkspace() {
             seed: outcome.seed,
             source: 'voice_llm',
           });
+          if (ev.commitState === 'COMMITTED') {
+            setPreviousRound({ inputText: calibratedText, dslText: outcome.dslText });
+          }
           applyProtocolEventToUi(ev, rawText, calibratedText, {
             llmMeta: {
               model: outcome.model,
@@ -1515,6 +1609,7 @@ function MobileWorkspace() {
           setLlmBusy(false);
         });
     };
+    launchLlmFallbackRef.current = launchVoiceLlmFallback;
 
     const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
     handles.push(
@@ -1652,7 +1747,7 @@ function MobileWorkspace() {
             if (llmEnabled) {
               launchVoiceLlmFallback(ev.text, calibrated);
             } else if (event.lowConfReason === 'UNPARSED_WITH_SIGNAL') {
-              const p = engine.setPendingAction(
+              const created = engine.setPendingAction(
                 {
                   kind: 'low_confidence',
                   reasonCode: 'UNPARSED_WITH_SIGNAL',
@@ -1665,7 +1760,10 @@ function MobileWorkspace() {
                 },
                 Date.now(),
               );
-              setPendingAction(p);
+              const p = echoGateRef.current.isSpeaking(Date.now())
+                ? (engine.pausePendingTimeout(Date.now()) ?? created)
+                : created;
+              setPendingAction({ ...p });
               recordVoiceAudit('low_conf_suspend', {
                 utteranceId: event.utteranceId,
                 rawText: ev.text,
@@ -1762,6 +1860,7 @@ function MobileWorkspace() {
       }),
     );
     return () => {
+      launchLlmFallbackRef.current = null;
       handles.forEach((p) => {
         void p.then((h) => h.remove());
       });
@@ -1875,6 +1974,7 @@ function MobileWorkspace() {
   const handleConfirmPending = useCallback(() => {
     const engine = convEngineRef.current;
     if (!engine) return;
+    stopActiveTts();
     const pending = engine.pendingConfirm;
     const ev = engine.confirmPending();
     if (!ev) return;
@@ -1884,6 +1984,12 @@ function MobileWorkspace() {
     setCanUndoVoice(engine.canUndo);
     setPendingAction(null);
     if (ev.commitState === 'COMMITTED') {
+      if (pending?.source === 'voice_llm' && pending.candidateDsl) {
+        setPreviousRound({
+          inputText: pending.calibratedText || pending.rawText,
+          dslText: pending.candidateDsl,
+        });
+      }
       setLastCommitSummary(formatLastCommitSummary(engine.lastCommittedWrites, cloned));
       setConvStatus('已确认执行');
       recordVoiceAudit('confirm_accept', {
@@ -1902,11 +2008,12 @@ function MobileWorkspace() {
       setConvStatus('确认执行失败，未通过规则校验');
     }
     speakAnnouncement(buildVoiceTtsAnnouncement({ event: ev, toothStyle: ttsConfigRef.current.toothStyle }));
-  }, [recordVoiceAudit, speakAnnouncement]);
+  }, [recordVoiceAudit, speakAnnouncement, stopActiveTts]);
 
   const handleCancelPending = useCallback(() => {
     const engine = convEngineRef.current;
     if (!engine) return;
+    stopActiveTts();
     const pending = engine.pendingConfirm;
     const ev = engine.cancelPending('rejected');
     setPendingAction(null);
@@ -1920,7 +2027,37 @@ function MobileWorkspace() {
       confirmOutcome: 'rejected',
     });
     speakAnnouncement(buildVoiceTtsAnnouncement({ event: ev, toothStyle: ttsConfigRef.current.toothStyle }));
-  }, [recordVoiceAudit, speakAnnouncement]);
+  }, [recordVoiceAudit, speakAnnouncement, stopActiveTts]);
+
+  const handleRetryLlmPending = useCallback(
+    (rawText: string, calibratedText: string) => {
+      if (!IS_VOICE_APP) return;
+      stopActiveTts();
+      convEngineRef.current?.cancelPending('superseded');
+      setPendingAction(null);
+      const targetText = calibratedText || rawText;
+      setConvStatus(`AI 重试中（全口上下文）：${targetText}`);
+      launchLlmFallbackRef.current?.(rawText || targetText, targetText, {
+        forceFullContext: true,
+        bypassCache: true,
+      });
+    },
+    [stopActiveTts],
+  );
+
+  const handleOpenAiFromPending = useCallback(
+    (text: string) => {
+      if (IS_VOICE_APP) {
+        stopActiveTts();
+        if (convEngineRef.current?.pendingConfirm) {
+          convEngineRef.current.cancelPending('superseded');
+          setPendingAction(null);
+        }
+      }
+      openAiPanel(text);
+    },
+    [openAiPanel, stopActiveTts],
+  );
 
   const handleAbortLlm = useCallback(() => {
     llmCtrlRef.current.abort();
@@ -2096,8 +2233,9 @@ function MobileWorkspace() {
           onEnd={() => void toStandby()}
           onConfirmPending={handleConfirmPending}
           onCancelPending={handleCancelPending}
+          onRetryLlm={handleRetryLlmPending}
           onAbortLlm={handleAbortLlm}
-          onOpenAiFallback={openAiPanel}
+          onOpenAiFallback={handleOpenAiFromPending}
         />
       )}
 

@@ -6,10 +6,14 @@ import {
   resolveLlmFallbackEnabled,
   type LlmConfig,
 } from '../src/storage/localStore';
+import { generateAndApplyEntry } from '../src/llm/applyVoiceEntry';
 import {
+  VOICE_LLM_MAX_TOKENS,
+  VOICE_LLM_UPGRADE_MAX_TOKENS,
   VoiceLlmFallbackController,
   buildLocalChartSnippet,
   hasCellConflict,
+  normalizeLlmDslOutput,
   redactOutboundPii,
   runVoiceLlmFallback,
   shouldRouteToLlmFallback,
@@ -165,7 +169,7 @@ describe('voiceLlmFallback — config & routing', () => {
 describe('voiceLlmFallback — execution, repair, extensions & isolation', () => {
   it('validates strict DSL, passes enabled extensions, and records touched cells', async () => {
     const convertFn = vi.fn(async (opts) => {
-      expect(opts.maxTokens).toBe(256);
+      expect(opts.maxTokens).toBe(VOICE_LLM_MAX_TOKENS);
       expect(opts.activeExtensions?.[0].id).toBe('acme.mock-range');
       expect(opts.voiceCursorContext).toContain('"fdi":16');
       return '```perio\n16 pd.b=m5\n```';
@@ -254,6 +258,9 @@ describe('voiceLlmFallback — execution, repair, extensions & isolation', () =>
     });
     expect(quota.status).toBe('skipped_quota');
 
+    const err429Convert = vi.fn(async () => {
+      throw new Error('LLM 接口请求失败 (429): rate limit');
+    });
     const err429 = await runVoiceLlmFallback({
       rawText: '所有PD大于4出血阳性',
       calibratedText: '所有PD大于4出血阳性',
@@ -262,12 +269,14 @@ describe('voiceLlmFallback — execution, repair, extensions & isolation', () =>
       llmConfig: MOCK_LLM,
       m3Config: DEFAULT_VOICE_M3_CONFIG,
       isOnline: true,
-      convertFn: vi.fn(async () => {
-        throw new Error('LLM 接口请求失败 (429): rate limit');
-      }),
+      convertFn: err429Convert,
     });
+    expect(err429Convert).toHaveBeenCalledTimes(1);
     expect(err429.status).toBe('failed');
-    if (err429.status === 'failed') expect(err429.errorCode).toBe('HTTP_429');
+    if (err429.status === 'failed') {
+      expect(err429.errorCode).toBe('HTTP_429');
+      expect(err429.repairAttempted).toBe(false);
+    }
   });
 
   it('supports P3A single-slot abort, session cache hit, and cell conflict detection', async () => {
@@ -327,5 +336,260 @@ describe('voiceLlmFallback — execution, repair, extensions & isolation', () =>
     });
     expect(third.outcome.status).toBe('ok');
     expect(convertFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('voiceLlmFallback — M3 fix parity with AI drawer (mock only)', () => {
+  it('strips fenced blocks with surrounding prose, unclosed fences, bullets, fullwidth punctuation, mm, and == while still rejecting out-of-range and cm', async () => {
+    const fencedWithProse = [
+      '好的，根据您的描述生成的规则如下：',
+      '```perio',
+      '- 16 pd.b＝4mm # 颊侧探诊',
+      '- all where pd==4 bop＝＋',
+      '```',
+      '以上规则已完成校验。',
+    ].join('\n');
+    expect(stripDslCodeFences(fencedWithProse)).toBe(
+      '- 16 pd.b＝4mm # 颊侧探诊\n- all where pd==4 bop＝＋',
+    );
+    expect(normalizeLlmDslOutput(fencedWithProse)).toBe(
+      '16 pd.b=4 # 颊侧探诊\nall where pd=4 bop=+',
+    );
+    expect(stripDslCodeFences('说明：\n```perio\n16 pd.b=444')).toBe('16 pd.b=444');
+
+    const okOutcome = await runVoiceLlmFallback({
+      rawText: '16颊侧4毫米，所有PD等于4的位点出血阳性',
+      calibratedText: '16颊侧4毫米，所有PD等于4的位点出血阳性',
+      cursor: CURSOR,
+      currentChart: createDefaultChartData(),
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async () => fencedWithProse),
+    });
+    expect(okOutcome.status).toBe('ok');
+    if (okOutcome.status === 'ok') {
+      expect(okOutcome.result.chartData['16'].probing_depth_buccal).toEqual([4, 4, 4]);
+      expect(okOutcome.result.chartData['16'].bleeding_buccal).toEqual([true, true, true]);
+    }
+
+    // Out-of-range PD=25 and illegal unit cm MUST still be strictly rejected!
+    const badRange = await runVoiceLlmFallback({
+      rawText: '16颊侧25毫米',
+      calibratedText: '16颊侧25毫米',
+      cursor: CURSOR,
+      currentChart: createDefaultChartData(),
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async () => '16 pd.b=25'),
+    });
+    expect(badRange.status).toBe('failed');
+
+    const badCm = await runVoiceLlmFallback({
+      rawText: '16颊侧0.5厘米',
+      calibratedText: '16颊侧0.5厘米',
+      cursor: CURSOR,
+      currentChart: createDefaultChartData(),
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async () => '16 pd.b=0.5cm'),
+    });
+    expect(badCm.status).toBe('failed');
+  });
+
+  it('recovers from truncated output by upgrading to full compact chart snapshot + higher maxTokens', async () => {
+    const chart = createDefaultChartData();
+    chart['46'].probing_depth_buccal = [6, 5, 6];
+    const calls: Array<{ snapshot: string | null | undefined; maxTokens: number | undefined; text: string }> = [];
+
+    const outcome = await runVoiceLlmFallback({
+      rawText: '所有PD大于等于6的位点出血阳性，其余正常',
+      calibratedText: '所有PD大于等于6的位点出血阳性，其余正常',
+      cursor: CURSOR, // 16, far from 46!
+      currentChart: chart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async (opts) => {
+        calls.push({ snapshot: opts.chartDslSnapshot, maxTokens: opts.maxTokens, text: opts.inputText });
+        if (calls.length === 1) {
+          // Simulated truncation mid-token causing strict parse error
+          return '```perio\nall where pd>=';
+        }
+        return 'all where pd>=6 bop=+';
+      }),
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].snapshot).toBeNull();
+    expect(calls[0].maxTokens).toBe(VOICE_LLM_MAX_TOKENS);
+    expect(calls[1].snapshot).toContain('46');
+    expect(calls[1].maxTokens).toBe(VOICE_LLM_UPGRADE_MAX_TOKENS);
+    expect(calls[1].text).toContain('严格模式报错诊断');
+    expect(outcome.status).toBe('ok');
+    if (outcome.status === 'ok') {
+      expect(outcome.repairAttempted).toBe(true);
+      expect(outcome.repairSucceeded).toBe(true);
+      expect(outcome.contextUpgraded).toBe(true);
+      expect(outcome.result.chartData['46'].bleeding_buccal).toEqual([true, false, true]);
+    }
+  });
+
+  it('retries once with full context on empty LLM content or prose-only output, failing cleanly as EMPTY_DSL if still empty', async () => {
+    const chart = createDefaultChartData();
+    chart['36'].probing_depth_buccal = [5, 4, 5];
+
+    // Case 1: first call throws empty content (reasoning token exhaustion), second recovers.
+    const calls1: Array<{ maxTokens: number | undefined; snapshot: string | null | undefined }> = [];
+    const recovered = await runVoiceLlmFallback({
+      rawText: '36颊侧出血',
+      calibratedText: '36颊侧出血',
+      cursor: CURSOR,
+      currentChart: chart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async (opts) => {
+        calls1.push({ maxTokens: opts.maxTokens, snapshot: opts.chartDslSnapshot });
+        if (calls1.length === 1) throw new Error('LLM 未返回有效规则文本');
+        return '36 bop.b=+';
+      }),
+    });
+    expect(calls1).toHaveLength(2);
+    expect(calls1[1].maxTokens).toBe(VOICE_LLM_UPGRADE_MAX_TOKENS);
+    expect(calls1[1].snapshot).toContain('36');
+    expect(recovered.status).toBe('ok');
+
+    // Case 2: prose-only on both attempts -> EMPTY_DSL with actionable guidance.
+    const emptyFail = await runVoiceLlmFallback({
+      rawText: '复杂句说明',
+      calibratedText: '复杂句说明',
+      cursor: CURSOR,
+      currentChart: chart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async () => '抱歉，我需要更多上下文才能生成规则。'),
+    });
+    expect(emptyFail.status).toBe('failed');
+    if (emptyFail.status === 'failed') {
+      expect(emptyFail.errorCode).toBe('EMPTY_DSL');
+      expect(emptyFail.repairAttempted).toBe(true);
+      expect(emptyFail.callsMade).toBe(2);
+      expect(emptyFail.message).toContain('重试');
+    }
+  });
+
+  it('matches generateAndApplyEntry (AI drawer) result for complex repair + extension + colloquial default sentence', async () => {
+    const baseChart = createDefaultChartData();
+    baseChart['16'].probing_depth_buccal = [4, 3, 4];
+    const utterance = '16颊侧按扩展设5，剩下的牙默认正常';
+
+    const makeMock = () => {
+      let n = 0;
+      return vi.fn(async () => {
+        n += 1;
+        return n === 1 ? '99 pd.b=m5' : '@ovr 16 pd.b=m5\npreset normal';
+      });
+    };
+
+    const fallbackOut = await runVoiceLlmFallback({
+      rawText: utterance,
+      calibratedText: utterance,
+      cursor: CURSOR,
+      currentChart: baseChart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      extensions: [MOCK_EXT],
+      isOnline: true,
+      convertFn: makeMock(),
+    });
+    const drawerOut = await generateAndApplyEntry({
+      inputText: utterance,
+      config: MOCK_LLM,
+      currentChart: baseChart,
+      autoFillUnmentionedTeeth: false,
+      autoFillMentionedSites: false,
+      extensions: [MOCK_EXT],
+      convertFn: makeMock(),
+    });
+
+    expect(fallbackOut.status).toBe('ok');
+    expect(drawerOut.result.applied).toBe(true);
+    if (fallbackOut.status === 'ok') {
+      expect(fallbackOut.result.chartData['16'].probing_depth_buccal).toEqual(
+        drawerOut.result.chartData['16'].probing_depth_buccal,
+      );
+      expect(fallbackOut.result.chartData['16'].probing_depth_buccal).toEqual([5, 5, 5]);
+      // NORMAL_DEFAULTS.pd is [2, 1, 2]; both paths match for this utterance.
+      expect(fallbackOut.result.chartData['21'].probing_depth_buccal).toEqual([2, 1, 2]);
+      expect(fallbackOut.result.chartData['21'].probing_depth_buccal).toEqual(
+        drawerOut.result.chartData['21'].probing_depth_buccal,
+      );
+      expect(fallbackOut.repairSucceeded).toBe(true);
+    }
+  });
+
+  it('preserves default command for colloquial remainder wording in incremental voice fallback', async () => {
+    const baseChart = createDefaultChartData();
+    baseChart['16'].probing_depth_buccal = [4, 3, 4];
+    const out = await runVoiceLlmFallback({
+      rawText: '16颊侧5毫米，剩下的牙默认3毫米',
+      calibratedText: '16颊侧5毫米，剩下的牙默认3毫米',
+      cursor: CURSOR,
+      currentChart: baseChart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn: vi.fn(async () => '@ovr 16 pd.b=5\ndefault pd=3'),
+    });
+    expect(out.status).toBe('ok');
+    if (out.status === 'ok') {
+      expect(out.result.chartData['16'].probing_depth_buccal).toEqual([5, 5, 5]);
+      expect(out.result.chartData['21'].probing_depth_buccal).toEqual([3, 3, 3]);
+    }
+  });
+
+  it('supports forceFullContext + bypassCache when retrying from failure card', async () => {
+    const chart = createDefaultChartData();
+    chart['46'].probing_depth_buccal = [6, 5, 6];
+    const ctrl = new VoiceLlmFallbackController();
+    const calls: Array<{ snapshot: string | null | undefined; maxTokens: number | undefined }> = [];
+    const convertFn = vi.fn(async (opts) => {
+      calls.push({ snapshot: opts.chartDslSnapshot, maxTokens: opts.maxTokens });
+      return '46 bop.b=+';
+    });
+
+    await ctrl.run({
+      rawText: '46颊侧出血',
+      calibratedText: '46颊侧出血',
+      cursor: CURSOR,
+      currentChart: chart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].snapshot).toBeNull();
+    expect(calls[0].maxTokens).toBe(VOICE_LLM_MAX_TOKENS);
+
+    await ctrl.run({
+      rawText: '46颊侧出血',
+      calibratedText: '46颊侧出血',
+      cursor: CURSOR,
+      currentChart: chart,
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      forceFullContext: true,
+      bypassCache: true,
+      convertFn,
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1].snapshot).toContain('46');
+    expect(calls[1].maxTokens).toBe(VOICE_LLM_UPGRADE_MAX_TOKENS);
   });
 });

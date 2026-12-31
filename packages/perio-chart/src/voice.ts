@@ -29,6 +29,7 @@ import {
   type VoiceDslWriteOp,
 } from './voiceDslBridge';
 import {
+  VOICE_CONFIRM_MAX_PAUSE_MS,
   VOICE_CONFIRM_TIMEOUT_MS,
   assessVoiceWriteRisk,
   detectLowConfidenceSignal,
@@ -1495,6 +1496,7 @@ export class VoiceSessionEngine {
   readOnlyReason: string | undefined;
   /** M3 pending confirmation / low-confidence suspend slot. */
   pendingConfirm: VoicePendingAction | null = null;
+  private confirmTimeoutMs = VOICE_CONFIRM_TIMEOUT_MS;
   private pendingSeq = 0;
   /** M3 monotonic revision incremented on every committed chart mutation (for P3A conflict detection). */
   private _chartRevision = 0;
@@ -1638,13 +1640,19 @@ export class VoiceSessionEngine {
     }
   }
 
+  /** Configure default confirmation timeout window (ms), clamped to 5..30s. */
+  setConfirmTimeoutMs(ms: number): void {
+    if (!Number.isFinite(ms)) return;
+    this.confirmTimeoutMs = Math.max(5_000, Math.min(30_000, Math.round(ms)));
+  }
+
   /** Store a pending confirmation or low-confidence suspend action. */
   setPendingAction(
     action: Omit<VoicePendingAction, 'id' | 'createdAt' | 'expiresAt'> & { timeoutMs?: number },
     now: number = Date.now(),
   ): VoicePendingAction {
     this.pendingSeq += 1;
-    const timeoutMs = action.timeoutMs ?? VOICE_CONFIRM_TIMEOUT_MS;
+    const timeoutMs = action.timeoutMs ?? this.confirmTimeoutMs;
     const pending: VoicePendingAction = {
       id: `${this.sessionId}-p${this.pendingSeq}`,
       kind: action.kind,
@@ -1658,6 +1666,9 @@ export class VoiceSessionEngine {
       canConfirm: action.canConfirm,
       createdAt: now,
       expiresAt: now + timeoutMs,
+      timeoutMs,
+      timerPaused: false,
+      remainingMs: timeoutMs,
       source: action.source,
       riskFindings: action.riskFindings,
       extensions: action.extensions,
@@ -1681,8 +1692,67 @@ export class VoiceSessionEngine {
     return pending;
   }
 
-  /** Expire pending confirmation if timeout elapsed. */
+  /** Pause the active pending confirmation countdown while TTS is speaking. */
+  pausePendingTimeout(now: number = Date.now()): VoicePendingAction | null {
+    if (!this.pendingConfirm) return null;
+    if (this.pendingConfirm.timerPaused) return this.pendingConfirm;
+    if (now >= this.pendingConfirm.expiresAt) return null;
+    const remainingMs = Math.max(0, this.pendingConfirm.expiresAt - now);
+    this.pendingConfirm = {
+      ...this.pendingConfirm,
+      timerPaused: true,
+      pausedAt: now,
+      remainingMs,
+    };
+    return this.pendingConfirm;
+  }
+
+  /** Resume the pending confirmation countdown after TTS ends (+ optional tail guard). */
+  resumePendingTimeout(now: number = Date.now(), tailGuardMs = 0): VoicePendingAction | null {
+    if (!this.pendingConfirm) return null;
+    if (!this.pendingConfirm.timerPaused) return this.pendingConfirm;
+    const pausedAt = this.pendingConfirm.pausedAt ?? this.pendingConfirm.createdAt;
+    const effectiveResumeAt = Math.min(now, pausedAt + VOICE_CONFIRM_MAX_PAUSE_MS);
+    const remaining =
+      this.pendingConfirm.remainingMs ?? this.pendingConfirm.timeoutMs ?? this.confirmTimeoutMs;
+    const guard = Number.isFinite(tailGuardMs)
+      ? Math.max(0, Math.min(1_500, Math.round(tailGuardMs)))
+      : 0;
+    this.pendingConfirm = {
+      ...this.pendingConfirm,
+      timerPaused: false,
+      pausedAt: undefined,
+      remainingMs: remaining,
+      expiresAt: effectiveResumeAt + guard + remaining,
+    };
+    return this.pendingConfirm;
+  }
+
+  /** Remaining confirmation window (ms), respecting TTS pause and max-pause watchdog. */
+  getPendingRemainingMs(now: number = Date.now()): number {
+    if (!this.pendingConfirm) return 0;
+    if (this.pendingConfirm.timerPaused) {
+      const pausedAt = this.pendingConfirm.pausedAt ?? this.pendingConfirm.createdAt;
+      const remaining = Math.max(
+        0,
+        this.pendingConfirm.remainingMs ?? this.pendingConfirm.timeoutMs ?? this.confirmTimeoutMs,
+      );
+      if (now - pausedAt >= VOICE_CONFIRM_MAX_PAUSE_MS) {
+        return Math.max(0, pausedAt + VOICE_CONFIRM_MAX_PAUSE_MS + remaining - now);
+      }
+      return remaining;
+    }
+    return Math.max(0, this.pendingConfirm.expiresAt - now);
+  }
+
+  /** Expire pending confirmation if timeout elapsed (respecting TTS pause & watchdog). */
   checkPendingTimeout(now: number = Date.now()): VoiceProtocolEvent | null {
+    if (!this.pendingConfirm) return null;
+    if (this.pendingConfirm.timerPaused) {
+      const pausedAt = this.pendingConfirm.pausedAt ?? this.pendingConfirm.createdAt;
+      if (now - pausedAt < VOICE_CONFIRM_MAX_PAUSE_MS) return null;
+      this.resumePendingTimeout(pausedAt + VOICE_CONFIRM_MAX_PAUSE_MS, 0);
+    }
     if (!this.pendingConfirm || now < this.pendingConfirm.expiresAt) return null;
     return this.cancelPending('timeout', now);
   }
@@ -3008,8 +3078,8 @@ export class VoiceSessionEngine {
       return this.makeReadOnlyBlockedEvent(now);
     }
     // Check pending confirmation timeout before parsing this utterance.
-    if (this.pendingConfirm && now >= this.pendingConfirm.expiresAt) {
-      this.cancelPending('timeout', now);
+    if (this.pendingConfirm) {
+      this.checkPendingTimeout(now);
     }
     // Handle active pending confirmation (cancel / confirm / smart supersede).
     if (this.pendingConfirm && this.state === 'ACTIVE') {

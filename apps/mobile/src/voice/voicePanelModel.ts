@@ -117,6 +117,8 @@ export interface VoicePanelViewModel {
   // M3 optional derived fields
   pendingAction: VoicePendingAction | null;
   pendingRemainingSec: number;
+  pendingTimerPaused: boolean;
+  pendingVoiceHint: string;
   llmBusy: boolean;
   llmStatusText: string;
   mediumRiskWarnings: readonly string[];
@@ -615,6 +617,33 @@ export function deriveVoicePanelViewModel(
     ? '喊「小周小周」或点击蓝色麦克风开始录入'
     : '本地模型未下载，唤醒词不可用，请点击开始按钮录入';
 
+  const pendingAction = input.pendingAction ?? null;
+  const pendingTimerPaused = Boolean(pendingAction && (pendingAction.timerPaused || ttsSpeaking));
+  let pendingVoiceHint = '';
+  if (pendingAction) {
+    if (pendingTimerPaused) {
+      if (pendingAction.kind === 'high_risk') {
+        pendingVoiceHint = '播报中暂不收音，播报结束后请说「确认执行」，或直接点击下方按钮';
+      } else if (pendingAction.kind === 'llm_conflict') {
+        pendingVoiceHint = '播报中暂不收音，播报结束后请说「确认」，或直接点击下方按钮';
+      } else if (pendingAction.kind === 'low_confidence' && pendingAction.canConfirm) {
+        pendingVoiceHint = '播报中暂不收音，播报结束后请说「确认」或重报，也可直接点击按钮';
+      } else {
+        pendingVoiceHint = '播报中暂不收音，播报结束后可重报，或直接点击下方按钮';
+      }
+    } else if (pendingAction.kind === 'high_risk') {
+      pendingVoiceHint = '请说「确认执行」或「取消」，也可直接点击下方按钮';
+    } else if (pendingAction.kind === 'llm_conflict') {
+      pendingVoiceHint = '请说「确认」或「取消」，也可直接点击下方按钮';
+    } else if (pendingAction.kind === 'low_confidence' && pendingAction.canConfirm) {
+      pendingVoiceHint = '可直接重报、说「确认」或点击下方按钮';
+    } else if (pendingAction.source === 'voice_llm' && !pendingAction.canConfirm) {
+      pendingVoiceHint = '可点击「重试 AI」或「进 AI 面板重试」带原文生成，也可直接重报';
+    } else {
+      pendingVoiceHint = '可直接重报，或点击「AI 面板」处理';
+    }
+  }
+
   return {
     theme,
     waveformMode,
@@ -639,8 +668,10 @@ export function deriveVoicePanelViewModel(
     standbyHint,
     railStatusLabel,
     railStatusTone,
-    pendingAction: input.pendingAction ?? null,
+    pendingAction,
     pendingRemainingSec: Math.max(0, Math.ceil(input.pendingRemainingSec ?? 0)),
+    pendingTimerPaused,
+    pendingVoiceHint,
     llmBusy: Boolean(input.llmBusy),
     llmStatusText: input.llmStatusText ?? 'AI 解析中…',
     mediumRiskWarnings: input.mediumRiskWarnings ?? [],

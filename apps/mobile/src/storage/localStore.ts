@@ -107,7 +107,7 @@ export function saveVoiceTtsConfig(config: VoiceTtsConfig): void {
 export interface VoiceM3Config {
   /** P1A: 'auto' enables fallback whenever LLM API Key is configured; explicit boolean overrides. */
   llmFallbackEnabled: boolean | 'auto';
-  /** Single-call timeout (ms). Total budget with 1x repair capped at 8000ms. */
+  /** Single-call timeout (ms). Total budget with 1x repair/upgrade capped at 15000ms. */
   llmTimeoutMs: number;
   /** Daily call cap across all sessions on this device. */
   llmDailyLimit: number;
@@ -124,7 +124,7 @@ const VOICE_LLM_QUOTA_KEY = 'perio_mobile_voice_llm_quota_v1';
 
 export const DEFAULT_VOICE_M3_CONFIG: VoiceM3Config = {
   llmFallbackEnabled: 'auto',
-  llmTimeoutMs: 6_000,
+  llmTimeoutMs: 9_000,
   llmDailyLimit: 100,
   llmSessionLimit: 20,
   auditSaveTranscript: true,

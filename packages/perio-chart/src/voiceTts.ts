@@ -884,15 +884,20 @@ export class VoiceEchoGate {
     }
   }
 
+  isSpeaking(now: number = Date.now()): boolean {
+    if (!this.speaking) return false;
+    if (now - this.speakingStartedAtMs >= this.maxSpeakDurationMs) {
+      // Watchdog self-heal if native callback never arrived.
+      this.speaking = false;
+      this.activeUtteranceId = null;
+      this.speakingStartedAtMs = 0;
+      return false;
+    }
+    return true;
+  }
+
   isGated(now: number = Date.now()): boolean {
-    if (this.speaking) {
-      if (now - this.speakingStartedAtMs >= this.maxSpeakDurationMs) {
-        // Watchdog self-heal if native callback never arrived.
-        this.speaking = false;
-        this.activeUtteranceId = null;
-        this.speakingStartedAtMs = 0;
-        return now < this.blockedUntilMs;
-      }
+    if (this.isSpeaking(now)) {
       return true;
     }
     return now < this.blockedUntilMs;

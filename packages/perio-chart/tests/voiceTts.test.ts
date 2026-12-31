@@ -423,6 +423,27 @@ describe('VoiceEchoGate half-duplex ASR drop window', () => {
     gate.reset();
     expect(gate.shouldDropAsr(20_100)).toBe(false);
   });
+
+  it('distinguishes isSpeaking from tail guard window and self-heals on watchdog timeout', () => {
+    const gate = new VoiceEchoGate(280, 12_000);
+    expect(gate.isSpeaking(0)).toBe(false);
+
+    gate.onSpeakStart('tts-a', 1_000);
+    expect(gate.isSpeaking(1_500)).toBe(true);
+    expect(gate.isGated(1_500)).toBe(true);
+
+    // After speakEnd, isSpeaking is false while tail guard keeps isGated true.
+    gate.onSpeakEnd('tts-a', 2_000);
+    expect(gate.isSpeaking(2_100)).toBe(false);
+    expect(gate.isGated(2_100)).toBe(true);
+    expect(gate.isGated(2_280)).toBe(false);
+
+    // Watchdog self-heals isSpeaking if speakEnd never arrives.
+    gate.onSpeakStart('tts-b', 5_000);
+    expect(gate.isSpeaking(16_999)).toBe(true);
+    expect(gate.isSpeaking(17_000)).toBe(false);
+    expect(gate.isGated(17_000)).toBe(false);
+  });
 });
 
 describe('voiceTts config normalization and degrade notice', () => {

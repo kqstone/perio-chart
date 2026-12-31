@@ -72,9 +72,18 @@ export interface VoicePendingAction {
   /** Optional cursor & write snapshot to apply after confirming a suspended rule write. */
   postCursor?: { fdi: number; side: 'buccal' | 'lingual'; siteIndex: number; metric: string; direction: 'distalToMesial' | 'mesialToDistal' };
   postWrites?: ReadonlyArray<{ fdi: number; side: 'buccal' | 'lingual'; siteIndex: number; metric: string; value: number }>;
+  /** Configured confirmation timeout window in ms (default VOICE_CONFIRM_TIMEOUT_MS). */
+  timeoutMs?: number;
+  /** True while TTS playback holds the confirmation countdown paused. */
+  timerPaused?: boolean;
+  /** Timestamp (ms) when the countdown was paused for TTS. */
+  pausedAt?: number;
+  /** Remaining confirmation window (ms) snapshotted at pause time. */
+  remainingMs?: number;
 }
 
 export const VOICE_CONFIRM_TIMEOUT_MS = 10_000;
+export const VOICE_CONFIRM_MAX_PAUSE_MS = 15_000;
 export const VOICE_BULK_OVERWRITE_TEETH_THRESHOLD = 3;
 export const VOICE_BULK_OVERWRITE_CELLS_THRESHOLD = 9;
 export const VOICE_REPEATED_EDIT_WINDOW_MS = 60_000;

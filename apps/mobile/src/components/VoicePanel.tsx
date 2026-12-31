@@ -22,6 +22,7 @@ export interface VoicePanelProps {
   onEnd: () => void;
   onConfirmPending?: () => void;
   onCancelPending?: () => void;
+  onRetryLlm?: (rawText: string, calibratedText: string) => void;
   onAbortLlm?: () => void;
   onOpenAiFallback?: (text: string) => void;
 }
@@ -60,6 +61,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
   onEnd,
   onConfirmPending,
   onCancelPending,
+  onRetryLlm,
   onAbortLlm,
   onOpenAiFallback,
 }) => {
@@ -104,7 +106,13 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
                   ? 'AI 结果与新录入冲突'
                   : '待确认 / 已挂起'}
             </span>
-            <span className="vp-m3-timer">{model.pendingRemainingSec}s</span>
+            <span className={`vp-m3-timer${model.pendingTimerPaused ? ' is-paused' : ''}`}>
+              {model.pendingTimerPaused
+                ? compact
+                  ? `播报中 · ${model.pendingRemainingSec}s`
+                  : `播报中 · 暂停计时 (${model.pendingRemainingSec}s)`
+                : `${model.pendingRemainingSec}s`}
+            </span>
           </div>
           <div className="vp-m3-pending-reason">{model.pendingAction.reasonText}</div>
           {model.pendingAction.calibratedText && (
@@ -113,12 +121,33 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
           {model.pendingAction.candidateSummary && (
             <div className="vp-m3-pending-summary">{model.pendingAction.candidateSummary}</div>
           )}
+          {model.pendingVoiceHint && (
+            <div className={`vp-m3-pending-hint${model.pendingTimerPaused ? ' is-paused' : ''}`}>
+              {model.pendingVoiceHint}
+            </div>
+          )}
           <div className="vp-m3-pending-actions">
             {model.pendingAction.canConfirm && onConfirmPending && (
               <button type="button" className="vp-m3-btn is-confirm" onClick={onConfirmPending}>
                 确认执行
               </button>
             )}
+            {!model.pendingAction.canConfirm &&
+              model.pendingAction.source === 'voice_llm' &&
+              onRetryLlm && (
+                <button
+                  type="button"
+                  className="vp-m3-btn is-retry"
+                  onClick={() =>
+                    onRetryLlm(
+                      model.pendingAction?.rawText || '',
+                      model.pendingAction?.calibratedText || '',
+                    )
+                  }
+                >
+                  重试 AI
+                </button>
+              )}
             {onCancelPending && (
               <button type="button" className="vp-m3-btn" onClick={onCancelPending}>
                 重报 / 取消
@@ -128,9 +157,15 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
               <button
                 type="button"
                 className="vp-m3-btn is-ai"
-                onClick={() => onOpenAiFallback(model.pendingAction?.calibratedText || '')}
+                onClick={() =>
+                  onOpenAiFallback(
+                    model.pendingAction?.calibratedText || model.pendingAction?.rawText || '',
+                  )
+                }
               >
-                AI 面板
+                {model.pendingAction.source === 'voice_llm' && !model.pendingAction.canConfirm
+                  ? '进 AI 面板重试'
+                  : 'AI 面板'}
               </button>
             )}
           </div>
