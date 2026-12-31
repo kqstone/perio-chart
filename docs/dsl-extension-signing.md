@@ -139,3 +139,19 @@ PERIO_EXTRA_EXT_PUBKEYS={"org-key-1":"<32-byte-ed25519-pubkey-base64-or-hex>"}
 ```
 
 使用机构公钥签名的扩展包在管理台与客户端均会显式标注为「非官方签名（机构自定义密钥）」（`trustLevel: 'custom'`），且同样受 `REVOKED_EXTENSION_KEY_IDS` 吊销约束。
+
+## 8. 签名目录发布（`dsl-ext-registry`）、包级吊销与 NAS 镜像同步
+
+1. **双层 Release 托管（拍板 1A）**：
+   - 每个扩展包发版进入不可变版本 Release `dsl-ext-<id>-<version>`，资产为 `<id>-<version>.pdslx`。
+   - 统一目录位于固定滚动 Release `dsl-ext-registry`，资产为 `extensions-registry.json` 与 `extensions-registry.sig`。
+   - 多扩展发布通过 `scripts/dsl-ext-registry.mjs upsert` 先验签旧目录再按 `id` 合并（写入 NAS 镜像优先、GitHub 回退的双源 `urls`，拍板 2B），生成单调递增 `generatedAt` 并自检签名。
+2. **包/版本级吊销（无需客户端发版）**：
+   - 在仓库 `extensions/registry.meta.json` 的 `revokedExtensions` 中登记 `id`、`version`（可选）、`sha256`（可选）、`reason` 与 `revokedAt`；
+   - 通过 `workflow_dispatch` 勾选 `registry_only=true` 重签并更新 `dsl-ext-registry` Release；客户端刷新目录后立即标红禁用并跳过加载。
+3. **NAS 国内镜像拉取同步**：
+   - 在 NAS 或运维机执行拉取式同步脚本（不在 NAS 本地改写 JSON，保持签名原封不动）：
+     ```bash
+     DOWNLOAD_PATH=/path/to/downloads ./scripts/sync-dsl-ext-to-nas.sh
+     ```
+   - 脚本会先校验 `extensions-registry.sig` 与每个 `.pdslx` 的 SHA-256，先原子落盘 `.pdslx`，最后再原子替换 `extensions-registry.json` 与 `extensions-registry.sig`。
