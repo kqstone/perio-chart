@@ -361,7 +361,7 @@ export function createWasmDslExtension(pkg: VerifiedPdslxPackage): DslExtension 
       return typeof res?.value === 'number' ? res.value : Number.NaN;
     },
 
-    expandStatement({ stmt, state, scopeTeeth, scopeFields }) {
+    expandStatement({ stmt, state, scopeTeeth, scopeFields, chartData }) {
       const ws = (state as WasmState | undefined) ?? { handle: {}, calls: 0 };
       const res = invoke(
         WasmExtOp.expandStatement,
@@ -372,6 +372,7 @@ export function createWasmDslExtension(pkg: VerifiedPdslxPackage): DslExtension 
           payload: stmt.payload,
           scopeTeeth,
           scopeFields,
+          chartData: chartData ?? null,
         },
         ws,
       ) as { generatedDsl?: string; summaryLines?: string[]; nextState?: unknown } | null;
