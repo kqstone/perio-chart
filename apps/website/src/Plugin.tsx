@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { SiteHeader } from './components/SiteHeader';
+import { SiteFooter } from './components/SiteFooter';
+import { LightboxImage } from './components/LightboxImage';
 
 interface DownloadItem {
   kind: string;
@@ -32,27 +35,10 @@ function formatSize(bytes: number): string {
 export function PluginPage() {
   const downloads = usePluginDownloads();
   const plugin = downloads.extension;
-  const desktop = downloads.desktop;
+  const desktop = downloads.client || downloads.desktop;
   return (
     <>
-      <header>
-        <div className="nav">
-          <a className="logo" href="/" style={{ color: 'inherit', textDecoration: 'none' }}>
-            <img src="/logo.svg" alt="" />
-            PerioChart 牙周检查表
-          </a>
-          <div className="sp" />
-          <a href="/#features">功能特点</a>
-          <a href="/#videos">使用指导</a>
-          <a href="/#editions">下载使用</a>
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">插件</a>
-          <a href="/faq">FAQ</a>
-          <a className="btn" href="/app/">
-            进入工作台
-          </a>
-        </div>
-      </header>
+      <SiteHeader currentPath="/plugin" />
       <main>
         <section id="plugin">
           <div className="kicker">BROWSER EXTENSION</div>
@@ -94,8 +80,14 @@ export function PluginPage() {
               </div>
             </div>
             <div className="frame plugin-shot">
-              <img src="/plugin.png" alt="患者卡片上的 PerioChart 图标（示意）" />
-              <p>患者卡片右上角图标（示意数据）</p>
+              <LightboxImage
+                png="/plugin.png"
+                webp="/plugin.webp"
+                alt="患者卡片上的 PerioChart 图标（虚拟示意）"
+                width={1920}
+                height={430}
+              />
+              <p>患者卡片右上角图标（脱敏虚拟示意数据）</p>
             </div>
           </div>
           <div className="grid plugin-grid">
@@ -191,18 +183,7 @@ export function PluginPage() {
           </div>
         </section>
       </main>
-      <footer>
-        <div className="foot">
-          <span>© 2026 PerioChart</span>
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">插件</a>
-          <a href="/faq">FAQ</a>
-          <a href="/terms">用户协议</a>
-          <a href="/privacy">隐私政策</a>
-          <div className="sp" />
-          <span>periochart.gingiva.top</span>
-        </div>
-      </footer>
+      <SiteFooter />
     </>
   );
 }

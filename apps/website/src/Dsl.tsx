@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { SiteHeader } from './components/SiteHeader';
+import { SiteFooter } from './components/SiteFooter';
 import {
   ALL_PERIO_DSL_FIELDS,
   DEFAULT_DSL_LIMITS,
@@ -50,24 +52,7 @@ export function DslPage({ pathname = '/dsl' }: { pathname?: string }) {
 
   return (
     <>
-      <header>
-        <div className="nav">
-          <a className="logo" href="/" style={{ color: 'inherit', textDecoration: 'none' }}>
-            <img src="/logo.svg" alt="" />
-            PerioChart 牙周检查表
-          </a>
-          <div className="sp" />
-          <a href="/#features">{en ? 'Features' : '功能特点'}</a>
-          <a href="/#videos">{en ? 'Guide' : '使用指导'}</a>
-          <a href="/#editions">{en ? 'Downloads' : '下载使用'}</a>
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">{en ? 'Plugin' : '插件'}</a>
-          <a href="/faq">FAQ</a>
-          <a className="btn" href="/app/">
-            {en ? 'Open workbench' : '进入工作台'}
-          </a>
-        </div>
-      </header>
+      <SiteHeader currentPath={pathname} en={en} />
 
       <main>
         <section id="dsl">
@@ -255,6 +240,11 @@ export function DslPage({ pathname = '/dsl' }: { pathname?: string }) {
               </li>
               <li>
                 {en
+                  ? 'Signed extension catalog UI: Settings (Desktop/Mobile) and /admin/ (Web/Server) can load a signed registry catalog for one-click install/upgrade with downgrade protection and mandatory re-consent if risk or permissions escalate.'
+                  : '签名扩展目录界面：桌面/移动端设置与 Web/Server /admin/ 可自动拉取已签名的扩展目录，支持一键安装/升级、防降级保护，以及风险或权限升级时强制重新知情同意。'}
+              </li>
+              <li>
+                {en
                   ? 'Auditability: extension usage records are written solely to audit metadata (extensions_used / synthetic_data). Core serialization always emits 100% standard deterministic PerioDSL 2.0 text.'
                   : '审计留痕：扩展使用记录仅随审计元数据留痕（extensions_used / synthetic_data）；导出/序列化永远产出 100% 标准确定性 PerioDSL 2.0 文本，不依赖任何扩展。'}
               </li>
@@ -329,18 +319,7 @@ if (result.applied) {
         </section>
       </main>
 
-      <footer>
-        <div className="foot">
-          <span>© 2026 PerioChart</span>
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">{en ? 'Plugin' : '插件'}</a>
-          <a href="/faq">FAQ</a>
-          <a href="/terms">{en ? 'Terms' : '用户协议'}</a>
-          <a href="/privacy">{en ? 'Privacy' : '隐私政策'}</a>
-          <div className="sp" />
-          <span>periochart.gingiva.top</span>
-        </div>
-      </footer>
+      <SiteFooter en={en} />
     </>
   );
 }

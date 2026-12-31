@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { SiteHeader } from './components/SiteHeader';
+import { SiteFooter } from './components/SiteFooter';
 
 const FAQS: Array<{ q: string; a: ReactNode }> = [
   {
@@ -23,6 +25,14 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
   {
     q: '客户端怎么登录服务器同步？服务器地址能改吗？',
     a: '先给本地用户设置密码（未设密码不能绑定），再在客户端点登录服务器，跳转网页登录成功后自动返回并绑定，之后自动双向增量同步。默认服务器为本站；自部署或内网使用时，在设置 → 开发者选项里改服务器地址。',
+  },
+  {
+    q: '支持 Gingiva / Course 统一账号（SSO）登录吗？',
+    a: '支持。网页版可接入 Gingiva 统一账号（SSO）登录，仅读取邮箱与显示昵称用于绑定账号，不获取统一账号密码。纯内网自部署无需配置 SSO，本地账号登录不受影响。',
+  },
+  {
+    q: '管理员后台 /admin/ 能看医生录入的患者数据吗？怎么备份恢复？',
+    a: '不能。管理员账号只能进入独立管理界面 /admin/、不能登录工作台（角色互斥，服务端强制），因此无法查看其他用户的患者与检查数据。管理员可在 /admin/ 管理用户与注册/同步开关，并执行自动备份、选目录备份、上传/下载与校验后恢复（恢复前自动备份）。',
   },
   {
     q: '网页版忘记密码怎么办？',
@@ -58,7 +68,7 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
         运行时不需要外网（仅首次拉镜像需要，或提前把镜像导入内网）。诊室电脑用局域网地址访问，如{' '}
         <code>http://192.168.1.10:8080/app/</code>，建议给服务器固定 IP 并放行防火墙的 8080
         端口。无外网发信时在 <code>.env</code> 设 <code>PERIO_REQUIRE_EMAIL_CODE=false</code>{' '}
-        关闭注册验证码（见上一条）；SSO 等外网功能不配即可，本地账号登录不受影响。数据不出内网，备份用{' '}
+        关闭注册验证码；SSO 等外网功能不配即可。数据不出内网，备份可用 /admin/ 备份功能或{' '}
         <code>pg_dump</code> 导出数据库卷。
       </>
     ),
@@ -68,7 +78,7 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
     a: (
       <>
         容器本身只提供 HTTP。纯局域网或 Tailscale 内使用可直接用 HTTP；但浏览器在裸 HTTP
-        下会限制麦克风、摄像头等安全上下文功能（扫码、语音相关），且登录凭据明文传输。要挂域名或公网访问，在前面加一层反向代理做
+        下会限制麦克风、摄像头等安全上下文功能（扫码相关），且登录凭据明文传输。要挂域名或公网访问，在前面加一层反向代理做
         TLS，例如 Caddy：<code>perio.example.com {'{'} reverse_proxy 127.0.0.1:8080 {'}'}</code>
         ，证书自动签发续期；Nginx 同理反代到 8080 并配证书。公网域名在国内提供服务还涉及 ICP
         备案等合规要求，请自行确认。
@@ -76,12 +86,34 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
     ),
   },
   {
-    q: '手机上的数据怎么带进检查表？扫码枪能用吗？',
-    a: 'Android 辅助录入工具可扫码、语音口述生成检查表二维码，网页版/桌面端扫码导入即可；桌面端也支持 USB 扫码枪（HID 键盘模式）直接读入二维码。导入内容会作为一次操作，可整批撤销。',
+    q: '手机上的数据怎么带进检查表？语音录入怎么工作？',
+    a: 'Android 辅助录入工具支持扫码与本机离线语音转写（SenseVoice），转写文本经你在应用设置里自行配置的 LLM 接口转为 PerioDSL 2.0 填表指令并生成二维码 v3，网页版/桌面端扫码导入即可；桌面端也支持 USB 扫码枪（HID 键盘模式）直接读入二维码。导入内容作为一次操作，可整批撤销。',
+  },
+  {
+    q: '检查表游标高亮和录入顺序自定义在哪里？',
+    a: '录入时会自动用游标高亮整牙列与当前指标行（键盘与触摸同步跟随）。在用户菜单「设置 → 偏好设置 → 录入顺序与习惯」中，可自由切换推进层级（按指标/按颌/按象限/按牙）、象限顺序、蛇形折返或同向重置、首选侧别及是否跳过已填格。',
+  },
+  {
+    q: '只想录部分指标，可以隐藏其他指标吗？',
+    a: '可以。检查表右上角「录入指标」浮窗可勾选 PD/GM/BOP/PI/MOB/FURC/KTW/SUP 共八项，默认勾选前六项（有 KTW/SUP 数据的表会自动显现）；个人设置中也可预设新建检查表的默认录入指标。取消勾选的录入行、牙位图标记与打印同步隐藏，已录数据保留，重新勾选即恢复。不想看到浮窗入口可在个人设置开启「隐藏选择录入指标浮窗」。',
+  },
+  {
+    q: '合并检查视图怎么计算打印与趋势？',
+    a: '同一患者的多次检查可多选合并为一张合并视图并落库保存定义（读时派生）。位点冲突默认取最严重值、也可逐项调整；打印与指标变化趋势只计算合并项，不会把被合并的源检查重复计入。合并视图支持导出二维码快照，不支持扫码导入。',
+  },
+  {
+    q: '什么是 PerioDSL 2.0 和 .pdslx 可选扩展目录？',
+    a: (
+      <>
+        PerioDSL 2.0 是内置核心的确定性、无损紧凑文本语言（空 <code>_</code> ≠ 0，禁用旧别名，支持{' '}
+        <code>preset normal</code> <code>pd=212</code>）。可选 <code>.pdslx</code> 扩展包仅供教学、演示、模拟与测试使用，采用 Ed25519 签名与零能力沙箱；桌面/移动端设置与 Web/Server /admin/ 提供签名扩展目录界面（自动加载目录、一键安装升级、防降级保护与风险升级重新知情同意）。详见{' '}
+        <a href="/dsl">/dsl</a>。
+      </>
+    ),
   },
   {
     q: '触摸屏上怎么录入？鼠标点击为什么不弹面板？',
-    a: '手指或触控笔点任意录入格会弹出触摸键盘面板（PD/GM 数字、BOP/PI 阳性阴性、MOB 0–III、FURC 0–IV），面板会自动避开正在录入的行；鼠标点击不弹面板，改用物理键盘录入（Ctrl+数字 = +10，GM 用 Alt+数字录负数）。',
+    a: '手指或触控笔点任意录入格会弹出触摸键盘面板（PD/GM 数字、BOP/SUP/PI 阳性阴性、MOB 0–III、FURC 0–IV、KTW 0–15），面板会自动避开正在录入的行；鼠标点击不弹面板，改用物理键盘录入（Ctrl+数字 = +10，GM 用 Alt+数字录负数）。',
   },
   {
     q: '没点保存，数据会丢吗？两个人同时打开同一患者怎么办？',
@@ -89,32 +121,28 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
   },
   {
     q: '打印出来是什么样？能一次打印历次检查吗？',
-    a: 'A4 纵向一页：检查表（含 CAL 行）、当次统计与 PRA 参考分层，患者信息空字段显示「未知」。患者页可「打印全部」，历次检查逐页打印并带页码。',
+    a: 'A4 纵向一页（打印布局 v4）：检查表（含推导行 CAL = PD + GM）、当次统计与 PRA 参考分层，患者信息空字段显示「未知」。患者页可「打印全部」，历次检查逐页打印并带页码。桌面版使用 pdfjs 自绘预览单弹窗控制打印机、份数、单双面等参数。',
   },
   {
     q: '怎么备份或迁移患者数据？',
-    a: '患者列表长按或右键进入多选，可批量导出为 JSON 文件，另一台电脑/网页版批量导入（冲突默认跳过，也可选覆盖或改名）。桌面端还可直接备份数据目录中的 perio-v2.sqlite 文件。',
+    a: '患者列表长按或右键进入多选，可批量导出为 JSON 文件（v3，兼容导入 v1/v2/v3 及多文件 flat 格式，撞病历号弹窗选择覆盖或改号），另一台电脑/网页版批量导入。桌面端还可直接备份数据目录中的 perio-v2.sqlite 文件。',
   },
   {
     q: '能把牙周检查表集成到自己的系统里吗？',
     a: (
       <>
-        可以。检查表组件已发布为 npm 包 <code>@kqstone/perio-chart</code>（MIT，当前
-        v0.8.0），宿主系统负责账号、鉴权与数据持久化，组件本身不带账号体系；录入项目、舌侧倒置、隐藏牙位图与 PD
-        颜色分级均有可选接口可单独引用。用法见仓库 README。
+        可以。检查表组件已发布为 npm 包 <code>@kqstone/perio-chart</code>（MIT，当前{' '}
+        <code>v2.0.0</code>），并导出确定性 <code>@kqstone/perio-chart/dsl</code> 子路径。宿主系统负责账号、鉴权与数据持久化，组件本身不带账号体系；八项录入指标、录入顺序、游标高亮、舌侧倒置、隐藏牙位图与 PD 颜色分级均有可选接口。用法见仓库 README 与{' '}
+        <a href="/dsl">/dsl</a>。
       </>
     ),
-  },
-  {
-    q: '只想录部分项目，可以隐藏其他项目吗？',
-    a: '可以。检查表右上角「录入项目」浮窗可勾选 PD/GM/BOP/PI/MOB/FURC，默认全选；取消的项目录入行、牙位图标记与打印同步隐藏，已录数据保留，重新勾选即恢复。设置只作用于本张检查表、随表保存；不想看到浮窗入口，可在个人设置中开启「隐藏选择录入项目浮窗」。',
   },
   {
     q: '隐藏牙位图、舌侧倒置在哪里设置？',
     a: '用户菜单「设置 → 偏好设置」：可开启「录入页隐藏牙位图」（只影响录入页，打印仍含牙位图）和「倒置舌侧牙位图与录入」（切回旧的舌侧反向显示；默认舌侧录入与颊侧同序）。按用户保存、即时生效。',
   },
   {
-    q: 'PRA 分层能直接当诊断或治疗建议吗？',
+    q: 'PRA 参考分层能直接当诊断或治疗建议吗？',
     a: '不能。PRA 是 Lang & Tonetti 文献模型的风险因素参考分层与复查间隔参考，不构成诊断或治疗建议，临床决策须由医生结合检查判断。',
   },
 ];
@@ -122,29 +150,12 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
 export function FaqPage() {
   return (
     <>
-      <header>
-        <div className="nav">
-          <a className="logo" href="/" style={{ color: 'inherit', textDecoration: 'none' }}>
-            <img src="/logo.svg" alt="" />
-            PerioChart 牙周检查表
-          </a>
-          <div className="sp" />
-          <a href="/#features">功能特点</a>
-          <a href="/#videos">使用指导</a>
-          <a href="/#editions">下载使用</a>
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">插件</a>
-          <a href="/faq">FAQ</a>
-          <a className="btn" href="/app/">
-            进入工作台
-          </a>
-        </div>
-      </header>
+      <SiteHeader currentPath="/faq" />
       <main>
         <section id="faq">
           <div className="kicker">FAQ</div>
           <h2>常见问题</h2>
-          <p className="lead">数据、账号、录入与部署的常见疑问</p>
+          <p className="lead">数据、账号、录入、部署与扩展的常见疑问</p>
           <div className="faq-list">
             {FAQS.map((item, i) => (
               <details className="faq-item" key={item.q} open={i === 0}>
@@ -155,17 +166,7 @@ export function FaqPage() {
           </div>
         </section>
       </main>
-      <footer>
-        <div className="foot">
-          <span>© 2026 PerioChart</span>
-          <a href="/dsl">DSL</a>
-          <a href="/faq">FAQ</a>
-          <a href="/terms">用户协议</a>
-          <a href="/privacy">隐私政策</a>
-          <div className="sp" />
-          <span>periochart.gingiva.top</span>
-        </div>
-      </footer>
+      <SiteFooter />
     </>
   );
 }
