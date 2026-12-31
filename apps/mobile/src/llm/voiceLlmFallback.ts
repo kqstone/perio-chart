@@ -64,6 +64,7 @@ export function redactOutboundPii(text: string): string {
   if (!text) return '';
   return text
     .replace(/(?<!\d)\d{17}[\dXx](?!\d)/g, '[已脱敏]')
+    .replace(/(?<!\d)\d{15}(?!\d)/g, '[已脱敏]')
     .replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, '[已脱敏]')
     .replace(/sk-[A-Za-z0-9_-]{10,}/g, '[已脱敏]');
 }
@@ -454,9 +455,10 @@ export class VoiceLlmFallbackController {
     }
   }
 
-  private cacheKey(text: string, metric: string, extensions: readonly DslExtension[] = []): string {
+  private cacheKey(text: string, cursor: VoiceCursor, extensions: readonly DslExtension[] = []): string {
     const extKey = extensions.map((e) => `${e.manifest.id}@${e.manifest.version}`).sort().join(',');
-    return `${metric}::${extKey}::${text.replace(/[\s，。,.、；;：:！!？?]/g, '')}`;
+    const cursorKey = `${cursor.fdi}:${cursor.side}:${cursor.siteIndex}:${cursor.metric}`;
+    return `${cursorKey}::${extKey}::${text.replace(/[\s，。,.、；;：:！!？?]/g, '')}`;
   }
 
   async run(
@@ -467,7 +469,7 @@ export class VoiceLlmFallbackController {
     this.abort();
     const requestId = this.activeRequestId;
     const nowFn = options.nowFn ?? Date.now;
-    const key = this.cacheKey(options.calibratedText || options.rawText, options.cursor.metric, options.extensions);
+    const key = this.cacheKey(options.calibratedText || options.rawText, options.cursor, options.extensions);
     const cached = this.cache.get(key);
     if (cached && nowFn() - cached.at <= VOICE_LLM_CACHE_TTL_MS) {
       const extensions = options.extensions ?? [];

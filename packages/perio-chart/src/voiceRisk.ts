@@ -69,6 +69,9 @@ export interface VoicePendingAction {
   riskFindings?: VoiceRiskFinding[];
   extensions?: readonly DslExtension[];
   seed?: number;
+  /** Optional cursor & write snapshot to apply after confirming a suspended rule write. */
+  postCursor?: { fdi: number; side: 'buccal' | 'lingual'; siteIndex: number; metric: string; direction: 'distalToMesial' | 'mesialToDistal' };
+  postWrites?: ReadonlyArray<{ fdi: number; side: 'buccal' | 'lingual'; siteIndex: number; metric: string; value: number }>;
 }
 
 export const VOICE_CONFIRM_TIMEOUT_MS = 10_000;
@@ -275,9 +278,7 @@ export function assessVoiceWriteRisk(input: AssessVoiceWriteRiskInput): VoiceRis
   const clearedTeeth = [...clearedToothSet].sort((a, b) => a - b);
 
   // Explicit CLEAR_TOOTH / CLEAR_ALL intents affecting existing data -> H1
-  const explicitClear =
-    intentTypes.includes('CLEAR_TOOTH') || intentTypes.includes('CLEAR_ALL');
-  if (clearedTeeth.length > 0 || (explicitClear && clearedTeeth.length > 0)) {
+  if (clearedTeeth.length > 0) {
     const label = intentTypes.includes('CLEAR_ALL')
       ? `将清空全口 ${clearedTeeth.length} 颗牙已有数据`
       : `将清空 ${clearedTeeth.join('、')} 已有数据`;

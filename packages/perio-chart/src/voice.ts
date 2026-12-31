@@ -1662,6 +1662,8 @@ export class VoiceSessionEngine {
       riskFindings: action.riskFindings,
       extensions: action.extensions,
       seed: action.seed,
+      postCursor: action.postCursor,
+      postWrites: action.postWrites,
     };
     this.pendingConfirm = pending;
     this.auditLog.push({
@@ -1740,8 +1742,25 @@ export class VoiceSessionEngine {
       now,
       skipRiskCheck: true,
     });
+    if (ev.commitState === 'COMMITTED') {
+      if (pending.postCursor) {
+        this.cursor = clone(pending.postCursor) as VoiceCursor;
+      }
+      if (pending.postWrites && pending.postWrites.length > 0) {
+        this.lastCommitWrites = pending.postWrites.map((w) => ({ ...w })) as VoiceDslSiteWrite[];
+        for (const w of pending.postWrites) {
+          this.lastWrites.push({
+            fdi: w.fdi,
+            side: w.side,
+            siteIndex: w.siteIndex,
+            metric: w.metric as VoiceMetric,
+          });
+        }
+      }
+    }
     return {
       ...ev,
+      cursor: clone(this.cursor),
       pendingAction: null,
       confirmOutcome: ev.commitState === 'COMMITTED' ? 'accepted' : 'rejected',
     };
@@ -3219,16 +3238,37 @@ export class VoiceSessionEngine {
             preWriteLowConf.reason === 'LONG_NUMBER_BURST')
         ) {
           // P7A: Hold chart & cursor untouched and suspend for re-dictation or explicit confirm.
+          // If the mismatched burst would ALSO trigger high risk (e.g. >3 teeth overwritten),
+          // escalate to high_risk so weak single-word confirms cannot bypass H1–H3!
+          const trialRisk = assessVoiceWriteRisk({
+            preChart: preSnapshot.chart,
+            postChart: this.chart,
+            patches: collector.patches,
+            intentTypes: intents.map((i) => i.type),
+            recentSiteEdits: this.recentSiteEdits,
+            now,
+          });
+          const postCursor = clone(this.cursor);
+          const postWrites = collector.writes.map((w) => ({ ...w }));
           const candidateTeeth = [...collector.affectedTeeth].sort((a, b) => a - b);
           restorePreSnapshot();
           commitState = 'NEEDS_CONFIRM';
           eventLowConfReason = preWriteLowConf.reason;
+          eventRiskLevel = trialRisk.level;
+          if (trialRisk.findings.length) eventRiskFindings = trialRisk.findings;
           eventDslText = compiledText || undefined;
+          const escalatedHigh = trialRisk.level === 'high';
+          const reasonParts = [preWriteLowConf.message];
+          if (escalatedHigh) {
+            reasonParts.push(...trialRisk.findings.filter((f) => f.level === 'high').map((f) => f.message));
+          }
           eventPendingAction = this.setPendingAction(
             {
-              kind: 'low_confidence',
-              reasonCode: preWriteLowConf.reason,
-              reasonText: preWriteLowConf.message,
+              kind: escalatedHigh ? 'high_risk' : 'low_confidence',
+              reasonCode: escalatedHigh
+                ? trialRisk.findings.find((f) => f.level === 'high')?.code ?? preWriteLowConf.reason
+                : preWriteLowConf.reason,
+              reasonText: reasonParts.join('；'),
               rawText: text,
               calibratedText,
               candidateDsl: compiledText || undefined,
@@ -3238,6 +3278,9 @@ export class VoiceSessionEngine {
               affectedTeeth: candidateTeeth,
               canConfirm: Boolean(compiledText),
               source: 'voice_rule',
+              riskFindings: trialRisk.findings.length ? trialRisk.findings : undefined,
+              postCursor,
+              postWrites,
             },
             now,
           );
@@ -3254,6 +3297,8 @@ export class VoiceSessionEngine {
           eventRiskLevel = risk.level;
           if (risk.findings.length) eventRiskFindings = risk.findings;
           if (risk.level === 'high' && compiledText) {
+            const postCursor = clone(this.cursor);
+            const postWrites = collector.writes.map((w) => ({ ...w }));
             const candidateTeeth = [...collector.affectedTeeth].sort((a, b) => a - b);
             const highMsgs = risk.findings.filter((f) => f.level === 'high').map((f) => f.message);
             restorePreSnapshot();
@@ -3273,6 +3318,8 @@ export class VoiceSessionEngine {
                 canConfirm: true,
                 source: 'voice_rule',
                 riskFindings: risk.findings,
+                postCursor,
+                postWrites,
               },
               now,
             );

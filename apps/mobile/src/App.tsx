@@ -875,6 +875,10 @@ function MobileWorkspace() {
   );
 
   const handleUndo = () => {
+    if (IS_VOICE_APP && !editLockStateRef.current.canEdit) {
+      message.warning('当前检查表已锁定只读，无法撤回');
+      return;
+    }
     if (!undoSnapshot) return;
     convEngineRef.current?.replaceChart(undoSnapshot);
     alignerRef.current.reset();
@@ -894,6 +898,11 @@ function MobileWorkspace() {
   };
 
   const handleNewChart = () => {
+    if (IS_VOICE_APP && !editLockStateRef.current.canEdit) {
+      message.warning('当前检查表已锁定只读，无法新建');
+      speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked'));
+      return;
+    }
     modal.confirm({
       title: '新建检查表？',
       content: '当前检查表所有数据将被清空，可通过撤回恢复。',
@@ -907,8 +916,6 @@ function MobileWorkspace() {
         if (IS_VOICE_APP) {
           chartSessionKeyRef.current = generateChartSessionKey();
           autoSaverRef.current?.setChartSessionKey(chartSessionKeyRef.current);
-          autoSaverRef.current?.schedule(fresh);
-          autoSaverRef.current?.flush();
           llmCtrlRef.current.resetSession();
           setPendingAction(null);
           setMediumRiskWarnings([]);
@@ -1468,6 +1475,23 @@ function MobileWorkspace() {
             );
             setPendingAction(pending);
             setConvStatus('AI 结果与新录入冲突，待确认');
+            recordVoiceAudit('confirm_prompt', {
+              utteranceId: 0,
+              rawText,
+              calibratedText,
+              source: 'voice_llm',
+              dslText: outcome.dslText,
+              affectedTeeth: outcome.result.affectedTeeth,
+              extensionsUsed: outcome.extensionsUsed,
+              riskReasons: [pending.reasonText],
+            });
+            speakAnnouncement({
+              text: 'AI 结果与新录入冲突，请确认是否应用',
+              priority: 'high',
+              category: 'confirm',
+              interrupt: true,
+              coalesceKey: 'confirm',
+            });
             return;
           }
 
@@ -1642,6 +1666,20 @@ function MobileWorkspace() {
                 Date.now(),
               );
               setPendingAction(p);
+              recordVoiceAudit('low_conf_suspend', {
+                utteranceId: event.utteranceId,
+                rawText: ev.text,
+                calibratedText: calibrated,
+                source: 'voice_rule',
+                riskReasons: [p.reasonText],
+              });
+              speakAnnouncement({
+                text: '未能按规则解析，请重报或打开 AI 面板',
+                priority: 'high',
+                category: 'confirm',
+                interrupt: true,
+                coalesceKey: 'confirm',
+              });
             }
           }
         }
@@ -2088,6 +2126,7 @@ function MobileWorkspace() {
               type="button"
               className="mobile-fab"
               aria-label="新建检查表"
+              disabled={IS_VOICE_APP && !editLockState.canEdit}
               onClick={handleNewChart}
             >
               <FileAddOutlined />

@@ -299,7 +299,7 @@ describe('voiceLlmFallback — execution, repair, extensions & isolation', () =>
     expect(first.outcome.status).toBe('ok');
     expect(convertFn).toHaveBeenCalledTimes(1);
 
-    // Repeat identical utterance hits session cache (0 extra LLM calls).
+    // Repeat identical utterance on SAME cursor hits session cache (0 extra LLM calls).
     const second = await ctrl.run({
       rawText: '16颊侧全是4',
       calibratedText: '16颊侧全是4',
@@ -313,5 +313,19 @@ describe('voiceLlmFallback — execution, repair, extensions & isolation', () =>
     expect(second.outcome.status).toBe('ok');
     expect(convertFn).toHaveBeenCalledTimes(1);
     if (second.outcome.status === 'ok') expect(second.outcome.callsMade).toBe(0);
+
+    // Same utterance on a DIFFERENT cursor MUST NOT hit the previous tooth's cache.
+    const third = await ctrl.run({
+      rawText: '16颊侧全是4',
+      calibratedText: '16颊侧全是4',
+      cursor: { ...CURSOR, fdi: 26 },
+      currentChart: createDefaultChartData(),
+      llmConfig: MOCK_LLM,
+      m3Config: DEFAULT_VOICE_M3_CONFIG,
+      isOnline: true,
+      convertFn,
+    });
+    expect(third.outcome.status).toBe('ok');
+    expect(convertFn).toHaveBeenCalledTimes(2);
   });
 });

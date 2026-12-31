@@ -330,4 +330,40 @@ describe('voice M3 safety kernel — read-only gate (P9A) & applyExternalDsl', (
     e.feedFinal('撤销');
     expect(e.chart['16'].probing_depth_buccal).toEqual([null, null, null]);
   });
+
+  it('advances cursor & updates lastCommittedWrites after confirming a suspended rule write', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上颊侧探诊深度');
+    const susp = e.feedFinal('3 4 5 6');
+    expect(susp.commitState).toBe('NEEDS_CONFIRM');
+    expect(e.cursor.fdi).toBe(18);
+
+    const confirmed = e.confirmPending();
+    expect(confirmed?.commitState).toBe('COMMITTED');
+    expect(e.chart['18'].probing_depth_buccal).toEqual([5, 4, 3]);
+    expect(e.chart['17'].probing_depth_buccal).toEqual([null, null, 6]);
+    expect(e.cursor.fdi).toBe(17);
+    expect(e.cursor.siteIndex).toBe(1);
+    expect(e.lastCommittedWrites.length).toBe(4);
+  });
+
+  it('escalates mismatched burst to high_risk when it would overwrite >3 teeth', () => {
+    const e = new VoiceSessionEngine();
+    e.activate();
+    e.feedFinal('右上颊侧探诊深度');
+    // Seed 4 teeth (18..15)
+    e.feedFinal('3 3 3');
+    e.feedFinal('3 3 3');
+    e.feedFinal('3 3 3');
+    e.feedFinal('3 3 3');
+    e.setCursor({ fdi: 18, side: 'buccal', siteIndex: 2, metric: 'PD', direction: 'distalToMesial' });
+
+    // 10-value burst overwriting 18..15 (4 teeth) MUST escalate to high_risk
+    const ev = e.feedFinal('4 4 4 4 4 4 4 4 4 4');
+    expect(ev.commitState).toBe('NEEDS_CONFIRM');
+    expect(ev.pendingAction?.kind).toBe('high_risk');
+    expect(matchConfirmCommand('确认', 'high_risk')).toBe(false);
+    expect(e.feedFinal('确认').commitState).toBe('NEEDS_CONFIRM');
+  });
 });
