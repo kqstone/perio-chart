@@ -14,7 +14,7 @@
   <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-记录全口牙周检查的工具：每颗牙六个位点的探诊深度（PD）、龈缘位置（GM）、探诊出血（BOP）、菌斑（PI）、松动度（MOB）和根分叉（FURC），另有可选的角化组织宽度（KTW，种植体称 KMW）与溢脓（SUP）。录完自动算当次统计和 PRA 参考分层，历次检查可以看趋势，A4 一页打印。npm 组件包已发布 1.0.0。
+记录全口牙周检查的工具：每颗牙六个位点的探诊深度（PD）、龈缘位置（GM）、探诊出血（BOP）、菌斑（PI）、松动度（MOB）和根分叉（FURC），另有可选的角化组织宽度（KTW，种植体显示标签为 KMW）与溢脓（SUP）。录完自动算当次统计和 PRA 参考分层，历次检查支持双栏趋势对比，A4 一页打印。npm 组件包已发布 2.0.0（含 `/dsl` 子路径，内置 PerioDSL 2.0 确定性标准）。
 
 同一个仓库里有几种用法，按需要选：
 
@@ -31,26 +31,27 @@
 
 ## 功能
 
-- 全口 32 颗牙、每牙六位点录入：PD、GM、BOP、PI、MOB、FURC、牙型（缺失、种植等），行标签悬停显示英文全称。未记录的 MOB/FURC 保持空白，和明确录的 0 区分。界面缩写与数据字段的对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。
-- 可选指标 KTW 与 SUP：KTW（角化组织宽度，种植体称 KMW）为颊侧每牙一个值，0–15mm，未录（`null`）与录得 0 严格区分；≥2mm 正常色、1mm 琥珀色、0 加粗红色。牙位图上以粉色虚线表示膜龈联合位置（仅颊侧，不显示数字）：以颊侧中央为精确锚点（`GMmid + KTW`，GM 空按 0），两侧位点按各自 GM 吸收一半差值收敛并限幅不越过对应 GM（`max(GMside, dMid + 0.5 × (GMside − GMmid))`），再以单调三次平滑曲线串联采样，采样点对 GM 线性插值做下限限幅，确保整条曲线任何位置都不冠于 GM 线；右侧按远中→中央→近中镜像，相邻牙段尾连段首，未录/缺牙/桥体/活动义齿处断开。SUP（溢脓）为六位点布尔：缺省是未检查，全为阴性是已查阴性，两者不混；阳性为黄色菱形，与菌斑的橙色圆点区分，同一位点 BOP 与 SUP 双阳时红圆叠黄标。
+- 全口 32 颗牙、每牙六位点录入：PD（0–19 mm）、GM（-19–19 mm）、BOP、PI、MOB（0–3）、FURC（0–4）、牙型（缺失、种植等），行标签悬停显示英文全称。录入游标实时高亮整牙列与当前指标行，支持自定义录入走位顺序。空不等于 0：未录入/未检查状态统一为 `null`，与明确录入的 `0` 或已查阴性严格区分。界面缩写与数据字段的对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。
+- 可选指标 KTW 与 SUP：KTW（角化组织宽度，种植体显示标签为 KMW）为颊侧每牙一个值，0–15 mm，未录（`null`）与录得 0 严格区分；≥2 mm 正常色、1 mm 琥珀色、0 加粗红色。牙位图上以粉色虚线表示膜龈联合位置（仅颊侧，不显示数字）：以颊侧中央为精确锚点（`GMmid + KTW`，GM 空按 0），两侧位点按各自 GM 吸收一半差值收敛并限幅不越过对应 GM（`max(GMside, dMid + 0.5 × (GMside − GMmid))`），再以单调三次平滑曲线串联采样，采样点对 GM 线性插值做下限限幅，确保整条曲线任何位置都不冠于 GM 线；右侧按远中→中央→近中镜像，相邻牙段尾连段首，未录/缺牙/桥体/活动义齿处断开。SUP（溢脓）为单侧三点布尔：缺省/空为未检查（`null`），全为阴性是已查阴性，两者不混；阳性为黄色菱形，与菌斑的橙色圆点区分，同一位点 BOP 与 SUP 双阳时红圆叠黄标。BOP 同为单侧未检查态语义，PI 为位点级四位点未检查态语义。
 - 默认录入指标：新建检查表默认仍是原六项（PD、GM、BOP、PI、MOB、FURC），KTW/SUP 不默认出现；已有 KTW/SUP 数据的表会自动显现对应行。设置页可勾选八项默认录入指标，建表时套用；每张表也可在右上角「录入指标」里单独改，只影响该表。
+- PerioDSL 2.0 与签名扩展机制（`@kqstone/perio-chart/dsl`）：核心零扩展内容，仅提供统一扩展接口 v1 与 `@ext.<id>` 命名空间钩子，内置 `strict`/`lenient` 双模式解析、Flat/Compact Canonical 往返序列化与结构化诊断；`preset normal` 默认 `PD 2,1,2`、`GM -2,-1,-2`（不含 KTW），禁用旧别名。可选扩展采用签名 `.pdslx` 包，经应用内扩展目录界面自动加载可安装/更新列表（NAS 镜像优先，失败回退 GitHub），支持启用/停用/卸载并保留同意审计，同时保留离线文件导入与 URL 下载；Web/Server 端由管理员统一管控，桌面/移动端可自行开启（含加强提示与知情同意）。
 - 新建检查表：选「新建」只带入最近一次的牙齿类型（缺失、种植等），各项指标空白；选「复制」整表复制，行为不变。
 - 当次统计：BOP%、PD≥4mm / ≥5mm / ≥6mm 位点数、菌斑检出率（PCR）、缺失牙数、简化 PSR 六分区（只报六分区 0–4 与最高分区，不做总分或风险等级）；有 KTW/SUP 数据时另出 KTW 均值、<2mm 与 =0 牙数、覆盖率和 SUP 阳性率等。
 - PRA 参考分层（Lang & Tonetti 2003）：六个参数按文献阈值分低/中/高，给出风险因素参考分层和文献建议的复查间隔参考。骨吸收百分比、吸烟、全身因素按每次检查单独记录，历史结果不随后来修改而变化；这三项没填时只能算出一部分。
 - 本工具是牙周检查数据的记录与统计工具，不是医疗器械，不提供诊断或治疗服务。统计与 PRA 参考分层不构成诊断或治疗建议，临床决策由医生结合检查判断。网页版用户协议与隐私政策见官网 `/terms`、`/privacy`。
-- 历次检查趋势：同一患者多次检查的指标变化（含 BOP/SUP 阳性率、PCR、PD 均值与深袋位点数、KTW 均值等），可做单牙历次对比。
+- 历次检查趋势（指标变化双栏）：顶部精简指标带汇总历次变化（含 BOP/SUP 阳性率、PCR、PD 均值与深袋位点数、KTW 均值等），左侧切换检查日期，右侧只读牙位图点选单牙即可高亮游标框并展开单牙历次对比。
 - 合并检查：同一患者的多次检查可多选合并成一张合并视图（落库保存定义，读时派生），位点冲突默认取最严重值、可逐项改；打印与趋势只计算合并项，不重复计入被合并的源检查。合并视图可导出二维码快照，不支持扫码导入。
 - A4 纵向一页打印（打印布局 v4）：检查表等比放大填满 A4，统计与 PRA 在同一页——PRA 蛛网图在左、六项指标在右居中，缺失牙与 PSR 统计在右侧上下排布（PSR 为 3×2），纯白底一页。患者信息空字段打印为「未知」。打印时另显示推导行 CAL（= PD + GM，任一为空则留空），录入界面不显示 CAL。桌面版打印走 pdfjs 自绘预览的单弹窗，打印机、份数、页码范围、彩色/黑白、双面、纸张都在同一弹窗里控制，PDF 不落盘，打印审计回调按实际打印精准记录。
-- 二维码交换：检查表生成二维码，手机扫码带入；桌面端支持 USB 扫码枪（键盘模式）直接读入。二维码编码一律输出 v3，解码兼容 v1 / v2 / v3（旧版码解出时 KTW 为未录、SUP 为未检查）。
-- 导入导出：患者导出一律 v3，导入兼容 v1 / v2 / v3；导入支持多文件与 `periochart.flat.v3` 格式，同一患者的多次检查自动聚类，导入数据里 PD=0 按未录入处理；撞病历号时弹窗选择覆盖或改号，不静默覆盖。
+- 二维码交换：检查表生成二维码，手机扫码带入；桌面端支持 USB 扫码枪（键盘模式）直接读入。现行编码器输出 `PC1:` v4（在 v3 上补齐 BOP/PI 未检查态语义），解码兼容 v1 / v2 / v3 / v4。
+- 导入导出：支持患者 JSON 导入导出（兼容 v1–v4 及多文件与 `periochart.flat.v3` 格式），同一患者的多次检查自动聚类，导入数据里 PD=0 按未录入处理；撞病历号时弹窗选择覆盖或改号，不静默覆盖。
 - 自动填：口述或只录了部分位点时，未提及的位点可按规则补默认值，两个开关分别控制「未提及的牙」和「提及的牙未提及的位点」，只填空位、不覆盖已录数据。
-- 安卓语音录入：离线中文识别（SenseVoice，模型在应用内下载），松手后一次转写、无实时预览，再由 LLM 转成 **PerioDSL 2.0** 填表指令（默认 Compact Canonical 读表上下文，支持 `preset normal`（`pd=323`、`gm=-2,-1,-2`）、全 8 项指标 `seq @d2m/@m2d`、KTW/SUP 与相对增减，禁用旧别名）。LLM 要自己在设置里填 OpenAI 兼容接口的地址和 API Key，不配就只能用手录和文字输入。
-- 桌面登录同步：桌面版可登录自部署服务器（Docker 版或 Windows 一体服务端），患者与检查表双向增量同步；不登录时纯本地使用。服务器侧需开启同步开关（见下文）。
-- 管理员与备份：管理员账号只能进独立管理界面 `/admin/`、不能登录工作台（角色互斥，服务端强制）。管理界面可管用户、改注册与同步设置，并做数据备份与恢复（自动备份、选备份文件夹、上传/下载、校验后恢复，恢复前自动备份）。
+- 安卓语音录入：离线中文识别（SenseVoice，模型在应用内下载），松手后一次转写、无实时预览，再由 LLM 转成 **PerioDSL 2.0** 填表指令（默认 Compact Canonical 读表上下文，支持 `preset normal`（`PD 2,1,2`、`GM -2,-1,-2`）、全 8 项指标 `seq @d2m/@m2d`、KTW/SUP 与相对增减，禁用旧别名）。LLM 要自己在设置里填 OpenAI 兼容接口的地址和 API Key，不配就只能用手录和文字输入。
+- 桌面登录同步与 SSO：桌面版可登录自部署服务器（Docker 版或 Windows 一体服务端），患者与检查表双向增量同步；不登录时纯本地使用。服务器侧需开启同步开关，并支持可选 SSO 登录（保留本地登录）。
+- 管理员与备份：管理员账号只能进独立管理界面 `/admin/`、不能登录工作台（角色互斥，服务端强制）。管理界面可管用户、扩展目录、注册与同步设置，并做数据备份与恢复（自动备份、选备份文件夹、上传/下载、校验后恢复，恢复前自动备份）。
 
 ![PRA 参考分层雷达图（虚拟病例）](apps/website/public/pra-radar.png)
 
-![历次检查指标变化趋势](apps/website/public/stats.png)
+![指标变化双栏工作台与单牙历次对比（虚拟病例）](apps/website/public/stats-trends.png)
 
 ## 快速开始
 
@@ -126,8 +127,10 @@ export function App() {
 
 - 组件：`PerioChartWorkspace`（带统计摘要、保存、图片识别对照的完整工作台）、`PerioChartBoard`（32 颗牙检查表网格）、`ToothColumn`（单牙位列）、`PerioRecognizeCompare`（识别结果对照）、`PerioTemplatesPage` / `PerioTemplateEditor`（纸质表识别模板管理与坐标微调）。
 - 数据工具：`buildChartData`、`createDefaultChartData`、`mergeChartFillEmpty`、`chartHasMeaningfulData` 等，以及 `BuildChartDataOptions` / `ChartData` / `ToothData` 类型。`buildChartData(data, { legacyZeroBlank })` 支持显式指定 PD/GM 中 `0` 的含义：`true` 强制旧格式迁移（`0` → `null`），`false` 强制新格式保留 `0`（`null` 仍为未录入），不传则保持自动判别。
-- KTW/SUP 与录入指标（1.0.0 新增）：`DEFAULT_PERIO_ITEMS`（默认六项）、`normalizeVisibleItems`、`autoRevealDataItems`、`computeKtwStats`、`computeSupStats` 等；`PerioItem` 已扩展为八项，TypeScript 消费方的详尽 `switch` / `Record<PerioItem, T>` 须补齐 `ktw` / `sup`，详见包 README 的「1.0.0 变更」。
-- 二维码编解码：`encodeChartQrPayload`（一律输出 v3）、`decodeChartQrPayload`（兼容 v1 / v2 / v3）、`summarizeChart`。
+- 指标与边界（2.0.0）：`PD_MIN` / `PD_MAX`（0–19）、`GM_MIN` / `GM_MAX`（-19–19）、`MOB_MIN` / `MOB_MAX`（0–3）、`FURC_MIN` / `FURC_MAX`（0–4）、`KTW_MIN` / `KTW_MAX`（0–15）；`DEFAULT_PERIO_ITEMS`（默认六项）、`normalizeVisibleItems`、`autoRevealDataItems`、`computeBopStats`、`computePiStats`、`computeKtwStats`、`computeSupStats` 等。
+- 子路径 `@kqstone/perio-chart/dsl`：PerioDSL 2.0 确定性核心引擎与统一扩展接口 v1（无具体扩展内容）。
+- 二维码编解码：`encodeChartQrPayload`（输出 `PC1:` v4）、`decodeChartQrPayload`（兼容 v1–v4）、`summarizeChart`。
+- 录入顺序与游标：`EntryOrderProvider`、`useEntryOrder`、`ENTRY_ORDER_PRESETS`、`buildEntrySequence` 等。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
 注意 PRA、统计趋势、患者管理这些在 `apps/web` 里，不在 npm 包内。包里只有检查表本身和相关工具。
@@ -153,7 +156,7 @@ pnpm build           # 构建 npm 包到 packages/perio-chart/dist/
 - [`packages/perio-chart`](packages/perio-chart/README.md)：npm 包本体
 - [`apps/web`](apps/web/README.md)：患者工作台前端（桌面版和 Docker 版共用）
 - [`apps/api`](apps/api/README.md)：FastAPI 后端（account-kit 账号 + 业务 API + Alembic 迁移）
-- [`apps/website`](apps/website/README.md)：官网（Docker 部署时 `/` 是官网、`/app/` 是工作台）
+- [`apps/website`](apps/website/README.md)：官网（方案 B 改版、45 秒宣传片、9 章使用指导视频、`/dsl` 独立页；Docker 部署时 `/` 是官网、`/app/` 是工作台）
 - [`apps/desktop`](apps/desktop/README.md)：Electron 桌面端，复用 web 构建产物，独立 npm 安装、不在 pnpm workspace 里
 - [`apps/mobile`](apps/mobile/README.md)：Capacitor 安卓版
 - [`apps/windows-server`](apps/windows-server/README.md)：Windows 前后端一体服务端（SQLite + WinSW 服务）
