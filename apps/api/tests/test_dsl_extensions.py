@@ -30,6 +30,9 @@ def _build_signed_pdslx(
     tamper_payload: bool = False,
     traversal_entry: bool = False,
     extra_sig_fields: dict | None = None,
+    consent_version: int = 1,
+    risk_level: str = "high",
+    clinical_data_impact: str = "synthetic",
 ) -> bytes:
     rules_bytes = json.dumps({"schemaVersion": 1}).encode("utf-8")
     license_bytes = b"MIT License"
@@ -49,9 +52,9 @@ def _build_signed_pdslx(
         "license": "MIT",
         "runtime": "declarative-v1",
         "capabilities": ["value_expr"],
-        "riskLevel": "high",
-        "clinicalDataImpact": "synthetic",
-        "consentVersion": 1,
+        "riskLevel": risk_level,
+        "clinicalDataImpact": clinical_data_impact,
+        "consentVersion": consent_version,
         "riskSummary": {"zh": "非临床模拟数据", "en": "Non-clinical"},
         "files": files_map,
     }
@@ -392,3 +395,258 @@ def test_dsl_extension_plan_b_signing_verification(monkeypatch):
         dsl_ext_service.verify_pdslx_bytes(pkg_extra_field)
     assert exc_extra.value.code == "INVALID_SIGNATURE"
     assert "unexpectedField" in exc_extra.value.message
+
+
+@pytest.mark.asyncio
+async def test_dsl_extension_registry_catalog_upgrade_downgrade_and_revocation(
+    client: AsyncClient, tmp_path, monkeypatch
+):
+    priv = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(
+        priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).decode("ascii")
+
+    monkeypatch.setattr(settings, "PERIO_DSL_EXT_DIR", str(tmp_path / "dsl-ext-reg"))
+    monkeypatch.setattr(dsl_ext_service, "TRUSTED_EXTENSION_PUBKEYS", {"reg-key": pub_b64})
+    monkeypatch.setattr(dsl_ext_service, "REVOKED_EXTENSION_KEY_IDS", set())
+
+    def sign_reg(obj: dict) -> tuple[bytes, bytes]:
+        reg_bytes = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        sig = {
+            "keyId": "reg-key",
+            "algorithm": "Ed25519",
+            "signatureBase64": base64.b64encode(priv.sign(reg_bytes)).decode("ascii"),
+            "signedAt": obj["generatedAt"],
+        }
+        return reg_bytes, json.dumps(sig).encode("utf-8")
+
+    pkg_v10 = _build_signed_pdslx(
+        priv, key_id="reg-key", ext_id="cat-ext", version="1.0.0",
+        consent_version=1, risk_level="low", clinical_data_impact="none",
+    )
+    pkg_v11 = _build_signed_pdslx(
+        priv, key_id="reg-key", ext_id="cat-ext", version="1.1.0",
+        consent_version=1, risk_level="low", clinical_data_impact="none",
+    )
+    pkg_v12 = _build_signed_pdslx(
+        priv, key_id="reg-key", ext_id="cat-ext", version="1.2.0",
+        consent_version=2, risk_level="high", clinical_data_impact="synthetic",
+    )
+
+    state = {
+        "files": {},
+        "nas_down": False,
+        "fetch_calls": 0,
+    }
+
+    async def fake_stream_get(url: str, *, max_bytes: int, timeout_seconds: float) -> bytes:
+        state["fetch_calls"] += 1
+        if state["nas_down"] and "periochart.gingiva.top" in url:
+            raise dsl_ext_service.PdslxError("DOWNLOAD_FAILED", "NAS down")
+        if url not in state["files"]:
+            raise dsl_ext_service.PdslxError("DOWNLOAD_FAILED", f"404 {url}")
+        data = state["files"][url]
+        if len(data) > max_bytes:
+            raise dsl_ext_service.PdslxError("ARCHIVE_TOO_LARGE", "too large")
+        return data
+
+    monkeypatch.setattr(dsl_ext_service, "_stream_get_capped", fake_stream_get)
+
+    nas_reg = "https://periochart.gingiva.top:18443/api/downloads/extensions-registry.json"
+    nas_sig = "https://periochart.gingiva.top:18443/api/downloads/extensions-registry.sig"
+    gh_reg = "https://github.com/kqstone/perio-chart/releases/download/dsl-ext-registry/extensions-registry.json"
+    gh_sig = "https://github.com/kqstone/perio-chart/releases/download/dsl-ext-registry/extensions-registry.sig"
+    pkg_nas_url = "https://periochart.gingiva.top:18443/api/downloads/cat-ext.pdslx"
+    pkg_gh_url = "https://github.com/kqstone/perio-chart/releases/download/tag/cat-ext.pdslx"
+
+    def set_remote_registry(version: str, pkg_bytes: bytes, *, generated_at: str, consent_ver: int, risk: str, impact: str, revoked=None, sha_override=None, tamper_sig=False):
+        obj = {
+            "schemaVersion": 1,
+            "generatedAt": generated_at,
+            "extensions": [
+                {
+                    "id": "cat-ext",
+                    "version": version,
+                    "extApiVersion": 1,
+                    "coreVersionRange": ">=2.0.0 <3.0.0",
+                    "name": {"zh": "目录测试扩展", "en": "Cat Ext"},
+                    "description": {"zh": "测试", "en": "Test"},
+                    "riskLevel": risk,
+                    "clinicalDataImpact": impact,
+                    "consentVersion": consent_ver,
+                    "sizeBytes": len(pkg_bytes),
+                    "sha256": sha_override or hashlib.sha256(pkg_bytes).hexdigest(),
+                    "urls": [pkg_gh_url, pkg_nas_url],  # intentionally reversed to verify 2B reordering
+                }
+            ],
+        }
+        if revoked is not None:
+            obj["revokedExtensions"] = revoked
+        rb, sb = sign_reg(obj)
+        if tamper_sig:
+            rb = rb + b" "
+        state["files"][nas_reg] = rb
+        state["files"][nas_sig] = sb
+        state["files"][gh_reg] = rb
+        state["files"][gh_sig] = sb
+        state["files"][pkg_nas_url] = pkg_bytes
+        state["files"][pkg_gh_url] = pkg_bytes
+
+    admin_token = await login(client, "admin", "AdminPass1!")
+    u_res = await client.post(
+        "/api/admin/users",
+        headers=auth(admin_token),
+        json={"username": "catdoc", "email": "catdoc@example.com", "password": "DocPassword1!"},
+    )
+    assert u_res.status_code in (200, 201)
+    u_id = u_res.json()["id"]
+    u_token = await login(client, "catdoc", "DocPassword1!")
+
+    # Normal user gets 403 on new admin registry endpoints
+    assert (await client.get("/api/admin/dsl-extensions/registry", headers=auth(u_token))).status_code == 403
+    assert (
+        await client.post(
+            "/api/admin/dsl-extensions/install-registry",
+            headers=auth(u_token),
+            json={"extension_id": "cat-ext"},
+        )
+    ).status_code == 403
+
+    # 1. NAS down -> falls back to GitHub; cache hits on second non-refresh request
+    set_remote_registry("1.0.0", pkg_v10, generated_at="2026-12-31T01:00:00Z", consent_ver=1, risk="low", impact="none")
+    state["nas_down"] = True
+    r1 = await client.get("/api/admin/dsl-extensions/registry?refresh=0", headers=auth(admin_token))
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["source_url"] == gh_reg
+    assert d1["from_cache"] is False
+    assert d1["items"][0]["status"] == "not_installed"
+
+    calls_before = state["fetch_calls"]
+    r2 = await client.get("/api/admin/dsl-extensions/registry?refresh=0", headers=auth(admin_token))
+    assert r2.status_code == 200 and r2.json()["from_cache"] is True
+    assert state["fetch_calls"] == calls_before
+    state["nas_down"] = False
+
+    # 2. Tampered remote registry rejected with verification_failed=True, falls back to valid cache
+    set_remote_registry("1.0.0", pkg_v10, generated_at="2026-12-31T02:00:00Z", consent_ver=1, risk="low", impact="none", tamper_sig=True)
+    r_bad = await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))
+    assert r_bad.status_code == 200
+    assert r_bad.json()["verification_failed"] is True
+    assert r_bad.json()["from_cache"] is True
+
+    # 3. Timestamp rollback rejected
+    set_remote_registry("1.0.0", pkg_v10, generated_at="2026-12-30T00:00:00Z", consent_ver=1, risk="low", impact="none")
+    r_rb = await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))
+    assert r_rb.json()["verification_failed"] is True
+    assert r_rb.json()["error_code"] == "REGISTRY_ROLLBACK_REJECTED"
+
+    # 4. SHA-256 mismatch on install-registry rejected
+    set_remote_registry(
+        "1.0.0", pkg_v10, generated_at="2026-12-31T03:00:00Z",
+        consent_ver=1, risk="low", impact="none", sha_override="0" * 64,
+    )
+    await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))
+    r_hash = await client.post(
+        "/api/admin/dsl-extensions/install-registry",
+        headers=auth(admin_token),
+        json={"extension_id": "cat-ext"},
+    )
+    assert r_hash.status_code == 400
+    assert r_hash.json()["detail"]["code"] == "HASH_MISMATCH"
+
+    # 5. Install v1.0.0 from registry (NAS first), enable, grant user
+    set_remote_registry("1.0.0", pkg_v10, generated_at="2026-12-31T04:00:00Z", consent_ver=1, risk="low", impact="none")
+    await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))
+    r_inst = await client.post(
+        "/api/admin/dsl-extensions/install-registry",
+        headers=auth(admin_token),
+        json={"extension_id": "cat-ext", "expected_version": "1.0.0"},
+    )
+    assert r_inst.status_code == 200, r_inst.text
+    assert r_inst.json()["version"] == "1.0.0"
+    assert (
+        await client.post(
+            "/api/admin/dsl-extensions/cat-ext/enable",
+            headers=auth(admin_token),
+            json={"consent_accepted": True, "consent_text_sha256": "a" * 64},
+        )
+    ).status_code == 200
+    await client.put(
+        "/api/admin/dsl-extensions/cat-ext/scope",
+        headers=auth(admin_token),
+        json={"scope": "selected_users", "user_ids": [u_id]},
+    )
+    await client.post(
+        "/api/dsl-extensions/cat-ext/consent",
+        headers=auth(u_token),
+        json={"consent_accepted": True, "consent_text_sha256": "b" * 64},
+    )
+
+    # 6. Regular update v1.0.0 -> v1.1.0 keeps enabled=True (6B)
+    set_remote_registry("1.1.0", pkg_v11, generated_at="2026-12-31T05:00:00Z", consent_ver=1, risk="low", impact="none")
+    cat11 = (await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))).json()
+    assert cat11["items"][0]["update_status"] == "available"
+    assert cat11["items"][0]["reconsent_on_update"] is False
+    r_u11 = await client.post(
+        "/api/admin/dsl-extensions/install-registry",
+        headers=auth(admin_token),
+        json={"extension_id": "cat-ext", "expected_version": "1.1.0"},
+    )
+    assert r_u11.status_code == 200
+    assert r_u11.json()["enabled"] is True
+    assert r_u11.json()["reconsent_required"] is False
+
+    # 7. Downgrade upload v1.0.0 over v1.1.0 rejected
+    r_down = await client.post(
+        "/api/admin/dsl-extensions/upload",
+        headers=auth(admin_token),
+        files={"file": ("cat-1.0.0.pdslx", pkg_v10, "application/octet-stream")},
+    )
+    assert r_down.status_code == 400
+    assert r_down.json()["detail"]["code"] == "DOWNGRADE_REJECTED"
+
+    # 8. Escalation update v1.1.0 -> v1.2.0 auto-pauses (6B)
+    set_remote_registry("1.2.0", pkg_v12, generated_at="2026-12-31T06:00:00Z", consent_ver=2, risk="high", impact="synthetic")
+    cat12 = (await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))).json()
+    assert cat12["items"][0]["reconsent_on_update"] is True
+    r_u12 = await client.post(
+        "/api/admin/dsl-extensions/install-registry",
+        headers=auth(admin_token),
+        json={"extension_id": "cat-ext", "expected_version": "1.2.0"},
+    )
+    assert r_u12.status_code == 200
+    assert r_u12.json()["enabled"] is False
+    assert r_u12.json()["reconsent_required"] is True
+
+    # Re-enable as admin -> workbench user must also re-consent because consentVersion bumped
+    assert (
+        await client.post(
+            "/api/admin/dsl-extensions/cat-ext/enable",
+            headers=auth(admin_token),
+            json={"consent_accepted": True, "consent_text_sha256": "c" * 64},
+        )
+    ).status_code == 200
+    avail_u = (await client.get("/api/dsl-extensions/available", headers=auth(u_token))).json()["items"]
+    assert len(avail_u) == 1 and avail_u[0]["consented"] is False
+
+    # 9. Revoke v1.2.0 in registry -> hidden from workbench, package download 403, admin enable blocked
+    set_remote_registry(
+        "1.2.0", pkg_v12, generated_at="2026-12-31T07:00:00Z",
+        consent_ver=2, risk="high", impact="synthetic",
+        revoked=[{"id": "cat-ext", "version": "1.2.0", "reason": {"zh": "严重缺陷"}, "revokedAt": "2026-12-31T07:00:00Z"}],
+    )
+    cat_rev = (await client.get("/api/admin/dsl-extensions/registry?refresh=1", headers=auth(admin_token))).json()
+    assert cat_rev["items"][0]["status"] == "revoked"
+    assert (await client.get("/api/dsl-extensions/available", headers=auth(u_token))).json()["items"] == []
+    assert (await client.get("/api/dsl-extensions/cat-ext/package", headers=auth(u_token))).status_code == 403
+    r_en_rev = await client.post(
+        "/api/admin/dsl-extensions/cat-ext/enable",
+        headers=auth(admin_token),
+        json={"consent_accepted": True, "consent_text_sha256": "d" * 64},
+    )
+    assert r_en_rev.status_code == 400
+    assert r_en_rev.json()["detail"]["code"] == "EXTENSION_REVOKED"
+
+    # Cleanup
+    assert (await client.delete("/api/admin/dsl-extensions/cat-ext", headers=auth(admin_token))).status_code == 200

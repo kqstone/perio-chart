@@ -114,6 +114,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
   const [exportFormat, setExportFormat] = useState<ExportFormat>('compact');
   const [availableExts, setAvailableExts] = useState<AvailableDslExtensionItem[]>([]);
   const [loadedExts, setLoadedExts] = useState<DslExtension[]>([]);
+  const [loadErrors, setLoadErrors] = useState<Array<{ id: string; name: string; reason: string }>>([]);
   const [sessionPaused, setSessionPaused] = useState(false);
   const [seed, setSeed] = useState(1);
   const [consentTarget, setConsentTarget] = useState<AvailableDslExtensionItem | null>(null);
@@ -126,20 +127,27 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
       const eligible = items.filter((item) => item.enabled !== false);
       setAvailableExts(eligible);
       const nextLoaded: DslExtension[] = [];
+      const nextErrors: Array<{ id: string; name: string; reason: string }> = [];
       for (const item of eligible) {
         if (!item.consented) continue;
         try {
           nextLoaded.push(await loadVerifiedHostExtension(item.extension_id));
         } catch (err) {
-          message.warning(
-            `扩展 ${item.extension_id} 验签或加载失败，已忽略：${err instanceof Error ? err.message : String(err)}`,
-          );
+          const reason = err instanceof Error ? err.message : String(err);
+          nextErrors.push({
+            id: item.extension_id,
+            name: item.manifest?.name?.zh ?? item.extension_id,
+            reason,
+          });
+          message.warning(`扩展 ${item.extension_id} 验签或加载失败，已忽略：${reason}`);
         }
       }
       setLoadedExts(nextLoaded);
+      setLoadErrors(nextErrors);
     } catch {
       setAvailableExts([]);
       setLoadedExts([]);
+      setLoadErrors([]);
     }
   }, []);
 
@@ -270,6 +278,22 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
       ]}
     >
       <Flex vertical gap={10}>
+        {loadErrors.length > 0 ? (
+          <Alert
+            type="error"
+            showIcon
+            title="部分已授权扩展验签或加载失败（已自动停用）"
+            description={(
+              <Flex vertical gap={4}>
+                {loadErrors.map((e) => (
+                  <span key={e.id} style={{ fontSize: 12 }}>
+                    {e.name}（{e.id}）：{e.reason}；请联系管理员检查或重新发布扩展包。
+                  </span>
+                ))}
+              </Flex>
+            )}
+          />
+        ) : null}
         {availableExts.length > 0 ? (
           <Alert
             type="warning"

@@ -1,13 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
+  Badge,
   Button,
-  Checkbox,
   Divider,
   Flex,
   Input,
   Modal,
   Progress,
+  Segmented,
   Select,
   Space,
   Tag,
@@ -16,17 +17,11 @@ import {
 } from 'antd';
 import {
   ApiOutlined,
-  AppstoreAddOutlined,
   CheckCircleOutlined,
   CloudDownloadOutlined,
   DeleteOutlined,
   SoundOutlined,
-  UploadOutlined,
 } from '@ant-design/icons';
-import {
-  buildExtensionConsentCopy,
-  computeConsentTextSha256,
-} from '@kqstone/dsl-ext-runtime';
 import { LLM_PRESETS, testLlmConnection } from '../llm/llmClient';
 import {
   SherpaAsr,
@@ -34,18 +29,12 @@ import {
   type AsrDownloadProgressEvent,
   type AsrStatusResult,
 } from '../native/sherpaAsr';
-import {
-  disableMobileExtension,
-  enableMobileExtensionWithConsent,
-  installMobileExtensionBytes,
-  installMobileExtensionFromUrls,
-  listMobileExtensions,
-  uninstallMobileExtension,
-  type MobileInstalledExtensionRecord,
-} from '../storage/extensionStore';
 import type { LlmConfig } from '../storage/localStore';
+import { MobileDslExtensionsSection } from './MobileDslExtensionsSection';
 
 const { Text } = Typography;
+
+type SettingsTab = 'basic' | 'extensions';
 
 interface SettingsModalProps {
   open: boolean;
@@ -66,34 +55,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRefreshAsrStatus,
   onExtensionsChanged,
 }) => {
+  const [tab, setTab] = useState<SettingsTab>('basic');
   const [draft, setDraft] = useState<LlmConfig>(config);
   const [testing, setTesting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<AsrDownloadProgressEvent | null>(null);
-  const [extensions, setExtensions] = useState<MobileInstalledExtensionRecord[]>([]);
-  const [extUrl, setExtUrl] = useState('');
-  const [extBusy, setExtBusy] = useState(false);
-  const [consentTarget, setConsentTarget] = useState<MobileInstalledExtensionRecord | null>(null);
-  const [consentChecked, setConsentChecked] = useState(false);
-
-  const consentCopy = useMemo(
-    () =>
-      consentTarget
-        ? buildExtensionConsentCopy(
-            consentTarget.manifest.name.zh,
-            consentTarget.version,
-            'zh',
-            consentTarget.manifest.riskSummary.zh,
-          )
-        : null,
-    [consentTarget],
-  );
+  const [extUpdateCount, setExtUpdateCount] = useState(0);
 
   useEffect(() => {
     if (open) {
       setDraft(config);
-      setExtensions(listMobileExtensions());
       void onRefreshAsrStatus();
+    } else {
+      setTab('basic');
     }
   }, [open, config, onRefreshAsrStatus]);
 
@@ -155,49 +129,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     message.success('已清理本地离线语音模型');
   };
 
-  const handleImportExtFile = async (file: File) => {
-    setExtBusy(true);
-    try {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      installMobileExtensionBytes(buf);
-      setExtensions(listMobileExtensions());
-      onExtensionsChanged?.();
-      message.success('扩展包已验签并导入');
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '导入失败');
-    } finally {
-      setExtBusy(false);
-    }
-  };
-
-  const handleInstallExtUrl = async () => {
-    const url = extUrl.trim();
-    if (!url) return;
-    setExtBusy(true);
-    try {
-      await installMobileExtensionFromUrls([url]);
-      setExtUrl('');
-      setExtensions(listMobileExtensions());
-      onExtensionsChanged?.();
-      message.success('扩展包已下载验签并安装');
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '下载安装失败');
-    } finally {
-      setExtBusy(false);
-    }
-  };
-
-  const handleConfirmExtConsent = () => {
-    if (!consentTarget || !consentCopy || !consentChecked) return;
-    const hash = computeConsentTextSha256(consentCopy);
-    enableMobileExtensionWithConsent(consentTarget.id, hash);
-    setExtensions(listMobileExtensions());
-    onExtensionsChanged?.();
-    setConsentTarget(null);
-    setConsentChecked(false);
-    message.success('已开启扩展');
-  };
-
   const handleSave = () => {
     onSaveConfig(draft);
     message.success('设置已保存');
@@ -206,277 +137,150 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <Modal
-      title="API 与离线语音设置"
+      title="设置"
       open={open}
       onCancel={onClose}
       destroyOnHidden
       width={440}
       footer={
-        <Space>
-          <Button onClick={onClose}>取消</Button>
-          <Button type="primary" onClick={handleSave}>
-            保存设置
+        tab === 'basic' ? (
+          <Space>
+            <Button onClick={onClose}>取消</Button>
+            <Button type="primary" onClick={handleSave}>
+              保存设置
+            </Button>
+          </Space>
+        ) : (
+          <Button type="primary" onClick={onClose}>
+            完成
           </Button>
-        </Space>
+        )
       }
     >
       <Flex vertical gap={12}>
-        <Flex align="center" gap={6}>
-          <ApiOutlined />
-          <Text strong>LLM API 配置（OpenAI 兼容格式）</Text>
-        </Flex>
-
-        <Select
-          value={draft.presetId}
-          onChange={handlePresetChange}
-          options={LLM_PRESETS.map((p) => ({ label: p.label, value: p.id }))}
+        <Segmented
+          block
+          value={tab}
+          onChange={(v) => setTab(v as SettingsTab)}
+          options={[
+            { label: '基础与语音', value: 'basic' },
+            {
+              label: (
+                <Space size={4}>
+                  <span>DSL 扩展</span>
+                  {extUpdateCount > 0 ? <Badge count={extUpdateCount} size="small" /> : null}
+                </Space>
+              ),
+              value: 'extensions',
+            },
+          ]}
         />
 
-        <Input
-          addonBefore="Base URL"
-          value={draft.baseUrl}
-          onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
-          placeholder="https://api.deepseek.com/v1"
-        />
+        {tab === 'basic' ? (
+          <Flex vertical gap={12}>
+            <Flex align="center" gap={6}>
+              <ApiOutlined />
+              <Text strong>LLM API 配置（OpenAI 兼容格式）</Text>
+            </Flex>
 
-        <Input.Password
-          addonBefore="API Key"
-          value={draft.apiKey}
-          onChange={(e) => setDraft((prev) => ({ ...prev, apiKey: e.target.value }))}
-          placeholder="sk-..."
-        />
-
-        <Input
-          addonBefore="Model"
-          value={draft.model}
-          onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
-          placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
-        />
-
-
-        <Button loading={testing} onClick={() => void handleTest()}>
-          测试 LLM 连通性
-        </Button>
-
-        <Divider style={{ margin: '4px 0' }} />
-
-        <Flex align="center" justify="space-between">
-          <Space>
-            <SoundOutlined />
-            <Text strong>离线中文语音识别（Sherpa-ONNX）</Text>
-          </Space>
-          {asrStatus.modelReady ? (
-            <Tag color="green" icon={<CheckCircleOutlined />}>
-              已就绪
-            </Tag>
-          ) : (
-            <Tag color="default">未下载</Tag>
-          )}
-        </Flex>
-
-        {!asrStatus.nativeSupported ? (
-          <Alert
-            type="info"
-            showIcon
-            title="当前运行在浏览器调试环境。安装 Android APK 后可在端内按需下载离线语音模型（SenseVoice 约 240MB），或直接使用系统输入法语音输入。"
-          />
-        ) : (
-          <Flex vertical gap={8}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              单模型离线识别（支持 SHA-256 校验）：SenseVoice 中文高精度模型（约 240MB），松手后整句识别并自动纠错。无需 Google 服务或云端语音接口。
-            </Text>
-            {downloadProgress ? (
-              <Flex vertical gap={4}>
-                <Progress
-                  percent={Math.max(0, Math.min(100, downloadProgress.progress))}
-                  status={downloadProgress.progress < 0 ? 'exception' : 'active'}
-                  size="small"
-                />
-                <Text type="secondary" style={{ fontSize: 11 }}>
-                  {downloadProgress.message}
-                </Text>
-              </Flex>
-            ) : null}
-            <Space>
-              <Button
-                type="primary"
-                ghost
-                icon={<CloudDownloadOutlined />}
-                loading={downloading || asrStatus.downloading}
-                onClick={() => void handleDownloadAsr()}
-              >
-                {asrStatus.modelReady
-                  ? '校验 / 重新下载模型'
-                  : '下载离线语音模型 (~240MB)'}
-              </Button>
-              {asrStatus.modelReady ? (
-                <Button danger icon={<DeleteOutlined />} onClick={() => void handleDeleteAsr()}>
-                  删除模型
-                </Button>
-              ) : null}
-            </Space>
-          </Flex>
-        )}
-
-        <Divider style={{ margin: '4px 0' }} />
-
-        <Flex align="center" gap={6}>
-          <AppstoreAddOutlined />
-          <Text strong>DSL 扩展包管理（.pdslx）</Text>
-        </Flex>
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          可选扩展仅供非临床演示、教学与测试，安装时强制执行 Ed25519 验签。
-        </Text>
-        <Flex gap={6} wrap="wrap">
-          <label style={{ cursor: 'pointer' }}>
-            <input
-              type="file"
-              accept="*/*"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleImportExtFile(file);
-                e.target.value = '';
-              }}
+            <Select
+              value={draft.presetId}
+              onChange={handlePresetChange}
+              options={LLM_PRESETS.map((p) => ({ label: p.label, value: p.id }))}
             />
-            <Button icon={<UploadOutlined />} loading={extBusy} size="small" onClick={(e) => (e.currentTarget.previousSibling as HTMLInputElement)?.click()}>
-              导入 .pdslx
+
+            <Input
+              addonBefore="Base URL"
+              value={draft.baseUrl}
+              onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
+              placeholder="https://api.deepseek.com/v1"
+            />
+
+            <Input.Password
+              addonBefore="API Key"
+              value={draft.apiKey}
+              onChange={(e) => setDraft((prev) => ({ ...prev, apiKey: e.target.value }))}
+              placeholder="sk-..."
+            />
+
+            <Input
+              addonBefore="Model"
+              value={draft.model}
+              onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
+              placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
+            />
+
+            <Button loading={testing} onClick={() => void handleTest()}>
+              测试 LLM 连通性
             </Button>
-          </label>
-          <Input
-            size="small"
-            style={{ flex: 1, minWidth: 160 }}
-            value={extUrl}
-            onChange={(e) => setExtUrl(e.target.value)}
-            placeholder="输入签名扩展包 URL"
-          />
-          <Button
-            size="small"
-            loading={extBusy}
-            disabled={!extUrl.trim()}
-            onClick={() => void handleInstallExtUrl()}
-          >
-            下载
-          </Button>
-        </Flex>
-        {extensions.length === 0 ? (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            尚未安装任何 DSL 扩展包。
-          </Text>
-        ) : (
-          <Flex vertical gap={6}>
-            {extensions.map((ext) => (
-              <div
-                key={ext.id}
-                style={{ border: '1px solid #e2e8f0', borderRadius: 6, padding: 8 }}
-              >
-                <Flex justify="space-between" align="center" wrap="wrap" gap={4}>
-                  <Space size={4} wrap>
-                    <Text strong style={{ fontSize: 12 }}>
-                      {ext.manifest.name.zh}
-                    </Text>
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                      v{ext.version}
-                    </Text>
-                    <Tag color={ext.enabled ? 'blue' : 'default'}>
-                      {ext.enabled ? '已启用' : '未启用'}
-                    </Tag>
-                  </Space>
-                  <Space size={4}>
-                    {ext.enabled ? (
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          disableMobileExtension(ext.id);
-                          setExtensions(listMobileExtensions());
-                          onExtensionsChanged?.();
-                        }}
-                      >
-                        停用
-                      </Button>
-                    ) : (
-                      <Button
-                        size="small"
-                        type="primary"
-                        onClick={() => {
-                          setConsentChecked(false);
-                          setConsentTarget(ext);
-                        }}
-                      >
-                        开启
-                      </Button>
-                    )}
-                    <Button
+
+            <Divider style={{ margin: '4px 0' }} />
+
+            <Flex align="center" justify="space-between">
+              <Space>
+                <SoundOutlined />
+                <Text strong>离线中文语音识别（Sherpa-ONNX）</Text>
+              </Space>
+              {asrStatus.modelReady ? (
+                <Tag color="green" icon={<CheckCircleOutlined />}>
+                  已就绪
+                </Tag>
+              ) : (
+                <Tag color="default">未下载</Tag>
+              )}
+            </Flex>
+
+            {!asrStatus.nativeSupported ? (
+              <Alert
+                type="info"
+                showIcon
+                title="当前运行在浏览器调试环境。安装 Android APK 后可在端内按需下载离线语音模型（SenseVoice 约 240MB），或直接使用系统输入法语音输入。"
+              />
+            ) : (
+              <Flex vertical gap={8}>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  单模型离线识别（支持 SHA-256 校验）：SenseVoice 中文高精度模型（约 240MB），松手后整句识别并自动纠错。无需 Google 服务或云端语音接口。
+                </Text>
+                {downloadProgress ? (
+                  <Flex vertical gap={4}>
+                    <Progress
+                      percent={Math.max(0, Math.min(100, downloadProgress.progress))}
+                      status={downloadProgress.progress < 0 ? 'exception' : 'active'}
                       size="small"
-                      danger
-                      onClick={() => {
-                        uninstallMobileExtension(ext.id);
-                        setExtensions(listMobileExtensions());
-                        onExtensionsChanged?.();
-                      }}
-                    >
-                      卸载
-                    </Button>
-                  </Space>
-                </Flex>
-                {ext.consentedVersion && ext.consentedVersion !== ext.version ? (
-                  <Text type="warning" style={{ fontSize: 11 }}>
-                    版本已变更：v{ext.consentedVersion} → v{ext.version}
-                  </Text>
+                    />
+                    <Text type="secondary" style={{ fontSize: 11 }}>
+                      {downloadProgress.message}
+                    </Text>
+                  </Flex>
                 ) : null}
-              </div>
-            ))}
+                <Space>
+                  <Button
+                    type="primary"
+                    ghost
+                    icon={<CloudDownloadOutlined />}
+                    loading={downloading || asrStatus.downloading}
+                    onClick={() => void handleDownloadAsr()}
+                  >
+                    {asrStatus.modelReady
+                      ? '校验 / 重新下载模型'
+                      : '下载离线语音模型 (~240MB)'}
+                  </Button>
+                  {asrStatus.modelReady ? (
+                    <Button danger icon={<DeleteOutlined />} onClick={() => void handleDeleteAsr()}>
+                      删除模型
+                    </Button>
+                  ) : null}
+                </Space>
+              </Flex>
+            )}
           </Flex>
+        ) : (
+          <MobileDslExtensionsSection
+            onExtensionsChanged={onExtensionsChanged}
+            onUpdateCountChange={setExtUpdateCount}
+          />
         )}
       </Flex>
-
-      <Modal
-        open={Boolean(consentTarget && consentCopy)}
-        title={consentCopy?.title}
-        onCancel={() => {
-          setConsentTarget(null);
-          setConsentChecked(false);
-        }}
-        destroyOnHidden
-        footer={[
-          <Button
-            key="cancel"
-            onClick={() => {
-              setConsentTarget(null);
-              setConsentChecked(false);
-            }}
-          >
-            取消
-          </Button>,
-          <Button
-            key="ok"
-            type="primary"
-            disabled={!consentChecked}
-            onClick={handleConfirmExtConsent}
-          >
-            确认开启
-          </Button>,
-        ]}
-      >
-        {consentCopy ? (
-          <Flex vertical gap={8}>
-            {consentCopy.paragraphs.map((p) => (
-              <Text key={p} style={{ fontSize: 12 }}>
-                {p}
-              </Text>
-            ))}
-            <Checkbox
-              checked={consentChecked}
-              onChange={(e) => setConsentChecked(e.target.checked)}
-            >
-              <Text strong style={{ fontSize: 12 }}>
-                {consentCopy.checkboxLabel}
-              </Text>
-            </Checkbox>
-          </Flex>
-        ) : null}
-      </Modal>
     </Modal>
   );
 };
-

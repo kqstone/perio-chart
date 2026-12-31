@@ -1,16 +1,22 @@
 name: DSL Extension Release
 
-# Builds and signs `.pdslx` extension packages and `extensions-registry.json`
-# using Plan B (single CI Secret Ed25519 signing key).
+# Builds and signs `.pdslx` extension packages into immutable per-version
+# Releases (`dsl-ext-<id>-<version>`) and updates the rolling signed
+# registry Release (`dsl-ext-registry`) using Plan B (single CI Secret Ed25519).
 # Manual dispatch or `dsl-ext-*` tags only. Never runs on normal branch pushes.
 # NOTE: Configure signing secrets in a protected Release environment before running.
 on:
   workflow_dispatch:
     inputs:
-      extension_id:
-        description: "Extension directory/ID to release (default: perio-dsl-random)"
+      extension_dir:
+        description: "Directory under extensions/ to release (default: dsl-random)"
         required: false
-        default: "perio-dsl-random"
+        default: "dsl-random"
+      registry_only:
+        description: "Only re-sign and update dsl-ext-registry from extensions/registry.meta.json"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - "dsl-ext-*"
@@ -33,9 +39,37 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build DSL extension runtime
         run: pnpm --filter @kqstone/dsl-ext-runtime run build
-      - name: Build perio-dsl-random WASM module
-        run: pnpm --filter @kqstone/dsl-ext-random run build:wasm
-      - name: Sign .pdslx and extensions-registry.json (Plan B single CI Secret)
+      - name: Resolve extension metadata
+        id: meta
+        run: |
+          EXT_DIR="${{ github.event.inputs.extension_dir || 'dsl-random' }}"
+          MANIFEST="extensions/${EXT_DIR}/manifest.template.json"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "ERROR: missing manifest template at ${MANIFEST}" >&2
+            exit 1
+          fi
+          EXT_ID="$(node -e "console.log(JSON.parse(require('fs').readFileSync('${MANIFEST}','utf8')).id)")"
+          EXT_VER="$(node -e "console.log(JSON.parse(require('fs').readFileSync('${MANIFEST}','utf8')).version)")"
+          PKG_FILTER="$(node -e "console.log(JSON.parse(require('fs').readFileSync('extensions/${EXT_DIR}/package.json','utf8')).name)")"
+          echo "ext_dir=${EXT_DIR}" >> "$GITHUB_OUTPUT"
+          echo "ext_id=${EXT_ID}" >> "$GITHUB_OUTPUT"
+          echo "ext_ver=${EXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "pkg_filter=${PKG_FILTER}" >> "$GITHUB_OUTPUT"
+          echo "tag=dsl-ext-${EXT_ID}-${EXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "pdslx_path=extensions/${EXT_DIR}/build/${EXT_ID}-${EXT_VER}.pdslx" >> "$GITHUB_OUTPUT"
+      - name: Build extension WASM module
+        if: ${{ github.event.inputs.registry_only != 'true' }}
+        run: pnpm --filter "${{ steps.meta.outputs.pkg_filter }}" run build:wasm
+      - name: Download existing rolling registry (if present)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/dsl-ext-reg
+          gh release download dsl-ext-registry \
+            --pattern 'extensions-registry.json' \
+            --pattern 'extensions-registry.sig' \
+            --dir /tmp/dsl-ext-reg || echo "No existing dsl-ext-registry release found; initializing fresh registry."
+      - name: Sign .pdslx and merge extensions-registry.json (Plan B single CI Secret)
         env:
           DSL_EXT_SIGNING_KEY_ID: ${{ secrets.DSL_EXT_SIGNING_KEY_ID }}
           DSL_EXT_SIGNING_PRIVATE_KEY_B64: ${{ secrets.DSL_EXT_SIGNING_PRIVATE_KEY_B64 }}
@@ -48,48 +82,77 @@ jobs:
           umask 077
           printf '%s' "$DSL_EXT_SIGNING_PRIVATE_KEY_B64" > /tmp/dsl-ext-key.b64
 
-          node extensions/dsl-random/scripts/build-pdslx.mjs \
-            --skip-wasm \
-            --key-id "$DSL_EXT_SIGNING_KEY_ID" \
-            --priv /tmp/dsl-ext-key.b64 \
-            --out extensions/dsl-random/build/perio-dsl-random-1.0.0.pdslx
+          OUT_DIR="extensions/${{ steps.meta.outputs.ext_dir }}/build"
+          mkdir -p "$OUT_DIR"
 
-          node -e "
-            const fs = require('node:fs');
-            const crypto = require('node:crypto');
-            const manifest = JSON.parse(fs.readFileSync('extensions/dsl-random/manifest.template.json', 'utf8'));
-            const pkgPath = 'extensions/dsl-random/build/' + manifest.id + '-' + manifest.version + '.pdslx';
-            const buf = fs.readFileSync(pkgPath);
-            const registry = {
-              schemaVersion: 1,
-              generatedAt: new Date().toISOString(),
-              extensions: [{
-                id: manifest.id,
-                version: manifest.version,
-                extApiVersion: manifest.extApiVersion,
-                coreVersionRange: manifest.coreVersionRange,
-                name: manifest.name,
-                description: manifest.description,
-                riskLevel: manifest.riskLevel,
-                clinicalDataImpact: manifest.clinicalDataImpact,
-                sizeBytes: buf.byteLength,
-                sha256: crypto.createHash('sha256').update(buf).digest('hex'),
-                urls: []
-              }]
-            };
-            fs.writeFileSync('extensions/dsl-random/build/extensions-registry.json', JSON.stringify(registry, null, 2) + '\n');
-          "
+          BASE_ARGS=()
+          if [ -f /tmp/dsl-ext-reg/extensions-registry.json ] && [ -f /tmp/dsl-ext-reg/extensions-registry.sig ]; then
+            BASE_ARGS=(--base-registry /tmp/dsl-ext-reg/extensions-registry.json --base-sig /tmp/dsl-ext-reg/extensions-registry.sig)
+          fi
 
-          node scripts/dsl-ext-keys.mjs sign-registry \
-            --registry extensions/dsl-random/build/extensions-registry.json \
-            --key-id "$DSL_EXT_SIGNING_KEY_ID" \
-            --priv /tmp/dsl-ext-key.b64 \
-            --out extensions/dsl-random/build/extensions-registry.sig
-      - name: Upload artifacts
+          if [ "${{ github.event.inputs.registry_only }}" = "true" ]; then
+            node scripts/dsl-ext-registry.mjs upsert \
+              --revocations-only \
+              "${BASE_ARGS[@]}" \
+              --meta extensions/registry.meta.json \
+              --key-id "$DSL_EXT_SIGNING_KEY_ID" \
+              --priv /tmp/dsl-ext-key.b64 \
+              --out-json "${OUT_DIR}/extensions-registry.json" \
+              --out-sig "${OUT_DIR}/extensions-registry.sig"
+          else
+            node "extensions/${{ steps.meta.outputs.ext_dir }}/scripts/build-pdslx.mjs" \
+              --skip-wasm \
+              --key-id "$DSL_EXT_SIGNING_KEY_ID" \
+              --priv /tmp/dsl-ext-key.b64 \
+              --out "${{ steps.meta.outputs.pdslx_path }}"
+
+            node scripts/dsl-ext-registry.mjs upsert \
+              --pdslx "${{ steps.meta.outputs.pdslx_path }}" \
+              --manifest "extensions/${{ steps.meta.outputs.ext_dir }}/manifest.template.json" \
+              "${BASE_ARGS[@]}" \
+              --meta extensions/registry.meta.json \
+              --github-repo "${{ github.repository }}" \
+              --key-id "$DSL_EXT_SIGNING_KEY_ID" \
+              --priv /tmp/dsl-ext-key.b64 \
+              --out-json "${OUT_DIR}/extensions-registry.json" \
+              --out-sig "${OUT_DIR}/extensions-registry.sig"
+          fi
+      - name: Publish immutable extension Release
+        if: ${{ github.event.inputs.registry_only != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PKG="${{ steps.meta.outputs.pdslx_path }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$PKG" --clobber
+          else
+            gh release create "$TAG" "$PKG" \
+              --title "DSL Extension ${{ steps.meta.outputs.ext_id }} v${{ steps.meta.outputs.ext_ver }}" \
+              --notes "Signed .pdslx package for ${{ steps.meta.outputs.ext_id }} v${{ steps.meta.outputs.ext_ver }} (non-clinical demo/teaching/testing)."
+          fi
+      - name: Update rolling dsl-ext-registry Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OUT_DIR="extensions/${{ steps.meta.outputs.ext_dir }}/build"
+          if gh release view dsl-ext-registry >/dev/null 2>&1; then
+            gh release upload dsl-ext-registry \
+              "${OUT_DIR}/extensions-registry.json" \
+              "${OUT_DIR}/extensions-registry.sig" \
+              --clobber
+          else
+            gh release create dsl-ext-registry \
+              "${OUT_DIR}/extensions-registry.json" \
+              "${OUT_DIR}/extensions-registry.sig" \
+              --title "PerioDSL Extension Registry (Signed)" \
+              --notes "Rolling Ed25519-signed extension catalog (extensions-registry.json + .sig)."
+          fi
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: perio-dsl-random-pdslx
+          name: ${{ steps.meta.outputs.ext_id }}-${{ steps.meta.outputs.ext_ver }}-pdslx
           path: |
-            extensions/dsl-random/build/*.pdslx
-            extensions/dsl-random/build/extensions-registry.json
-            extensions/dsl-random/build/extensions-registry.sig
+            extensions/${{ steps.meta.outputs.ext_dir }}/build/*.pdslx
+            extensions/${{ steps.meta.outputs.ext_dir }}/build/extensions-registry.json
+            extensions/${{ steps.meta.outputs.ext_dir }}/build/extensions-registry.sig

@@ -68,13 +68,33 @@ export {
 } from './declarativeRuntime';
 
 export {
+  REGISTRY_LIMITS,
+  RegistryFetchError,
+  deriveSignatureUrl,
+  fetchSignedRegistryWithFallback,
   fetchWithFallback,
+  prioritizePackageUrls,
   verifySignedRegistry,
   type ExtensionRegistry,
   type ExtensionRegistryEntry,
   type FetchFallbackOptions,
+  type FetchedSignedRegistry,
+  type RegistrySource,
+  type RevokedExtensionRecord,
   type VerifiedRegistry,
 } from './registry';
+
+export {
+  DEFAULT_REGISTRY_SOURCES,
+  buildExtensionCatalog,
+  findRevocationMatch,
+  isEntryCompatible,
+  requiresReconsentOnUpgrade,
+  type ExtensionCatalogItem,
+  type ExtensionCatalogStatus,
+  type ExtensionUpdateStatus,
+  type InstalledExtensionSnapshot,
+} from './catalog';
 
 export {
   buildExtensionConsentCopy,

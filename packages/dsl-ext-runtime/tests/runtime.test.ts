@@ -1,20 +1,33 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { zipSync } from 'fflate';
 import { applyPerioDsl } from '@kqstone/perio-chart/dsl';
 import {
+  DEFAULT_REGISTRY_SOURCES,
+  RegistryFetchError,
+  buildExtensionCatalog,
   buildExtensionConsentCopy,
   buildPdslxArchive,
   bytesToBase64,
   compileZeroCapabilityWasm,
   computeConsentTextSha256,
+  deriveSignatureUrl,
+  fetchSignedRegistryWithFallback,
   fetchWithFallback,
   generateEd25519Keypair,
   instantiateVerifiedPdslx,
+  prioritizePackageUrls,
+  requiresReconsentOnUpgrade,
   sha256Hex,
   signEd25519,
   utf8Encode,
   verifyPdslxPackage,
   verifySignedRegistry,
+  type ExtensionRegistry,
+  type InstalledExtensionSnapshot,
   type PdslxSignatureFile,
 } from '@kqstone/dsl-ext-runtime';
 import {
@@ -529,5 +542,308 @@ describe('dsl-ext-runtime: registry fallback and 6B consent copy', () => {
     const h2 = computeConsentTextSha256(buildExtensionConsentCopy('随机区间模拟扩展', '1.0.0', 'zh', '仅限教学模拟'));
     expect(h1).toBe(h2);
     expect(h1).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('fetches signed registry pairs with NAS-first fallback, detects tampering, and blocks timestamp rollback', async () => {
+    const kp = generateEd25519Keypair();
+    const trust = { trustedPubkeys: { 'reg-k1': bytesToBase64(kp.publicKey) } };
+    const makePair = (generatedAt: string, tamper = false) => {
+      const regBytes = utf8Encode(JSON.stringify({
+        schemaVersion: 1,
+        generatedAt,
+        extensions: [],
+      }));
+      const sigObj = {
+        keyId: 'reg-k1',
+        algorithm: 'Ed25519',
+        signatureBase64: bytesToBase64(signEd25519(regBytes, kp.privateKey)),
+        signedAt: generatedAt,
+      };
+      const outReg = tamper ? utf8Encode(JSON.stringify({ schemaVersion: 1, generatedAt, extensions: [{ id: 'evil' }] })) : regBytes;
+      return { regBytes: outReg, sigBytes: utf8Encode(JSON.stringify(sigObj)) };
+    };
+
+    expect(DEFAULT_REGISTRY_SOURCES[0].name).toBe('国内镜像');
+    expect(DEFAULT_REGISTRY_SOURCES[1].name).toBe('GitHub');
+    expect(deriveSignatureUrl('https://example.com/dir/extensions-registry.json?v=1'))
+      .toBe('https://example.com/dir/extensions-registry.sig?v=1');
+    expect(prioritizePackageUrls([
+      'https://github.com/kqstone/perio-chart/releases/download/tag/a.pdslx',
+      'https://custom.example.org/a.pdslx',
+      'https://periochart.gingiva.top:18443/api/downloads/a.pdslx',
+    ])).toEqual([
+      'https://periochart.gingiva.top:18443/api/downloads/a.pdslx',
+      'https://github.com/kqstone/perio-chart/releases/download/tag/a.pdslx',
+      'https://custom.example.org/a.pdslx',
+    ]);
+
+    // NAS fails with 502 -> falls back cleanly to GitHub
+    const good = makePair('2026-12-31T01:00:00Z');
+    const fetched = await fetchSignedRegistryWithFallback(DEFAULT_REGISTRY_SOURCES, {
+      ...trust,
+      fetchImpl: async (input) => {
+        const u = String(input);
+        if (u.includes('periochart.gingiva.top')) return new Response('down', { status: 502 });
+        if (u.endsWith('.json')) return new Response(new Uint8Array(good.regBytes), { status: 200 });
+        return new Response(new Uint8Array(good.sigBytes), { status: 200 });
+      },
+    });
+    expect(fetched.sourceName).toBe('GitHub');
+    expect(fetched.registry.generatedAt).toBe('2026-12-31T01:00:00Z');
+
+    // Tampered signature across all sources -> hadVerificationFailure = true
+    const tampered = makePair('2026-12-31T02:00:00Z', true);
+    let verifyErr: unknown;
+    try {
+      await fetchSignedRegistryWithFallback(DEFAULT_REGISTRY_SOURCES, {
+        ...trust,
+        fetchImpl: async (input) => {
+          const u = String(input);
+          if (u.endsWith('.json')) return new Response(new Uint8Array(tampered.regBytes), { status: 200 });
+          return new Response(new Uint8Array(tampered.sigBytes), { status: 200 });
+        },
+      });
+    } catch (e) {
+      verifyErr = e;
+    }
+    expect(verifyErr).toBeInstanceOf(RegistryFetchError);
+    expect((verifyErr as RegistryFetchError).hadVerificationFailure).toBe(true);
+
+    // Offline across all sources -> hadVerificationFailure = false
+    let offlineErr: unknown;
+    try {
+      await fetchSignedRegistryWithFallback(DEFAULT_REGISTRY_SOURCES, {
+        ...trust,
+        fetchImpl: async () => {
+          throw new Error('ECONNREFUSED');
+        },
+      });
+    } catch (e) {
+      offlineErr = e;
+    }
+    expect(offlineErr).toBeInstanceOf(RegistryFetchError);
+    expect((offlineErr as RegistryFetchError).hadVerificationFailure).toBe(false);
+    expect((offlineErr as RegistryFetchError).code).toBe('REGISTRY_OFFLINE');
+
+    // Timestamp rollback rejected
+    const older = makePair('2026-12-30T00:00:00Z');
+    await expect(
+      fetchSignedRegistryWithFallback([DEFAULT_REGISTRY_SOURCES[0]], {
+        ...trust,
+        minGeneratedAt: '2026-12-31T00:00:00Z',
+        fetchImpl: async (input) => {
+          const u = String(input);
+          if (u.endsWith('.json')) return new Response(new Uint8Array(older.regBytes), { status: 200 });
+          return new Response(new Uint8Array(older.sigBytes), { status: 200 });
+        },
+      }),
+    ).rejects.toThrow(/REGISTRY_ROLLBACK_REJECTED/);
+  });
+
+  it('evaluates Decision 6B re-consent escalation and builds full catalog state matrix', () => {
+    expect(requiresReconsentOnUpgrade(
+      { consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' },
+      { consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' },
+    )).toBe(false);
+    expect(requiresReconsentOnUpgrade(
+      { consentVersion: 1, riskLevel: 'high', clinicalDataImpact: 'synthetic' },
+      { consentVersion: 1, riskLevel: 'medium', clinicalDataImpact: 'derived' },
+    )).toBe(false);
+    expect(requiresReconsentOnUpgrade(
+      { consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' },
+      { consentVersion: 2, riskLevel: 'low', clinicalDataImpact: 'none' },
+    )).toBe(true);
+    expect(requiresReconsentOnUpgrade(
+      { consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' },
+      { consentVersion: 1, riskLevel: 'medium', clinicalDataImpact: 'none' },
+    )).toBe(true);
+    expect(requiresReconsentOnUpgrade(
+      { consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'derived' },
+      { consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'synthetic' },
+    )).toBe(true);
+
+    const makeSnap = (overrides: Partial<InstalledExtensionSnapshot>): InstalledExtensionSnapshot => ({
+      id: 'ext-a',
+      version: '1.0.0',
+      manifest: {
+        ...(baseManifestTemplate({ id: overrides.id ?? 'ext-a', version: overrides.version ?? '1.0.0' }) as never),
+        files: {},
+      },
+      packageSha256: 'a'.repeat(64),
+      trustLevel: 'official',
+      signingKeyId: 'k1',
+      enabled: true,
+      ...overrides,
+    });
+
+    const registry: ExtensionRegistry = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-31T00:00:00Z',
+      extensions: [
+        {
+          id: 'ext-a',
+          version: '1.1.0',
+          extApiVersion: 1,
+          coreVersionRange: '>=2.0.0 <3.0.0',
+          name: { zh: 'A', en: 'A' },
+          description: { zh: 'A', en: 'A' },
+          riskLevel: 'high',
+          clinicalDataImpact: 'synthetic',
+          consentVersion: 2,
+          sizeBytes: 1000,
+          sha256: 'b'.repeat(64),
+          urls: ['https://example.com/a.pdslx'],
+          releaseNotes: { zh: '风险升级' },
+        },
+        {
+          id: 'ext-new',
+          version: '1.0.0',
+          extApiVersion: 1,
+          coreVersionRange: '>=2.0.0 <3.0.0',
+          name: { zh: 'New', en: 'New' },
+          description: { zh: 'New', en: 'New' },
+          riskLevel: 'low',
+          clinicalDataImpact: 'none',
+          sizeBytes: 500,
+          sha256: 'c'.repeat(64),
+          urls: ['https://example.com/new.pdslx'],
+        },
+        {
+          id: 'ext-incompat',
+          version: '2.0.0',
+          extApiVersion: 1,
+          coreVersionRange: '>=3.0.0 <4.0.0',
+          name: { zh: 'Incompat', en: 'Incompat' },
+          description: { zh: 'Incompat', en: 'Incompat' },
+          riskLevel: 'low',
+          clinicalDataImpact: 'none',
+          sizeBytes: 500,
+          sha256: 'd'.repeat(64),
+          urls: ['https://example.com/inc.pdslx'],
+        },
+        {
+          id: 'ext-revoked-remote',
+          version: '1.0.0',
+          extApiVersion: 1,
+          coreVersionRange: '>=2.0.0 <3.0.0',
+          name: { zh: 'Rev', en: 'Rev' },
+          description: { zh: 'Rev', en: 'Rev' },
+          riskLevel: 'low',
+          clinicalDataImpact: 'none',
+          sizeBytes: 500,
+          sha256: 'e'.repeat(64),
+          urls: ['https://example.com/rev.pdslx'],
+        },
+        {
+          id: 'ext-same-mismatch',
+          version: '1.0.0',
+          extApiVersion: 1,
+          coreVersionRange: '>=2.0.0 <3.0.0',
+          name: { zh: 'Same', en: 'Same' },
+          description: { zh: 'Same', en: 'Same' },
+          riskLevel: 'low',
+          clinicalDataImpact: 'none',
+          sizeBytes: 500,
+          sha256: 'f'.repeat(64),
+          urls: ['https://example.com/same.pdslx'],
+        },
+      ],
+      revokedExtensions: [
+        {
+          id: 'ext-revoked-remote',
+          version: '1.0.0',
+          reason: { zh: '存在缺陷已下架' },
+          revokedAt: '2026-12-31T00:00:00Z',
+        },
+      ],
+    };
+
+    const catalog = buildExtensionCatalog(
+      registry,
+      [
+        makeSnap({ id: 'ext-a', version: '1.0.0', enabled: true }),
+        makeSnap({ id: 'ext-same-mismatch', version: '1.0.0', enabled: false, packageSha256: '1'.repeat(64) }),
+        makeSnap({ id: 'ext-local-only', version: '1.2.0', enabled: false }),
+        makeSnap({ id: 'ext-key-revoked', version: '1.0.0', enabled: true, signingKeyId: 'bad-key' }),
+      ],
+      { coreVersion: '2.0.0', extApiVersion: 1, revokedKeyIds: new Set(['bad-key']) },
+    );
+
+    const byId = new Map(catalog.map((i) => [i.id, i]));
+    expect(byId.get('ext-a')?.status).toBe('installed_enabled');
+    expect(byId.get('ext-a')?.updateStatus).toBe('available');
+    expect(byId.get('ext-a')?.reconsentOnUpdate).toBe(true);
+    expect(byId.get('ext-same-mismatch')?.status).toBe('installed_disabled');
+    expect(byId.get('ext-same-mismatch')?.registryHashMismatch).toBe(true);
+    expect(byId.get('ext-local-only')?.origin).toBe('local_only');
+    expect(byId.get('ext-local-only')?.updateStatus).toBe('none');
+    expect(byId.get('ext-key-revoked')?.status).toBe('revoked');
+    expect(byId.get('ext-revoked-remote')?.status).toBe('revoked');
+    expect(byId.get('ext-revoked-remote')?.revocationReason).toBe('存在缺陷已下架');
+    expect(byId.get('ext-new')?.status).toBe('not_installed');
+    expect(byId.get('ext-incompat')?.status).toBe('incompatible');
+  });
+
+  it('merges multiple extensions into a signed registry via scripts/dsl-ext-registry.mjs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'perio-reg-cli-'));
+    try {
+      const kp = generateEd25519Keypair();
+      const pubB64 = bytesToBase64(kp.publicKey);
+      const privPath = join(dir, 'test.priv.json');
+      writeFileSync(privPath, JSON.stringify({ privateKeyBase64: bytesToBase64(kp.privateKey) }));
+
+      const m1 = baseManifestTemplate({ id: 'ext-one', version: '1.0.0' });
+      const m2 = baseManifestTemplate({ id: 'ext-two', version: '2.1.0' });
+      const p1 = join(dir, 'ext-one-1.0.0.pdslx');
+      const p2 = join(dir, 'ext-two-2.1.0.pdslx');
+      const mf1 = join(dir, 'm1.json');
+      const mf2 = join(dir, 'm2.json');
+      writeFileSync(mf1, JSON.stringify(m1));
+      writeFileSync(mf2, JSON.stringify(m2));
+      writeFileSync(p1, signAndBuildPdslx({ manifestTemplate: m1, payloadFiles: defaultDeclFiles(), keyId: 'cli-k1', privateKey: kp.privateKey }));
+      writeFileSync(p2, signAndBuildPdslx({ manifestTemplate: m2, payloadFiles: defaultDeclFiles(), keyId: 'cli-k1', privateKey: kp.privateKey }));
+
+      const regJson = join(dir, 'extensions-registry.json');
+      const regSig = join(dir, 'extensions-registry.sig');
+      const metaPath = join(dir, 'meta.json');
+      writeFileSync(metaPath, JSON.stringify({
+        schemaVersion: 1,
+        revokedExtensions: [{ id: 'ext-old', reason: { zh: '已废弃' }, revokedAt: '2026-12-31T00:00:00Z' }],
+        notes: { 'ext-two@2.1.0': { zh: '新增说明' } },
+      }));
+
+      const script = resolve(process.cwd(), 'scripts/dsl-ext-registry.mjs');
+      // 1st upsert
+      execFileSync(process.execPath, [
+        script, 'upsert',
+        '--pdslx', p1, '--manifest', mf1,
+        '--key-id', 'cli-k1', '--priv', privPath,
+        '--verify-pubkey', `cli-k1=${pubB64}`,
+        '--out-json', regJson, '--out-sig', regSig,
+      ]);
+      // 2nd upsert merges with 1st and injects meta revocations/notes
+      execFileSync(process.execPath, [
+        script, 'upsert',
+        '--pdslx', p2, '--manifest', mf2,
+        '--base-registry', regJson, '--base-sig', regSig,
+        '--meta', metaPath,
+        '--key-id', 'cli-k1', '--priv', privPath,
+        '--verify-pubkey', `cli-k1=${pubB64}`,
+        '--out-json', regJson, '--out-sig', regSig,
+      ]);
+
+      const verified = verifySignedRegistry(
+        new Uint8Array(readFileSync(regJson)),
+        JSON.parse(readFileSync(regSig, 'utf8')),
+        { trustedPubkeys: { 'cli-k1': pubB64 } },
+      );
+      expect(verified.registry.extensions.map((e) => e.id)).toEqual(['ext-one', 'ext-two']);
+      expect(verified.registry.extensions[1].urls[0]).toContain('periochart.gingiva.top');
+      expect(verified.registry.extensions[1].urls[1]).toContain('github.com');
+      expect(verified.registry.extensions[1].releaseNotes?.zh).toBe('新增说明');
+      expect(verified.registry.revokedExtensions).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
