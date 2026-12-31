@@ -20,6 +20,10 @@ export interface VoicePanelProps {
   onStart: () => void;
   onUndo: () => void;
   onEnd: () => void;
+  onConfirmPending?: () => void;
+  onCancelPending?: () => void;
+  onAbortLlm?: () => void;
+  onOpenAiFallback?: (text: string) => void;
 }
 
 function siteCardClass(card: VoiceSiteCardModel, compact: boolean): string {
@@ -54,16 +58,91 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
   onStart,
   onUndo,
   onEnd,
+  onConfirmPending,
+  onCancelPending,
+  onAbortLlm,
+  onOpenAiFallback,
 }) => {
   const isPaused = model.theme === 'paused';
   const isStandby = model.theme === 'standby';
   const isTts = model.theme === 'tts';
 
   const handlePrimaryClick = () => {
+    if (model.readOnly) return;
     if (model.primaryAction === 'pause') onPause();
     else if (model.primaryAction === 'resume') onResume();
     else onStart();
   };
+
+  const renderM3Overlays = (compact: boolean) => (
+    <>
+      {model.readOnly && (
+        <div className={`vp-m3-banner is-readonly${compact ? ' is-compact' : ''}`}>
+          <span>只读已锁定：{model.readOnlyReason || '禁止语音录入与编辑'}</span>
+        </div>
+      )}
+      {model.llmBusy && (
+        <div className={`vp-m3-banner is-llm${compact ? ' is-compact' : ''}`}>
+          <span>{model.llmStatusText}</span>
+          {onAbortLlm && (
+            <button type="button" className="vp-m3-mini-btn" onClick={onAbortLlm}>
+              取消
+            </button>
+          )}
+        </div>
+      )}
+      {model.pendingAction && (
+        <div
+          className={`vp-m3-pending${model.pendingAction.kind === 'high_risk' ? ' is-high' : ''}${compact ? ' is-compact' : ''}`}
+          role="alert"
+        >
+          <div className="vp-m3-pending-head">
+            <span>
+              {model.pendingAction.kind === 'high_risk'
+                ? '高危操作待确认'
+                : model.pendingAction.kind === 'llm_conflict'
+                  ? 'AI 结果与新录入冲突'
+                  : '待确认 / 已挂起'}
+            </span>
+            <span className="vp-m3-timer">{model.pendingRemainingSec}s</span>
+          </div>
+          <div className="vp-m3-pending-reason">{model.pendingAction.reasonText}</div>
+          {model.pendingAction.calibratedText && (
+            <div className="vp-m3-pending-text">「{model.pendingAction.calibratedText}」</div>
+          )}
+          {model.pendingAction.candidateSummary && (
+            <div className="vp-m3-pending-summary">{model.pendingAction.candidateSummary}</div>
+          )}
+          <div className="vp-m3-pending-actions">
+            {model.pendingAction.canConfirm && onConfirmPending && (
+              <button type="button" className="vp-m3-btn is-confirm" onClick={onConfirmPending}>
+                确认执行
+              </button>
+            )}
+            {onCancelPending && (
+              <button type="button" className="vp-m3-btn" onClick={onCancelPending}>
+                重报 / 取消
+              </button>
+            )}
+            {onOpenAiFallback && (
+              <button
+                type="button"
+                className="vp-m3-btn is-ai"
+                onClick={() => onOpenAiFallback(model.pendingAction?.calibratedText || '')}
+              >
+                AI 面板
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {model.mediumRiskWarnings.length > 0 && !model.pendingAction && (
+        <div className={`vp-m3-banner is-warn${compact ? ' is-compact' : ''}`}>
+          <span>警示：{model.mediumRiskWarnings.join('；')}</span>
+        </div>
+      )}
+    </>
+  );
 
   if (variant === 'portrait') {
     return (
@@ -107,6 +186,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
         )}
 
         <div className="pt-body">
+          {renderM3Overlays(true)}
           {model.tooth && (
             <div className={`pt-main-row${model.tooth.muted ? ' is-muted' : ''}`}>
               <div className="pt-tooth-col">
@@ -164,7 +244,10 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
                   <strong>{model.lastCommitSummary.valuesText}</strong> <CheckOutlined />
                 </>
               ) : (
-                <span>{model.stateSubtitle}</span>
+                <span>
+                  {model.stateSubtitle}
+                  {model.saveStatusLabel ? ` · ${model.saveStatusLabel}` : ''}
+                </span>
               )}
             </span>
             <button
@@ -207,12 +290,16 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
         />
 
         <div className="vp-head-sub">
-          <span className="vp-head-sub-text">{model.stateSubtitle}</span>
+          <span className="vp-head-sub-text">
+            {model.stateSubtitle}
+            {model.saveStatusLabel ? ` · ${model.saveStatusLabel}` : ''}
+          </span>
           <span className="vp-elapsed">{model.elapsedText}</span>
         </div>
       </div>
 
       <div className="vp-body">
+        {renderM3Overlays(false)}
         {model.showTtsStrip && (
           <div className="vp-tts-strip">
             <SoundOutlined />
@@ -310,8 +397,24 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({
                       <span className="vp-asr-hist-text">
                         {item.summary} ← “{item.text}”
                       </span>
-                      <span className={item.status === 'committed' ? 'ok' : 'rej'}>
-                        {item.status === 'committed' ? '已定稿' : '已退回'}
+                      <span
+                        className={
+                          item.status === 'committed'
+                            ? 'ok'
+                            : item.status === 'llm'
+                              ? 'llm'
+                              : item.status === 'warning'
+                                ? 'warn'
+                                : 'rej'
+                        }
+                      >
+                        {item.status === 'committed'
+                          ? '已定稿'
+                          : item.status === 'llm'
+                            ? 'AI填入'
+                            : item.status === 'warning'
+                              ? '警示'
+                              : '已退回'}
                       </span>
                     </div>
                   ))}

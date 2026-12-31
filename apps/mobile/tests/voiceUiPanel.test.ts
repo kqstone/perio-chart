@@ -289,4 +289,51 @@ describe('voicePanelModel pure derivations', () => {
       valuesText: 'II · I',
     });
   });
+
+  it('derives M3 pending confirmation, LLM busy, medium-risk warnings, save status, and read-only lock', () => {
+    const chart = createDefaultChartData();
+    const vm = deriveVoicePanelViewModel({
+      convState: 'active',
+      asrMode: 'cloud',
+      wakeWatchAvailable: true,
+      ttsSpeaking: false,
+      elapsedSec: 12,
+      cursor: { fdi: 16, metric: 'PD', side: 'buccal', siteIndex: 2, direction: 'distalToMesial' },
+      committedChart: chart,
+      previewChart: null,
+      rawTranscript: '清空右上六',
+      calibratedTranscript: '清空右上六',
+      isPartialTranscript: false,
+      lastCommitSummary: null,
+      recentCommits: [],
+      canUndo: true,
+      pendingAction: {
+        id: 'p1',
+        kind: 'high_risk',
+        reasonCode: 'CLEAR_DATA',
+        reasonText: '将清空 16 已有数据',
+        rawText: '清空右上六',
+        calibratedText: '清空右上六',
+        canConfirm: true,
+        createdAt: 0,
+        expiresAt: 10_000,
+        source: 'voice_rule',
+      },
+      pendingRemainingSec: 7.2,
+      llmBusy: true,
+      mediumRiskWarnings: ['深牙周袋 PD≥7mm（16）'],
+      saveStatusLabel: '已保存 14:20',
+      saveStatusTone: 'saved',
+      readOnly: true,
+      readOnlyReason: '已手动锁定只读',
+    });
+
+    expect(vm.pendingAction?.kind).toBe('high_risk');
+    expect(vm.pendingRemainingSec).toBe(8);
+    expect(vm.llmBusy).toBe(true);
+    expect(vm.mediumRiskWarnings).toEqual(['深牙周袋 PD≥7mm（16）']);
+    expect(vm.saveStatusLabel).toBe('已保存 14:20');
+    expect(vm.readOnly).toBe(true);
+    expect(vm.readOnlyReason).toBe('已手动锁定只读');
+  });
 });

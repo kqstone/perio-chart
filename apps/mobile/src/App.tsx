@@ -3,9 +3,11 @@ import { App as AntdApp, ConfigProvider } from 'antd';
 import {
   AudioOutlined,
   FileAddOutlined,
+  LockOutlined,
   QrcodeOutlined,
   RollbackOutlined,
   SettingOutlined,
+  UnlockOutlined,
 } from '@ant-design/icons';
 import {
   ALL_PERIO_ITEMS,
@@ -29,6 +31,8 @@ import {
   type ToothFieldValue,
   type VoiceCursor,
   type VoiceDslSiteWrite,
+  type VoicePendingAction,
+  type VoiceProtocolEvent,
   type VoiceTtsAnnouncement,
   type VoiceTtsConfig,
 } from '@kqstone/perio-chart';
@@ -37,26 +41,49 @@ import './mobile.css';
 import { AiEntryDrawer } from './components/AiEntryDrawer';
 import { QrExportModal } from './components/QrExportModal';
 import { SettingsModal } from './components/SettingsModal';
+import { VoiceAuditDrawer } from './components/VoiceAuditDrawer';
 import { VoicePanel } from './components/VoicePanel';
 import { ZoomableBoard } from './components/ZoomableBoard';
 import { AndroidTts, type TtsStatusResult } from './native/androidTts';
 import { SherpaAsr, type AsrStatusResult } from './native/sherpaAsr';
 import { generateAndApplyEntry } from './llm/applyVoiceEntry';
 import { clearPreviousRound } from './llm/entryContext';
+import {
+  VoiceLlmFallbackController,
+  hasCellConflict,
+  shouldRouteToLlmFallback,
+} from './llm/voiceLlmFallback';
 import { normalizeVoiceText } from './llm/voiceNormalize';
 import {
+  CHART_META_KEY,
+  ChartAutoSaver,
+  type ChartSaveStatus,
+} from './storage/chartAutoSaver';
+import {
+  VoiceAuditStore,
+  generateChartSessionKey,
+  type VoiceAuditEventType,
+} from './storage/voiceAuditStore';
+import {
+  incrementLlmDailyUsage,
   loadLlmConfig,
+  loadLlmDailyUsage,
   loadStoredChart,
+  loadVoiceM3Config,
   loadVoiceTtsConfig,
+  resolveLlmFallbackEnabled,
   saveLlmConfig,
   saveStoredChart,
+  saveVoiceM3Config,
   saveVoiceTtsConfig,
   type LlmConfig,
+  type VoiceM3Config,
 } from './storage/localStore';
 import {
   loadActiveMobileExtensions,
   type LoadedMobileExtensionsResult,
 } from './storage/extensionStore';
+import { LocalChartLockAdapter, type EditLockState } from './voice/editLock';
 import { computeMobileLayout, type MobileLayoutMode } from './voice/layoutMode';
 import {
   deriveVoicePanelViewModel,
@@ -147,7 +174,22 @@ function MobileWorkspace() {
   const [chartData, setChartData] = useState<ChartData>(() => loadStoredChart());
   const [undoSnapshot, setUndoSnapshot] = useState<ChartData | null>(null);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() => loadLlmConfig());
+  const [m3Config, setM3Config] = useState<VoiceM3Config>(() => loadVoiceM3Config());
   const [ttsConfig, setTtsConfig] = useState<VoiceTtsConfig>(() => loadVoiceTtsConfig());
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [llmBusy, setLlmBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<VoicePendingAction | null>(null);
+  const [pendingRemainingSec, setPendingRemainingSec] = useState(0);
+  const [mediumRiskWarnings, setMediumRiskWarnings] = useState<string[]>([]);
+  const [saveStatus, setSaveStatus] = useState<ChartSaveStatus>({
+    state: 'idle',
+    revision: 0,
+    retryCount: 0,
+  });
+  const [editLockState, setEditLockState] = useState<EditLockState>({
+    mode: 'editable',
+    canEdit: true,
+  });
   const [ttsStatus, setTtsStatus] = useState<TtsStatusResult>({
     nativeSupported: false,
     initialized: false,
@@ -209,6 +251,22 @@ function MobileWorkspace() {
   const convStateRef = useRef<'off' | 'standby' | 'active' | 'paused'>('off');
   const chartDataRef = useRef(chartData);
   chartDataRef.current = chartData;
+  const llmConfigRef = useRef(llmConfig);
+  llmConfigRef.current = llmConfig;
+  const m3ConfigRef = useRef(m3Config);
+  m3ConfigRef.current = m3Config;
+  const loadedExtsRef = useRef(loadedExts);
+  loadedExtsRef.current = loadedExts;
+  const asrModeRef = useRef(asrMode);
+  asrModeRef.current = asrMode;
+  const editLockStateRef = useRef(editLockState);
+  editLockStateRef.current = editLockState;
+  const auditStoreRef = useRef<VoiceAuditStore>(new VoiceAuditStore());
+  const chartSessionKeyRef = useRef<string>(generateChartSessionKey());
+  const llmCtrlRef = useRef<VoiceLlmFallbackController>(new VoiceLlmFallbackController());
+  const lockAdapterRef = useRef<LocalChartLockAdapter | null>(null);
+  const autoSaverRef = useRef<ChartAutoSaver | null>(null);
+  const didMountChartSaveRef = useRef(false);
   const alignerRef = useRef(new VoicePreviewAligner());
   const fallbackSeqRef = useRef(0);
   const historySeqRef = useRef(0);
@@ -364,9 +422,154 @@ function MobileWorkspace() {
     };
   }, []);
 
+  const recordVoiceAudit = useCallback(
+    (
+      eventType: VoiceAuditEventType,
+      payload: {
+        utteranceId: number;
+        rawText?: string;
+        calibratedText?: string;
+        source?: 'voice_rule' | 'voice_llm' | 'voice_system';
+        dslText?: string;
+        patchCount?: number;
+        affectedTeeth?: number[];
+        extensionsUsed?: readonly string[];
+        riskLevel?: 'low' | 'medium' | 'high';
+        riskReasons?: string[];
+        confirmOutcome?: 'accepted' | 'rejected' | 'timeout' | 'superseded';
+        llmMeta?: { model: string; latencyMs: number; repairAttempted: boolean; errorCode?: string };
+        diagnostics?: Array<{ code: string; severity: 'error' | 'warning' | 'info'; message: string }>;
+      },
+    ) => {
+      if (!IS_VOICE_APP) return;
+      void auditStoreRef.current.append(
+        {
+          timestamp: Date.now(),
+          sessionId: convEngineRef.current?.sessionId ?? 'voice-session',
+          utteranceId: payload.utteranceId,
+          chartSessionKey: chartSessionKeyRef.current,
+          eventType,
+          asrMode: asrModeRef.current,
+          rawText: payload.rawText,
+          calibratedText: payload.calibratedText,
+          source: payload.source ?? 'voice_rule',
+          dslVersion: 2,
+          dslText: payload.dslText ?? '',
+          patchCount: payload.patchCount ?? 0,
+          affectedTeeth: payload.affectedTeeth ?? [],
+          extensionsUsed: [...(payload.extensionsUsed ?? [])],
+          riskLevel: payload.riskLevel ?? 'low',
+          riskReasons: payload.riskReasons ?? [],
+          confirmOutcome: payload.confirmOutcome,
+          llmMeta: payload.llmMeta,
+          diagnostics: payload.diagnostics?.map((d) => ({
+            code: d.code as never,
+            severity: d.severity,
+            message: d.message,
+          })),
+        },
+        { saveTranscript: m3ConfigRef.current.auditSaveTranscript },
+      );
+    },
+    [],
+  );
+
+  const handleSaveM3Config = useCallback((next: VoiceM3Config) => {
+    setM3Config(next);
+    m3ConfigRef.current = next;
+    saveVoiceM3Config(next);
+  }, []);
+
+  // M3 auto-saver (IS_VOICE_APP only; standard keeps synchronous saveStoredChart).
   useEffect(() => {
-    saveStoredChart(chartData);
+    if (!IS_VOICE_APP) return;
+    const saver = new ChartAutoSaver({
+      onStatusChange: (st) => setSaveStatus(st),
+      onConflict: () => {
+        modal.confirm({
+          title: '检测到本地数据版本冲突',
+          content: '其他实例已更新检查表数据，已拦截自动覆盖。',
+          okText: '保留当前并覆盖',
+          cancelText: '重新加载最新',
+          onOk: () => {
+            saver.forceResolveConflict(chartDataRef.current);
+          },
+          onCancel: () => {
+            saver.syncExternalRevision();
+            const fresh = loadStoredChart();
+            setChartData(fresh);
+            convEngineRef.current?.replaceChart(fresh);
+          },
+        });
+      },
+      onSaveErrorExhausted: (msg) => {
+        message.error(msg);
+        speakAnnouncement(buildVoiceTtsSystemAlert('save_failed', msg));
+      },
+    });
+    saver.setChartSessionKey(chartSessionKeyRef.current);
+    autoSaverRef.current = saver;
+    setSaveStatus(saver.getStatus());
+
+    const onPageHide = () => {
+      saver.flush();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      saver.flush();
+      saver.dispose();
+      autoSaverRef.current = null;
+    };
+  }, [message, modal, speakAnnouncement]);
+
+  // Persist committed chart changes (standard: sync save; voice: debounced ChartAutoSaver).
+  useEffect(() => {
+    if (!IS_VOICE_APP) {
+      saveStoredChart(chartData);
+      return;
+    }
+    if (!didMountChartSaveRef.current) {
+      didMountChartSaveRef.current = true;
+      return;
+    }
+    if (editLockStateRef.current.canEdit) {
+      autoSaverRef.current?.schedule(chartData);
+    }
   }, [chartData]);
+
+  // Pending confirmation 1s countdown & automatic timeout expiry.
+  useEffect(() => {
+    if (!IS_VOICE_APP || !pendingAction) {
+      setPendingRemainingSec(0);
+      return;
+    }
+    const tick = () => {
+      const engine = convEngineRef.current;
+      const now = Date.now();
+      const timeoutEv = engine?.checkPendingTimeout(now);
+      if (timeoutEv) {
+        setPendingAction(null);
+        setPendingRemainingSec(0);
+        setConvStatus('待确认已超时取消');
+        recordVoiceAudit('confirm_timeout', {
+          utteranceId: timeoutEv.utteranceId,
+          rawText: pendingAction.rawText,
+          calibratedText: pendingAction.calibratedText,
+          source: pendingAction.source,
+          dslText: pendingAction.candidateDsl,
+          confirmOutcome: 'timeout',
+        });
+        return;
+      }
+      setPendingRemainingSec(Math.max(0, (pendingAction.expiresAt - now) / 1000));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [pendingAction, recordVoiceAudit]);
 
   const standbyStatus = useCallback(
     () =>
@@ -387,9 +590,67 @@ function MobileWorkspace() {
     setPreviewLastWrite(null);
   }, []);
 
+  // M3 edit-lock adapter (P9A: local read-only lock + lock-loss hard stop).
+  useEffect(() => {
+    if (!IS_VOICE_APP) return;
+    const adapter = new LocalChartLockAdapter({ watchStorageKey: CHART_META_KEY });
+    lockAdapterRef.current = adapter;
+    setEditLockState(adapter.getState());
+    const unsub = adapter.subscribe((st) => {
+      setEditLockState(st);
+      if (!st.canEdit) {
+        llmCtrlRef.current.abort();
+        setLlmBusy(false);
+        setPendingAction(null);
+        const lockEv = convEngineRef.current?.setReadOnly(true, st.reasonText);
+        if (lockEv?.connectionAction === 'disconnect') {
+          alignerRef.current.reset();
+          resetWaveform();
+          clearPreview();
+          setConvState('standby');
+          setPauseReason(undefined);
+          setVoiceCursor(null);
+          void SherpaAsr.pauseDictation().catch(() => undefined);
+        }
+      } else {
+        convEngineRef.current?.setReadOnly(false);
+      }
+    });
+    const unsubLost = adapter.onLockLost((st) => {
+      autoSaverRef.current?.pause();
+      llmCtrlRef.current.abort();
+      setLlmBusy(false);
+      setPendingAction(null);
+      clearPreview();
+      void SherpaAsr.pauseDictation().catch(() => undefined);
+      speakAnnouncement(buildVoiceTtsSystemAlert('lock_lost', st.reasonText));
+      const hasUnsaved = autoSaverRef.current?.hasPendingChanges() ?? false;
+      modal.warning({
+        title: '编辑锁已失效',
+        content: hasUnsaved
+          ? `${st.reasonText ?? '锁已丢失'}，已停止麦克风并暂停自动保存（当前存在未保存变更，请勿直接关闭页面）。`
+          : `${st.reasonText ?? '锁已丢失'}，已停止麦克风并切为只读观察态。`,
+      });
+    });
+    return () => {
+      unsub();
+      unsubLost();
+      adapter.dispose();
+      lockAdapterRef.current = null;
+    };
+  }, [clearPreview, modal, resetWaveform, speakAnnouncement]);
+
   /** Back to standby: cloud disconnects, local wake watch continues. */
   const toStandby = useCallback(async () => {
     const prevState = convStateRef.current;
+    if (IS_VOICE_APP) {
+      llmCtrlRef.current.abort();
+      setLlmBusy(false);
+      setPendingAction(null);
+      setMediumRiskWarnings([]);
+      autoSaverRef.current?.flush();
+      void auditStoreRef.current.prune();
+    }
     convEngineRef.current?.standby();
     alignerRef.current.reset();
     resetWaveform();
@@ -471,6 +732,9 @@ function MobileWorkspace() {
     const onVisibilityChange = () => {
       if (!document.hidden || convStateRef.current !== 'active') return;
       void AndroidTts.stop().catch(() => undefined);
+      llmCtrlRef.current.abort();
+      setLlmBusy(false);
+      autoSaverRef.current?.flush();
       echoGateRef.current.reset();
       ttsSchedulerRef.current.reset();
       setTtsSpeaking(false);
@@ -593,11 +857,16 @@ function MobileWorkspace() {
 
   const handleApplyAiChart = useCallback(
     (nextChart: ChartData, summaryText: string) => {
+      if (IS_VOICE_APP && !editLockStateRef.current.canEdit) {
+        message.warning('当前检查表已锁定只读，无法填入');
+        return;
+      }
       setUndoSnapshot(chartData);
       setChartData(nextChart);
       convEngineRef.current?.replaceChart(nextChart);
       alignerRef.current.reset();
       clearPreview();
+      setPendingAction(null);
       setCanUndoVoice(false);
       setLastCommitSummary(null);
       message.success(`已填入：${summaryText}`);
@@ -635,6 +904,15 @@ function MobileWorkspace() {
         const fresh = createDefaultChartData();
         setUndoSnapshot(chartData);
         setChartData(fresh);
+        if (IS_VOICE_APP) {
+          chartSessionKeyRef.current = generateChartSessionKey();
+          autoSaverRef.current?.setChartSessionKey(chartSessionKeyRef.current);
+          autoSaverRef.current?.schedule(fresh);
+          autoSaverRef.current?.flush();
+          llmCtrlRef.current.resetSession();
+          setPendingAction(null);
+          setMediumRiskWarnings([]);
+        }
         convEngineRef.current?.replaceChart(fresh);
         alignerRef.current.reset();
         clearPreview();
@@ -660,6 +938,16 @@ function MobileWorkspace() {
    *  From standby a fresh engine starts on the current chart; from pause
    *  the engine/cursor are kept. Native reconnects cloud ASR. */
   const enterDictation = useCallback(async () => {
+    if (IS_VOICE_APP && !editLockStateRef.current.canEdit) {
+      message.warning(editLockStateRef.current.reasonText || '当前检查表已锁定只读，无法语音录入');
+      speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked'));
+      recordVoiceAudit('readonly_blocked', {
+        utteranceId: 0,
+        source: 'voice_system',
+        riskReasons: [editLockStateRef.current.reasonText || 'readonly'],
+      });
+      return;
+    }
     if (!asrStatus.nativeSupported) {
       message.warning('语音对话仅支持 Android APK');
       return;
@@ -732,11 +1020,17 @@ function MobileWorkspace() {
     resetWaveform,
     standbyStatus,
     speakAnnouncement,
+    recordVoiceAudit,
   ]);
 
   const handlePauseVoice = useCallback(async () => {
     const engine = convEngineRef.current;
     if (!engine || convStateRef.current !== 'active') return;
+    if (IS_VOICE_APP) {
+      llmCtrlRef.current.abort();
+      setLlmBusy(false);
+      autoSaverRef.current?.flush();
+    }
     const prevState = engine.state;
     const event = engine.pause('manual');
     if (!event) return;
@@ -787,6 +1081,7 @@ function MobileWorkspace() {
     setLastCommitSummary(formatLastCommitSummary(engine.lastCommittedWrites, cloned));
     setIsPartialTranscript(false);
     setConvStatus(`已撤销 · 当前 ${event.cursor.fdi} ${event.cursor.metric}`);
+    recordVoiceAudit('undo', { utteranceId: event.utteranceId, source: 'voice_rule' });
     speakAnnouncement(
       buildVoiceTtsAnnouncement({
         event,
@@ -794,7 +1089,7 @@ function MobileWorkspace() {
         toothStyle: ttsConfigRef.current.toothStyle,
       }),
     );
-  }, [clearPreview, speakAnnouncement]);
+  }, [clearPreview, recordVoiceAudit, speakAnnouncement]);
 
   const toggleConversation = async () => {
     if (convStateRef.current === 'active') {
@@ -921,6 +1216,282 @@ function MobileWorkspace() {
 
   // ASR events for both hold-to-talk and continuous voice-conversation modes.
   useEffect(() => {
+    const applyProtocolEventToUi = (
+      event: VoiceProtocolEvent,
+      rawText: string,
+      calibratedText: string,
+      opts?: { prevCursor?: VoiceCursor; prevState?: 'STANDBY' | 'ACTIVE' | 'PAUSED'; prevLastWrite?: VoiceDslSiteWrite | { fdi: number; side: 'buccal' | 'lingual'; siteIndex: number; metric: VoiceCursor['metric'] }; prevCanUndo?: boolean; prevCanRedo?: boolean; llmMeta?: { model: string; latencyMs: number; repairAttempted: boolean } },
+    ) => {
+      const engine = convEngineRef.current;
+      if (!engine) return;
+      const clonedChart = cloneChartSnapshot(engine.chart);
+      setChartData(clonedChart);
+      const cursor = event.cursor;
+      if (event.state === 'STANDBY') {
+        setVoiceCursor(null);
+        setPauseReason(undefined);
+        alignerRef.current.reset();
+        resetWaveform();
+        setSessionElapsedSec(0);
+        setLastCommitSummary(null);
+        setRecentCommits([]);
+        setCanUndoVoice(false);
+        setPendingAction(null);
+        setMediumRiskWarnings([]);
+        if (IS_VOICE_APP) {
+          autoSaverRef.current?.flush();
+          void auditStoreRef.current.prune();
+        }
+      } else {
+        setVoiceCursor({ ...cursor });
+        setCanUndoVoice(engine.canUndo);
+        if (event.state === 'PAUSED') {
+          setPauseReason(event.pauseReason === 'auto' ? 'auto' : 'manual');
+          alignerRef.current.reset();
+          resetWaveform();
+          if (IS_VOICE_APP) autoSaverRef.current?.flush();
+        } else {
+          setPauseReason(undefined);
+        }
+      }
+      setPendingAction(event.pendingAction ?? engine.pendingConfirm ?? null);
+      if (event.riskLevel === 'medium' && event.riskFindings?.length) {
+        setMediumRiskWarnings(event.riskFindings.map((f) => f.message));
+      } else if (event.commitState === 'COMMITTED' && event.dslText) {
+        setMediumRiskWarnings([]);
+      }
+      setRawTranscript(rawText);
+      setCalibratedTranscript(calibratedText);
+      setIsPartialTranscript(false);
+      const commitSummary = formatLastCommitSummary(engine.lastCommittedWrites, clonedChart);
+      if (event.commitState === 'COMMITTED' && event.dslText) {
+        setLastCommitSummary(commitSummary);
+        const itemSummary = commitSummary
+          ? `${commitSummary.label} ${commitSummary.valuesText}`
+          : `${cursor.fdi} ${cursor.metric}`;
+        const itemStatus =
+          event.source === 'voice_llm'
+            ? ('llm' as const)
+            : event.riskLevel === 'medium'
+              ? ('warning' as const)
+              : ('committed' as const);
+        historySeqRef.current += 1;
+        setRecentCommits((prev) =>
+          [{ id: historySeqRef.current, summary: itemSummary, text: calibratedText, status: itemStatus }, ...prev].slice(0, 2),
+        );
+      } else if (event.commitState === 'ROLLED_BACK' && event.dslDiagnostics?.length) {
+        historySeqRef.current += 1;
+        setRecentCommits((prev) =>
+          [{ id: historySeqRef.current, summary: `${cursor.fdi} ${cursor.metric}`, text: calibratedText, status: 'rejected' as const }, ...prev].slice(0, 2),
+        );
+      } else if (event.kind === 'ROLLBACK') {
+        setLastCommitSummary(commitSummary);
+      }
+      if (IS_VOICE_APP) {
+        const affected = event.dslPatches ? [...new Set(event.dslPatches.map((p) => p.fdi))] : [];
+        const riskReasons = event.riskFindings?.map((f) => f.message) ?? [];
+        if (event.readOnlyBlocked) {
+          recordVoiceAudit('readonly_blocked', { utteranceId: event.utteranceId, rawText, calibratedText, source: 'voice_system' });
+        } else if (event.confirmOutcome === 'accepted' && event.commitState === 'COMMITTED') {
+          recordVoiceAudit('confirm_accept', {
+            utteranceId: event.utteranceId, rawText, calibratedText, source: event.source,
+            dslText: event.dslText, patchCount: event.dslPatches?.length ?? 0, affectedTeeth: affected,
+            extensionsUsed: event.extensionsUsed, riskLevel: event.riskLevel, riskReasons, confirmOutcome: 'accepted',
+          });
+        } else if (event.confirmOutcome === 'rejected') {
+          recordVoiceAudit('confirm_reject', { utteranceId: event.utteranceId, rawText, calibratedText, source: event.source, confirmOutcome: 'rejected' });
+        } else if (event.commitState === 'NEEDS_CONFIRM' && event.pendingAction) {
+          recordVoiceAudit(
+            event.pendingAction.kind === 'high_risk' ? 'confirm_prompt' : 'low_conf_suspend',
+            {
+              utteranceId: event.utteranceId, rawText, calibratedText, source: event.source,
+              dslText: event.pendingAction.candidateDsl, affectedTeeth: event.pendingAction.affectedTeeth,
+              extensionsUsed: event.extensionsUsed, riskLevel: event.riskLevel ?? 'low',
+              riskReasons: riskReasons.length ? riskReasons : [event.pendingAction.reasonText],
+            },
+          );
+        } else if (event.commitState === 'ROLLED_BACK' && event.dslDiagnostics?.length) {
+          recordVoiceAudit('rejected', {
+            utteranceId: event.utteranceId, rawText, calibratedText, source: event.source,
+            dslText: event.dslText, diagnostics: event.dslDiagnostics, extensionsUsed: event.extensionsUsed,
+          });
+        } else if (event.kind === 'ROLLBACK') {
+          const isUndo = event.intents.some((i) => i.type === 'UNDO');
+          recordVoiceAudit(isUndo ? 'undo' : 'redo', { utteranceId: event.utteranceId, rawText, calibratedText, source: 'voice_rule' });
+        } else if (event.commitState === 'COMMITTED' && event.dslText) {
+          recordVoiceAudit(
+            event.source === 'voice_llm' ? 'llm_apply' : event.riskLevel === 'medium' ? 'medium_risk_warn' : 'rule_apply',
+            {
+              utteranceId: event.utteranceId, rawText, calibratedText, source: event.source,
+              dslText: event.dslText, patchCount: event.dslPatches?.length ?? 0, affectedTeeth: affected,
+              extensionsUsed: event.extensionsUsed, riskLevel: event.riskLevel, riskReasons,
+              llmMeta: opts?.llmMeta,
+            },
+          );
+        }
+      }
+      const stateLabel = {
+        ACTIVE: '录入中',
+        PAUSED:
+          event.pauseReason === 'auto'
+            ? AUTO_PAUSED_STATUS
+            : '已暂停（云端已断开，说「小周继续」或「小周小周」恢复）',
+        STANDBY: '待机 · 喊「小周小周」或点按钮开始录入',
+      }[event.state];
+      setConvState(
+        event.state === 'ACTIVE' ? 'active' : event.state === 'PAUSED' ? 'paused' : 'standby',
+      );
+      const cursorSummary = `${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`;
+      setConvStatus(
+        event.pendingAction
+          ? event.pendingAction.reasonText
+          : event.answer ??
+            (event.state === 'ACTIVE'
+              ? (calibratedText ? `${cursorSummary} · ${calibratedText}` : `${stateLabel} · ${cursorSummary}`)
+              : stateLabel),
+      );
+      const announcement = buildVoiceTtsAnnouncement({
+        event,
+        prevCursor: opts?.prevCursor,
+        prevState: opts?.prevState,
+        correctedTarget: opts?.prevLastWrite,
+        historyApplied: event.intents.some((i) => i.type === 'UNDO')
+          ? opts?.prevCanUndo
+          : opts?.prevCanRedo,
+        toothStyle: ttsConfigRef.current.toothStyle,
+      });
+      if (event.connectionAction === 'disconnect') {
+        void SherpaAsr.pauseDictation()
+          .then((res) => {
+            if (!res.wakeWatchAvailable) {
+              setConvStatus(
+                event.pauseReason === 'auto'
+                  ? AUTO_PAUSED_NO_MODEL_STATUS
+                  : MANUAL_PAUSED_NO_MODEL_STATUS,
+              );
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            speakAnnouncement(announcement);
+          });
+      } else {
+        speakAnnouncement(announcement);
+      }
+    };
+
+    const launchVoiceLlmFallback = (rawText: string, calibratedText: string) => {
+      const engine = convEngineRef.current;
+      if (!IS_VOICE_APP || !engine || !editLockStateRef.current.canEdit) return;
+      const baseRevision = engine.chartRevision;
+      const baseCursor = { ...engine.cursor };
+      const baseChart = cloneChartSnapshot(engine.chart);
+      const activeExtensions = loadedExtsRef.current.extensions;
+      setLlmBusy(true);
+      void llmCtrlRef.current
+        .run(
+          {
+            rawText,
+            calibratedText,
+            cursor: baseCursor,
+            currentChart: baseChart,
+            llmConfig: llmConfigRef.current,
+            m3Config: m3ConfigRef.current,
+            extensions: activeExtensions,
+            dailyUsedCount: loadLlmDailyUsage(),
+          },
+          (callsMade) => incrementLlmDailyUsage(callsMade),
+        )
+        .then(({ stale, outcome }) => {
+          setLlmBusy(false);
+          if (stale || convStateRef.current !== 'active' || !editLockStateRef.current.canEdit) return;
+          const liveEngine = convEngineRef.current;
+          if (!liveEngine) return;
+          if (outcome.status === 'aborted') return;
+          if (outcome.status !== 'ok') {
+            const pending = liveEngine.setPendingAction(
+              {
+                kind: 'low_confidence',
+                reasonCode: outcome.status === 'failed' ? outcome.errorCode : outcome.status.toUpperCase(),
+                reasonText: outcome.message,
+                rawText,
+                calibratedText,
+                candidateDsl: outcome.status === 'failed' ? outcome.dslText : undefined,
+                canConfirm: false,
+                source: 'voice_llm',
+                timeoutMs: m3ConfigRef.current.confirmTimeoutMs,
+              },
+              Date.now(),
+            );
+            setPendingAction(pending);
+            setConvStatus(outcome.message);
+            recordVoiceAudit('llm_fallback_failed', {
+              utteranceId: 0,
+              rawText,
+              calibratedText,
+              source: 'voice_llm',
+              dslText: outcome.status === 'failed' ? outcome.dslText : undefined,
+              riskReasons: [outcome.message],
+              llmMeta:
+                outcome.status === 'failed'
+                  ? {
+                      model: llmConfigRef.current.model,
+                      latencyMs: outcome.latencyMs,
+                      repairAttempted: outcome.repairAttempted,
+                      errorCode: outcome.errorCode,
+                    }
+                  : undefined,
+            });
+            return;
+          }
+
+          // P3A: check whether interim rule writes collided with LLM patches.
+          const interimCells = liveEngine.getWritesSince(baseRevision);
+          if (interimCells.size > 0 && hasCellConflict(outcome.touchedCells, interimCells)) {
+            const pending = liveEngine.setPendingAction(
+              {
+                kind: 'llm_conflict',
+                reasonCode: 'LLM_CONFLICT',
+                reasonText: 'AI 解析期间已有新录入重叠，请确认是否应用',
+                rawText,
+                calibratedText,
+                candidateDsl: outcome.dslText,
+                candidateSummary: outcome.result.summaryLines.join('；') || `影响 ${outcome.result.affectedTeeth.length} 颗牙`,
+                affectedTeeth: outcome.result.affectedTeeth,
+                canConfirm: true,
+                source: 'voice_llm',
+                extensions: activeExtensions,
+                seed: outcome.seed,
+                timeoutMs: m3ConfigRef.current.confirmTimeoutMs,
+              },
+              Date.now(),
+            );
+            setPendingAction(pending);
+            setConvStatus('AI 结果与新录入冲突，待确认');
+            return;
+          }
+
+          // P2A: apply through unified strict + risk-grading transaction entry.
+          const ev = liveEngine.applyExternalDsl(outcome.dslText, {
+            rawText,
+            calibratedText,
+            extensions: activeExtensions,
+            seed: outcome.seed,
+            source: 'voice_llm',
+          });
+          applyProtocolEventToUi(ev, rawText, calibratedText, {
+            llmMeta: {
+              model: outcome.model,
+              latencyMs: outcome.latencyMs,
+              repairAttempted: outcome.repairAttempted,
+            },
+          });
+        })
+        .catch(() => {
+          setLlmBusy(false);
+        });
+    };
+
     const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
     handles.push(
       SherpaAsr.addListener('volumeLevel', (ev) => {
@@ -993,6 +1564,29 @@ function MobileWorkspace() {
         // Idempotent per segment seq.
         const seq = ev.seq ?? ++fallbackSeqRef.current;
         if (!alignerRef.current.commit(seq)) return;
+        const calibrated = normalizeVoiceTranscript(ev.text);
+        const llmEnabled =
+          IS_VOICE_APP && resolveLlmFallbackEnabled(m3ConfigRef.current, llmConfigRef.current);
+
+        // Pre-route complex / enabled-extension utterances to LLM (P1A/P3A).
+        if (
+          llmEnabled &&
+          !engine.pendingConfirm &&
+          shouldRouteToLlmFallback({
+            rawText: ev.text,
+            calibratedText: calibrated,
+            activeExtensions: loadedExtsRef.current.extensions,
+            preRuleOnly: true,
+          }).shouldRoute
+        ) {
+          setRawTranscript(ev.text);
+          setCalibratedTranscript(calibrated);
+          setIsPartialTranscript(false);
+          setConvStatus(`AI 解析中：${calibrated}`);
+          launchVoiceLlmFallback(ev.text, calibrated);
+          return;
+        }
+
         const prevCursor = { ...engine.cursor };
         const prevState = engine.state;
         const prevLastWrite = engine.lastWrite;
@@ -1009,103 +1603,61 @@ function MobileWorkspace() {
         } else {
           clearPreview();
         }
-        // Clone snapshot so PerioChartBoard memo comparators (#106) always detect mutations.
-        const clonedChart = cloneChartSnapshot(engine.chart);
-        setChartData(clonedChart);
-        const cursor = event.cursor;
-        if (event.state === 'STANDBY') {
-          setVoiceCursor(null);
-          setPauseReason(undefined);
-          alignerRef.current.reset();
-          resetWaveform();
-          setSessionElapsedSec(0);
-          setLastCommitSummary(null);
-          setRecentCommits([]);
-          setCanUndoVoice(false);
-        } else {
-          setVoiceCursor({ ...cursor });
-          setCanUndoVoice(engine.canUndo);
-          if (event.state === 'PAUSED') {
-            setPauseReason(event.pauseReason === 'auto' ? 'auto' : 'manual');
-            alignerRef.current.reset();
-            resetWaveform();
-          } else {
-            setPauseReason(undefined);
-          }
-        }
-        const calibrated = normalizeVoiceTranscript(ev.text);
-        setRawTranscript(ev.text);
-        setCalibratedTranscript(calibrated);
-        setIsPartialTranscript(false);
-        const commitSummary = formatLastCommitSummary(engine.lastCommittedWrites, clonedChart);
-        if (event.commitState === 'COMMITTED' && event.dslText) {
-          setLastCommitSummary(commitSummary);
-          const itemSummary = commitSummary
-            ? `${commitSummary.label} ${commitSummary.valuesText}`
-            : `${cursor.fdi} ${cursor.metric}`;
-          historySeqRef.current += 1;
-          setRecentCommits((prev) =>
-            [{ id: historySeqRef.current, summary: itemSummary, text: calibrated, status: 'committed' as const }, ...prev].slice(0, 2),
-          );
-        } else if (event.commitState === 'ROLLED_BACK' && event.dslDiagnostics?.length) {
-          historySeqRef.current += 1;
-          setRecentCommits((prev) =>
-            [{ id: historySeqRef.current, summary: `${cursor.fdi} ${cursor.metric}`, text: calibrated, status: 'rejected' as const }, ...prev].slice(0, 2),
-          );
-        } else if (event.kind === 'ROLLBACK') {
-          setLastCommitSummary(commitSummary);
-        }
-        const stateLabel = {
-          ACTIVE: '录入中',
-          PAUSED:
-            event.pauseReason === 'auto'
-              ? AUTO_PAUSED_STATUS
-              : '已暂停（云端已断开，说「小周继续」或「小周小周」恢复）',
-          STANDBY: '待机 · 喊「小周小周」或点按钮开始录入',
-        }[event.state];
-        setConvState(
-          event.state === 'ACTIVE' ? 'active' : event.state === 'PAUSED' ? 'paused' : 'standby',
-        );
-        const cursorSummary = `${cursor.fdi} ${cursor.metric} ${cursor.side === 'buccal' ? '颊侧' : '舌腭侧'}`;
-        setConvStatus(
-          event.answer ??
-            (event.state === 'ACTIVE'
-              ? (calibrated ? `${cursorSummary} · ${calibrated}` : `${stateLabel} · ${cursorSummary}`)
-              : stateLabel),
-        );
-        const announcement = buildVoiceTtsAnnouncement({
-          event,
+        applyProtocolEventToUi(event, ev.text, calibrated, {
           prevCursor,
           prevState,
-          correctedTarget: prevLastWrite,
-          historyApplied: event.intents.some((i) => i.type === 'UNDO')
-            ? prevCanUndo
-            : prevCanRedo,
-          toothStyle: ttsConfigRef.current.toothStyle,
+          prevLastWrite,
+          prevCanUndo,
+          prevCanRedo,
         });
-        // 暂停/结束：disconnect cloud immediately (stop quota burn) and
-        // switch native audio to local wake watch BEFORE speaking.
-        if (event.connectionAction === 'disconnect') {
-          void SherpaAsr.pauseDictation()
-            .then((res) => {
-              if (!res.wakeWatchAvailable) {
-                setConvStatus(
-                  event.pauseReason === 'auto'
-                    ? AUTO_PAUSED_NO_MODEL_STATUS
-                    : MANUAL_PAUSED_NO_MODEL_STATUS,
-                );
-              }
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              speakAnnouncement(announcement);
-            });
-        } else {
-          speakAnnouncement(announcement);
+
+        // Post-rule LLM fallback for unparsed-with-signal or complex DSL rejections.
+        if (
+          IS_VOICE_APP &&
+          event.state === 'ACTIVE' &&
+          !event.pendingAction &&
+          !event.readOnlyBlocked
+        ) {
+          const postRoute = shouldRouteToLlmFallback({
+            rawText: ev.text,
+            calibratedText: calibrated,
+            ruleEvent: event,
+            activeExtensions: loadedExtsRef.current.extensions,
+          });
+          if (postRoute.shouldRoute) {
+            if (llmEnabled) {
+              launchVoiceLlmFallback(ev.text, calibrated);
+            } else if (event.lowConfReason === 'UNPARSED_WITH_SIGNAL') {
+              const p = engine.setPendingAction(
+                {
+                  kind: 'low_confidence',
+                  reasonCode: 'UNPARSED_WITH_SIGNAL',
+                  reasonText: '未能按规则解析（未配置 LLM，已挂起）',
+                  rawText: ev.text,
+                  calibratedText: calibrated,
+                  canConfirm: false,
+                  source: 'voice_rule',
+                  timeoutMs: m3ConfigRef.current.confirmTimeoutMs,
+                },
+                Date.now(),
+              );
+              setPendingAction(p);
+            }
+          }
         }
       }),
       SherpaAsr.addListener('wakeDetected', (ev) => {
         if (IS_VOICE_APP && echoGateRef.current.shouldDropAsr(Date.now())) {
+          return;
+        }
+        if (IS_VOICE_APP && !editLockStateRef.current.canEdit) {
+          speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked'));
+          recordVoiceAudit('readonly_blocked', {
+            utteranceId: 0,
+            rawText: ev.text,
+            source: 'voice_system',
+            riskReasons: [editLockStateRef.current.reasonText || 'readonly'],
+          });
           return;
         }
         // Local model heard 小周小周 (standby/paused) or 小周继续 (paused):
@@ -1267,6 +1819,101 @@ function MobileWorkspace() {
     [displayedVoiceCursor],
   );
 
+  const handleToggleManualLock = useCallback(() => {
+    const adapter = lockAdapterRef.current;
+    if (!IS_VOICE_APP || !adapter) return;
+    const currentlyEditable = adapter.getState().canEdit;
+    if (currentlyEditable) {
+      autoSaverRef.current?.flush();
+      adapter.setManualLock(true);
+      setConvStatus('已手动锁定只读（防误触/防误录）');
+      speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked'));
+    } else {
+      adapter.setManualLock(false);
+      setConvStatus(standbyStatus());
+    }
+  }, [speakAnnouncement, standbyStatus]);
+
+  const handleConfirmPending = useCallback(() => {
+    const engine = convEngineRef.current;
+    if (!engine) return;
+    const pending = engine.pendingConfirm;
+    const ev = engine.confirmPending();
+    if (!ev) return;
+    const cloned = cloneChartSnapshot(engine.chart);
+    setChartData(cloned);
+    setVoiceCursor({ ...ev.cursor });
+    setCanUndoVoice(engine.canUndo);
+    setPendingAction(null);
+    if (ev.commitState === 'COMMITTED') {
+      setLastCommitSummary(formatLastCommitSummary(engine.lastCommittedWrites, cloned));
+      setConvStatus('已确认执行');
+      recordVoiceAudit('confirm_accept', {
+        utteranceId: ev.utteranceId,
+        rawText: pending?.rawText,
+        calibratedText: pending?.calibratedText,
+        source: ev.source,
+        dslText: ev.dslText,
+        patchCount: ev.dslPatches?.length ?? 0,
+        affectedTeeth: ev.dslPatches ? [...new Set(ev.dslPatches.map((p) => p.fdi))] : [],
+        extensionsUsed: ev.extensionsUsed,
+        riskLevel: ev.riskLevel,
+        confirmOutcome: 'accepted',
+      });
+    } else {
+      setConvStatus('确认执行失败，未通过规则校验');
+    }
+    speakAnnouncement(buildVoiceTtsAnnouncement({ event: ev, toothStyle: ttsConfigRef.current.toothStyle }));
+  }, [recordVoiceAudit, speakAnnouncement]);
+
+  const handleCancelPending = useCallback(() => {
+    const engine = convEngineRef.current;
+    if (!engine) return;
+    const pending = engine.pendingConfirm;
+    const ev = engine.cancelPending('rejected');
+    setPendingAction(null);
+    if (!ev) return;
+    setConvStatus('已取消挂起，请重报');
+    recordVoiceAudit('confirm_reject', {
+      utteranceId: ev.utteranceId,
+      rawText: pending?.rawText,
+      calibratedText: pending?.calibratedText,
+      source: pending?.source,
+      confirmOutcome: 'rejected',
+    });
+    speakAnnouncement(buildVoiceTtsAnnouncement({ event: ev, toothStyle: ttsConfigRef.current.toothStyle }));
+  }, [recordVoiceAudit, speakAnnouncement]);
+
+  const handleAbortLlm = useCallback(() => {
+    llmCtrlRef.current.abort();
+    setLlmBusy(false);
+    setConvStatus('已取消 AI 解析');
+  }, []);
+
+  const saveStatusMeta = useMemo(() => {
+    if (!IS_VOICE_APP) return { label: '', tone: 'idle' as const };
+    switch (saveStatus.state) {
+      case 'pending':
+      case 'saving':
+        return { label: '保存中…', tone: 'saving' as const };
+      case 'saved': {
+        if (!saveStatus.savedAt) return { label: '已保存', tone: 'saved' as const };
+        const d = new Date(saveStatus.savedAt);
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return { label: `已保存 ${hh}:${mm}`, tone: 'saved' as const };
+      }
+      case 'retrying':
+        return { label: `重试保存(${saveStatus.retryCount})`, tone: 'warn' as const };
+      case 'conflict':
+        return { label: '版本冲突', tone: 'error' as const };
+      case 'error':
+        return { label: '保存失败', tone: 'error' as const };
+      default:
+        return { label: '', tone: 'idle' as const };
+    }
+  }, [saveStatus]);
+
   const voicePanelModel = useMemo(
     () =>
       deriveVoicePanelViewModel({
@@ -1287,6 +1934,14 @@ function MobileWorkspace() {
         recentCommits,
         canUndo: canUndoVoice,
         statusMessage: convStatus,
+        pendingAction: IS_VOICE_APP ? pendingAction : null,
+        pendingRemainingSec: IS_VOICE_APP ? pendingRemainingSec : 0,
+        llmBusy: IS_VOICE_APP ? llmBusy : false,
+        mediumRiskWarnings: IS_VOICE_APP ? mediumRiskWarnings : [],
+        saveStatusLabel: saveStatusMeta.label,
+        saveStatusTone: saveStatusMeta.tone,
+        readOnly: IS_VOICE_APP ? !editLockState.canEdit : false,
+        readOnlyReason: IS_VOICE_APP ? editLockState.reasonText : undefined,
       }),
     [
       asrMode,
@@ -1297,12 +1952,20 @@ function MobileWorkspace() {
       convState,
       convStatus,
       displayedVoiceCursor,
+      editLockState.canEdit,
+      editLockState.reasonText,
       isPartialTranscript,
       lastCommitSummary,
+      llmBusy,
+      mediumRiskWarnings,
       pauseReason,
+      pendingAction,
+      pendingRemainingSec,
       previewChart,
       rawTranscript,
       recentCommits,
+      saveStatusMeta.label,
+      saveStatusMeta.tone,
       sessionElapsedSec,
       ttsSpeaking,
       ttsSpeakingText,
@@ -1337,6 +2000,7 @@ function MobileWorkspace() {
         <ZoomableBoard>
           <PerioChartBoard
             chartData={previewChart ?? chartData}
+            readOnly={IS_VOICE_APP ? !editLockState.canEdit : false}
             hideRowLabels={!layout.showLandscapeRowLabels}
             // Voice package records every metric (incl. KTW/SUP); the board
             // default excludes ktw/sup, so pass all items explicitly. Mobile
@@ -1392,6 +2056,10 @@ function MobileWorkspace() {
           onStart={() => void enterDictation()}
           onUndo={handleUndoVoice}
           onEnd={() => void toStandby()}
+          onConfirmPending={handleConfirmPending}
+          onCancelPending={handleCancelPending}
+          onAbortLlm={handleAbortLlm}
+          onOpenAiFallback={openAiPanel}
         />
       )}
 
@@ -1433,11 +2101,12 @@ function MobileWorkspace() {
                   type="button"
                   className={`mobile-fab mobile-fab-voice${convState === 'active' ? ' holding' : ''}`}
                   aria-label="语音对话"
+                  disabled={!editLockState.canEdit}
                   onClick={() => void toggleConversation()}
                 >
                   <AudioOutlined />
                 </button>
-                <span>{convState === 'active' ? '结束录入' : '开始录入'}</span>
+                <span>{!editLockState.canEdit ? '已锁定' : convState === 'active' ? '结束录入' : '开始录入'}</span>
               </>
             ) : (
               <>
@@ -1468,6 +2137,19 @@ function MobileWorkspace() {
             </button>
             <span>{layout.isLandscape ? '二维码' : '导出二维码'}</span>
           </div>
+          {IS_VOICE_APP && (
+            <div className="mobile-fab-item">
+              <button
+                type="button"
+                className={`mobile-fab${!editLockState.canEdit ? ' is-locked' : ''}`}
+                aria-label={editLockState.canEdit ? '锁定只读' : '解锁编辑'}
+                onClick={handleToggleManualLock}
+              >
+                {editLockState.canEdit ? <UnlockOutlined /> : <LockOutlined />}
+              </button>
+              <span>{editLockState.canEdit ? '锁定' : '已锁'}</span>
+            </div>
+          )}
         </div>
 
         {layout.isLandscape && IS_VOICE_APP && (
@@ -1508,7 +2190,18 @@ function MobileWorkspace() {
         onSaveTtsConfig={handleSaveTtsConfig}
         ttsStatus={ttsStatus}
         onRefreshTtsStatus={refreshTtsStatus}
+        m3Config={m3Config}
+        onSaveM3Config={handleSaveM3Config}
+        onOpenAuditDrawer={IS_VOICE_APP ? () => setAuditOpen(true) : undefined}
       />
+
+      {IS_VOICE_APP && (
+        <VoiceAuditDrawer
+          open={auditOpen}
+          onClose={() => setAuditOpen(false)}
+          auditStore={auditStoreRef.current}
+        />
+      )}
     </div>
   );
 }

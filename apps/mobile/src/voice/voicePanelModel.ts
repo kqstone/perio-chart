@@ -11,6 +11,7 @@ import {
   type VoiceCursor,
   type VoiceDslSiteWrite,
   type VoiceMetric,
+  type VoicePendingAction,
   type VoiceSide,
 } from '@kqstone/perio-chart';
 import type { WaveformMode } from './waveform';
@@ -23,7 +24,7 @@ export interface VoiceHistoryItem {
   id: number;
   summary: string;
   text: string;
-  status: 'committed' | 'rejected';
+  status: 'committed' | 'rejected' | 'llm' | 'warning';
 }
 
 export interface VoiceCalibrationDiff {
@@ -67,6 +68,16 @@ export interface VoicePanelViewModelInput {
   recentCommits: readonly VoiceHistoryItem[];
   canUndo: boolean;
   statusMessage?: string;
+  // M3 optional UI model inputs (backward-compatible defaults)
+  pendingAction?: VoicePendingAction | null;
+  pendingRemainingSec?: number;
+  llmBusy?: boolean;
+  llmStatusText?: string;
+  mediumRiskWarnings?: readonly string[];
+  saveStatusLabel?: string;
+  saveStatusTone?: 'idle' | 'saving' | 'saved' | 'warn' | 'error';
+  readOnly?: boolean;
+  readOnlyReason?: string;
 }
 
 export interface VoicePanelViewModel {
@@ -103,6 +114,16 @@ export interface VoicePanelViewModel {
   standbyHint: string;
   railStatusLabel: string;
   railStatusTone: 'cloud' | 'local' | 'paused' | 'standby';
+  // M3 optional derived fields
+  pendingAction: VoicePendingAction | null;
+  pendingRemainingSec: number;
+  llmBusy: boolean;
+  llmStatusText: string;
+  mediumRiskWarnings: readonly string[];
+  saveStatusLabel: string;
+  saveStatusTone: 'idle' | 'saving' | 'saved' | 'warn' | 'error';
+  readOnly: boolean;
+  readOnlyReason: string;
 }
 
 const QUADRANT_ZH = ['', '右上', '左上', '左下', '右下'] as const;
@@ -618,5 +639,14 @@ export function deriveVoicePanelViewModel(
     standbyHint,
     railStatusLabel,
     railStatusTone,
+    pendingAction: input.pendingAction ?? null,
+    pendingRemainingSec: Math.max(0, Math.ceil(input.pendingRemainingSec ?? 0)),
+    llmBusy: Boolean(input.llmBusy),
+    llmStatusText: input.llmStatusText ?? 'AI 解析中…',
+    mediumRiskWarnings: input.mediumRiskWarnings ?? [],
+    saveStatusLabel: input.saveStatusLabel ?? '',
+    saveStatusTone: input.saveStatusTone ?? 'idle',
+    readOnly: Boolean(input.readOnly),
+    readOnlyReason: input.readOnlyReason ?? '',
   };
 }

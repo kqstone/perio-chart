@@ -47,7 +47,13 @@ import {
   uninstallMobileExtension,
   type MobileInstalledExtensionRecord,
 } from '../storage/extensionStore';
-import type { LlmConfig } from '../storage/localStore';
+import {
+  DEFAULT_VOICE_M3_CONFIG,
+  loadLlmDailyUsage,
+  resolveLlmFallbackEnabled,
+  type LlmConfig,
+  type VoiceM3Config,
+} from '../storage/localStore';
 
 const { Text } = Typography;
 
@@ -65,6 +71,10 @@ interface SettingsModalProps {
   onSaveTtsConfig?: (next: VoiceTtsConfig) => void;
   ttsStatus?: TtsStatusResult;
   onRefreshTtsStatus?: () => Promise<void>;
+  /** Standalone voice package only: M3 LLM fallback & audit config. */
+  m3Config?: VoiceM3Config;
+  onSaveM3Config?: (next: VoiceM3Config) => void;
+  onOpenAuditDrawer?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -80,9 +90,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveTtsConfig,
   ttsStatus,
   onRefreshTtsStatus,
+  m3Config,
+  onSaveM3Config,
+  onOpenAuditDrawer,
 }) => {
   const [draft, setDraft] = useState<LlmConfig>(config);
   const [ttsDraft, setTtsDraft] = useState<VoiceTtsConfig | undefined>(ttsConfig);
+  const [m3Draft, setM3Draft] = useState<VoiceM3Config>(m3Config ?? DEFAULT_VOICE_M3_CONFIG);
+  const [dailyLlmUsed, setDailyLlmUsed] = useState(0);
   const [testingTts, setTestingTts] = useState(false);
   const [testing, setTesting] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -111,12 +126,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (open) {
       setDraft(config);
       setTtsDraft(ttsConfig);
+      if (isVoiceApp) {
+        setM3Draft(m3Config ?? DEFAULT_VOICE_M3_CONFIG);
+        setDailyLlmUsed(loadLlmDailyUsage());
+      }
       setCloudKeyDraft('');
       setExtensions(listMobileExtensions());
       void onRefreshAsrStatus();
       if (isVoiceApp) void onRefreshTtsStatus?.();
     }
-  }, [open, config, ttsConfig, isVoiceApp, onRefreshAsrStatus, onRefreshTtsStatus]);
+  }, [open, config, ttsConfig, m3Config, isVoiceApp, onRefreshAsrStatus, onRefreshTtsStatus]);
 
   useEffect(() => {
     if (!open || !isNativeAndroid()) return;
@@ -223,6 +242,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onSaveConfig(draft);
     if (isVoiceApp && ttsDraft) {
       onSaveTtsConfig?.(ttsDraft);
+    }
+    if (isVoiceApp && onSaveM3Config) {
+      onSaveM3Config(m3Draft);
     }
     // Bailian key: only overwrite when the user typed a new one; it is stored
     // on-device by the native plugin and never shown back.
@@ -437,6 +459,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               试听播报
             </Button>
+            <Divider style={{ margin: '4px 0' }} />
+            <Flex align="center" justify="space-between">
+              <Text strong>智能兜底与安全（M3）</Text>
+              <Tag color={resolveLlmFallbackEnabled(m3Draft, draft) ? 'blue' : 'default'}>
+                {resolveLlmFallbackEnabled(m3Draft, draft)
+                  ? `已启用 · 今日 ${dailyLlmUsed}/${m3Draft.llmDailyLimit}`
+                  : draft.apiKey.trim()
+                    ? '已关闭'
+                    : '未填 Key'}
+              </Tag>
+            </Flex>
+            <Flex align="center" justify="space-between">
+              <Text style={{ fontSize: 12 }}>复杂句自动走 LLM 兜底（含已开启扩展 DSL）</Text>
+              <Switch
+                size="small"
+                checked={m3Draft.llmFallbackEnabled !== false}
+                onChange={(checked) =>
+                  setM3Draft((prev) => ({ ...prev, llmFallbackEnabled: checked ? 'auto' : false }))
+                }
+              />
+            </Flex>
+            <Text type="secondary" style={{ fontSize: 11.5 }}>
+              填有 LLM API Key 时默认开启（P1A），仅复杂句/未解析句触发；纯数字报数零 Token。返回 DSL 经严格校验与高危二次确认。
+            </Text>
+            <Flex align="center" justify="space-between">
+              <Text style={{ fontSize: 12 }}>审计日志保留脱敏转写原文（仅存本机）</Text>
+              <Switch
+                size="small"
+                checked={m3Draft.auditSaveTranscript}
+                onChange={(checked) =>
+                  setM3Draft((prev) => ({ ...prev, auditSaveTranscript: checked }))
+                }
+              />
+            </Flex>
+            {onOpenAuditDrawer ? (
+              <Button
+                size="small"
+                onClick={() => {
+                  onClose();
+                  onOpenAuditDrawer();
+                }}
+              >
+                查看 / 导出语音审计日志
+              </Button>
+            ) : null}
             <Divider style={{ margin: '4px 0' }} />
           </>
         ) : null}
