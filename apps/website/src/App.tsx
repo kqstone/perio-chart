@@ -15,6 +15,7 @@ const REPO_URL = 'https://github.com/kqstone/perio-chart';
 function VideoCard({
   src,
   poster,
+  captions,
   title,
   meta,
   note,
@@ -22,6 +23,7 @@ function VideoCard({
 }: {
   src: string;
   poster: string;
+  captions?: string;
   title: string;
   meta: string;
   note?: string;
@@ -42,7 +44,9 @@ function VideoCard({
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
-        />
+        >
+          {captions && <track kind="captions" srcLang="zh-CN" label="中文字幕" src={captions} default />}
+        </video>
         {!playing && (
           <button
             type="button"
@@ -63,16 +67,17 @@ function VideoCard({
   );
 }
 
-// Chapter starts match current tutorial-full.mp4 (232.9s, pending Phase 3 full 9-chapter recapture)
+// Chapter starts match tutorial-full.mp4 (216.5s, 9 chapters, narration only, zero BGM)
 const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
-  { title: '注册与新建患者', start: 14.34 },
-  { title: '键盘快速录入', start: 43.44 },
-  { title: '触摸键盘录入', start: 69.66 },
-  { title: '自动保存、撤销与同步', start: 97.54 },
-  { title: '指标统计与 PRA', start: 123.32 },
-  { title: '打印检查表', start: 149.18 },
-  { title: '二维码导入', start: 172.38 },
-  { title: '批量导出与导入', start: 197.45 },
+  { title: '注册与新建患者', start: 19.5 },
+  { title: '键盘快录、游标与自定义顺序', start: 37.85 },
+  { title: '触摸键盘与八项指标勾选', start: 55.98 },
+  { title: 'PerioDSL 2.0 快速录表', start: 75.5 },
+  { title: '自动保存、撤销、合并检查与桌面同步', start: 92.99 },
+  { title: '当次统计、PRA 参考分层与双栏变化', start: 112.78 },
+  { title: 'A4 一页打印', start: 141.17 },
+  { title: '移动端二维码交换与扫码枪', start: 162.13 },
+  { title: '批量导入导出与自部署备份概览', start: 183.07 },
 ];
 
 function formatTime(seconds: number): string {
@@ -133,8 +138,8 @@ function TutorialVideo() {
         )}
       </div>
       <div className="vmeta">
-        <b>使用指导（现行完整版 · 8 章）</b>
-        <span>3 分 53 秒 · 中文旁白</span>
+        <b>使用指导（完整版 · 9 章）</b>
+        <span>3 分 37 秒 · 约 4.2 MB · 纯中文旁白</span>
       </div>
       <div className="chapters" role="tablist" aria-label="使用指导视频章节">
         {TUTORIAL_CHAPTERS.map((ch, i) => (
@@ -152,7 +157,7 @@ function TutorialVideo() {
           </button>
         ))}
       </div>
-      <div className="vnote">新版 9 章真机录屏指导视频将于 Phase 3 同步替换。</div>
+      <div className="vnote">按需点击加载；纯中文旁白无背景音乐；管理员 /admin/ 与医生工作台角色互斥。</div>
     </div>
   );
 }
@@ -284,9 +289,10 @@ export function App() {
             <VideoCard
               src="/videos/promo.mp4"
               poster="/videos/promo-poster.jpg"
-              title="PerioChart 宣传片（现行版）"
-              meta="37 秒 · 约 4.4 MB"
-              note="新版 45 秒青碧极简宣传片（Flow 氛围 + 真实 60fps 录屏）将于 Phase 3 替换。"
+              captions="/videos/promo.zh.vtt"
+              title="PerioChart 2.0 宣传片"
+              meta="45 秒 · 约 4.6 MB · 含字幕"
+              note="Flow 氛围镜头与真实组件录屏混剪，含中文旁白、轻柔环境 BGM 与 WebVTT 字幕。"
               dark
             />
           </div>
