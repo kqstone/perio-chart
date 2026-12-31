@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld('perioApi', {
   },
   // DSL extensions (.pdslx) — per-local-account enable/consent state in main SQLite.
   dslExtList: () => ipcRenderer.invoke('perio:dslExtList'),
+  dslExtFetchRegistry: (options) => ipcRenderer.invoke('perio:dslExtFetchRegistry', options),
+  dslExtInstallFromRegistry: (extId, options) => ipcRenderer.invoke('perio:dslExtInstallFromRegistry', extId, options),
   dslExtPickFile: () => ipcRenderer.invoke('perio:dslExtPickFile'),
   dslExtImportFile: (filePath) => ipcRenderer.invoke('perio:dslExtImportFile', filePath),
   dslExtImportBase64: (base64) => ipcRenderer.invoke('perio:dslExtImportBase64', base64),

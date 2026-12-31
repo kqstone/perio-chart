@@ -1019,6 +1019,30 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
           .prepare('SELECT * FROM dsl_extension_consents WHERE owner_id = ? ORDER BY created_at DESC')
           .all(String(owner));
       },
+      disableAllOwnersForExtension(extId) {
+        db.prepare(
+          'UPDATE user_dsl_extension_state SET enabled = 0, updated_at = ? WHERE extension_id = ?'
+        ).run(nowIso(), String(extId));
+      },
+      recordLocalExtensionAudit(owner, action, summary, metadata = {}) {
+        try {
+          db.prepare(
+            `INSERT INTO local_audit_events
+               (id, occurred_at, actor_name, patient_id, chart_id, entity_type, entity_id,
+                action, summary, changes_json, metadata_json)
+             VALUES (?, ?, ?, NULL, NULL, 'dsl_extension', NULL, ?, ?, '[]', ?)`
+          ).run(
+            randomUUID(),
+            nowIso(),
+            String(owner || 'local'),
+            String(action),
+            String(summary || ''),
+            JSON.stringify(metadata || {})
+          );
+        } catch {
+          // Local audit failure must not break extension management flows.
+        }
+      },
     },
 
     configGet() {
