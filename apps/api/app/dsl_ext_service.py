@@ -717,7 +717,7 @@ async def _stream_get_capped(url: str, *, max_bytes: int, timeout_seconds: float
     total = 0
     chunks: list[bytes] = []
     async with httpx.AsyncClient(
-        timeout=timeout_seconds, follow_redirects=True, max_redirects=5
+        timeout=timeout_seconds, follow_redirects=True, max_redirects=5, trust_env=False
     ) as client:
         async with client.stream("GET", url) as resp:
             if resp.status_code != 200:
