@@ -125,7 +125,7 @@ function writeJson(key: string, value: unknown): void {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (err) {
     if (isQuotaExceededError(err)) {
-      throw new Error('QUOTA_EXCEEDED: 本地存储空间不足，请先卸载不需要的扩展包或清理空间后重试');
+      throw new Error('QUOTA_EXCEEDED: 本地存储空间不足，请先卸载不需要的扩展包或清理空间后重试', { cause: err });
     }
     throw err;
   }
