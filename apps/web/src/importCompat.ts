@@ -24,6 +24,12 @@ import {
   type ToothData,
   type ToothType,
 } from '@kqstone/perio-chart';
+import {
+  decodePerioPackage,
+  decodeSingleChartPerio,
+  sniffPerioFormat,
+  type PerioPackageDiagnostic,
+} from '@kqstone/perio-chart/package';
 import type { Gender, PatientExportPackage } from './api';
 import {
   validatePatientExportPackage,
@@ -31,6 +37,8 @@ import {
 } from './mergedViewPersistence';
 
 export type DetectedImportFormat =
+  | 'perio-pkg-v1'
+  | 'perio-dsl-v2'
   | 'perio-chart-v1'
   | 'perio-chart-v2'
   | 'perio-chart-v3'
@@ -51,8 +59,19 @@ export interface ImportWarning {
 export interface ImportSourceFile {
   name: string;
   text: string;
+  /** Optional raw file bytes for binary `.perio.gz` decompression. */
+  bytes?: Uint8Array;
   /** Optional file-level read failure passed from the UI shell. */
   readError?: string;
+}
+
+export interface SingleChartImportDraft {
+  fileName: string;
+  chartDate: string;
+  record_no: string;
+  name: string;
+  gender: Gender;
+  birth_date: string;
 }
 
 export interface ImportFileReport {
@@ -65,6 +84,11 @@ export interface ImportFileReport {
   warnings: ImportWarning[];
   unmapped: Record<string, string>;
   error?: string;
+  diagnostics?: PerioPackageDiagnostic[];
+  requiresPassphrase?: boolean;
+  encrypted?: boolean;
+  compressed?: boolean;
+  sha256?: string | null;
 }
 
 export interface ImportBatchPlan {
@@ -73,6 +97,17 @@ export interface ImportBatchPlan {
   files: ImportFileReport[];
   failedFiles: ImportFileReport[];
   warnings: ImportWarning[];
+  /** True when at least one selected `.perio` archive needs a passphrase to decrypt PII. */
+  requiresPassphrase?: boolean;
+  /** Valid single-chart `@perio 2` files awaiting patient info (record_no/name). */
+  singleChartDrafts?: SingleChartImportDraft[];
+  /** Sanitized audit metadata passed to `importPatients()`. */
+  auditMeta?: {
+    import_format: string;
+    package_sha256?: string;
+    compressed: boolean;
+    pii_encrypted: boolean;
+  };
   summary: {
     totalFiles: number;
     succeededFiles: number;
@@ -83,6 +118,14 @@ export interface ImportBatchPlan {
     deduplicatedChartCount: number;
     sameDayCoexistCount: number;
   };
+}
+
+export interface PlanImportBatchOptions {
+  passphrase?: string;
+  singleChartPatients?: Record<
+    string,
+    { record_no: string; name: string; gender?: Gender; birth_date?: string }
+  >;
 }
 
 type ExportPatient = PatientExportPackage['patients'][number];
@@ -107,6 +150,12 @@ interface ParsedFileResult {
   warnings: ImportWarning[];
   unmapped: Record<string, string>;
   error?: string;
+  diagnostics?: PerioPackageDiagnostic[];
+  requiresPassphrase?: boolean;
+  encrypted?: boolean;
+  compressed?: boolean;
+  sha256?: string | null;
+  singleChartDraft?: SingleChartImportDraft;
 }
 
 const ALL_FDI_TEETH: readonly number[] = [
@@ -236,7 +285,9 @@ function chartContentSignature(chart: ExportChart): string {
       chart_date: chart.chart_date,
       bone_loss_percent: chart.bone_loss_percent ?? null,
       smoking: chart.smoking ?? '',
+      smoking_cigs_per_day: chart.smoking_cigs_per_day ?? null,
       systemic: chart.systemic ?? '',
+      hba1c: chart.hba1c ?? null,
       visible_items: chart.visible_items ?? null,
       data: chart.data ?? {},
     }),
@@ -350,7 +401,9 @@ function parseOwnPackage(
         data: c.data ?? {},
         bone_loss_percent: c.bone_loss_percent ?? null,
         smoking: c.smoking ?? '',
+        ...(c.smoking_cigs_per_day !== undefined ? { smoking_cigs_per_day: c.smoking_cigs_per_day } : {}),
         systemic: c.systemic ?? '',
+        ...(c.hba1c !== undefined ? { hba1c: c.hba1c } : {}),
         ...(c.visible_items !== undefined ? { visible_items: c.visible_items } : {}),
       });
     }
@@ -978,6 +1031,13 @@ function parseFlatV3(fileName: string, parsed: Record<string, unknown>): ParsedF
       );
     }
 
+    if (furcationBuccal && furcationBuccal.every((v) => v === null)) {
+      furcationBuccal = null;
+    }
+    if (furcationLingual && furcationLingual.every((v) => v === null)) {
+      furcationLingual = null;
+    }
+
     chartData[nn] = {
       tooth_type: toothType,
       mobility,
@@ -1097,15 +1157,209 @@ function parseSingleFile(file: ImportSourceFile): ParsedFileResult {
       patients: [],
       warnings: [],
       unmapped: {},
-      error: '无法识别的文件格式（仅支持 perio-chart 导出包 v1/v2 与 periochart.flat.v3）',
+      error: '无法识别的文件格式（支持 .perio / .perio.gz / perio-chart JSON v1–v4 / periochart.flat.v3）',
     };
   }
 
   if (format === 'periochart.flat.v3') {
     return parseFlatV3(file.name, parsed as Record<string, unknown>);
   }
+  if (format === 'perio-pkg-v1' || format === 'perio-dsl-v2') {
+    return {
+      format,
+      patients: [],
+      warnings: [],
+      unmapped: {},
+      error: '内部格式路由错误：请使用异步导入入口解析 .perio 文件',
+    };
+  }
 
   return parseOwnPackage(file.name, parsed as Record<string, unknown>, format);
+}
+
+async function parseSingleFileAsync(
+  file: ImportSourceFile,
+  options: PlanImportBatchOptions = {},
+): Promise<ParsedFileResult> {
+  if (file.readError) {
+    return {
+      format: 'unknown',
+      patients: [],
+      warnings: [],
+      unmapped: {},
+      error: `读取文件失败：${file.readError}`,
+    };
+  }
+
+  const input = file.bytes && file.bytes.byteLength > 0 ? file.bytes : file.text;
+  const sniff = sniffPerioFormat(input);
+
+  if (sniff.error) {
+    return {
+      format: 'unknown',
+      patients: [],
+      warnings: [],
+      unmapped: {},
+      error: sniff.error,
+      compressed: sniff.compressed,
+    };
+  }
+
+  if (sniff.format === 'perio-pkg-v1') {
+    const decoded = await decodePerioPackage(input, {
+      fileName: file.name,
+      passphrase: options.passphrase,
+    });
+    const warnings: ImportWarning[] = [];
+    for (const d of decoded.diagnostics) {
+      if (d.severity === 'warning') {
+        pushWarning(warnings, file.name, d.code, d.message, 'warn', `L${d.fileLine}`);
+      } else if (d.severity === 'info') {
+        pushWarning(warnings, file.name, d.code, d.message, 'info', `L${d.fileLine}`);
+      }
+    }
+    if (!decoded.ok || !decoded.package) {
+      const firstErr = decoded.diagnostics.find((d) => d.severity === 'error');
+      const errMsg = firstErr
+        ? `${firstErr.message}${firstErr.fileLine ? `（第 ${firstErr.fileLine} 行` : ''}${firstErr.chartExportId ? `，检查 ${firstErr.chartExportId}` : ''}${firstErr.fileLine ? '）' : ''}`
+        : '解析 .perio 档案包失败';
+      return {
+        format: 'perio-pkg-v1',
+        patients: [],
+        warnings,
+        unmapped: {},
+        error: errMsg,
+        diagnostics: decoded.diagnostics,
+        requiresPassphrase: decoded.requiresPassphrase,
+        encrypted: decoded.encrypted,
+        compressed: decoded.compressed,
+        sha256: decoded.sha256,
+      };
+    }
+
+    const patients: InternalPatientChunk[] = decoded.package.patients.map((p) => ({
+      sourceFile: file.name,
+      sourceFormat: 'perio-pkg-v1',
+      record_no: p.record_no,
+      name: p.name,
+      gender: p.gender,
+      birth_date: p.birth_date,
+      ...(p.phone !== undefined ? { phone: p.phone } : {}),
+      ...(p.id_card !== undefined ? { id_card: p.id_card } : {}),
+      charts: p.charts.map((c) => ({
+        ...(c.export_id !== undefined ? { export_id: c.export_id } : {}),
+        chart_date: c.chart_date,
+        data: c.data,
+        bone_loss_percent: c.bone_loss_percent,
+        smoking: c.smoking,
+        ...(c.smoking_cigs_per_day !== undefined ? { smoking_cigs_per_day: c.smoking_cigs_per_day } : {}),
+        systemic: c.systemic,
+        ...(c.hba1c !== undefined ? { hba1c: c.hba1c } : {}),
+        ...(c.visible_items !== undefined ? { visible_items: c.visible_items } : {}),
+      })),
+      merged_views: (p.merged_views ?? []).map((v) => ({
+        source_refs: [...v.source_refs],
+        display_date: v.display_date,
+        strategy: v.strategy,
+        resolutions: { ...v.resolutions },
+      })),
+    }));
+
+    return {
+      format: 'perio-pkg-v1',
+      patients,
+      warnings,
+      unmapped: {},
+      diagnostics: decoded.diagnostics,
+      requiresPassphrase: false,
+      encrypted: decoded.encrypted,
+      compressed: decoded.compressed,
+      sha256: decoded.sha256,
+    };
+  }
+
+  if (sniff.format === 'perio-dsl-v2') {
+    const decoded = decodeSingleChartPerio(input, { fileName: file.name });
+    const warnings: ImportWarning[] = [];
+    for (const d of decoded.diagnostics) {
+      if (d.severity === 'warning') {
+        pushWarning(warnings, file.name, d.code, d.message, 'warn', `L${d.fileLine}`);
+      }
+    }
+    if (!decoded.ok || !decoded.chartData) {
+      const firstErr = decoded.diagnostics.find((d) => d.severity === 'error');
+      return {
+        format: 'perio-dsl-v2',
+        patients: [],
+        warnings,
+        unmapped: {},
+        error: firstErr ? `${firstErr.message}（第 ${firstErr.fileLine} 行）` : '解析单表 .perio 失败',
+        diagnostics: decoded.diagnostics,
+      };
+    }
+
+    const chartDate = decoded.meta.date || new Date().toISOString().slice(0, 10);
+    const supplied = options.singleChartPatients?.[file.name];
+    const recNo = supplied?.record_no?.trim() ?? '';
+    const name = supplied?.name?.trim() ?? '';
+    if (!recNo || !name) {
+      pushWarning(
+        warnings,
+        file.name,
+        'single_chart_needs_patient',
+        '单表 .perio 不含患者身份信息，请在预览中补充病历号与姓名后导入',
+        'info',
+      );
+      return {
+        format: 'perio-dsl-v2',
+        patients: [],
+        warnings,
+        unmapped: {},
+        diagnostics: decoded.diagnostics,
+        singleChartDraft: {
+          fileName: file.name,
+          chartDate,
+          record_no: recNo,
+          name,
+          gender: supplied?.gender ?? '',
+          birth_date: supplied?.birth_date ?? '',
+        },
+      };
+    }
+
+    return {
+      format: 'perio-dsl-v2',
+      patients: [
+        {
+          sourceFile: file.name,
+          sourceFormat: 'perio-dsl-v2',
+          record_no: truncateId(recNo, MAX_RECORD_NO_LEN),
+          name: truncateId(name, MAX_NAME_LEN),
+          gender: supplied?.gender ?? '',
+          birth_date: truncateId((supplied?.birth_date ?? '').trim(), MAX_BIRTH_DATE_LEN),
+          charts: [
+            {
+              chart_date: chartDate,
+              data: decoded.chartData,
+              bone_loss_percent: decoded.meta.bl ?? null,
+              smoking: (decoded.meta.smoking ?? '') as ExportChart['smoking'],
+              smoking_cigs_per_day: decoded.meta.cigs ?? null,
+              systemic: (decoded.meta.systemic ?? '') as ExportChart['systemic'],
+              hba1c: decoded.meta.hba1c ?? null,
+              visible_items: decoded.meta.items ? [...decoded.meta.items] : null,
+            },
+          ],
+          merged_views: [],
+        },
+      ],
+      warnings,
+      unmapped: {},
+      diagnostics: decoded.diagnostics,
+    };
+  }
+
+  // Fallback to legacy JSON parser (permanent compatibility per Decision 4C).
+  return parseSingleFile(file);
 }
 
 // ---- Batch clustering, dedup, and export_id remapping ---------------------
@@ -1127,15 +1381,23 @@ interface PatientCluster {
   mergedViews: PatientExportMergedView[];
 }
 
-export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
+function assembleImportBatch(
+  files: ImportSourceFile[],
+  parsedResults: ParsedFileResult[],
+): ImportBatchPlan {
   const reports: ImportFileReport[] = [];
   const allWarnings: ImportWarning[] = [];
   const clusters = new Map<string, PatientCluster>();
+  const singleChartDrafts: SingleChartImportDraft[] = [];
   let deduplicatedChartCount = 0;
 
   for (let fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
     const file = files[fileIndex];
-    const parsed = parseSingleFile(file);
+    const parsed = parsedResults[fileIndex];
+
+    if (parsed.singleChartDraft) {
+      singleChartDrafts.push(parsed.singleChartDraft);
+    }
 
     if (parsed.error) {
       const report: ImportFileReport = {
@@ -1148,6 +1410,11 @@ export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
         warnings: parsed.warnings,
         unmapped: parsed.unmapped,
         error: parsed.error,
+        ...(parsed.diagnostics ? { diagnostics: parsed.diagnostics } : {}),
+        ...(parsed.requiresPassphrase !== undefined ? { requiresPassphrase: parsed.requiresPassphrase } : {}),
+        ...(parsed.encrypted !== undefined ? { encrypted: parsed.encrypted } : {}),
+        ...(parsed.compressed !== undefined ? { compressed: parsed.compressed } : {}),
+        ...(parsed.sha256 !== undefined ? { sha256: parsed.sha256 } : {}),
       };
       reports.push(report);
       allWarnings.push(...parsed.warnings);
@@ -1355,6 +1622,11 @@ export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
       mergedViewCount: fileMergedViewCount,
       warnings: fileWarnings,
       unmapped: parsed.unmapped,
+      ...(parsed.diagnostics ? { diagnostics: parsed.diagnostics } : {}),
+      ...(parsed.requiresPassphrase !== undefined ? { requiresPassphrase: parsed.requiresPassphrase } : {}),
+      ...(parsed.encrypted !== undefined ? { encrypted: parsed.encrypted } : {}),
+      ...(parsed.compressed !== undefined ? { compressed: parsed.compressed } : {}),
+      ...(parsed.sha256 !== undefined ? { sha256: parsed.sha256 } : {}),
     };
     reports.push(report);
     allWarnings.push(...fileWarnings);
@@ -1422,11 +1694,30 @@ export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
   }
 
   const failedFiles = reports.filter((r) => r.status === 'error');
+  const requiresPassphrase = reports.some((r) => r.requiresPassphrase === true);
+  const okReports = reports.filter((r) => r.status === 'ok');
+  const uniqueFormats = [...new Set(okReports.map((r) => r.format))];
+  const importFormatLabel =
+    uniqueFormats.length === 0
+      ? 'unknown'
+      : uniqueFormats.length === 1
+        ? uniqueFormats[0]
+        : 'mixed';
+  const singleSha =
+    okReports.length === 1 && okReports[0].sha256 ? okReports[0].sha256 : undefined;
   return {
     package: pkg,
     files: reports,
     failedFiles,
     warnings: allWarnings,
+    requiresPassphrase,
+    singleChartDrafts,
+    auditMeta: {
+      import_format: importFormatLabel,
+      ...(singleSha ? { package_sha256: singleSha } : {}),
+      compressed: okReports.some((r) => r.compressed === true),
+      pii_encrypted: okReports.some((r) => r.encrypted === true),
+    },
     summary: {
       totalFiles: files.length,
       succeededFiles: reports.length - failedFiles.length,
@@ -1438,4 +1729,18 @@ export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
       sameDayCoexistCount,
     },
   };
+}
+
+/** Synchronous JSON-only batch planner kept for legacy callers & unit tests. */
+export function planImportBatch(files: ImportSourceFile[]): ImportBatchPlan {
+  return assembleImportBatch(files, files.map((file) => parseSingleFile(file)));
+}
+
+/** Unified async batch planner supporting `.perio`, `.perio.gz`, single-chart `@perio 2`, and legacy JSON. */
+export async function planImportBatchAsync(
+  files: ImportSourceFile[],
+  options: PlanImportBatchOptions = {},
+): Promise<ImportBatchPlan> {
+  const parsedList = await Promise.all(files.map((file) => parseSingleFileAsync(file, options)));
+  return assembleImportBatch(files, parsedList);
 }

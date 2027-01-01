@@ -16,6 +16,7 @@ import type {
   DesktopLocalUser,
   PatientDetail,
   PatientPage,
+  PackageAuditMeta,
   PatientBatchImportResult,
   PatientExportPackage,
   PatientImportConflictStrategy,
@@ -248,10 +249,11 @@ export interface PerioDesktopApi {
   patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
   patientsUpdate(id: string, payload: PatientUpdatePayload): Promise<PatientDetail>;
   patientsDelete(id: string): Promise<{ deleted: boolean }>;
-  patientsBatchExport(ids: string[]): Promise<PatientExportPackage>;
+  patientsBatchExport(ids: string[], auditMeta?: PackageAuditMeta): Promise<PatientExportPackage>;
   patientsBatchImport(payload: {
     package: PatientExportPackage;
     conflict_strategy: PatientImportConflictStrategy;
+    audit_meta?: PackageAuditMeta;
   }): Promise<PatientBatchImportResult>;
   patientsBatchDelete(ids: string[]): Promise<{ deleted: number; charts: number }>;
   chartsCreate(patientId: string, payload: ChartPayload): Promise<ChartDetail>;
@@ -377,15 +379,24 @@ export function deletePatient(id: string): Promise<{ deleted: boolean }> {
   return api().patientsDelete(id);
 }
 
-export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
-  return api().patientsBatchExport(ids);
+export function exportPatients(
+  ids: string[],
+  auditMeta?: PackageAuditMeta
+): Promise<PatientExportPackage> {
+  return api().patientsBatchExport(ids, auditMeta);
 }
 
 export function importPatients(
   pkg: PatientExportPackage,
-  conflictStrategy: PatientImportConflictStrategy
+  conflictStrategy: PatientImportConflictStrategy,
+  _holderId?: string,
+  auditMeta?: PackageAuditMeta
 ): Promise<PatientBatchImportResult> {
-  return api().patientsBatchImport({ package: pkg, conflict_strategy: conflictStrategy });
+  return api().patientsBatchImport({
+    package: pkg,
+    conflict_strategy: conflictStrategy,
+    ...(auditMeta ? { audit_meta: auditMeta } : {}),
+  });
 }
 
 export function deletePatientsBatch(ids: string[]): Promise<{ deleted: number; charts: number }> {
@@ -465,7 +476,7 @@ export function fetchChartAudit(id: string): Promise<{ items: AuditEventItem[] }
 
 export function recordChartAuditEvent(
   id: string,
-  action: 'export.qr' | 'print'
+  action: 'export.qr' | 'export.perio' | 'print'
 ): Promise<{ recorded: boolean }> {
   return api().auditRecord(id, action);
 }
