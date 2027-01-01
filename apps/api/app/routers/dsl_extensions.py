@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -894,9 +894,11 @@ async def _user_is_authorized(db: AsyncSession, user_id: uuid.UUID, row: DslExte
 
 @router.get("/api/dsl-extensions/available")
 async def list_available_extensions(
+    response: Response,
     user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "no-store"
     rows = (
         await db.execute(
             select(DslExtensionPackage)
@@ -1012,6 +1014,8 @@ async def record_user_consent(
 @router.get("/api/dsl-extensions/{ext_id}/package")
 async def download_authorized_package(
     ext_id: str,
+    v: str | None = Query(default=None, max_length=32),
+    sha: str | None = Query(default=None, max_length=64),
     user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1031,8 +1035,16 @@ async def download_authorized_package(
     path = package_file_path(row.extension_id, row.version)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="扩展包文件不存在")
+    # Versioned URL (?v=&sha= matching current row) is immutable-cacheable;
+    # unversioned or stale requests must never be cached.
+    cache_control = (
+        "private, max-age=31536000, immutable"
+        if v == row.version and sha and sha.lower() == row.package_sha256.lower()
+        else "no-store"
+    )
     return FileResponse(
         path,
         media_type="application/vnd.periochart.dsl-extension+zip",
         filename=f"{row.extension_id}-{row.version}.pdslx",
+        headers={"Cache-Control": cache_control},
     )
