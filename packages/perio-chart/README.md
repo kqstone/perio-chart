@@ -128,6 +128,7 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
   - `MOB` 为 `0..3`、`FURC` 为 `0..4`（支持 IV 度）、`KTW` 为 `0..15`。
   - 根入口新增导出常量：`PD_MIN`、`PD_MAX`、`GM_MIN`、`GM_MAX`、`MOB_MIN`、`MOB_MAX`、`FURC_MIN`、`FURC_MAX`。
   - `ToothColumn` 快捷键/输入、触摸键盘 `touchDigitValue` 与二维码编码 `encodeChartQrPayload` 均统一按 `PD 0–19`、`GM -19–19` 限幅。
+- **`.perio` 档案包子路径导出 `@kqstone/perio-chart/package`**：纯文本分块封包编解码（临床正文 PerioDSL 明文、5 个隐私键可选口令加密 PBKDF2+AES-256-GCM、SHA-256 校验和、合并视图只存引用），与 `@meta cigs=/hba1c=` 快照键配套。
 - **PerioDSL 2.0 子路径导出 `@kqstone/perio-chart/dsl`**：
   - 核心引擎（临床确定性内核）：提供手写有限状态词法器、递归下降解析器（`strict`/`lenient` 双模式）、确定性执行器、Flat / Compact Canonical 往返幂等序列化器与结构化诊断（含行列定位、`expected`/`actual`/`fixSuggestion`）。支持 `@perio 2`、`@meta`（仅非隐私表元信息，含 PII 键直接阻断）、`@scope`（`SCOPE_CONFLICT`）、`@mode`（`MODE_CONFLICT`）、`skip`、`default`、`preset normal`（默认 `pd=212`、`gm=-2,-1,-2`，不含 `ktw`）、牙位主体句、例外清单（不自动补阴性）与覆盖全部 8 项指标的 `seq`（`@m2d`/`@d2m`/`@flow`；降序牙段省略方向 `strict` 报错、`lenient` 告警）。**已彻底移除旧字段别名**（`strict` 与 `lenient` 均报 `LEGACY_ALIAS_REJECTED`），**不含任何 `eval`/`new Function`/具体扩展代码**；输入硬上限 64KB / 1000 行 / 2000 语句 / 5000 补丁。
   - 统一扩展接口 v1：核心仅预留 `DslExtension`、`DslExtensionManifest`、`DSL_EXTENSION_API_VERSION`、`KNOWN_DSL_EXTENSION_CAPABILITIES` 与 `@ext.<id>` 通用命名空间钩子，支持覆盖全部 8 项指标的值/相对增减/默认钩子、自定义命名空间语句、只读质控诊断与宿主 A/B 自动补全；所有扩展返回值均经核心强制二次边界校验（禁止 clamp），多扩展冲突报 `EXTENSION_CONFLICT`，序列化器永远输出 100% 标准核心 DSL。可选扩展以签名的 `.pdslx` 特殊包经应用内验签后按次通过 `options.extensions` 挂载。
