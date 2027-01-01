@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -894,9 +894,11 @@ async def _user_is_authorized(db: AsyncSession, user_id: uuid.UUID, row: DslExte
 
 @router.get("/api/dsl-extensions/available")
 async def list_available_extensions(
+    response: Response,
     user=Depends(require_workbench_user),
     db: AsyncSession = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "no-store"
     rows = (
         await db.execute(
             select(DslExtensionPackage)
@@ -1035,4 +1037,5 @@ async def download_authorized_package(
         path,
         media_type="application/vnd.periochart.dsl-extension+zip",
         filename=f"{row.extension_id}-{row.version}.pdslx",
+        headers={"Cache-Control": "no-store"},
     )

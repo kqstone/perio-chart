@@ -81,7 +81,7 @@ export async function listHostExtensions(): Promise<AvailableDslExtensionItem[]>
   }
   const token = getToken();
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch('/api/dsl-extensions/available', { headers });
+  const res = await fetch('/api/dsl-extensions/available', { headers, cache: 'no-store' });
   if (!res.ok) return [];
   const data = (await res.json()) as { items?: AvailableDslExtensionItem[] };
   return Array.isArray(data?.items) ? data.items : [];
@@ -123,6 +123,7 @@ export async function fetchHostExtensionArchive(extId: string): Promise<Uint8Arr
   const token = getToken();
   const res = await fetch(`/api/dsl-extensions/${encodeURIComponent(extId)}/package`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
+    cache: 'no-store',
   });
   if (!res.ok) {
     throw new Error(`下载扩展包失败（HTTP ${res.status}）`);
