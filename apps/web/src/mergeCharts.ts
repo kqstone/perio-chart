@@ -39,7 +39,9 @@ export interface MergeSourceChart {
   data: ChartData;
   bone_loss_percent: number | null;
   smoking: SmokingStatus;
+  smoking_cigs_per_day?: number | null;
   systemic: SystemicFactor;
+  hba1c?: number | null;
   visible_items: PerioItem[] | null;
 }
 
@@ -117,7 +119,9 @@ export type ConflictField =
   | 'tooth_type'
   | 'bone_loss_percent'
   | 'smoking'
-  | 'systemic';
+  | 'smoking_cigs_per_day'
+  | 'systemic'
+  | 'hba1c';
 
 export interface ConflictOption<T = unknown> {
   sourceId: string;
@@ -965,6 +969,70 @@ export function deriveMerge(
     }
   }
 
+  let smokingCigsPerDay: number | null = null;
+  const cigsEntries = orderedSources
+    .map((s, orderIndex) => ({
+      sourceId: s.id,
+      chartDate: s.chart_date,
+      orderIndex,
+      value: s.smoking_cigs_per_day ?? null,
+    }))
+    .filter(
+      (e): e is { sourceId: string; chartDate: string; orderIndex: number; value: number } =>
+        e.value != null && Number.isFinite(e.value),
+    );
+  if (cigsEntries.length > 0) {
+    if (new Set(cigsEntries.map((e) => e.value)).size === 1) {
+      smokingCigsPerDay = cigsEntries[0].value;
+    } else {
+      const merged = buildOrderedConflict({
+        key: 'pra.smoking_cigs_per_day',
+        kind: 'pra',
+        field: 'smoking_cigs_per_day',
+        label: 'PRA · 每日吸烟支数',
+        entries: cigsEntries,
+        strategy,
+        resolutions,
+        score: (v) => v,
+        format: (v) => `${v} 支/天`,
+      });
+      smokingCigsPerDay = merged.value;
+      conflicts.push(merged.conflict);
+    }
+  }
+
+  let hba1c: number | null = null;
+  const hba1cEntries = orderedSources
+    .map((s, orderIndex) => ({
+      sourceId: s.id,
+      chartDate: s.chart_date,
+      orderIndex,
+      value: s.hba1c ?? null,
+    }))
+    .filter(
+      (e): e is { sourceId: string; chartDate: string; orderIndex: number; value: number } =>
+        e.value != null && Number.isFinite(e.value),
+    );
+  if (hba1cEntries.length > 0) {
+    if (new Set(hba1cEntries.map((e) => e.value)).size === 1) {
+      hba1c = hba1cEntries[0].value;
+    } else {
+      const merged = buildOrderedConflict({
+        key: 'pra.hba1c',
+        kind: 'pra',
+        field: 'hba1c',
+        label: 'PRA · HbA1c',
+        entries: hba1cEntries,
+        strategy,
+        resolutions,
+        score: (v) => v,
+        format: (v) => `${v}%`,
+      });
+      hba1c = merged.value;
+      conflicts.push(merged.conflict);
+    }
+  }
+
   // 6. Visible items: union of all sources + auto-reveal KTW/SUP if data exists.
   const unionItems = new Set<PerioItem>();
   for (const s of orderedSources) {
@@ -979,7 +1047,7 @@ export function deriveMerge(
 
   return {
     data,
-    praInputs: { boneLossPercent, smoking, systemic },
+    praInputs: { boneLossPercent, smoking, smokingCigsPerDay, systemic, hba1c },
     visibleItems,
     conflicts,
     orderedSources,

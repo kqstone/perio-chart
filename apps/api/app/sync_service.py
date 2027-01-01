@@ -48,6 +48,7 @@ from app.models import (
     SyncOwnerCounter,
     UserSetting,
 )
+from app.schemas import smoking_tier_from_cigs
 from app.sync_auth import SyncContext
 from app.sync_changelog import (
     append_changelog,
@@ -85,7 +86,9 @@ CHART_WHITELIST = frozenset(
         "data",
         "bone_loss_percent",
         "smoking",
+        "smoking_cigs_per_day",
         "systemic",
+        "hba1c",
         "visible_items",
     }
 )
@@ -241,7 +244,9 @@ def _serialize_chart_row(c: Chart) -> dict[str, Any]:
         "data": copy.deepcopy(c.data if c.data is not None else {}),
         "bone_loss_percent": c.bone_loss_percent,
         "smoking": c.smoking or "",
+        "smoking_cigs_per_day": c.smoking_cigs_per_day,
         "systemic": c.systemic or "",
+        "hba1c": c.hba1c,
         "visible_items": copy.deepcopy(c.visible_items),
         "conflict_of_id": str(c.conflict_of_id) if c.conflict_of_id else None,
         "version": int(c.version or 1),
@@ -468,11 +473,54 @@ def _validate_chart_patch(patch: dict[str, Any], *, is_create: bool) -> dict[str
             raise _RejectMutation("VALIDATION_ERROR", "smoking 非法")
         out["smoking"] = v
 
+    if "smoking_cigs_per_day" in patch:
+        v = patch["smoking_cigs_per_day"]
+        if v is None:
+            out["smoking_cigs_per_day"] = None
+        elif isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 200:
+            raise _RejectMutation("VALIDATION_ERROR", "smoking_cigs_per_day 须为 0-200 整数或 null")
+        else:
+            out["smoking_cigs_per_day"] = v
+
     if "systemic" in patch:
         v = patch["systemic"]
         if not isinstance(v, str) or v not in VALID_SYSTEMIC:
             raise _RejectMutation("VALIDATION_ERROR", "systemic 非法")
         out["systemic"] = v
+
+    if "hba1c" in patch:
+        v = patch["hba1c"]
+        if v is None:
+            out["hba1c"] = None
+        elif isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise _RejectMutation("VALIDATION_ERROR", "hba1c 须为数值或 null")
+        else:
+            fv = float(v)
+            if not math.isfinite(fv) or fv < 3.0 or fv > 20.0:
+                raise _RejectMutation("VALIDATION_ERROR", "hba1c 必须在 3.0-20.0 之间")
+            out["hba1c"] = fv
+
+    if (
+        "smoking" in out
+        and "smoking_cigs_per_day" in out
+        and out["smoking"] not in (None, "")
+        and out["smoking_cigs_per_day"] is not None
+        and smoking_tier_from_cigs(out["smoking_cigs_per_day"]) != out["smoking"]
+    ):
+        raise _RejectMutation(
+            "VALIDATION_ERROR",
+            f"smoking={out['smoking']} 与 smoking_cigs_per_day={out['smoking_cigs_per_day']} 矛盾",
+        )
+    if (
+        "systemic" in out
+        and "hba1c" in out
+        and out["systemic"] == "none"
+        and out["hba1c"] is not None
+    ):
+        raise _RejectMutation(
+            "VALIDATION_ERROR",
+            f"systemic=none 与 hba1c={out['hba1c']} 矛盾",
+        )
 
     if "visible_items" in patch:
         v = patch["visible_items"]
@@ -607,8 +655,14 @@ def _chart_patch_matches_row(chart: Chart, validated: dict[str, Any]) -> bool:
         elif k == "smoking":
             if (chart.smoking or "") != v:
                 return False
+        elif k == "smoking_cigs_per_day":
+            if chart.smoking_cigs_per_day != v:
+                return False
         elif k == "systemic":
             if (chart.systemic or "") != v:
+                return False
+        elif k == "hba1c":
+            if chart.hba1c != v:
                 return False
         elif k == "visible_items":
             if chart.visible_items != v:
@@ -1218,7 +1272,9 @@ async def _save_chart_conflict_copy(
         data=copy.deepcopy(copy_data["data"] if copy_data.get("data") is not None else {}),
         bone_loss_percent=copy_data.get("bone_loss_percent"),
         smoking=copy_data.get("smoking") or "",
+        smoking_cigs_per_day=copy_data.get("smoking_cigs_per_day"),
         systemic=copy_data.get("systemic") or "",
+        hba1c=copy_data.get("hba1c"),
         visible_items=copy.deepcopy(copy_data.get("visible_items")),
         conflict_of_id=original.id,
         version=1,
@@ -1278,7 +1334,9 @@ def _chart_snapshot_for_copy(chart: Chart) -> dict[str, Any]:
         "data": copy.deepcopy(chart.data if chart.data is not None else {}),
         "bone_loss_percent": chart.bone_loss_percent,
         "smoking": chart.smoking or "",
+        "smoking_cigs_per_day": chart.smoking_cigs_per_day,
         "systemic": chart.systemic or "",
+        "hba1c": chart.hba1c,
         "visible_items": copy.deepcopy(chart.visible_items),
     }
 
@@ -1292,11 +1350,22 @@ def _overlay_chart_copy_data(
             "data": copy.deepcopy(validated.get("data", {})),
             "bone_loss_percent": validated.get("bone_loss_percent", None),
             "smoking": validated.get("smoking", ""),
+            "smoking_cigs_per_day": validated.get("smoking_cigs_per_day", None),
             "systemic": validated.get("systemic", ""),
+            "hba1c": validated.get("hba1c", None),
             "visible_items": copy.deepcopy(validated.get("visible_items", None)),
         }
     base = _chart_snapshot_for_copy(original)
-    for k in ("chart_date", "data", "bone_loss_percent", "smoking", "systemic", "visible_items"):
+    for k in (
+        "chart_date",
+        "data",
+        "bone_loss_percent",
+        "smoking",
+        "smoking_cigs_per_day",
+        "systemic",
+        "hba1c",
+        "visible_items",
+    ):
         if k in validated:
             base[k] = copy.deepcopy(validated[k])
     return base
@@ -2119,7 +2188,9 @@ async def _apply_chart_mutation(
             data=copy.deepcopy(validated.get("data", {})),
             bone_loss_percent=validated.get("bone_loss_percent", None),
             smoking=validated.get("smoking", ""),
+            smoking_cigs_per_day=validated.get("smoking_cigs_per_day", None),
             systemic=validated.get("systemic", ""),
+            hba1c=validated.get("hba1c", None),
             visible_items=copy.deepcopy(validated.get("visible_items", None)),
             conflict_of_id=None,
             version=1,

@@ -14,6 +14,7 @@ import type {
   PatientDetail,
   PatientPage,
   PatientBatchImportResult,
+  PackageAuditMeta,
   PatientExportPackage,
   PatientImportConflictStrategy,
   PatientPayload,
@@ -141,14 +142,21 @@ export function deletePatient(
   );
 }
 
-export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
-  return requestJson('/api/patients/batch-export', jsonInit('POST', { patient_ids: ids }));
+export function exportPatients(
+  ids: string[],
+  auditMeta?: PackageAuditMeta
+): Promise<PatientExportPackage> {
+  return requestJson(
+    '/api/patients/batch-export',
+    jsonInit('POST', { patient_ids: ids, ...(auditMeta ? { audit_meta: auditMeta } : {}) })
+  );
 }
 
 export function importPatients(
   pkg: PatientExportPackage,
   conflictStrategy: PatientImportConflictStrategy,
-  holderId?: string
+  holderId?: string,
+  auditMeta?: PackageAuditMeta
 ): Promise<PatientBatchImportResult> {
   return requestJson(
     '/api/patients/batch-import',
@@ -156,6 +164,7 @@ export function importPatients(
       package: pkg,
       conflict_strategy: conflictStrategy,
       lock_holder_id: holderId,
+      ...(auditMeta ? { audit_meta: auditMeta } : {}),
     })
   );
 }
@@ -286,7 +295,7 @@ export function fetchChartAudit(id: string): Promise<{ items: AuditEventItem[] }
 
 export function recordChartAuditEvent(
   id: string,
-  action: 'export.qr' | 'print'
+  action: 'export.qr' | 'export.perio' | 'print'
 ): Promise<{ recorded: boolean }> {
   return requestJson(`/api/charts/${id}/audit-events`, jsonInit('POST', { action }));
 }

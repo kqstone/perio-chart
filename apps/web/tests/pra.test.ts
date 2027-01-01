@@ -254,4 +254,47 @@ describe('computePra thresholds (Lang & Tonetti 2003)', () => {
   it('next recall date adds months', () => {
     expect(nextRecallDate('2026-12-18', 6)).toBe('2027-06-18');
   });
+
+  it('derives PRA levels and 2018 grade hints from exact cigs and hba1c (Decision 2B)', () => {
+    const lowPra = computePra(
+      baseStats,
+      { boneLossPercent: 10, smoking: '', smokingCigsPerDay: 0, systemic: 'none', hba1c: null },
+      '1990-01-01',
+      '2026-12-18',
+    );
+    expect(lowPra.parameters.find((p) => p.key === 'smoking')).toMatchObject({
+      level: 'low',
+      value: '0 支/天（不吸烟）',
+    });
+
+    const modPra = computePra(
+      baseStats,
+      { boneLossPercent: 20, smoking: '', smokingCigsPerDay: 8, systemic: '', hba1c: 6.5 },
+      '1990-01-01',
+      '2026-12-18',
+    );
+    expect(modPra.parameters.find((p) => p.key === 'smoking')).toMatchObject({
+      level: 'moderate',
+      value: '8 支/天（<10支）',
+    });
+    expect(modPra.parameters.find((p) => p.key === 'systemic')).toMatchObject({
+      level: 'high',
+      value: '有（HbA1c 6.5%，<7.0%）',
+    });
+
+    const heavyPra = computePra(
+      baseStats,
+      { boneLossPercent: 30, smoking: '', smokingCigsPerDay: 22, systemic: '', hba1c: 8.1 },
+      '1990-01-01',
+      '2026-12-18',
+    );
+    expect(heavyPra.parameters.find((p) => p.key === 'smoking')).toMatchObject({
+      level: 'high',
+      value: '22 支/天（≥10支）',
+    });
+    expect(heavyPra.parameters.find((p) => p.key === 'systemic')).toMatchObject({
+      level: 'high',
+      value: '有（HbA1c 8.1%，≥7.0%）',
+    });
+  });
 });

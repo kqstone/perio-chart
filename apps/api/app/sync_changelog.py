@@ -36,7 +36,9 @@ CHART_SYNC_FIELDS = (
     "data",
     "bone_loss_percent",
     "smoking",
+    "smoking_cigs_per_day",
     "systemic",
+    "hba1c",
     "visible_items",
     "conflict_of_id",
 )

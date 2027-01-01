@@ -5,7 +5,7 @@ import uuid
 from datetime import date
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Gender = Literal["male", "female", ""]
 Smoking = Literal["", "none", "light", "heavy"]
@@ -236,6 +236,43 @@ class DslAuditMeta(BaseModel):
     synthetic_data: Optional[bool] = None
 
 
+def smoking_tier_from_cigs(cigs: int) -> str:
+    if cigs <= 0:
+        return "none"
+    if cigs < 20:
+        return "light"
+    return "heavy"
+
+
+def _reconcile_pra_detail(
+    *,
+    smoking: Optional[str],
+    smoking_set: bool,
+    cigs: Optional[int],
+    cigs_set: bool,
+    systemic: Optional[str],
+    systemic_set: bool,
+    hba1c: Optional[float],
+    hba1c_set: bool,
+) -> tuple[Optional[str], Optional[str]]:
+    next_smoking = smoking
+    next_systemic = systemic
+    if cigs_set and cigs is not None:
+        folded = smoking_tier_from_cigs(cigs)
+        if smoking_set and smoking not in (None, "") and smoking != folded:
+            raise ValueError(
+                f"smoking={smoking} 与 smoking_cigs_per_day={cigs}（对应 {folded}）矛盾"
+            )
+        if not smoking_set or smoking in (None, ""):
+            next_smoking = folded
+    if hba1c_set and hba1c is not None:
+        if systemic_set and systemic == "none":
+            raise ValueError(f"systemic=none 与 hba1c={hba1c} 矛盾")
+        if not systemic_set or systemic in (None, ""):
+            next_systemic = "present"
+    return next_smoking, next_systemic
+
+
 class ChartCreatePayload(BaseModel):
     chart_date: Optional[date] = None
     data: dict[str, Any] = Field(default_factory=dict)
@@ -243,7 +280,9 @@ class ChartCreatePayload(BaseModel):
     inherit_tooth_types: bool = False
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
+    smoking_cigs_per_day: Optional[int] = Field(default=None, ge=0, le=200)
     systemic: Optional[Systemic] = None
+    hba1c: Optional[float] = Field(default=None, ge=3.0, le=20.0)
     visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
     # Audit provenance, e.g. "qr_scan" for QR-code import.
     audit_source: Optional[str] = Field(default=None, max_length=32)
@@ -255,13 +294,30 @@ class ChartCreatePayload(BaseModel):
     def _validate_data(cls, value: dict[str, Any]) -> dict[str, Any]:
         return validate_chart_data_metrics(value)
 
+    @model_validator(mode="after")
+    def _validate_pra_detail(self) -> "ChartCreatePayload":
+        fields = self.model_fields_set
+        self.smoking, self.systemic = _reconcile_pra_detail(
+            smoking=self.smoking,
+            smoking_set="smoking" in fields,
+            cigs=self.smoking_cigs_per_day,
+            cigs_set="smoking_cigs_per_day" in fields,
+            systemic=self.systemic,
+            systemic_set="systemic" in fields,
+            hba1c=self.hba1c,
+            hba1c_set="hba1c" in fields,
+        )
+        return self
+
 
 class ChartUpdatePayload(BaseModel):
     chart_date: Optional[date] = None
     data: Optional[dict[str, Any]] = None
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Optional[Smoking] = None
+    smoking_cigs_per_day: Optional[int] = Field(default=None, ge=0, le=200)
     systemic: Optional[Systemic] = None
+    hba1c: Optional[float] = Field(default=None, ge=3.0, le=20.0)
     visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
     # Optimistic lock: when set, the update only applies if the stored
     # version still matches; mismatch returns 409 VERSION_CONFLICT.
@@ -280,6 +336,21 @@ class ChartUpdatePayload(BaseModel):
         if value is not None:
             return validate_chart_data_metrics(value)
         return value
+
+    @model_validator(mode="after")
+    def _validate_pra_detail(self) -> "ChartUpdatePayload":
+        fields = self.model_fields_set
+        self.smoking, self.systemic = _reconcile_pra_detail(
+            smoking=self.smoking,
+            smoking_set="smoking" in fields,
+            cigs=self.smoking_cigs_per_day,
+            cigs_set="smoking_cigs_per_day" in fields,
+            systemic=self.systemic,
+            systemic_set="systemic" in fields,
+            hba1c=self.hba1c,
+            hba1c_set="hba1c" in fields,
+        )
+        return self
 
 
 class MergedViewCreatePayload(BaseModel):
@@ -334,7 +405,19 @@ class AdminResetPasswordPayload(BaseModel):
 class AuditEventPayload(BaseModel):
     """Best-effort client-side audit markers (export / print)."""
 
-    action: Literal["export.qr", "print"]
+    action: Literal["export.qr", "export.perio", "print"]
+
+
+class PackageAuditMeta(BaseModel):
+    """Non-PII package transfer audit metadata (never stores raw package or passphrase)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    export_format: Optional[Literal["perio-pkg-v1", "perio-dsl-v2"]] = None
+    import_format: Optional[str] = Field(default=None, max_length=64)
+    package_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    compressed: Optional[bool] = None
+    pii_encrypted: Optional[bool] = None
 
 
 class AuditPurgePayload(BaseModel):
@@ -348,6 +431,7 @@ class AuditPurgePayload(BaseModel):
 class PatientBatchIdsPayload(BaseModel):
     patient_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+    audit_meta: Optional[PackageAuditMeta] = None
 
 
 class ExportedChart(BaseModel):
@@ -358,13 +442,32 @@ class ExportedChart(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
     bone_loss_percent: Optional[float] = Field(default=None, ge=0, le=100)
     smoking: Smoking = ""
+    smoking_cigs_per_day: Optional[int] = Field(default=None, ge=0, le=200)
     systemic: Systemic = ""
+    hba1c: Optional[float] = Field(default=None, ge=3.0, le=20.0)
     visible_items: Optional[list[PerioItem]] = Field(default=None, min_length=1, max_length=8)
 
     @field_validator("data")
     @classmethod
     def _validate_data(cls, value: dict[str, Any]) -> dict[str, Any]:
         return validate_chart_data_metrics(value)
+
+    @model_validator(mode="after")
+    def _validate_pra_detail(self) -> "ExportedChart":
+        fields = self.model_fields_set
+        smoking, systemic = _reconcile_pra_detail(
+            smoking=self.smoking,
+            smoking_set="smoking" in fields,
+            cigs=self.smoking_cigs_per_day,
+            cigs_set="smoking_cigs_per_day" in fields,
+            systemic=self.systemic,
+            systemic_set="systemic" in fields,
+            hba1c=self.hba1c,
+            hba1c_set="hba1c" in fields,
+        )
+        self.smoking = smoking or ""
+        self.systemic = systemic or ""
+        return self
 
 
 class ExportedMergedView(BaseModel):
@@ -398,3 +501,4 @@ class PatientBatchImportPayload(BaseModel):
     package: PatientExportPackage
     conflict_strategy: Literal["skip", "overwrite", "rename"] = "skip"
     lock_holder_id: Optional[str] = Field(default=None, max_length=64)
+    audit_meta: Optional[PackageAuditMeta] = None

@@ -21,6 +21,7 @@ export type DslDiagnosticCode =
   | 'UNKNOWN_META_KEY'
   | 'META_KEY_UNPERSISTED'
   | 'INVALID_META_VALUE'
+  | 'META_CONFLICT'
   | 'INVALID_TOOTH'
   | 'CROSS_QUADRANT_RANGE'
   | 'EMPTY_TOOTH_SET'
@@ -84,7 +85,9 @@ export interface ChartMeta {
   date?: string | null;
   bl?: number | null;
   smoking?: 'none' | 'light' | 'heavy' | '' | null;
+  cigs?: number | null;
   systemic?: 'none' | 'present' | '' | null;
+  hba1c?: number | null;
   items?: readonly PerioItem[] | null;
 }
 

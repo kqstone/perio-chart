@@ -9,6 +9,7 @@ export {
   ALL_METRIC_FIELDS,
   ALL_PERIO_DSL_FIELDS,
   ALLOWED_META_KEYS,
+  CIGS_LIMITS,
   COMPACT_DEFAULT_MIN_FRACTION,
   DEFAULT_DSL_LIMITS,
   DSL_EXTENSION_API_VERSION,
@@ -19,6 +20,7 @@ export {
   FORBIDDEN_META_PII_KEYS,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
+  HBA1C_LIMITS,
   KNOWN_DSL_EXTENSION_CAPABILITIES,
   KTW_LIMITS,
   LEGACY_FIELD_ALIASES,
@@ -33,6 +35,7 @@ export {
   VALID_TOOTH_TYPES,
   formatGmSignPromptRule,
   normalizeGmValue,
+  smokingTierFromCigs,
 } from './constants';
 export type {
   DslSeqDirection,

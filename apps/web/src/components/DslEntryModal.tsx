@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -19,6 +19,7 @@ import {
   ReloadOutlined,
   SwapOutlined,
   ThunderboltOutlined,
+  UploadOutlined,
 } from '@ant-design/icons';
 import type { ChartData } from '@kqstone/perio-chart';
 import {
@@ -29,6 +30,7 @@ import {
   type DslExtension,
   type DslWritePolicy,
 } from '@kqstone/perio-chart/dsl';
+import { decodeSingleChartPerio } from '@kqstone/perio-chart/package';
 import { sha256Hex } from '@kqstone/dsl-ext-runtime';
 import {
   buildAuditExtensionMeta,
@@ -119,6 +121,23 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
   const [seed, setSeed] = useState(1);
   const [consentTarget, setConsentTarget] = useState<AvailableDslExtensionItem | null>(null);
   const [consentSaving, setConsentSaving] = useState(false);
+  const perioFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImportPerioFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const decoded = decodeSingleChartPerio(text, { fileName: file.name });
+      if (!decoded.ok) {
+        const firstErr = decoded.diagnostics.find((d) => d.severity === 'error');
+        message.error(firstErr ? `${firstErr.message}（第 ${firstErr.fileLine} 行）` : '导入 .perio 文件失败');
+        return;
+      }
+      setDslText(text);
+      message.success(`已载入 ${file.name}，请核对预览后应用`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '读取 .perio 文件失败');
+    }
+  };
 
   const loadAuthorizedExtensions = useCallback(async () => {
     try {
@@ -262,6 +281,20 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
           <Button icon={<CopyOutlined />} onClick={handleLoadCurrent}>
             导出当前表为 DSL
           </Button>
+          <Button icon={<UploadOutlined />} onClick={() => perioFileRef.current?.click()}>
+            导入 .perio
+          </Button>
+          <input
+            ref={perioFileRef}
+            type="file"
+            accept=".perio,.txt,text/plain"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void handleImportPerioFile(file);
+            }}
+          />
         </Space>,
         <Button key="cancel" onClick={resetAndClose}>
           取消
@@ -496,7 +529,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
               label: 'PerioDSL 2.0 语法速查卡',
               children: (
                 <div style={{ fontFamily: 'monospace', fontSize: 12, lineHeight: 1.7 }}>
-                  <div><strong>1. 指令头：</strong>@perio 2 | @meta date=2026-12-30 bl=35 smoking=light | @scope teeth=11-17 fields=pd | @mode ovr</div>
+                  <div><strong>1. 指令头：</strong>@perio 2 | @meta date=2026-12-30 bl=35 smoking=light cigs=12 systemic=present hba1c=6.5 | @scope teeth=11-17 fields=pd | @mode ovr</div>
                   <div><strong>2. 牙位主体句：</strong>18,28 missing | 26 implant | 16 pd=536/435 gm=-2,-1,-2/0,0,0 bop=+-+/- sup=- pi=+-_- mob=1 furc=2/1,_ ktw=2</div>
                   <div><strong>3. 例外清单 / 默认 / 预设：</strong>bop + 16.mb,db | default bop=- ktw=4 | preset normal（默认 pd=212 gm=-2,-1,-2，不含 ktw）</div>
                   <div><strong>4. 顺序流：</strong>seq pd 18-11 b @d2m: 345 234 ...（支持全部 8 项指标；显式牙句写死解剖序 [M,C,D]，右侧抄表连录用 @d2m）</div>

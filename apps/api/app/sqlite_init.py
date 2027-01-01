@@ -30,7 +30,7 @@ from app.db_compat import patch_sqlite_partial_indexes, sqlite_audit_trigger_ddl
 
 logger = logging.getLogger(__name__)
 
-SQLITE_SCHEMA_VERSION = 4
+SQLITE_SCHEMA_VERSION = 5
 
 # version -> list of SQL statements, applied in order on upgrade.
 # Version 1 is the initial create_all schema; no statements needed.
@@ -121,6 +121,10 @@ SQLITE_MIGRATIONS: dict[int, list[str]] = {
     # purely additive and created by create_all(checkfirst). Decision 5B: no
     # extension_tags column is added to charts.
     4: [],
+    # Version 5 adds charts.smoking_cigs_per_day and charts.hba1c
+    # (alembic 0012 on PostgreSQL), added idempotently by
+    # _ensure_charts_pra_detail_columns.
+    5: [],
 }
 
 _VERSION_TABLE_DDL = (
@@ -165,6 +169,24 @@ async def _ensure_charts_conflict_column(conn) -> None:
         logger.info("sqlite: added charts.conflict_of_id (desktop sync)")
 
 
+async def _ensure_charts_pra_detail_columns(conn) -> None:
+    """Add charts.smoking_cigs_per_day and charts.hba1c to pre-v5 databases."""
+    columns = {
+        row[1]
+        for row in (await conn.execute(text("PRAGMA table_info(charts)"))).all()
+    }
+    if not columns:
+        return
+    if "smoking_cigs_per_day" not in columns:
+        await conn.execute(
+            text("ALTER TABLE charts ADD COLUMN smoking_cigs_per_day INTEGER")
+        )
+        logger.info("sqlite: added charts.smoking_cigs_per_day")
+    if "hba1c" not in columns:
+        await conn.execute(text("ALTER TABLE charts ADD COLUMN hba1c REAL"))
+        logger.info("sqlite: added charts.hba1c")
+
+
 async def init_sqlite_db(engine: AsyncEngine) -> int:
     """Create or upgrade the SQLite schema. Returns the schema version."""
     if sqlite3.sqlite_version_info < (3, 35, 0):
@@ -204,6 +226,7 @@ async def init_sqlite_db(engine: AsyncEngine) -> int:
                     )
                 )
         await _ensure_charts_conflict_column(conn)
+        await _ensure_charts_pra_detail_columns(conn)
         await conn.run_sync(_create_all)
         for stmt in sqlite_audit_trigger_ddl():
             await conn.execute(text(stmt))

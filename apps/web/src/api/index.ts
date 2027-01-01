@@ -32,7 +32,9 @@ export interface ChartSummary {
   chart_date: string;
   bone_loss_percent: number | null;
   smoking: SmokingStatus;
+  smoking_cigs_per_day?: number | null;
   systemic: SystemicFactor;
+  hba1c?: number | null;
   /** Entry items shown for this chart; null = all. */
   visible_items: PerioItem[] | null;
   /** Set when this chart was saved as a sync conflict copy of another chart. */
@@ -79,6 +81,14 @@ export interface PatientUpdatePayload extends PatientPayload {
 
 export type PatientImportConflictStrategy = 'skip' | 'overwrite' | 'rename';
 
+export interface PackageAuditMeta {
+  export_format?: 'perio-pkg-v1' | 'perio-dsl-v2';
+  import_format?: string;
+  package_sha256?: string;
+  compressed?: boolean;
+  pii_encrypted?: boolean;
+}
+
 export interface PatientExportPackage {
   format: 'perio-chart-patient-export';
   /** v1: charts only. v2: charts carry `export_id`, patients may carry
@@ -101,7 +111,9 @@ export interface PatientExportPackage {
       data: ChartData;
       bone_loss_percent: number | null;
       smoking: SmokingStatus;
+      smoking_cigs_per_day?: number | null;
       systemic: SystemicFactor;
+      hba1c?: number | null;
       visible_items?: PerioItem[] | null;
     }>;
     /** Merged-view rules (v2); no collapsed, no derived snapshot. */
@@ -153,7 +165,9 @@ export interface ChartPayload {
   inherit_tooth_types?: boolean;
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
+  smoking_cigs_per_day?: number | null;
   systemic?: SystemicFactor;
+  hba1c?: number | null;
   visible_items?: PerioItem[] | null;
   audit_source?: string;
   dsl_meta?: DslAuditMeta;
@@ -165,7 +179,9 @@ export interface ChartUpdatePayload {
   data?: ChartData;
   bone_loss_percent?: number | null;
   smoking?: SmokingStatus;
+  smoking_cigs_per_day?: number | null;
   systemic?: SystemicFactor;
+  hba1c?: number | null;
   visible_items?: PerioItem[] | null;
   expected_version?: number;
   lock_holder_id?: string;

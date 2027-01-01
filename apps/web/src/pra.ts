@@ -25,7 +25,61 @@ export type SystemicFactor = '' | 'none' | 'present';
 export interface PraInputs {
   boneLossPercent: number | null;
   smoking: SmokingStatus;
+  /** Exact daily cigarette count (0..200); optional for backward compatibility. */
+  smokingCigsPerDay?: number | null;
   systemic: SystemicFactor;
+  /** Exact HbA1c percentage (3.0..20.0); optional for backward compatibility. */
+  hba1c?: number | null;
+}
+
+export function smokingTierFromCigs(cigs: number): Exclude<SmokingStatus, ''> {
+  if (cigs <= 0) return 'none';
+  if (cigs < 20) return 'light';
+  return 'heavy';
+}
+
+export function resolveEffectiveSmoking(
+  smoking: SmokingStatus,
+  cigs?: number | null,
+): SmokingStatus {
+  if (cigs != null && Number.isFinite(cigs)) {
+    return smokingTierFromCigs(Math.round(cigs));
+  }
+  return smoking;
+}
+
+export function resolveEffectiveSystemic(
+  systemic: SystemicFactor,
+  hba1c?: number | null,
+): SystemicFactor {
+  if (hba1c != null && Number.isFinite(hba1c)) {
+    return 'present';
+  }
+  return systemic;
+}
+
+export function formatSmokingDisplay(
+  smoking: SmokingStatus,
+  cigs?: number | null,
+): string {
+  if (cigs != null && Number.isFinite(cigs)) {
+    const n = Math.round(cigs);
+    if (n <= 0) return '0 支/天（不吸烟）';
+    const gradeHint = n < 10 ? '<10支' : '≥10支';
+    return `${n} 支/天（${gradeHint}）`;
+  }
+  return SMOKING_LABELS[smoking];
+}
+
+export function formatSystemicDisplay(
+  systemic: SystemicFactor,
+  hba1c?: number | null,
+): string {
+  if (hba1c != null && Number.isFinite(hba1c)) {
+    const gradeHint = hba1c < 7.0 ? '<7.0%' : '≥7.0%';
+    return `有（HbA1c ${hba1c}%，${gradeHint}）`;
+  }
+  return SYSTEMIC_LABELS[systemic];
 }
 
 export const SMOKING_LABELS: Record<SmokingStatus, string> = {
@@ -321,20 +375,30 @@ export function computePra(
     {
       key: 'systemic',
       label: '全身/遗传',
-      value: inputs.systemic ? SYSTEMIC_LABELS[inputs.systemic] : '待补充',
-      level: inputs.systemic ? (inputs.systemic === 'present' ? 'high' : 'low') : null,
+      value:
+        inputs.hba1c != null && Number.isFinite(inputs.hba1c)
+          ? formatSystemicDisplay(inputs.systemic, inputs.hba1c)
+          : inputs.systemic
+            ? SYSTEMIC_LABELS[inputs.systemic]
+            : '待补充',
+      level: (() => {
+        const eff = resolveEffectiveSystemic(inputs.systemic, inputs.hba1c);
+        return eff ? (eff === 'present' ? 'high' : 'low') : null;
+      })(),
     },
     {
       key: 'smoking',
       label: '吸烟',
-      value: inputs.smoking ? SMOKING_LABELS[inputs.smoking] : '待补充',
-      level: inputs.smoking
-        ? inputs.smoking === 'heavy'
-          ? 'high'
-          : inputs.smoking === 'light'
-            ? 'moderate'
-            : 'low'
-        : null,
+      value:
+        inputs.smokingCigsPerDay != null && Number.isFinite(inputs.smokingCigsPerDay)
+          ? formatSmokingDisplay(inputs.smoking, inputs.smokingCigsPerDay)
+          : inputs.smoking
+            ? SMOKING_LABELS[inputs.smoking]
+            : '待补充',
+      level: (() => {
+        const eff = resolveEffectiveSmoking(inputs.smoking, inputs.smokingCigsPerDay);
+        return eff ? (eff === 'heavy' ? 'high' : eff === 'light' ? 'moderate' : 'low') : null;
+      })(),
     },
   ];
 

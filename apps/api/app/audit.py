@@ -20,6 +20,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit_dsl_patch import build_chart_dsl_patch
 from app.models import AuditEvent, Chart, ChartSnapshot, EditAuditBuffer, Patient
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,9 @@ def chart_state(chart: Chart) -> dict:
         "data": copy.deepcopy(chart.data or {}),
         "bone_loss_percent": chart.bone_loss_percent,
         "smoking": chart.smoking or "",
+        "smoking_cigs_per_day": chart.smoking_cigs_per_day,
         "systemic": chart.systemic or "",
+        "hba1c": chart.hba1c,
         "visible_items": copy.deepcopy(chart.visible_items),
     }
 
@@ -147,6 +150,15 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
                 "new": SMOKING_LABELS.get(after.get("smoking") or "", after.get("smoking")),
             }
         )
+    if before.get("smoking_cigs_per_day") != after.get("smoking_cigs_per_day"):
+        changes.append(
+            {
+                "path": "smoking_cigs_per_day",
+                "label": "日吸烟支数",
+                "old": before.get("smoking_cigs_per_day"),
+                "new": after.get("smoking_cigs_per_day"),
+            }
+        )
     if (before.get("systemic") or "") != (after.get("systemic") or ""):
         changes.append(
             {
@@ -154,6 +166,15 @@ def diff_chart_states(before: dict, after: dict) -> list[dict]:
                 "label": "全身因素",
                 "old": SYSTEMIC_LABELS.get(before.get("systemic") or "", before.get("systemic")),
                 "new": SYSTEMIC_LABELS.get(after.get("systemic") or "", after.get("systemic")),
+            }
+        )
+    if before.get("hba1c") != after.get("hba1c"):
+        changes.append(
+            {
+                "path": "hba1c",
+                "label": "HbA1c(%)",
+                "old": before.get("hba1c"),
+                "new": after.get("hba1c"),
             }
         )
     if (before.get("visible_items") or None) != (after.get("visible_items") or None):
@@ -299,6 +320,8 @@ def summarize(action: str, changes: list[dict], record_no: str = "") -> str:
         return "接管患者编辑"
     if action == "export.qr":
         return "导出检查表二维码"
+    if action == "export.perio":
+        return "导出检查表 .perio 文件"
     if action == "print":
         return "打印检查表"
     return action
@@ -475,6 +498,7 @@ async def flush_buffer(db: AsyncSession, buf: EditAuditBuffer, *, user=None, req
             changes=changes[:MAX_CHANGES],
             event_metadata={
                 **({"source": buf.source} if buf.source else {}),
+                **build_chart_dsl_patch(buf.base_state or {}, buf.latest_state or {}),
                 **({"truncated": True} if len(changes) > MAX_CHANGES else {}),
             },
             base_version=buf.base_version,

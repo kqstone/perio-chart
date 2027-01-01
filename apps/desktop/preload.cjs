@@ -29,7 +29,8 @@ contextBridge.exposeInMainWorld('perioApi', {
   patientsCreate: (payload) => ipcRenderer.invoke('perio:patientsCreate', payload),
   patientsUpdate: (id, payload) => ipcRenderer.invoke('perio:patientsUpdate', id, payload),
   patientsDelete: (id) => ipcRenderer.invoke('perio:patientsDelete', id),
-  patientsBatchExport: (ids) => ipcRenderer.invoke('perio:patientsBatchExport', ids),
+  patientsBatchExport: (ids, auditMeta) =>
+    ipcRenderer.invoke('perio:patientsBatchExport', ids, auditMeta),
   patientsBatchImport: (payload) => ipcRenderer.invoke('perio:patientsBatchImport', payload),
   patientsBatchDelete: (ids) => ipcRenderer.invoke('perio:patientsBatchDelete', ids),
   chartsCreate: (patientId, payload) =>

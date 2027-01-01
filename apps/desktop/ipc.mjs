@@ -123,7 +123,9 @@ export function createIpcHandlers(
       notifyWrite(store.patientsUpdate(id, payload))
     ),
     'perio:patientsDelete': guarded((_e, id) => notifyWrite(store.patientsDelete(id))),
-    'perio:patientsBatchExport': guarded((_e, ids) => store.patientsBatchExport(ids)),
+    'perio:patientsBatchExport': guarded((_e, ids, auditMeta) =>
+      store.patientsBatchExport(ids, auditMeta)
+    ),
     'perio:patientsBatchImport': guarded((_e, payload) =>
       notifyWrite(store.patientsBatchImport(payload))
     ),

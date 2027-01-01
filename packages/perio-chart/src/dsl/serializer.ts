@@ -189,13 +189,22 @@ export function compressTeethDisplayOrder(teeth: readonly number[]): string {
   return parts.join(',');
 }
 
+function formatCleanDecimal(n: number): string {
+  const normalized = Object.is(n, -0) ? 0 : n;
+  if (Number.isInteger(normalized)) return String(normalized);
+  const fixed = normalized.toFixed(2).replace(/\.?0+$/, '');
+  return fixed === '-0' ? '0' : fixed;
+}
+
 function formatMetaLine(meta?: ChartMeta): string | null {
   if (!meta) return null;
   const parts: string[] = [];
   if (meta.date) parts.push(`date=${meta.date}`);
-  if (meta.bl != null && Number.isFinite(meta.bl)) parts.push(`bl=${meta.bl}`);
+  if (meta.bl != null && Number.isFinite(meta.bl)) parts.push(`bl=${formatCleanDecimal(meta.bl)}`);
   if (meta.smoking) parts.push(`smoking=${meta.smoking}`);
+  if (meta.cigs != null && Number.isInteger(meta.cigs)) parts.push(`cigs=${meta.cigs}`);
   if (meta.systemic) parts.push(`systemic=${meta.systemic}`);
+  if (meta.hba1c != null && Number.isFinite(meta.hba1c)) parts.push(`hba1c=${formatCleanDecimal(meta.hba1c)}`);
   if (meta.items && meta.items.length > 0) parts.push(`items=${meta.items.join(',')}`);
   if (parts.length === 0) return null;
   return `@meta ${parts.join(' ')}`;
