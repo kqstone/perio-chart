@@ -4493,11 +4493,21 @@ export default function App({
                               <InputNumber
                                 size="small"
                                 style={{ width: '100%' }}
-                                disabled={effectiveReadOnly}
+                                disabled={
+                                  effectiveReadOnly
+                                  || (effectivePraInputs.smoking !== 'light'
+                                    && effectivePraInputs.smoking !== 'heavy')
+                                }
                                 min={0}
                                 max={200}
                                 precision={0}
-                                placeholder="选填"
+                                placeholder={
+                                  effectivePraInputs.smoking === 'light'
+                                    ? '1–19 支/天'
+                                    : effectivePraInputs.smoking === 'heavy'
+                                      ? '≥20 支/天'
+                                      : '先选吸烟档位'
+                                }
                                 suffix="支/天"
                                 value={effectivePraInputs.smokingCigsPerDay ?? null}
                                 onChange={(val) => {
@@ -4543,11 +4553,18 @@ export default function App({
                               <InputNumber
                                 size="small"
                                 style={{ width: '100%' }}
-                                disabled={effectiveReadOnly}
+                                disabled={
+                                  effectiveReadOnly
+                                  || effectivePraInputs.systemic !== 'present'
+                                }
                                 min={3.0}
                                 max={20.0}
                                 step={0.1}
-                                placeholder="选填"
+                                placeholder={
+                                  effectivePraInputs.systemic === 'present'
+                                    ? '选填'
+                                    : '先选全身因素'
+                                }
                                 suffix="%"
                                 value={effectivePraInputs.hba1c ?? null}
                                 onChange={(val) => {
