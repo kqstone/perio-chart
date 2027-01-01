@@ -14,6 +14,7 @@ export function SiteHeader({
   const isHome = normalized === '/';
   const isDsl = normalized === '/dsl' || normalized === '/dsl/en';
   const isPlugin = normalized === '/plugin';
+  const isDocs = normalized === '/docs' || normalized.startsWith('/docs/');
   const isFaq = normalized === '/faq';
 
   const links: Array<{ href: string; label: string; active?: boolean }> = [
@@ -22,6 +23,7 @@ export function SiteHeader({
     { href: isHome ? '#editions' : '/#editions', label: en ? 'Downloads' : '下载' },
     { href: '/dsl', label: 'DSL', active: isDsl },
     { href: '/plugin', label: en ? 'Plugin' : '插件', active: isPlugin },
+    { href: '/docs', label: en ? 'Docs' : '开发文档', active: isDocs },
     { href: '/faq', label: 'FAQ', active: isFaq },
   ];
 

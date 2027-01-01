@@ -257,8 +257,11 @@ export function DslPage({ pathname = '/dsl' }: { pathname?: string }) {
             <h2>{en ? 'Core Package Integration' : '开发者接入（仅核心）'}</h2>
             <p className="lead">
               {en
-                ? 'Install `@kqstone/perio-chart` and import the deterministic `/dsl` subpath directly.'
+                ? 'Install `@kqstone/perio-chart` and import the deterministic `/dsl` subpath directly. '
                 : '安装 @kqstone/perio-chart 并导入确定性 /dsl 子路径（核心不含任何扩展实现）。'}
+              <a href="/docs/npm" className="text-link">
+                {en ? 'Full developer docs →' : '查看完整开发文档（npm / DSL / 扩展 / 插件）→'}
+              </a>
             </p>
             <pre>{`import {
   applyPerioDsl,

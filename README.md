@@ -14,6 +14,13 @@
   <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
+<p align="center">
+  <a href="https://periochart.gingiva.top:18443"><strong>在线 Demo</strong></a> ·
+  <a href="https://periochart.gingiva.top:18443/docs"><strong>开发文档</strong></a> ·
+  <a href="https://periochart.gingiva.top:18443/dsl">PerioDSL 2.0</a> ·
+  <a href="https://periochart.gingiva.top:18443/plugin">插件说明</a>
+</p>
+
 记录全口牙周检查的工具：每颗牙六个位点的探诊深度（PD）、龈缘位置（GM）、探诊出血（BOP）、菌斑（PI）、松动度（MOB）和根分叉（FURC），另有可选的角化组织宽度（KTW，种植体显示标签为 KMW）与溢脓（SUP）。录完自动算当次统计和 PRA 参考分层，历次检查支持双栏趋势对比，A4 一页打印。npm 组件包已发布 2.0.0（含 `/dsl` 子路径，内置 PerioDSL 2.0 确定性标准）。
 
 同一个仓库里有几种用法，按需要选：
@@ -28,6 +35,22 @@
 ![牙周检查表：全口六位点 PD、GM、BOP 等记录](apps/website/public/chart.png)
 
 *截图为虚拟病例，下同。*
+
+## 宣传视频
+
+<p align="center">
+  <a href="https://periochart.gingiva.top:18443/#promo">
+    <img src="apps/website/public/videos/promo-poster.jpg" alt="PerioChart 2.0 宣传片（48 秒，含实时游标跟随、轻快配乐与中文字幕）" width="760" />
+  </a>
+</p>
+
+<p align="center">
+  ▶ <a href="https://periochart.gingiva.top:18443/#promo"><strong>在官网观看宣传片（48 秒 · 含字幕与轻快配乐）</strong></a> ·
+  <a href="apps/website/public/videos/promo.mp4">仓库 MP4 文件</a> ·
+  <a href="https://periochart.gingiva.top:18443/#videos">10 章使用指导视频</a>
+</p>
+
+*GitHub Markdown 不支持直接内联播放仓库相对路径 `.mp4`，点击封面或上方链接即可播放；视频画面均为虚拟脱敏示例。*
 
 ## 功能
 
@@ -156,7 +179,7 @@ pnpm build           # 构建 npm 包到 packages/perio-chart/dist/
 - [`packages/perio-chart`](packages/perio-chart/README.md)：npm 包本体
 - [`apps/web`](apps/web/README.md)：患者工作台前端（桌面版和 Docker 版共用）
 - [`apps/api`](apps/api/README.md)：FastAPI 后端（account-kit 账号 + 业务 API + Alembic 迁移）
-- [`apps/website`](apps/website/README.md)：官网（方案 B 改版、45 秒宣传片、9 章使用指导视频、`/dsl` 独立页；Docker 部署时 `/` 是官网、`/app/` 是工作台）
+- [`apps/website`](apps/website/README.md)：官网（方案 B 改版、48 秒宣传片、10 章使用指导视频、`/docs` 开发文档中心、`/dsl` 独立页；Docker 部署时 `/` 是官网、`/app/` 是工作台）
 - [`apps/desktop`](apps/desktop/README.md)：Electron 桌面端，复用 web 构建产物，独立 npm 安装、不在 pnpm workspace 里
 - [`apps/mobile`](apps/mobile/README.md)：Capacitor 安卓版
 - [`apps/windows-server`](apps/windows-server/README.md)：Windows 前后端一体服务端（SQLite + WinSW 服务）
