@@ -128,7 +128,7 @@ function parseKeyValueTokens(
     if (i >= len) {
       return { pairs: [], error: `属性 "${key}" 缺少值` };
     }
-    let value = '';
+    let value: string;
     let quoted = false;
     if (raw[i] === '"') {
       quoted = true;
@@ -942,11 +942,11 @@ export async function decodePerioPackage(
       return rawVal;
     };
 
-    let recordNo = '';
-    let name = '';
-    let birthDate = '';
-    let phone = '';
-    let idCard = '';
+    let recordNo: string;
+    let name: string;
+    let birthDate: string;
+    let phone: string;
+    let idCard: string;
     try {
       recordNo = (await resolveField('record_no')).trim();
       name = (await resolveField('name')).trim();
