@@ -571,7 +571,7 @@ export function App() {
           <div className="npm-bar">
             <div>
               <b>开发者接入：</b>
-              <code>@kqstone/perio-chart@2.0.0</code>（MIT）· 内置确定性 <code>/dsl</code> 子路径与扩展规范
+              <code>@kqstone/perio-chart@2.1.0</code>（MIT）· 内置确定性 <code>/dsl</code> 子路径与扩展规范
             </div>
             <div className="npm-bar-links">
               <a href="/docs">查看开发文档 →</a>
