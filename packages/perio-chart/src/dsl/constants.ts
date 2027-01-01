@@ -122,7 +122,32 @@ export const DEFAULT_DSL_LIMITS = {
   maxPatchOps: 5000,
 } as const;
 
-export const ALLOWED_META_KEYS = new Set<string>(['date', 'bl', 'smoking', 'systemic', 'items']);
+export const ALLOWED_META_KEYS = new Set<string>([
+  'date',
+  'bl',
+  'smoking',
+  'cigs',
+  'systemic',
+  'hba1c',
+  'items',
+]);
+
+export const CIGS_LIMITS = {
+  min: 0,
+  max: 200,
+} as const;
+
+export const HBA1C_LIMITS = {
+  min: 3.0,
+  max: 20.0,
+} as const;
+
+/** Fold exact daily cigarette count into legacy 3-tier smoking classification. */
+export function smokingTierFromCigs(cigs: number): 'none' | 'light' | 'heavy' {
+  if (cigs <= 0) return 'none';
+  if (cigs < 20) return 'light';
+  return 'heavy';
+}
 export const UNPERSISTED_META_KEYS = new Set<string>(['examiner']);
 export const FORBIDDEN_META_PII_KEYS = new Set<string>([
   'name',

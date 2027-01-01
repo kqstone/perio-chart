@@ -1,11 +1,13 @@
 import {
   ALL_PERIO_DSL_FIELDS,
   ALLOWED_META_KEYS,
+  CIGS_LIMITS,
   DEFAULT_DSL_LIMITS,
   DSL_MAJOR_VERSION,
   FORBIDDEN_META_PII_KEYS,
   FURC_LIMITS,
   GM_SIGN_CONTRACT,
+  HBA1C_LIMITS,
   KTW_LIMITS,
   LEGACY_FIELD_ALIASES,
   MOB_LIMITS,
@@ -16,6 +18,7 @@ import {
   VALID_FDI_SET,
   VALID_TOOTH_TYPES,
   normalizeGmValue,
+  smokingTierFromCigs,
   type DslSeqDirection,
   type DslWriteMode,
   type PerioDslField,
@@ -1407,7 +1410,7 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
     if (!eq || eq.op !== '=') {
       emit(ctx, 'SYNTAX_ERROR', 'error', tok.line, tok.column, `@meta 参数须为 key=value 格式："${tok.text}"`, {
         endColumn: tok.endColumn,
-        expected: 'date=... | bl=... | smoking=... | systemic=... | items=...',
+        expected: 'date=... | bl=... | smoking=... | cigs=... | systemic=... | hba1c=... | items=...',
         actual: tok.text,
       });
       continue;
@@ -1424,7 +1427,7 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
     ) {
       emit(ctx, 'PII_FIELD_FORBIDDEN', 'error', tok.line, tok.column, `@meta 禁止包含隐私/非法键 "${key}"`, {
         endColumn: tok.column + key.length,
-        expected: '仅允许非隐私临床表元信息（date, bl, smoking, systemic, items）',
+        expected: '仅允许非隐私临床表元信息（date, bl, smoking, cigs, systemic, hba1c, items）',
         actual: key,
         fixSuggestion: `移除 @meta 中的 ${key}=...`,
       });
@@ -1439,9 +1442,9 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
     if (!ALLOWED_META_KEYS.has(key)) {
       emit(ctx, 'UNKNOWN_META_KEY', 'error', tok.line, tok.column, `@meta 未知键 "${key}"`, {
         endColumn: tok.column + key.length,
-        expected: 'date | bl | smoking | systemic | items',
+        expected: 'date | bl | smoking | cigs | systemic | hba1c | items',
         actual: key,
-        fixSuggestion: '仅允许 @meta date=... bl=... smoking=... systemic=... items=...',
+        fixSuggestion: '仅允许 @meta date=... bl=... smoking=... cigs=... systemic=... hba1c=... items=...',
       });
       continue;
     }
@@ -1487,6 +1490,27 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
         }
         break;
       }
+      case 'cigs': {
+        if (val === '_') {
+          patch.cigs = null;
+        } else if (!/^\d+$/.test(val)) {
+          emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta cigs 每日吸烟支数须为 ${CIGS_LIMITS.min}..${CIGS_LIMITS.max} 整数："${val}"`, {
+            expected: `${CIGS_LIMITS.min}..${CIGS_LIMITS.max} 整数或 _`,
+            actual: val,
+          });
+        } else {
+          const num = Number(val);
+          if (!Number.isSafeInteger(num) || num < CIGS_LIMITS.min || num > CIGS_LIMITS.max) {
+            emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta cigs 每日吸烟支数超出 ${CIGS_LIMITS.min}..${CIGS_LIMITS.max}："${val}"`, {
+              expected: `${CIGS_LIMITS.min}..${CIGS_LIMITS.max} 整数或 _`,
+              actual: val,
+            });
+          } else {
+            patch.cigs = num;
+          }
+        }
+        break;
+      }
       case 'systemic': {
         const lower = val.toLowerCase();
         if (lower === '_') patch.systemic = '';
@@ -1499,7 +1523,32 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
         }
         break;
       }
+      case 'hba1c': {
+        if (val === '_') {
+          patch.hba1c = null;
+        } else if (!/^\d+(?:\.\d{1,2})?$/.test(val)) {
+          emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta hba1c 须为 ${HBA1C_LIMITS.min}..${HBA1C_LIMITS.max} 数值（最多两位小数）："${val}"`, {
+            expected: `${HBA1C_LIMITS.min}..${HBA1C_LIMITS.max} 数值或 _`,
+            actual: val,
+          });
+        } else {
+          const num = Number(val);
+          if (!Number.isFinite(num) || num < HBA1C_LIMITS.min || num > HBA1C_LIMITS.max) {
+            emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta hba1c 超出 ${HBA1C_LIMITS.min}..${HBA1C_LIMITS.max}："${val}"`, {
+              expected: `${HBA1C_LIMITS.min}..${HBA1C_LIMITS.max} 数值或 _`,
+              actual: val,
+            });
+          } else {
+            patch.hba1c = num;
+          }
+        }
+        break;
+      }
       case 'items': {
+        if (val === '_') {
+          patch.items = null;
+          break;
+        }
         const items: PerioItem[] = [];
         let ok = true;
         for (const rawItem of val.split(',')) {
@@ -1513,7 +1562,7 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
           const lower = itemTrim.toLowerCase();
           if (!VALID_PERIO_ITEM_SET.has(lower)) {
             emit(ctx, 'INVALID_META_VALUE', 'error', tok.line, valCol, `@meta items 含未知指标 "${itemTrim}"`, {
-              expected: 'pd,gm,bop,pi,mob,furc,ktw,sup',
+              expected: 'pd,gm,bop,pi,mob,furc,ktw,sup | _',
               actual: itemTrim,
             });
             ok = false;
@@ -1526,6 +1575,44 @@ function parseMetaStmt(ctx: ParserCtx, tokens: LexToken[]): MetaStmtNode {
       }
     }
   }
+
+  // Same-statement consistency checks between coarse and fine-grained keys.
+  if (
+    patch.cigs != null
+    && patch.smoking != null
+    && patch.smoking !== ''
+    && smokingTierFromCigs(patch.cigs) !== patch.smoking
+  ) {
+    emit(
+      ctx,
+      'META_CONFLICT',
+      'error',
+      head.line,
+      head.column,
+      `@meta smoking=${patch.smoking} 与 cigs=${patch.cigs}（对应 ${smokingTierFromCigs(patch.cigs)}）矛盾`,
+      {
+        expected: `smoking=${smokingTierFromCigs(patch.cigs)}`,
+        actual: `smoking=${patch.smoking} cigs=${patch.cigs}`,
+        fixSuggestion: `移除冗余 smoking 或将其改为 smoking=${smokingTierFromCigs(patch.cigs)}`,
+      },
+    );
+  }
+  if (patch.hba1c != null && patch.systemic === 'none') {
+    emit(
+      ctx,
+      'META_CONFLICT',
+      'error',
+      head.line,
+      head.column,
+      `@meta systemic=none 与 hba1c=${patch.hba1c} 矛盾`,
+      {
+        expected: 'systemic=present',
+        actual: `systemic=none hba1c=${patch.hba1c}`,
+        fixSuggestion: '将 systemic 改为 present 或清除 hba1c=_',
+      },
+    );
+  }
+
   return {
     kind: 'meta',
     patch,

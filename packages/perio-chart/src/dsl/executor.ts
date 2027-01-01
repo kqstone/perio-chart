@@ -23,6 +23,7 @@ import {
   NORMAL_DEFAULTS,
   PD_LIMITS,
   normalizeGmValue,
+  smokingTierFromCigs,
   type DslWriteMode,
   type PerioDslField,
   type PerioMetricField,
@@ -391,9 +392,16 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
   };
   const isSkipped = (fdi: number, field: PerioDslField): boolean => skipMap.get(fdi)?.has(field) ?? false;
 
+  const explicitMetaKeys = new Set<keyof ChartMeta>();
+  const metaStmtLine: Partial<Record<keyof ChartMeta, { line: number; column: number }>> = {};
+
   for (const stmt of ast.statements) {
     if (stmt.kind === 'meta') {
       Object.assign(resultMeta, stmt.patch);
+      for (const key of Object.keys(stmt.patch) as Array<keyof ChartMeta>) {
+        explicitMetaKeys.add(key);
+        metaStmtLine[key] = { line: stmt.line, column: stmt.column };
+      }
       continue;
     }
     if (stmt.kind === 'mode') {
@@ -465,6 +473,47 @@ export function applyPerioDsl(rawText: string, options: ApplyDslOptions = {}): A
         fixSuggestion: '点击「切换为允许覆盖」或去掉 @ovr',
       });
       blockedOps.push({ line: stmt.line, column: stmt.column, reason: 'MODE_CONFLICT', message: msg });
+    }
+  }
+
+  // Cross-statement @meta consistency & automatic folding (Decision 2B).
+  if (explicitMetaKeys.has('cigs') && resultMeta.cigs != null) {
+    const folded = smokingTierFromCigs(resultMeta.cigs);
+    if (explicitMetaKeys.has('smoking') && resultMeta.smoking && resultMeta.smoking !== folded) {
+      const pos = metaStmtLine.cigs ?? metaStmtLine.smoking ?? { line: 1, column: 1 };
+      emit(
+        'META_CONFLICT',
+        'error',
+        pos.line,
+        pos.column,
+        `@meta smoking=${resultMeta.smoking} 与 cigs=${resultMeta.cigs}（对应 ${folded}）矛盾`,
+        {
+          expected: `smoking=${folded}`,
+          actual: `smoking=${resultMeta.smoking} cigs=${resultMeta.cigs}`,
+          fixSuggestion: `移除冗余 smoking 或将其改为 smoking=${folded}`,
+        },
+      );
+    } else if (!explicitMetaKeys.has('smoking')) {
+      resultMeta.smoking = folded;
+    }
+  }
+  if (explicitMetaKeys.has('hba1c') && resultMeta.hba1c != null) {
+    if (explicitMetaKeys.has('systemic') && resultMeta.systemic === 'none') {
+      const pos = metaStmtLine.hba1c ?? metaStmtLine.systemic ?? { line: 1, column: 1 };
+      emit(
+        'META_CONFLICT',
+        'error',
+        pos.line,
+        pos.column,
+        `@meta systemic=none 与 hba1c=${resultMeta.hba1c} 矛盾`,
+        {
+          expected: 'systemic=present',
+          actual: `systemic=none hba1c=${resultMeta.hba1c}`,
+          fixSuggestion: '将 systemic 改为 present 或清除 hba1c=_',
+        },
+      );
+    } else if (!explicitMetaKeys.has('systemic')) {
+      resultMeta.systemic = 'present';
     }
   }
 

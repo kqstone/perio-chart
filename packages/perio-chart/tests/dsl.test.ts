@@ -561,3 +561,78 @@ describe('diagnostic completeness (line/column/expected/actual/fixSuggestion)', 
     expect(formatted).toContain('fix=');
   });
 });
+
+describe('@meta cigs, hba1c, and items=_ extensions (Decision 2B)', () => {
+  it('parses cigs and hba1c, auto-folds legacy smoking/systemic, and supports items=_', () => {
+    const r0 = applyPerioDsl('@perio 2\n@meta date=2026-12-30 cigs=0 systemic=none');
+    expect(r0.applied).toBe(true);
+    expect(r0.meta.cigs).toBe(0);
+    expect(r0.meta.smoking).toBe('none');
+    expect(r0.meta.systemic).toBe('none');
+
+    const r1 = applyPerioDsl('@perio 2\n@meta cigs=12 hba1c=6.8');
+    expect(r1.applied).toBe(true);
+    expect(r1.meta.cigs).toBe(12);
+    expect(r1.meta.smoking).toBe('light');
+    expect(r1.meta.hba1c).toBe(6.8);
+    expect(r1.meta.systemic).toBe('present');
+
+    const r2 = applyPerioDsl('@perio 2\n@meta cigs=20 hba1c=7.4');
+    expect(r2.applied).toBe(true);
+    expect(r2.meta.smoking).toBe('heavy');
+    expect(r2.meta.systemic).toBe('present');
+
+    const r3 = applyPerioDsl('@perio 2\n@meta items=_ cigs=_ hba1c=_', {
+      baseMeta: { cigs: 10, hba1c: 7.2, items: ['pd', 'gm'] },
+    });
+    expect(r3.applied).toBe(true);
+    expect(r3.meta.cigs).toBeNull();
+    expect(r3.meta.hba1c).toBeNull();
+    expect(r3.meta.items).toBeNull();
+
+    // Serialization round-trip preserves cigs=0 and decimal hba1c cleanly
+    const serialized = serializeChartToDsl(createDefaultChartData(), {
+      compact: true,
+      meta: { date: '2026-12-30', bl: 33.5, smoking: 'light', cigs: 8, systemic: 'present', hba1c: 6.5 },
+    });
+    expect(serialized).toContain('cigs=8');
+    expect(serialized).toContain('hba1c=6.5');
+    const reparsed = applyPerioDsl(serialized);
+    expect(reparsed.applied).toBe(true);
+    expect(reparsed.meta).toEqual({
+      date: '2026-12-30',
+      bl: 33.5,
+      smoking: 'light',
+      cigs: 8,
+      systemic: 'present',
+      hba1c: 6.5,
+    });
+  });
+
+  it('rejects out-of-range and conflicting cigs/hba1c without clamping', () => {
+    for (const bad of [
+      '@meta cigs=201',
+      '@meta cigs=-1',
+      '@meta cigs=10.5',
+      '@meta hba1c=2.9',
+      '@meta hba1c=20.1',
+      '@meta hba1c=7.123',
+    ]) {
+      const r = applyPerioDsl(bad);
+      expect(r.applied, bad).toBe(false);
+      expect(r.diagnostics.some((d) => d.code === 'INVALID_META_VALUE'), bad).toBe(true);
+    }
+
+    for (const conflict of [
+      '@meta smoking=light cigs=25',
+      '@meta smoking=none cigs=5',
+      '@meta systemic=none hba1c=6.5',
+      '@meta smoking=heavy\n@meta cigs=10',
+      '@meta systemic=none\n@meta hba1c=7.2',
+    ]) {
+      const r = applyPerioDsl(conflict);
+      expect(r.applied, conflict).toBe(false);
+      expect(r.diagnostics.some((d) => d.code === 'META_CONFLICT'), conflict).toBe(true);
+    }
+  });
+});

@@ -27,6 +27,11 @@
       "import": "./dist/dsl.js",
       "default": "./dist/dsl.js"
     },
+    "./package": {
+      "types": "./dist/package.d.ts",
+      "import": "./dist/package.js",
+      "default": "./dist/package.js"
+    },
     "./css": {
       "types": "./dist/css.d.ts",
       "style": "./dist/index.css",
