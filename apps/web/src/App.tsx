@@ -4465,18 +4465,21 @@ export default function App({
                                 size="small"
                                 disabled={effectiveReadOnly}
                                 value={effectivePraInputs.smoking}
-                                onChange={(smoking) =>
+                                onChange={(smoking) => {
+                                  const curCigs = praInputsRef.current.smokingCigsPerDay;
+                                  const clearCigs =
+                                    smoking === 'none'
+                                    || smoking === ''
+                                    || (curCigs != null && smokingTierFromCigs(curCigs) !== smoking);
                                   updatePraInputs(
                                     {
                                       ...praInputsRef.current,
                                       smoking,
-                                      ...(smoking === 'none' || smoking === ''
-                                        ? { smokingCigsPerDay: null }
-                                        : {}),
+                                      ...(clearCigs ? { smokingCigsPerDay: null } : {}),
                                     },
                                     'pra.smoking'
-                                  )
-                                }
+                                  );
+                                }}
                                 options={[
                                   { value: '', label: '未记录' },
                                   { value: 'none', label: SMOKING_LABELS.none },

@@ -48,6 +48,7 @@ from app.models import (
     SyncOwnerCounter,
     UserSetting,
 )
+from app.schemas import smoking_tier_from_cigs
 from app.sync_auth import SyncContext
 from app.sync_changelog import (
     append_changelog,
@@ -498,6 +499,28 @@ def _validate_chart_patch(patch: dict[str, Any], *, is_create: bool) -> dict[str
             if not math.isfinite(fv) or fv < 3.0 or fv > 20.0:
                 raise _RejectMutation("VALIDATION_ERROR", "hba1c 必须在 3.0-20.0 之间")
             out["hba1c"] = fv
+
+    if (
+        "smoking" in out
+        and "smoking_cigs_per_day" in out
+        and out["smoking"] not in (None, "")
+        and out["smoking_cigs_per_day"] is not None
+        and smoking_tier_from_cigs(out["smoking_cigs_per_day"]) != out["smoking"]
+    ):
+        raise _RejectMutation(
+            "VALIDATION_ERROR",
+            f"smoking={out['smoking']} 与 smoking_cigs_per_day={out['smoking_cigs_per_day']} 矛盾",
+        )
+    if (
+        "systemic" in out
+        and "hba1c" in out
+        and out["systemic"] == "none"
+        and out["hba1c"] is not None
+    ):
+        raise _RejectMutation(
+            "VALIDATION_ERROR",
+            f"systemic=none 与 hba1c={out['hba1c']} 矛盾",
+        )
 
     if "visible_items" in patch:
         v = patch["visible_items"]

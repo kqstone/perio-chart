@@ -130,7 +130,18 @@ async def test_pra_detail_cigs_hba1c_and_audit_dsl_patch(client, mail_codes):
     assert res.status_code == 200, res.text
     assert res.json()["renamed"] == 1
     p_audit = (await client.get(f"/api/patients/{pid}/audit", headers=headers)).json()["items"]
+    assert p_audit
     export_ev = next(e for e in p_audit if e["action"] == "patient.export")
     assert export_ev["metadata"]["export_format"] == "perio-pkg-v1"
     assert export_ev["metadata"]["pii_encrypted"] is True
     assert export_ev["metadata"]["package_sha256"] == fake_sha
+
+    # Changing smoking tier without sending smoking_cigs_per_day clears contradictory count
+    res = await client.put(
+        f"/api/charts/{c1['id']}",
+        json={"smoking": "light"},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["smoking"] == "light"
+    assert res.json()["smoking_cigs_per_day"] is None

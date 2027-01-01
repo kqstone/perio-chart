@@ -61,7 +61,9 @@ test('desktop store handles cigs/hba1c, audit dsl_patch, export.perio, and audit
       assert.equal(chart.hba1c, 6.4);
 
       assert.throws(() => store.chartsUpdate(chart.id, { smoking_cigs_per_day: 250 }));
+      assert.throws(() => store.chartsUpdate(chart.id, { smoking_cigs_per_day: true }));
       assert.throws(() => store.chartsUpdate(chart.id, { hba1c: 2.5 }));
+      assert.throws(() => store.chartsUpdate(chart.id, { hba1c: false }));
       assert.throws(() => store.chartsUpdate(chart.id, { smoking: 'none', smoking_cigs_per_day: 5 }));
       assert.throws(() => store.chartsUpdate(chart.id, { systemic: 'none', hba1c: 7.0 }));
 

@@ -29,6 +29,7 @@ from app.schemas import (
     DeletePayload,
     apply_inherited_tooth_types,
     preserve_optional_metric_fields,
+    smoking_tier_from_cigs,
 )
 from app.serializers import chart_detail
 from app.sync_changelog import (
@@ -184,7 +185,13 @@ async def update_chart(
         chart.bone_loss_percent = payload.bone_loss_percent
     if "smoking" in fields and payload.smoking is not None:
         chart.smoking = payload.smoking
-        if payload.smoking == "none" and "smoking_cigs_per_day" not in fields:
+        if "smoking_cigs_per_day" not in fields and (
+            payload.smoking in ("", "none")
+            or (
+                chart.smoking_cigs_per_day is not None
+                and smoking_tier_from_cigs(chart.smoking_cigs_per_day) != payload.smoking
+            )
+        ):
             chart.smoking_cigs_per_day = None
     elif (
         "smoking_cigs_per_day" in fields

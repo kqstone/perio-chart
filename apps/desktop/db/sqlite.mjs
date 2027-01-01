@@ -806,6 +806,8 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
     if ('smoking_cigs_per_day' in payload) {
       if (payload.smoking_cigs_per_day == null || payload.smoking_cigs_per_day === '') {
         smokingCigs = null;
+      } else if (typeof payload.smoking_cigs_per_day === 'boolean') {
+        throw new Error('每日吸烟支数须为 0–200 的整数');
       } else {
         const c = Number(payload.smoking_cigs_per_day);
         if (!Number.isInteger(c) || c < 0 || c > 200) {
@@ -832,6 +834,8 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
     if ('hba1c' in payload) {
       if (payload.hba1c == null || payload.hba1c === '') {
         hba1c = null;
+      } else if (typeof payload.hba1c === 'boolean') {
+        throw new Error('HbA1c 须在 3.0–20.0 之间');
       } else {
         const h = Number(payload.hba1c);
         if (!Number.isFinite(h) || h < 3.0 || h > 20.0) {
