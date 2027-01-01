@@ -3,6 +3,7 @@ import { LegalPage } from './Legal';
 import { FaqPage } from './Faq';
 import { PluginPage } from './Plugin';
 import { DslPage } from './Dsl';
+import { DocsPage } from './Docs';
 import { SiteHeader } from './components/SiteHeader';
 import { SiteFooter } from './components/SiteFooter';
 import { LightboxImage } from './components/LightboxImage';
@@ -67,17 +68,18 @@ function VideoCard({
   );
 }
 
-// Chapter starts match tutorial-full.mp4 (216.5s, 9 chapters, narration only, zero BGM)
+// Chapter starts match tutorial-full.mp4 (264.28s, 10 chapters, narration only, zero BGM)
 const TUTORIAL_CHAPTERS: Array<{ title: string; start: number }> = [
-  { title: '注册与新建患者', start: 19.5 },
-  { title: '键盘快录、游标与自定义顺序', start: 37.85 },
-  { title: '触摸键盘与八项指标勾选', start: 55.98 },
-  { title: 'PerioDSL 2.0 快速录表', start: 75.5 },
-  { title: '自动保存、撤销、合并检查与桌面同步', start: 92.99 },
-  { title: '当次统计、PRA 参考分层与双栏变化', start: 112.78 },
-  { title: 'A4 一页打印', start: 141.17 },
-  { title: '移动端二维码交换与扫码枪', start: 162.13 },
-  { title: '批量导入导出与自部署备份概览', start: 183.07 },
+  { title: '注册登录与新建检查表', start: 19.48 },
+  { title: '键盘快录与游标跟随高亮', start: 36.94 },
+  { title: '自定义录入顺序与走位', start: 61.5 },
+  { title: '触摸键盘与八项指标勾选', start: 81.74 },
+  { title: 'PerioDSL 2.0 快录与签名扩展', start: 104.2 },
+  { title: '自动保存、撤销、合并检查与同步', start: 126.58 },
+  { title: '当次统计、PRA 参考分层与双栏趋势', start: 151.14 },
+  { title: 'A4 一页打印 v4', start: 186.64 },
+  { title: '移动端二维码交换与扫码枪', start: 207.14 },
+  { title: '.perio 档案包、后台管理与开发文档', start: 229.67 },
 ];
 
 function formatTime(seconds: number): string {
@@ -125,7 +127,9 @@ function TutorialVideo() {
             });
             setActive(idx);
           }}
-        />
+        >
+          <track kind="captions" srcLang="zh-CN" label="中文字幕" src="/videos/tutorial-full.zh.vtt" default />
+        </video>
         {!playing && (
           <button
             type="button"
@@ -138,8 +142,8 @@ function TutorialVideo() {
         )}
       </div>
       <div className="vmeta">
-        <b>使用指导（完整版 · 9 章）</b>
-        <span>3 分 37 秒 · 约 4.2 MB · 纯中文旁白</span>
+        <b>使用指导（完整版 · 10 章）</b>
+        <span>4 分 24 秒 · 约 6.0 MB · 纯中文旁白 · 含字幕</span>
       </div>
       <div className="chapters" role="tablist" aria-label="使用指导视频章节">
         {TUTORIAL_CHAPTERS.map((ch, i) => (
@@ -204,6 +208,9 @@ export function App() {
   }
   if (/^\/dsl(\/en)?\/?$/.test(pathname)) {
     return <DslPage pathname={pathname} />;
+  }
+  if (/^\/docs(\/.*)?$/.test(pathname)) {
+    return <DocsPage pathname={pathname} />;
   }
 
   const clientPkg = downloads.client || downloads.desktop;
@@ -291,8 +298,8 @@ export function App() {
               poster="/videos/promo-poster.jpg"
               captions="/videos/promo.zh.vtt"
               title="PerioChart 2.0 宣传片"
-              meta="45 秒 · 约 4.6 MB · 含字幕"
-              note="Flow 氛围镜头与真实组件录屏混剪，含中文旁白、轻柔环境 BGM 与 WebVTT 字幕。"
+              meta="48 秒 · 约 4.3 MB · 含字幕"
+              note="动态青色毛玻璃氛围镜头与真实组件录屏（含实时游标跟随）混剪，配中文旁白、轻快明亮 120 BPM 原创 BGM 与 WebVTT 字幕。"
               dark
             />
           </div>
@@ -566,7 +573,10 @@ export function App() {
               <b>开发者接入：</b>
               <code>@kqstone/perio-chart@2.0.0</code>（MIT）· 内置确定性 <code>/dsl</code> 子路径与扩展规范
             </div>
-            <a href="/dsl">查看 PerioDSL 2.0 文档 →</a>
+            <div className="npm-bar-links">
+              <a href="/docs">查看开发文档 →</a>
+              <a href="/dsl">PerioDSL 2.0 速查 →</a>
+            </div>
           </div>
         </section>
 

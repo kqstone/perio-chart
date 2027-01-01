@@ -18,7 +18,7 @@
   A4 打印 v4、二维码交换与 PerioDSL 2.0（`preset normal` 为 PD 2,1,2、
   GM -2,-1,-2）等与根 README 一致；PRA 只写参考分层，不写成诊断；
   插件页公开文案只叫「插件」，不涉及具体场景，并带仅受控内网使用的严格警示。
-- 页面路由：`/` 首页、`/dsl` 与 `/dsl/en`（PerioDSL 2.0 语法与扩展机制文档页）、
+- 页面路由：`/` 首页、`/docs` 开发文档中心（`/docs/npm`、`/docs/dsl`、`/docs/extensions`、`/docs/plugin`、`/docs/sync`、`/docs/deploy`）、`/dsl` 与 `/dsl/en`（PerioDSL 2.0 语法与扩展机制文档页）、
   `/plugin` 插件页、`/faq`、`/terms` 与 `/privacy`（含 `/en` 英文版）。
 
 ## 开发与构建
@@ -35,16 +35,19 @@ pnpm --filter @kqstone/perio-chart-website run typecheck
 
 - 截图与教程视频素材在 `public/`，示例病例须为虚拟病例；
   换图时保持等比完整、不裁切关键信息。
-- 宣传片 `public/videos/promo.mp4`（45 秒，含 WebVTT 字幕
-  `public/videos/promo.zh.vtt`）由 `scripts/` 下合成脚本生成：
-  氛围镜头与真实组件录屏混剪，背景音乐为程序合成（无第三方
-  音频素材）；输出 H.264 yuv420p + AAC + faststart，保证手机
-  浏览器可播。换素材后重跑脚本即可同步更新视频与 poster。
-- 指导视频 `public/videos/tutorial-full.mp4`（9 章结构，3 分 37 秒 /
-  216.5 秒）由 `scripts/` 下合成脚本生成：中文旁白为
-  edge-tts 神经语音（zh-CN-XiaoxiaoNeural）合成、无背景音乐
-  （只留纯中文旁白）。脚本带音轨时长校验，旁白混音失败会直接
-  报错不产出。重跑后须把脚本输出的章节起始时间同步到 `src/App.tsx`。
+- 宣传片 `public/videos/promo.mp4`（48 秒，含 WebVTT 字幕
+  `public/videos/promo.zh.vtt`）由 `scripts/rebuild-videos.py` 与
+  `scripts/compose_bgm.py` 合成：动态毛玻璃青色光环镜头与真实组件录屏
+  （含实时 `CursorOutlineOverlay` 游标跟随高亮、PerioDSL 2.0 落表与
+  双栏趋势单牙点击）混剪，背景音乐为程序合成的 120 BPM 轻快明亮配乐
+  （旁白期间自动 ducking 压低，无第三方音频素材）；输出 H.264 High
+  yuv420p + AAC + faststart，保证手机浏览器可播。脚本预留 `--flow-dir`
+  参数，可将外部 Google Flow 片段一键替换进 S1/S5/S6。
+- 指导视频 `public/videos/tutorial-full.mp4`（10 章结构，4 分 24 秒 /
+  264.3 秒，含 `public/videos/tutorial-full.zh.vtt` 中文字幕）由
+  `scripts/rebuild-videos.py` 合成：中文旁白为 edge-tts 神经语音
+  （zh-CN-XiaoxiaoNeural）合成、无背景音乐（只留纯中文旁白）。
+  重跑后须把脚本输出的章节起始时间同步到 `src/App.tsx`。
 - 下载按钮依赖部署侧 `/api/downloads` 返回的安装包清单，
   本地纯前端开发时下载区可能为空，属正常。
 - 改功能文案前先对根 README 与实际行为核对，不把小修包装

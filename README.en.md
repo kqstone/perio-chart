@@ -14,6 +14,13 @@
   <a href="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml"><img src="https://github.com/kqstone/perio-chart/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
+<p align="center">
+  <a href="https://periochart.gingiva.top:18443"><strong>Live Demo</strong></a> ·
+  <a href="https://periochart.gingiva.top:18443/docs"><strong>Developer Docs</strong></a> ·
+  <a href="https://periochart.gingiva.top:18443/dsl/en">PerioDSL 2.0</a> ·
+  <a href="https://periochart.gingiva.top:18443/plugin">Browser Extension</a>
+</p>
+
 A periodontal charting tool. It records probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB) and furcation involvement (FURC) at six sites per tooth for the full dentition, plus optional keratinized tissue width (KTW, displayed as KMW for implants) and suppuration (SUP). It then works out per-exam statistics and a PRA reference stratification. Repeat exams appear in a dual-column trends view, and everything prints on one A4 page. The npm component package is at 2.0.0 (including the `/dsl` subpath with built-in PerioDSL 2.0).
 
 The repo ships in a few forms; pick the one that fits:
@@ -28,6 +35,22 @@ The repo ships in a few forms; pick the one that fits:
 ![Periodontal chart with six-site PD, GM and BOP recordings](apps/website/public/chart.png)
 
 *Screenshots show a fictional case.*
+
+## Promo video
+
+<p align="center">
+  <a href="https://periochart.gingiva.top:18443/#promo">
+    <img src="apps/website/public/videos/promo-poster.jpg" alt="PerioChart 2.0 promo video (48s, live cursor-follow entry, upbeat music and Chinese captions)" width="760" />
+  </a>
+</p>
+
+<p align="center">
+  ▶ <a href="https://periochart.gingiva.top:18443/#promo"><strong>Watch on the website (48s · captions &amp; upbeat BGM)</strong></a> ·
+  <a href="apps/website/public/videos/promo.mp4">Repo MP4 file</a> ·
+  <a href="https://periochart.gingiva.top:18443/#videos">10-chapter tutorial</a>
+</p>
+
+*GitHub Markdown does not inline-play repo-relative `.mp4` files — click the poster or links above to watch. All visuals show a fictional, de-identified case.*
 
 ## Features
 
@@ -156,7 +179,7 @@ Repository layout (monorepo):
 - [`packages/perio-chart`](packages/perio-chart/README.md) — the npm package
 - [`apps/web`](apps/web/README.md) — patient workbench frontend (shared by the desktop and Docker builds)
 - [`apps/api`](apps/api/README.md) — FastAPI backend (account-kit accounts + business API + Alembic migrations)
-- [`apps/website`](apps/website/README.md) — the website (Scheme B revamp, 45s promo video, 9-chapter tutorial, `/dsl` page; in Docker, `/` is the website and `/app/` is the workbench)
+- [`apps/website`](apps/website/README.md) — the website (Scheme B revamp, 48s promo video, 10-chapter tutorial, `/docs` developer documentation center, `/dsl` page; in Docker, `/` is the website and `/app/` is the workbench)
 - [`apps/desktop`](apps/desktop/README.md) — Electron desktop app; reuses the web build, has its own npm install and is not part of the pnpm workspace
 - [`apps/mobile`](apps/mobile/README.md) — Capacitor Android app
 - [`apps/windows-server`](apps/windows-server/README.md) — Windows all-in-one server (SQLite + WinSW service)

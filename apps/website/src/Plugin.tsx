@@ -121,7 +121,9 @@ export function PluginPage() {
           <div className="plugin-dev" id="plugin-dev">
             <div className="kicker">DEVELOPER DOCS</div>
             <h2>插件开发文档</h2>
-            <p className="lead">适配自有内网页面时看这里。示例均为占位符，请勿填入真实地址与真实个人数据。</p>
+            <p className="lead">
+              适配自有内网页面时看这里（完整综合版亦见 <a href="/docs/plugin" className="text-link">/docs/plugin</a>）。示例均为占位符，请勿填入真实地址与真实个人数据。
+            </p>
 
             <h3>1. 目录结构</h3>
             <pre>{`browser-extension/
