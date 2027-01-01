@@ -21,7 +21,7 @@
   <a href="https://periochart.gingiva.top:18443/plugin">Browser Extension</a>
 </p>
 
-A periodontal charting tool. It records probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB) and furcation involvement (FURC) at six sites per tooth for the full dentition, plus optional keratinized tissue width (KTW, displayed as KMW for implants) and suppuration (SUP). It then works out per-exam statistics and a PRA reference stratification. Repeat exams appear in a dual-column trends view, and everything prints on one A4 page. The npm component package is at 2.0.0 (including the `/dsl` subpath with built-in PerioDSL 2.0).
+A periodontal charting tool. It records probing depth (PD), gingival margin (GM), bleeding on probing (BOP), plaque index (PI), mobility (MOB) and furcation involvement (FURC) at six sites per tooth for the full dentition, plus optional keratinized tissue width (KTW, displayed as KMW for implants) and suppuration (SUP). It then works out per-exam statistics and a PRA reference stratification. Repeat exams appear in a dual-column trends view, and everything prints on one A4 page. The npm component package is at 2.1.0 (including the `/dsl` and `/package` subpaths with built-in PerioDSL 2.0).
 
 The repo ships in a few forms; pick the one that fits:
 

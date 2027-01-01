@@ -132,7 +132,7 @@ const FAQS: Array<{ q: string; a: ReactNode }> = [
     a: (
       <>
         可以。检查表组件已发布为 npm 包 <code>@kqstone/perio-chart</code>（MIT，当前{' '}
-        <code>v2.0.0</code>），并导出确定性 <code>@kqstone/perio-chart/dsl</code> 子路径。宿主系统负责账号、鉴权与数据持久化，组件本身不带账号体系；八项录入指标、录入顺序、游标高亮、舌侧倒置、隐藏牙位图与 PD 颜色分级均有可选接口。用法见仓库 README 与{' '}
+        <code>v2.1.0</code>），并导出确定性 <code>@kqstone/perio-chart/dsl</code> 子路径。宿主系统负责账号、鉴权与数据持久化，组件本身不带账号体系；八项录入指标、录入顺序、游标高亮、舌侧倒置、隐藏牙位图与 PD 颜色分级均有可选接口。用法见仓库 README 与{' '}
         <a href="/dsl">/dsl</a>。
       </>
     ),
