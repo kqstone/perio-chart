@@ -532,6 +532,27 @@ describe('unified DSL extension interface v1 (core zero-extension contract)', ()
     expect(noopRes.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     expect(noopRes.patches).toEqual([]);
   });
+
+  it('routes @ext.<alias>.<verb> to the extension and rejects ambiguous aliases', () => {
+    const aliasExt: DslExtension = {
+      manifest: makeMockManifest('demo-long-id', { capabilities: ['custom_statement'], alias: 'demo' }),
+      parseStatement: ({ verb }) => (verb === 'mark' ? { handled: true, payload: {} } : { handled: false }),
+      expandStatement: () => ({ generatedDsl: '@ovr 16 mob=1', summaryLines: ['alias ok'] }),
+    };
+    const res = applyPerioDsl('@ext.demo.mark', { extensions: [aliasExt] });
+    expect(res.applied).toBe(true);
+    expect(res.chartData['16'].mobility).toBe(1);
+    expect(res.extensionProvenance[0].extensionId).toBe('demo-long-id');
+
+    const clash: DslExtension = {
+      manifest: makeMockManifest('demo-other', { capabilities: ['custom_statement'], alias: 'demo' }),
+      parseStatement: () => ({ handled: true, payload: {} }),
+      expandStatement: () => ({ generatedDsl: '', summaryLines: [] }),
+    };
+    const clashRes = applyPerioDsl('@ext.demo.mark', { extensions: [aliasExt, clash] });
+    expect(clashRes.applied).toBe(false);
+    expect(clashRes.diagnostics.some((d) => d.code === 'EXTENSION_INCOMPATIBLE')).toBe(true);
+  });
 });
 
 describe('diagnostic completeness (line/column/expected/actual/fixSuggestion)', () => {

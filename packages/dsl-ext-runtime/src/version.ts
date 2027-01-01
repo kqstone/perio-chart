@@ -177,6 +177,11 @@ export function validateManifest(
       throw new Error('INVALID_MANIFEST: cheatSheet.en exceeds 600 chars');
     }
   }
+  if (m.alias !== undefined) {
+    if (typeof m.alias !== 'string' || !/^[a-z][a-z0-9-]{2,23}$/.test(m.alias)) {
+      throw new Error('INVALID_MANIFEST: alias must match /^[a-z][a-z0-9-]{2,23}$/');
+    }
+  }
   if (!m.files || typeof m.files !== 'object' || Array.isArray(m.files)) {
     throw new Error('INVALID_MANIFEST: files map is required');
   }

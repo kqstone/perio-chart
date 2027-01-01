@@ -133,6 +133,8 @@ export interface DslExtensionManifest {
   readonly promptHints?: { readonly zh: string; readonly en?: string };
   /** Optional short human cheat sheet shown in host DSL entry UI (<= 600 chars). */
   readonly cheatSheet?: { readonly zh: string; readonly en?: string };
+  /** Optional short alias for @ext.<alias>.<verb> statements (unique among enabled). */
+  readonly alias?: string;
   /** Relative path -> SHA-256 hex for every file in the package (excluding manifest/sig). */
   readonly files: Readonly<Record<string, string>>;
 }
