@@ -150,7 +150,7 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
       for (const item of eligible) {
         if (!item.consented) continue;
         try {
-          nextLoaded.push(await loadVerifiedHostExtension(item.extension_id));
+          nextLoaded.push(await loadVerifiedHostExtension(item.extension_id, {}, item.version, item.package_sha256));
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
           nextErrors.push({
