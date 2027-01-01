@@ -72,7 +72,7 @@ describe('perio-dsl-rules (.pdslx + wasm-v1)', () => {
   it('loads offline from verified .pdslx with zero imports, <= 1 MiB memory, and promptHints', () => {
     const { verified, extension, wasmBytes } = loadExtensionFromDir(EXT_DIR, 'test-rules-key');
     expect(verified.manifest.id).toBe('perio-dsl-rules');
-    expect(verified.manifest.version).toBe('1.0.0');
+    expect(verified.manifest.version).toBe('1.0.1');
     expect(verified.manifest.runtime).toBe('wasm-v1');
     expect(verified.manifest.clinicalDataImpact).toBe('derived');
     expect(verified.manifest.riskLevel).toBe('medium');

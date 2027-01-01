@@ -165,6 +165,18 @@ export function validateManifest(
       throw new Error('INVALID_MANIFEST: promptHints.en exceeds 2000 chars');
     }
   }
+  if (m.cheatSheet !== undefined) {
+    if (!m.cheatSheet || typeof m.cheatSheet !== 'object') {
+      throw new Error('INVALID_MANIFEST: cheatSheet must be an object');
+    }
+    const cs = m.cheatSheet as { zh?: unknown; en?: unknown };
+    if (typeof cs.zh === 'string' && cs.zh.length > 600) {
+      throw new Error('INVALID_MANIFEST: cheatSheet.zh exceeds 600 chars');
+    }
+    if (typeof cs.en === 'string' && cs.en.length > 600) {
+      throw new Error('INVALID_MANIFEST: cheatSheet.en exceeds 600 chars');
+    }
+  }
   if (!m.files || typeof m.files !== 'object' || Array.isArray(m.files)) {
     throw new Error('INVALID_MANIFEST: files map is required');
   }
