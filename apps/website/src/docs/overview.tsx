@@ -6,7 +6,7 @@ const DOC_CARDS: Array<{ href: string; icon: string; title: string; desc: string
     href: '/docs/npm',
     icon: '📦',
     title: 'npm 组件包与档案包',
-    desc: '@kqstone/perio-chart@2.0.0：React 组件、i18n、破坏性变更与 .perio 档案包子路径。',
+    desc: '@kqstone/perio-chart@2.1.0：React 组件、i18n、破坏性变更与 .perio 档案包子路径。',
     tag: 'SDK',
   },
   {
@@ -88,7 +88,7 @@ export function OverviewDoc() {
           [
             <code>packages/perio-chart</code>,
             'npm 包本体：React 检查表组件、/dsl 核心、/package 档案编解码与样式',
-            'v2.0.0 · MIT · 零网络请求',
+            'v2.1.0 · MIT · 零网络请求',
           ],
           [
             <code>packages/dsl-ext-runtime</code>,

@@ -19,7 +19,7 @@ export function NpmDoc() {
       <div className="kicker left">NPM PACKAGE · @KQSTONE/PERIO-CHART</div>
       <h1>@kqstone/perio-chart 与 .perio 档案包</h1>
       <p className="docs-lead">
-        纯前端牙周检查表 React 组件包（当前 <code>v2.0.0</code>，MIT）。不联网、无账号体系、数据存储由宿主决定；
+        纯前端牙周检查表 React 组件包（当前 <code>v2.1.0</code>，MIT）。不联网、无账号体系、数据存储由宿主决定；
         并提供 <code>/dsl</code>（PerioDSL 2.0 核心）、<code>/package</code>（<code>.perio</code> 档案包）和{' '}
         <code>/css</code> 子路径导出。
       </p>
