@@ -46,6 +46,10 @@ services:
       # Admin database backups (create before first up). Only this
       # mounted directory is selectable in the admin console.
       - ${BACKUPS_DIR:-./backups}:/app/backups
+      # Installed DSL extension packages + registry cache. Must persist
+      # across api container recreates, otherwise DB records remain but
+      # package files vanish and downloads 404. Create before first up.
+      - ${DSL_EXTENSIONS_DIR:-./dsl-extensions}:/app/dsl-extensions
 
   web:
     image: ghcr.io/kqstone/perio-chart-web:latest
