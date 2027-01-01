@@ -36,21 +36,13 @@
 
 *截图为虚拟病例，下同。*
 
-## 宣传视频
+## 视频
 
 <p align="center">
   <a href="https://periochart.gingiva.top:18443/#promo">
-    <img src="apps/website/public/videos/promo-poster.jpg" alt="PerioChart 2.0 宣传片（48 秒，含实时游标跟随、轻快配乐与中文字幕）" width="760" />
+    <img src="apps/website/public/videos/promo-poster.jpg" width="760" />
   </a>
 </p>
-
-<p align="center">
-  ▶ <a href="https://periochart.gingiva.top:18443/#promo"><strong>在官网观看宣传片（48 秒 · 含字幕与轻快配乐）</strong></a> ·
-  <a href="apps/website/public/videos/promo.mp4">仓库 MP4 文件</a> ·
-  <a href="https://periochart.gingiva.top:18443/#videos">10 章使用指导视频</a>
-</p>
-
-*GitHub Markdown 不支持直接内联播放仓库相对路径 `.mp4`，点击封面或上方链接即可播放；视频画面均为虚拟脱敏示例。*
 
 ## 功能
 
