@@ -260,7 +260,7 @@ describe('perio-dsl-random v1.1.0 (deltas, GM->KTW linkage, BOP%/PI%)', () => {
 
     // Negative PD/GM delta clamps at lower bounds (0, -19) and MOB at 0
     const negRes = applyPerioDsl(
-      '@ext.perio-dsl-random.delta 11,13,18 pd=-3..-2~s gm=-3..-2~s mob=-2..-1~s',
+      '@ext.random.delta 11,13,18 pd=-3..-2~s gm=-3..-2~s mob=-2..-1~s',
       { baseChart: base, extensions: [extension], seed: 10 },
     );
     expect(negRes.applied).toBe(true);

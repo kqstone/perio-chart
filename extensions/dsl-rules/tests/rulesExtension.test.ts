@@ -105,7 +105,7 @@ describe('perio-dsl-rules (.pdslx + wasm-v1)', () => {
     base['11'].bleeding_buccal = null;
 
     // Limit to 16,11; only buccal side on 16 triggers (>4), so lingual stays null
-    const res = applyPerioDsl('@ext.perio-dsl-rules.apply 16,11 pd>4 => bop+', {
+    const res = applyPerioDsl('@ext.rules 16,11 pd>4 => bop+', {
       baseChart: base,
       extensions: [extension],
     });
