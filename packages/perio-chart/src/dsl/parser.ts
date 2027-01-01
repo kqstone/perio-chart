@@ -833,7 +833,22 @@ function parseExtNamespaceStmt(
 ): DslExtStatementNode | null {
   const head = tokens[0];
   const rawArgs = tokens.slice(1).map((t) => t.text).join(' ');
-  const ext = ctx.extensions.find((item) => item.manifest.id === extId);
+  const matches = ctx.extensions.filter(
+    (item) => item.manifest.id === extId || item.manifest.alias === extId,
+  );
+  const ext = matches.length === 1 ? matches[0] : undefined;
+  if (matches.length > 1) {
+    emit(
+      ctx,
+      'EXTENSION_INCOMPATIBLE',
+      'error',
+      head.line,
+      head.column,
+      `扩展别名 "${extId}" 与多个已启用扩展冲突，请改用完整扩展 id`,
+      { endColumn: head.endColumn, extensionId: extId, actual: head.text },
+    );
+    return null;
+  }
   if (!ext) {
     emit(
       ctx,
@@ -876,7 +891,7 @@ function parseExtNamespaceStmt(
       emitDiagnostic: (d) =>
         ctx.diagnostics.push({
           ...d,
-          extensionId: d.extensionId ?? extId,
+          extensionId: d.extensionId ?? ext.manifest.id,
         }),
     });
     if (!res?.handled) {
@@ -898,7 +913,7 @@ function parseExtNamespaceStmt(
     if (res.payload === null) return null;
     return {
       kind: 'ext_statement',
-      extensionId: extId,
+      extensionId: ext.manifest.id,
       verb,
       rawArgs,
       payload: res.payload,

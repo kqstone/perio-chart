@@ -537,6 +537,43 @@ export const DslEntryModal: React.FC<DslEntryModalProps> = ({
                 </div>
               ),
             },
+            ...availableExts
+              .filter((ext) => ext.consented)
+              .map((ext) => {
+                const sheet =
+                  ext.manifest?.cheatSheet?.zh
+                  || ext.manifest?.promptHints?.zh
+                  || '';
+                const loaded = loadedExts.some((l) => l.manifest.id === ext.extension_id);
+                return {
+                  key: `cheatsheet-${ext.extension_id}`,
+                  label: `扩展速查：${ext.manifest?.name?.zh ?? ext.extension_id} v${ext.version}${sessionPaused ? '（本次已暂停）' : loaded ? '' : '（未加载）'}`,
+                  children: sheet ? (
+                    <div style={{ fontFamily: 'monospace', fontSize: 12, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                      {sheet.split('\n').map((line, i) =>
+                        line.startsWith('示例：') ? (
+                          <div key={i}>
+                            示例：
+                            <Button
+                              type="link"
+                              size="small"
+                              style={{ fontFamily: 'monospace', fontSize: 12, padding: 0, height: 'auto' }}
+                              onClick={() => setDslText(line.slice(3).trim())}
+                            >
+                              {line.slice(3).trim()}
+                            </Button>
+                            （点击填入，不自动执行）
+                          </div>
+                        ) : (
+                          <div key={i}>{line}</div>
+                        ),
+                      )}
+                    </div>
+                  ) : (
+                    <Text type="secondary" style={{ fontSize: 12 }}>该扩展未提供速查说明。</Text>
+                  ),
+                };
+              }),
           ]}
         />
         <DslExtensionConsentModal

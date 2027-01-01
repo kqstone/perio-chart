@@ -61,7 +61,7 @@ describe('perio-dsl-random (.pdslx + wasm-v1)', () => {
   it('loads offline from verified .pdslx with zero imports and <= 1 MiB memory', () => {
     const { verified, extension, wasmBytes } = loadRandomExtensionFromPdslx();
     expect(verified.manifest.id).toBe('perio-dsl-random');
-    expect(verified.manifest.version).toBe('1.1.0');
+    expect(verified.manifest.version).toBe('1.1.1');
     expect(verified.manifest.runtime).toBe('wasm-v1');
     expect(verified.manifest.clinicalDataImpact).toBe('synthetic');
     expect(verified.manifest.deterministicSeedable).toBe(true);

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "perio-dsl-rules",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "extApiVersion": 1,
   "coreVersionRange": ">=2.0.0 <3.0.0",
   "name": {
@@ -28,7 +28,11 @@
   },
   "deterministicSeedable": false,
   "promptHints": {
-    "zh": "语法：@ext.perio-dsl-rules.apply [<牙位>] [<位点>] <条件> => <动作>[ <动作>...] [; <下一条规则>]（也可用 .rule 或省略动词）。条件支持比较符 > >= < <= = !=（pd/gm/cal/mob/ktw/furc）及布尔态（pi+/pi-/bop+/bop-/sup+/sup-）；CAL=PD+GM，任一为空则不触发。动作支持 bop+/bop-、sup+/sup-、pi+/pi-、mob=0..3、furc[.b|.l|.ml|.dl]=0..4、pd=0..19、gm=-19..19、ktw=0..15。PI 4位点→BOP映射：M→MB+ML、B→BC、D→DB+DL、L→LC（与核心 where 口径一致）；furc 仅作用于多根磨牙（跳过单根牙、种植体、缺失牙）；规则按顺序执行，后条覆盖前条同字段；规则显式标 BOP/SUP 时会初始化对应侧。示例：@ext.perio-dsl-rules.apply pd>4 => bop+; pi+ => bop+; cal>=5 => mob=2; cal>=6 => furc=2",
+    "zh": "语法：@ext.rules [<牙位>] [<位点>] <条件> => <动作>[ <动作>...] [; <下一条规则>]（也可用 .rule 或省略动词）。条件支持比较符 > >= < <= = !=（pd/gm/cal/mob/ktw/furc）及布尔态（pi+/pi-/bop+/bop-/sup+/sup-）；CAL=PD+GM，任一为空则不触发。动作支持 bop+/bop-、sup+/sup-、pi+/pi-、mob=0..3、furc[.b|.l|.ml|.dl]=0..4、pd=0..19、gm=-19..19、ktw=0..15。PI 4位点→BOP映射：M→MB+ML、B→BC、D→DB+DL、L→LC（与核心 where 口径一致）；furc 仅作用于多根磨牙（跳过单根牙、种植体、缺失牙）；规则按顺序执行，后条覆盖前条同字段；规则显式标 BOP/SUP 时会初始化对应侧。示例：@ext.rules pd>4 => bop+; pi+ => bop+; cal>=5 => mob=2; cal>=6 => furc=2",
     "en": "Syntax: @ext.perio-dsl-rules.apply [<teeth>] [<site>] <cond> => <action>[ <action>...] [; <next rule>] (also .rule or bare @ext.perio-dsl-rules). Numeric conditions support > >= < <= = != on pd/gm/cal/mob/ktw/furc; boolean conditions support pi+/pi-/bop+/bop-/sup+/sup-. CAL=PD+GM (null skips). Actions: bop+/bop-, sup+/sup-, pi+/pi-, mob=0..3, furc[.b|.l|.ml|.dl]=0..4, pd=0..19, gm=-19..19, ktw=0..15. PI 4-site->BOP mapping: M->MB+ML, B->BC, D->DB+DL, L->LC (aligned with core where semantics). FURC applies only to multi-rooted non-implant molars. Rules execute sequentially; later rules override earlier ones on the same field. Explicit BOP/SUP rule actions initialize the triggered side if unexamined. Example: @ext.perio-dsl-rules.apply pd>4 => bop+; pi+ => bop+; cal>=5 => mob=2; cal>=6 => furc=2"
-  }
+  },
+  "cheatSheet": {
+    "zh": "规则：@ext.rules [牙位] 条件 => 动作（多条用 ; 分隔，后条覆盖）\n条件：pd/gm/cal/mob/ktw/furc 比较符 > >= < <= = !=，或 pi+/bop+/sup+ 等布尔态；CAL=PD+GM，空不触发\n动作：bop±/sup±/pi±/mob=/furc=/pd=/gm=/ktw=\n示例：@ext.rules pd.prox>4 => bop+ ; cal>=5 => furc=2"
+  },
+  "alias": "rules"
 }
