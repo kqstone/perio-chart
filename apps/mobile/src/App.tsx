@@ -12,6 +12,7 @@ import {
   PerioChartBoard,
   createDefaultChartData,
   type ChartData,
+  type ChartDisplayMode,
   type ToothData,
   type ToothFieldValue,
 } from '@kqstone/perio-chart';
@@ -27,8 +28,10 @@ import { generateAndApplyEntry } from './llm/applyVoiceEntry';
 import { clearPreviousRound } from './llm/entryContext';
 import { normalizeVoiceText } from './llm/voiceNormalize';
 import {
+  loadChartDisplayMode,
   loadLlmConfig,
   loadStoredChart,
+  saveChartDisplayMode,
   saveLlmConfig,
   saveStoredChart,
   type LlmConfig,
@@ -71,6 +74,9 @@ function MobileWorkspace() {
   const [chartData, setChartData] = useState<ChartData>(() => loadStoredChart());
   const [undoSnapshot, setUndoSnapshot] = useState<ChartData | null>(null);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() => loadLlmConfig());
+  const [chartDisplayMode, setChartDisplayMode] = useState<ChartDisplayMode>(() =>
+    loadChartDisplayMode(),
+  );
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInitialText, setAiInitialText] = useState('');
@@ -154,6 +160,11 @@ function MobileWorkspace() {
   const handleSaveConfig = useCallback((next: LlmConfig) => {
     setLlmConfig(next);
     saveLlmConfig(next);
+  }, []);
+
+  const handleChartDisplayModeChange = useCallback((next: ChartDisplayMode) => {
+    setChartDisplayMode(next);
+    saveChartDisplayMode(next);
   }, []);
 
   const handleToothChange = useCallback(
@@ -431,7 +442,12 @@ function MobileWorkspace() {
       </button>
 
       <ZoomableBoard>
-        <PerioChartBoard chartData={chartData} hideRowLabels onToothChange={handleToothChange} />
+        <PerioChartBoard
+          chartData={chartData}
+          hideRowLabels
+          chartDisplayMode={chartDisplayMode}
+          onToothChange={handleToothChange}
+        />
       </ZoomableBoard>
 
       {voicePhase !== 'idle' && (
@@ -545,6 +561,8 @@ function MobileWorkspace() {
         onClose={() => setSettingsOpen(false)}
         config={llmConfig}
         onSaveConfig={handleSaveConfig}
+        chartDisplayMode={chartDisplayMode}
+        onChartDisplayModeChange={handleChartDisplayModeChange}
         asrStatus={asrStatus}
         onRefreshAsrStatus={refreshAsrStatus}
         onExtensionsChanged={refreshExtensions}

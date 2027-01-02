@@ -1,6 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, memo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, memo, useRef, useState } from 'react';
 import { Popover } from 'antd';
 import { ToothSvg } from './ToothSvg';
+import {
+  ToothTypePickerContext,
+  applyToothTypeChange,
+  type ActiveTypePicker,
+  type ToothTypePickerContextValue,
+} from './toothTypePickerContext';
 import {
   isMolar, isRightSideTooth, isUpperMolar, siteDisplayOrder,
   normalizeBoolTriple,
@@ -738,24 +744,6 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
   );
 });
 
-interface ActiveTypePicker {
-  fdi: number;
-  current: ToothType;
-  onChange: (t: ToothType) => void;
-  anchorEl: HTMLElement;
-  rect: { left: number; top: number; width: number; height: number };
-}
-
-interface ToothTypePickerContextValue {
-  hasHost: boolean;
-  toggle: (next: Omit<ActiveTypePicker, 'rect'>) => void;
-}
-
-const ToothTypePickerContext = createContext<ToothTypePickerContextValue>({
-  hasHost: false,
-  toggle: () => undefined,
-});
-
 const ToothTypePickerContent: React.FC<{
   fdi: number;
   current: ToothType;
@@ -1036,20 +1024,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
 
   const handleToothType = useCallback(
     (t: ToothType) => {
-      onChange(fdi, 'tooth_type', t);
-      if (t === 'missing') {
-        // Missing tooth clears KTW, BOP, SUP, and PI (alongside UI disabling).
-        onChange(fdi, 'keratinized_tissue_width', null);
-        onChange(fdi, 'bleeding_buccal', null);
-        onChange(fdi, 'bleeding_lingual', null);
-        onChange(fdi, 'suppuration_buccal', null);
-        onChange(fdi, 'suppuration_lingual', null);
-        onChange(fdi, 'plaque', [null, null, null, null]);
-      } else if (t === 'implant') {
-        // Implants have no furcation: clear FURC only; preserve KTW (KMW), BOP, SUP, and PI.
-        onChange(fdi, 'furcation_buccal', null);
-        onChange(fdi, 'furcation_lingual', null);
-      }
+      applyToothTypeChange(fdi, t, onChange);
     },
     [fdi, onChange],
   );

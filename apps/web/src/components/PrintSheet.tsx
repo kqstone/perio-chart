@@ -1,5 +1,5 @@
 import React from 'react';
-import { PerioChartBoard, normalizeVisibleItems, type ChartData, type PerioItem } from '@kqstone/perio-chart';
+import { PerioChartBoard, normalizeVisibleItems, type ChartData, type ChartDisplayMode, type PerioItem } from '@kqstone/perio-chart';
 import { genderLabel } from '../api';
 import { RISK_LABELS, type ExamStats, type PraResult } from '../pra';
 import { PraRadar } from './PraPanel';
@@ -27,15 +27,17 @@ export const PrintSheet: React.FC<{
   pageTotal?: number;
   /** Print follows the inverted-lingual preference (never the hide one). */
   invertLingual?: boolean;
+  /** Print follows the display mode preference (classic or anatomic). */
+  chartDisplayMode?: ChartDisplayMode;
   /** Entry items shown for this chart; print hides the rest too. */
   visibleItems?: readonly PerioItem[] | null;
   /** Source exam dates when printing a derived merged chart. */
   mergedSources?: readonly string[];
-}> = React.memo(({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, visibleItems, mergedSources }) => {
+}> = React.memo(({ patientName, gender, birthDate, chartDate, chartData, stats, pra, pageIndex, pageTotal, invertLingual = false, chartDisplayMode = 'classic', visibleItems, mergedSources }) => {
   const effective = normalizeVisibleItems(visibleItems);
   const hasExtraItems = effective.includes('ktw') || effective.includes('sup');
   return (
-  <div className={`print-sheet${hasExtraItems ? ' has-extra-items' : ''}`} aria-hidden="true">
+  <div className={`print-sheet${hasExtraItems ? ' has-extra-items' : ''}${chartDisplayMode === 'anatomic' ? ' is-anatomic' : ''}`} aria-hidden="true">
     <div className="print-sheet-title">牙周检查表</div>
     <div className="print-sheet-patient">
       <span>姓名：{patientName.trim() || '未知'}</span>
@@ -51,7 +53,7 @@ export const PrintSheet: React.FC<{
       ) : null}
     </div>
     <div className="print-sheet-board">
-      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} visibleItems={visibleItems} onToothChange={NOOP_TOOTH_CHANGE} />
+      <PerioChartBoard chartData={chartData} showCalRow invertLingual={invertLingual} chartDisplayMode={chartDisplayMode} visibleItems={visibleItems} onToothChange={NOOP_TOOTH_CHANGE} />
     </div>
     <div className="print-sheet-summary">
       <div className="print-sheet-stats">

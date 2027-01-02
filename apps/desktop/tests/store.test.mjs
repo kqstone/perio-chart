@@ -303,6 +303,7 @@ test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelis
   assert.equal(handlers['perio:syncGetSetting']({}, 'display_preferences'), null);
 
   const saved = handlers['perio:syncSetSetting']({}, 'display_preferences', {
+    chartDisplayMode: 'anatomic',
     invertLingual: true,
     hideToothChart: 0,
     hideEntryItemsPanel: 1,
@@ -311,6 +312,7 @@ test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelis
   });
   assert.equal(notifyCount, 1);
   assert.deepEqual(saved.value, {
+    chartDisplayMode: 'anatomic',
     invertLingual: true,
     hideToothChart: false,
     hideEntryItemsPanel: true,
@@ -318,11 +320,19 @@ test('ipc syncGetSetting and syncSetSetting enforce display_preferences whitelis
   });
   const loaded = handlers['perio:syncGetSetting']({}, 'display_preferences');
   assert.deepEqual(loaded.value, {
+    chartDisplayMode: 'anatomic',
     invertLingual: true,
     hideToothChart: false,
     hideEntryItemsPanel: true,
     defaultEntryItems: ['pd', 'ktw', 'sup'],
   });
+
+  // Invalid or omitted chartDisplayMode defaults safely to classic
+  const fallbackSaved = handlers['perio:syncSetSetting']({}, 'display_preferences', {
+    chartDisplayMode: 'invalid',
+    invertLingual: false,
+  });
+  assert.equal(fallbackSaved.value.chartDisplayMode, 'classic');
 });
 
 test('chartsCreate inherit_tooth_types overlays only valid tooth_type from latest chart', (t) => {

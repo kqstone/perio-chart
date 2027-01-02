@@ -169,6 +169,7 @@ describe('desktopSyncHelpers', () => {
     expect(normalizeDisplayPreferences({ unrelated: true })).toBeNull();
     const prefs = normalizeDisplayPreferences({ invertLingual: true, hideToothChart: false });
     expect(prefs).toEqual({
+      chartDisplayMode: 'classic',
       invertLingual: true,
       hideToothChart: false,
       hideEntryItemsPanel: false,
@@ -177,6 +178,7 @@ describe('desktopSyncHelpers', () => {
     });
     expect(
       preferencesEqual(prefs!, {
+        chartDisplayMode: 'classic',
         invertLingual: true,
         hideToothChart: false,
         hideEntryItemsPanel: false,
@@ -186,6 +188,23 @@ describe('desktopSyncHelpers', () => {
     ).toBe(true);
     expect(
       preferencesEqual(prefs!, {
+        chartDisplayMode: 'anatomic',
+        invertLingual: true,
+        hideToothChart: false,
+        hideEntryItemsPanel: false,
+        defaultEntryItems: ['pd', 'gm', 'bop', 'pi', 'mob', 'furc'],
+        entryOrder: DEFAULT_PREFERENCES.entryOrder,
+      })
+    ).toBe(false);
+    expect(
+      normalizeDisplayPreferences({ chartDisplayMode: 'anatomic' })
+    ).toMatchObject({
+      chartDisplayMode: 'anatomic',
+      invertLingual: false,
+    });
+    expect(
+      preferencesEqual(prefs!, {
+        chartDisplayMode: 'classic',
         invertLingual: true,
         hideToothChart: false,
         hideEntryItemsPanel: false,
@@ -195,6 +214,7 @@ describe('desktopSyncHelpers', () => {
     ).toBe(false);
     expect(
       preferencesEqual(prefs!, {
+        chartDisplayMode: 'classic',
         invertLingual: false,
         hideToothChart: false,
         hideEntryItemsPanel: false,
