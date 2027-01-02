@@ -548,6 +548,10 @@ body { margin: 0; background: #f8fafc; }
   gap: 16px;
   align-items: stretch;
 }
+.chart-layout.is-hidden,
+.chart-layout[hidden] {
+  display: none;
+}
 .date-list {
   flex: 0 0 auto;
   width: max-content;

@@ -12,6 +12,7 @@ import {
 import type { ChartData, ChartDisplayMode, ToothData, ToothFieldValue } from './types';
 import { CHART_TYPE_LABEL } from './templates/templateTypes';
 import { formatShortDateTime } from './dateFormat';
+import { evaluateWorkspaceDirtyEmit, type WorkspaceDirtyGuardState } from './workspaceDirtyGuard';
 import type { PerioItem } from './visibleItems';
 import type { EntryOrderConfig } from './entrySequence';
 import type { CursorTarget, PerioCursorPosition } from './cursorHighlight';
@@ -250,7 +251,14 @@ export const PerioChartWorkspace: React.FC<{
     setIsDirty(true);
   }, []);
 
+  const dirtyGuardRef = useRef<WorkspaceDirtyGuardState<ChartData>>({
+    initial: null,
+    hasEmitted: false,
+  });
   useEffect(() => {
+    if (!evaluateWorkspaceDirtyEmit(dirtyGuardRef.current, isDirty, chartData)) {
+      return;
+    }
     onDirtyChange?.(isDirty, chartData);
   }, [chartData, isDirty, onDirtyChange]);
 
