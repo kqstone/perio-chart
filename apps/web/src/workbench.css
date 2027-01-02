@@ -1581,7 +1581,12 @@ body { margin: 0; background: #f8fafc; }
   .float-actions,
   .float-actions-top,
   .float-card,
-  .wb-right-dock { display: none !important; }
+  .wb-right-dock,
+  .wb-insights-dock,
+  .wb-insights-drawer,
+  .save-status-badge,
+  .pra-entry-popover,
+  .pra-entry-drawer { display: none !important; }
 }
 
 /* Stats rings/trends/history (指标变化). */
@@ -2798,3 +2803,458 @@ body { margin: 0; background: #f8fafc; }
  .mc-exam.is-sel{box-shadow:inset 0 -3px 0 #0d9488}
 }
 @media(max-width:640px){.mc-trend-top,.mc-trend-bottom{grid-template-columns:repeat(2,1fr)}.mc-exam-meta{display:none}}
+
+/* =====================================================================
+   feat/ui-toolbar-pra: SaveStatusBadge, PraInputsForm Popover,
+   NewChartModal PRA snapshot section, WorkbenchInsightsDock & compact stats
+   ===================================================================== */
+
+.save-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: #475569;
+  flex: 0 0 auto;
+}
+.save-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #94a3b8;
+}
+.save-status-badge.is-saved { color: #0f766e; }
+.save-status-badge.is-saved .save-status-dot { background: #10b981; }
+.save-status-badge.is-dirty { color: #b45309; }
+.save-status-badge.is-dirty .save-status-dot { background: #f59e0b; }
+.save-status-badge.is-saving { color: #0f766e; }
+.save-status-badge.is-saving .save-status-dot {
+  background: #0d9488;
+  animation: save-status-pulse 1s ease-in-out infinite;
+}
+.save-status-badge.is-retrying { color: #b45309; }
+.save-status-badge.is-retrying .save-status-dot {
+  background: #f59e0b;
+  animation: save-status-pulse 0.8s ease-in-out infinite;
+}
+.save-status-badge.is-error,
+.save-status-badge.is-conflict { color: #dc2626; }
+.save-status-badge.is-error .save-status-dot,
+.save-status-badge.is-conflict .save-status-dot { background: #dc2626; }
+.save-status-badge.is-readonly { color: #64748b; }
+.save-status-badge.is-readonly .save-status-dot { background: #94a3b8; }
+.save-status-badge.is-clickable {
+  cursor: pointer;
+  padding: 1px 8px;
+  border-radius: 999px;
+  transition: background-color 0.15s ease;
+}
+.save-status-badge.is-clickable .save-status-text {
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-underline-offset: 2px;
+}
+.save-status-badge.is-clickable:hover:not(:disabled) {
+  background: #fef2f2;
+}
+.save-status-badge.is-clickable:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+@keyframes save-status-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.7); opacity: 0.45; }
+}
+
+/* Toolbar PRA entry trigger button + incomplete dot */
+.pra-entry-trigger-btn {
+  position: relative;
+}
+.pra-entry-trigger-btn.is-open {
+  border-color: #0d9488;
+  color: #0f766e;
+  background: #f0fdfa;
+}
+.pra-entry-incomplete-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 1.5px solid #fff;
+  pointer-events: none;
+}
+
+/* Popover / Drawer body for 牙周风险录入 */
+.pra-entry-popover .ant-popover-inner {
+  padding: 12px 14px 10px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+.pra-entry-popover-inner {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pra-entry-drawer .pra-entry-popover-inner {
+  width: 100%;
+  max-width: none;
+}
+.pra-entry-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pra-entry-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #0f172a;
+  font-size: 14px;
+}
+.pra-entry-popover-title .anticon {
+  color: #0f766e;
+}
+.pra-entry-progress-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  background: #fef3c7;
+  color: #92400e;
+}
+.pra-entry-progress-tag.is-complete {
+  background: #dcfce7;
+  color: #166534;
+}
+.pra-entry-popover-close {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pra-entry-popover-close:hover {
+  background: #f1f5f9;
+  color: #334155;
+}
+.pra-entry-popover-body {
+  position: relative;
+}
+.pra-entry-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+}
+.pra-entry-eval-link {
+  padding-inline: 2px;
+  color: #0f766e;
+  font-weight: 500;
+}
+.pra-entry-eval-link:hover {
+  color: #0d9488;
+}
+
+/* Shared 5-field PRA inputs form (Popover + NewChartModal) */
+.pra-inputs-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.pra-inputs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pra-inputs-field.is-full {
+  grid-column: 1 / -1;
+}
+.pra-inputs-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #475569;
+}
+.pra-inputs-hint {
+  font-size: 11px;
+  color: #94a3b8;
+}
+.pra-inputs-form .ant-select,
+.pra-inputs-form .ant-input-affix-wrapper,
+.pra-inputs-form .ant-input-number {
+  width: 100%;
+}
+@media (max-width: 520px) {
+  .pra-inputs-form.is-modal {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* NewChartModal PRA snapshot section */
+.new-chart-modal .ant-form-item {
+  margin-bottom: 12px;
+}
+.new-chart-modal .ant-modal-body {
+  max-height: calc(100dvh - 156px);
+  overflow-y: auto;
+}
+.new-chart-pra-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+}
+.new-chart-pra-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.new-chart-pra-toggle-row .ant-checkbox-wrapper {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #0f172a;
+}
+.new-chart-pra-edit-link {
+  padding-inline: 2px;
+  font-size: 12.5px;
+  flex: 0 0 auto;
+}
+.new-chart-pra-heading {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #0f172a;
+}
+.new-chart-pra-summary {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.new-chart-pra-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.new-chart-pra-summary-row span {
+  color: #64748b;
+  flex: 0 0 auto;
+}
+.new-chart-pra-summary-row strong {
+  color: #0f172a;
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.new-chart-pra-summary-row strong.is-empty {
+  color: #94a3b8;
+  font-weight: 400;
+}
+.new-chart-pra-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.new-chart-pra-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #64748b;
+}
+.new-chart-pra-notice {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+@media (max-width: 640px) {
+  .new-chart-modal {
+    max-width: calc(100vw - 24px) !important;
+  }
+}
+
+/* WorkbenchInsightsDock (统计 + PRA stacked right sidebar) */
+.wb-insights-dock-inner {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  height: 100%;
+}
+.wb-insights-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+}
+.wb-insights-card.is-solo {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.wb-insights-card.is-split.is-stats {
+  flex: 1 1 52%;
+  min-height: 180px;
+}
+.wb-insights-card.is-split.is-pra {
+  flex: 1 1 48%;
+  min-height: 180px;
+}
+.wb-insights-card-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  background: #fff;
+}
+.wb-insights-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: #0f172a;
+}
+.wb-insights-card-title .anticon {
+  color: #0f766e;
+  flex: 0 0 auto;
+}
+.wb-insights-card-title strong {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.wb-insights-card-title .risk-badge {
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.wb-insights-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+}
+@media (max-height: 640px) {
+  .wb-insights-dock-inner.is-both {
+    overflow-y: auto;
+  }
+  .wb-insights-card.is-split.is-stats,
+  .wb-insights-card.is-split.is-pra {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+}
+
+/* Compact CurrentStatsPanel inside 340px right dock */
+.current-stats.is-dock {
+  gap: 10px;
+}
+.current-stats.is-dock .current-stats-top {
+  gap: 10px;
+}
+.current-stats.is-dock .current-stats-pd {
+  padding: 8px 10px;
+  gap: 10px;
+}
+.current-stats.is-dock .stats-legend {
+  font-size: 11.5px;
+  line-height: 1.5;
+  gap: 2px;
+}
+.current-stats.is-dock .current-stats-rings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.current-stats.is-dock .stats-ring {
+  padding: 8px 6px;
+}
+.current-stats.is-dock .stats-ring-detail {
+  font-size: 11px;
+}
+.current-stats.is-dock .stats-kpi {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 8px 12px;
+}
+.current-stats.is-dock .stats-kpi b {
+  font-size: 18px;
+}
+.current-stats.is-dock .current-stats-foot {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.current-stats.is-dock .stats-mini {
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.current-stats.is-dock .psr-sextants {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.current-stats.is-dock .psr-sextant i {
+  width: 100%;
+  height: 26px;
+  font-size: 12px;
+}
+.wb-insights-card.is-pra .pra-table td {
+  padding: 5px 4px;
+  font-size: 12px;
+}
+.wb-insights-card.is-pra .pra-disclaimer {
+  font-size: 10.5px;
+  line-height: 1.45;
+  margin-top: 8px;
+}

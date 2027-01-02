@@ -116,12 +116,14 @@ const psrColor = (score: number | null) =>
 
 const PSR_SEXTANT_LABELS = ['17–14', '13–23', '24–27', '47–44', '43–33', '34–37'];
 
-/** 当次统计浮卡内容：环形图 + 缺失牙 + 简化 PSR 六分区。compact 用于 A4 打印紧凑模式。 */
+/** 当次统计浮卡/侧栏内容：环形图 + 缺失牙 + 简化 PSR 六分区。compact 用于 A4 打印紧凑模式，layout="dock" 用于 340px 右侧停靠栏。 */
 export const CurrentStatsPanel: React.FC<{
   stats: ExamStats;
   visibleItems?: readonly PerioItem[] | null;
   compact?: boolean;
-}> = ({ stats, visibleItems, compact = false }) => {
+  layout?: 'default' | 'dock';
+}> = ({ stats, visibleItems, compact = false, layout = 'default' }) => {
+  const isDock = !compact && layout === 'dock';
   const visible = new Set(normalizeVisibleItems(visibleItems));
   const dist = stats.pdDistribution;
   const pctOf = (n: number) => (stats.pdSites > 0 ? Math.round((n / stats.pdSites) * 100) : 0);
@@ -238,12 +240,12 @@ export const CurrentStatsPanel: React.FC<{
     );
   }
   return (
-    <div className={`current-stats${compact ? ' is-compact' : ''}`}>
+    <div className={`current-stats${compact ? ' is-compact' : ''}${isDock ? ' is-dock' : ''}`}>
       <div className="current-stats-top">
         {visible.has('pd') ? (
           <div className="current-stats-pd">
             <Donut
-              size={compact ? 68 : 132}
+              size={compact ? 68 : isDock ? 88 : 132}
               center={`${stats.pdMean}mm`}
               sub="PD 均值"
               segments={dist.map((value, i) => ({ value, color: PD_COLORS[i] }))}
@@ -261,20 +263,20 @@ export const CurrentStatsPanel: React.FC<{
         <div className="current-stats-rings">
           {visible.has('bop') ? (
             <Ring
-              size={compact ? 54 : 104}
+              size={compact ? 54 : isDock ? 72 : 104}
               percent={stats.bopPercent}
               color="#dc2626"
               label="BOP"
-              detail={stats.bop.hasData ? `出血 ${stats.bopSites}/${stats.bopTotalSites}` : '未检查（与 0% 阴性区分）'}
+              detail={stats.bop.hasData ? `出血 ${stats.bopSites}/${stats.bopTotalSites}` : isDock ? '未检查' : '未检查（与 0% 阴性区分）'}
             />
           ) : null}
           {visible.has('pi') ? (
             <Ring
-              size={compact ? 54 : 104}
+              size={compact ? 54 : isDock ? 72 : 104}
               percent={stats.plaquePercent}
               color="#d97706"
               label="PCR"
-              detail={stats.pi.hasData ? `菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}` : '未检查（与 0% 阴性区分）'}
+              detail={stats.pi.hasData ? `菌斑 ${stats.plaqueSites}/${stats.plaqueTotalSites}` : isDock ? '未检查' : '未检查（与 0% 阴性区分）'}
             />
           ) : null}
           <div className="stats-kpi">

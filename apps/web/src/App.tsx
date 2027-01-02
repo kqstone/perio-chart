@@ -11,9 +11,9 @@ import {
   Dropdown,
   Empty,
   Input,
-  InputNumber,
   Modal,
   Popconfirm,
+  Popover,
   Radio,
   Select,
   Space,
@@ -27,6 +27,7 @@ import {
   AppstoreOutlined,
   ArrowLeftOutlined,
   AudioOutlined,
+  BarChartOutlined,
   CalendarOutlined,
   CloseOutlined,
   DiffOutlined,
@@ -41,10 +42,11 @@ import {
   MergeCellsOutlined,
   PlusOutlined,
   PrinterOutlined,
+  ProfileOutlined,
   QrcodeOutlined,
+  RadarChartOutlined,
   RedoOutlined,
   RightOutlined,
-  SaveOutlined,
   ScanOutlined,
   SearchOutlined,
   SplitCellsOutlined,
@@ -138,7 +140,19 @@ import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
 import { MergeConflictModal } from './components/MergeConflictModal';
 import { PraDetail, PraOverallBadge } from './components/PraPanel';
+import { PraInputsForm } from './components/PraInputsForm';
+import { SaveStatusBadge } from './components/SaveStatusBadge';
+import { WorkbenchInsightsDock } from './components/WorkbenchInsightsDock';
 import { CurrentStatsPanel, MetricsChangeTab, type StatsRow } from './components/StatsTrends';
+import {
+  closePraDock,
+  closeStatsDock,
+  hasInsightsDockOpen,
+  openPraDock,
+  togglePraDock,
+  toggleStatsDock,
+} from './hooks/rightDockState';
+import { countCorePraInputs, type ExplicitPraPayload } from './newChartPra';
 import {
   buildDisplayChartList,
   createMergedViewId,
@@ -170,8 +184,6 @@ import {
   type OpenPatientMode,
 } from './chartGuards';
 import {
-  SMOKING_LABELS,
-  SYSTEMIC_LABELS,
   computeExamStats,
   computePra,
   formatSmokingDisplay,
@@ -548,9 +560,21 @@ export default function App({
     undefined
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
-  const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
+  const [floatPanel, setFloatPanel] = useState<'order' | 'items' | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [praOpen, setPraOpen] = useState(false);
+  const [praInputOpen, setPraInputOpen] = useState(false);
+  const statsOpenRef = useRef(false);
+  const praOpenRef = useRef(false);
+  const conflictAlertRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    statsOpenRef.current = statsOpen;
+  }, [statsOpen]);
+  useEffect(() => {
+    praOpenRef.current = praOpen;
+  }, [praOpen]);
   const isWideDock = useIsWideViewport();
-  const floatActionsRef = useRef<HTMLDivElement | null>(null);
+  const isWideForPraPopover = useIsWideViewport(640);
   const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
   const floatCardRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -558,10 +582,8 @@ export default function App({
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
       if (!target) return;
-      if (floatActionsRef.current?.contains(target)) return;
       if (floatActionsTopRef.current?.contains(target)) return;
       if (floatCardRef.current?.contains(target)) return;
-      // Keep PRA open while interacting with Ant Design portal popups (e.g. Select dropdowns).
       if (
         target.closest(
           '.ant-select-dropdown, .ant-dropdown, .ant-popover, .ant-picker-dropdown, .ant-modal-root'
@@ -595,8 +617,9 @@ export default function App({
   }, [dslOpen]);
   const livePanelsOpenRef = useRef(false);
   useEffect(() => {
-    livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || dslOpen || printMounted;
-  }, [dslOpen, floatPanel, printMounted, scanQrOpen]);
+    livePanelsOpenRef.current =
+      floatPanel !== null || statsOpen || praOpen || praInputOpen || scanQrOpen || dslOpen || printMounted;
+  }, [dslOpen, floatPanel, praInputOpen, praOpen, printMounted, scanQrOpen, statsOpen]);
 
   const [patientAudit, setPatientAudit] = useState<AuditEventItem[]>([]);
   const [loadingPatientAudit, setLoadingPatientAudit] = useState(false);
@@ -955,6 +978,7 @@ export default function App({
         qrUndoMetaRef.current = null;
         setQrUndoMeta(null);
         setDslOpen(false);
+        setPraInputOpen(false);
         historyClear({
           data: normalized,
           chartDate: detail.chart_date,
@@ -1263,6 +1287,10 @@ export default function App({
       if (dslOpenRef.current) {
         setDslOpen(false);
       }
+      if (statsOpenRef.current || praOpenRef.current) {
+        setStatsOpen(false);
+        setPraOpen(false);
+      }
     },
   });
 
@@ -1280,7 +1308,13 @@ export default function App({
     Boolean(activeChart) &&
     !isMergedViewActive &&
     !readOnly;
-  const anyDockOpen = isVoiceDockVisible || isDslDockVisible;
+  const isInsightsDockVisible =
+    tab === 'chart' &&
+    hasInsightsDockOpen({ statsOpen, praOpen }) &&
+    !isVoiceDockVisible &&
+    !isDslDockVisible &&
+    (Boolean(activeChart) || isMergedViewActive);
+  const anyDockOpen = isVoiceDockVisible || isDslDockVisible || isInsightsDockVisible;
 
   const { collapsed: dateListCollapsed, expandManually: expandDateListManually } =
     useDateListAutoCollapse({
@@ -1293,6 +1327,10 @@ export default function App({
     if (voice.panelOpen) {
       voice.closeVoicePanel();
     }
+    if (statsOpenRef.current || praOpenRef.current) {
+      setStatsOpen(false);
+      setPraOpen(false);
+    }
     setCurrentChartData(latestChartDataRef.current);
     setDslOpen(true);
   }, [voice]);
@@ -1304,6 +1342,78 @@ export default function App({
     }
     openDslDock();
   }, [openDslDock]);
+
+  const applyDockTransition = useCallback(
+    (
+      transition: (prev: {
+        voiceOpen: boolean;
+        dslOpen: boolean;
+        statsOpen: boolean;
+        praOpen: boolean;
+      }) => {
+        voiceOpen: boolean;
+        dslOpen: boolean;
+        statsOpen: boolean;
+        praOpen: boolean;
+      },
+      noticeOnVoiceClose?: string,
+    ) => {
+      const wasVoiceOpen = voice.panelOpen;
+      const prev = {
+        voiceOpen: wasVoiceOpen,
+        dslOpen: dslOpenRef.current,
+        statsOpen: statsOpenRef.current,
+        praOpen: praOpenRef.current,
+      };
+      const next = transition(prev);
+      if (wasVoiceOpen && !next.voiceOpen) {
+        voice.closeVoicePanel();
+        if (noticeOnVoiceClose) {
+          message.info(noticeOnVoiceClose);
+        }
+      }
+      if (prev.dslOpen !== next.dslOpen) {
+        setDslOpen(next.dslOpen);
+      }
+      if (next.statsOpen !== prev.statsOpen || next.praOpen !== prev.praOpen) {
+        if ((next.statsOpen && !prev.statsOpen) || (next.praOpen && !prev.praOpen)) {
+          setCurrentChartData(latestChartDataRef.current);
+        }
+        setStatsOpen(next.statsOpen);
+        setPraOpen(next.praOpen);
+      }
+    },
+    [message, voice],
+  );
+
+  const handleToggleStatsDock = useCallback(() => {
+    applyDockTransition(
+      (prev) => toggleStatsDock(prev, { voiceAvailable: voice.available, dslDockMode: true }),
+      '已收起语音录入并打开统计',
+    );
+  }, [applyDockTransition, voice.available]);
+
+  const handleTogglePraDock = useCallback(() => {
+    applyDockTransition(
+      (prev) => togglePraDock(prev, { voiceAvailable: voice.available, dslDockMode: true }),
+      '已收起语音录入并打开 PRA风险评估',
+    );
+  }, [applyDockTransition, voice.available]);
+
+  const handleOpenPraDock = useCallback(() => {
+    applyDockTransition(
+      (prev) => openPraDock(prev, { voiceAvailable: voice.available, dslDockMode: true }),
+      '已收起语音录入并打开 PRA风险评估',
+    );
+  }, [applyDockTransition, voice.available]);
+
+  const handleCloseStatsDock = useCallback(() => {
+    applyDockTransition((prev) => closeStatsDock(prev));
+  }, [applyDockTransition]);
+
+  const handleClosePraDock = useCallback(() => {
+    applyDockTransition((prev) => closePraDock(prev));
+  }, [applyDockTransition]);
 
   // Warn on close with unsaved changes; release the lock best-effort.
   useEffect(() => {
@@ -1346,6 +1456,9 @@ export default function App({
     setVisibleItems(blankItems);
     setSyncData(undefined);
     setFloatPanel(null);
+    setStatsOpen(false);
+    setPraOpen(false);
+    setPraInputOpen(false);
     setDslOpen(false);
     qrUndoMetaRef.current = null;
     setQrUndoMeta(null);
@@ -2165,13 +2278,16 @@ export default function App({
         await loadMergeSourceDetails(view.sourceIds);
         setActiveMergedViewId(view.id);
         setFloatPanel(null);
+        setPraInputOpen(false);
+        setDslOpen(false);
+        if (voice.panelOpen) voice.closeVoicePanel();
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载合并视图失败');
       } finally {
         setLoadingMerge(false);
       }
     },
-    [loadMergeSourceDetails, message],
+    [loadMergeSourceDetails, message, voice],
   );
 
   // ---- merged-view persistence (optimistic + rollback on failure) -------
@@ -2312,6 +2428,9 @@ export default function App({
           exitChartSelectMode();
           setActiveMergedViewId(newView.id);
           setFloatPanel(null);
+          setPraInputOpen(false);
+          setDslOpen(false);
+          if (voice.panelOpen) voice.closeVoicePanel();
           statsKeyRef.current = '';
           message.success(`无冲突，已直接合并 ${sources.length} 次检查`);
           persistCreatedMergedView(patientId, newView, () => {
@@ -2433,6 +2552,9 @@ export default function App({
       exitChartSelectMode();
       setActiveMergedViewId(newView.id);
       setFloatPanel(null);
+      setPraInputOpen(false);
+      setDslOpen(false);
+      if (voice.panelOpen) voice.closeVoicePanel();
       message.success(`已合并 ${newView.sourceIds.length} 次检查`);
       persistCreatedMergedView(patientId, newView, () => {
         if (activePatientRef.current?.id === patientId) {
@@ -2954,6 +3076,8 @@ export default function App({
     chart_date: string;
     copy_from_chart_id?: string;
     inherit_tooth_types?: boolean;
+    carry_pra?: boolean;
+    pra: ExplicitPraPayload;
   }) => {
     if (!activePatient) return;
     setSubmittingChart(true);
@@ -2963,6 +3087,11 @@ export default function App({
         data: values.copy_from_chart_id ? undefined : createDefaultChartData(),
         copy_from_chart_id: values.copy_from_chart_id,
         inherit_tooth_types: values.inherit_tooth_types,
+        bone_loss_percent: values.pra.bone_loss_percent,
+        smoking: values.pra.smoking,
+        smoking_cigs_per_day: values.pra.smoking_cigs_per_day,
+        systemic: values.pra.systemic,
+        hba1c: values.pra.hba1c,
         visible_items: defaultEntryItemsForNewChart(),
         lock_holder_id: isDesktopApp ? undefined : lockHolderId(),
       });
@@ -3623,7 +3752,20 @@ export default function App({
                       <h1 className="patient-title">{draft.name.trim() || '新建患者'}</h1>
                     </Tooltip>
                     {draft.record_no ? <Tag className="record-tag">{draft.record_no}</Tag> : null}
-                    {chartDirty ? <span className="dirty-dot">● 未保存</span> : null}
+                    <SaveStatusBadge
+                      status={autoSave.status}
+                      lastSavedAt={autoSave.lastSavedAt}
+                      readOnly={readOnly}
+                      hasActiveChart={Boolean(activeChart)}
+                      isMergedView={isMergedViewActive}
+                      activeTab={tab}
+                      retrying={autoSave.status === 'saving'}
+                      onRetry={() => void handleManualSave()}
+                      onOpenConflict={() => {
+                        setTab('chart');
+                        conflictAlertRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                      }}
+                    />
                   </div>
                 </header>
 
@@ -4135,8 +4277,114 @@ export default function App({
 
                 <section className="chart-main">
                   <div className="chart-toolbar">
-                    {isMergedViewActive && activeMergedView && activeMergedDerived ? (
-                      (() => {
+                    {(() => {
+                      const praFilledCount = countCorePraInputs(effectivePraInputs);
+                      const praComplete = praFilledCount >= 3;
+                      const praPanelBody = (
+                        <div className="pra-entry-popover-inner">
+                          <div className="pra-entry-popover-head">
+                            <span className="pra-entry-popover-title">
+                              <ProfileOutlined />
+                              <strong>牙周风险录入</strong>
+                              <span
+                                className={`pra-entry-progress-tag${praComplete ? ' is-complete' : ''}`}
+                              >
+                                已填 {praFilledCount}/3 项
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              className="pra-entry-popover-close"
+                              aria-label="关闭牙周风险录入"
+                              onClick={() => setPraInputOpen(false)}
+                            >
+                              <CloseOutlined />
+                            </button>
+                          </div>
+                          <div className="pra-entry-popover-body">
+                            <PraInputsForm
+                              layout="popover"
+                              value={effectivePraInputs}
+                              disabled={effectiveReadOnly}
+                              getPopupContainer={(node) =>
+                                node.closest('.pra-entry-popover-body') ?? document.body
+                              }
+                              onChange={(next, key) => {
+                                if (effectiveReadOnly) return;
+                                updatePraInputs(next, key);
+                              }}
+                            />
+                          </div>
+                          <div className="pra-entry-popover-foot">
+                            <Button
+                              type="link"
+                              size="small"
+                              className="pra-entry-eval-link"
+                              onClick={() => {
+                                if (!isWideForPraPopover) setPraInputOpen(false);
+                                handleOpenPraDock();
+                              }}
+                            >
+                              PRA风险评估
+                            </Button>
+                          </div>
+                        </div>
+                      );
+
+                      const praEntryTrigger = (
+                        <Tooltip
+                          open={praInputOpen ? false : undefined}
+                          placement="bottom"
+                          title="牙周风险录入（骨吸收 / 吸烟 / 全身 / HbA1c）"
+                        >
+                          <Button
+                            className={`pra-entry-trigger-btn${praInputOpen ? ' is-open' : ''}`}
+                            icon={<ProfileOutlined />}
+                            aria-label="牙周风险录入"
+                            aria-expanded={praInputOpen}
+                            aria-haspopup="dialog"
+                            onClick={
+                              isWideForPraPopover ? undefined : () => setPraInputOpen((v) => !v)
+                            }
+                          >
+                            {!praComplete ? (
+                              <span className="pra-entry-incomplete-dot" aria-hidden="true" />
+                            ) : null}
+                          </Button>
+                        </Tooltip>
+                      );
+
+                      const praEntryControl = isWideForPraPopover ? (
+                        <Popover
+                          open={praInputOpen}
+                          onOpenChange={setPraInputOpen}
+                          trigger="click"
+                          placement="bottomLeft"
+                          arrow={false}
+                          overlayClassName="pra-entry-popover"
+                          content={praPanelBody}
+                        >
+                          {praEntryTrigger}
+                        </Popover>
+                      ) : (
+                        <>
+                          {praEntryTrigger}
+                          <Drawer
+                            placement="bottom"
+                            height="auto"
+                            closable={false}
+                            title={null}
+                            open={praInputOpen}
+                            onClose={() => setPraInputOpen(false)}
+                            className="pra-entry-drawer"
+                            styles={{ body: { padding: '14px 16px 18px' } }}
+                          >
+                            {praPanelBody}
+                          </Drawer>
+                        </>
+                      );
+
+                      if (isMergedViewActive && activeMergedView && activeMergedDerived) {
                         const uniqueSourceDates = Array.from(
                           new Set(activeMergedDerived.orderedSources.map((s) => s.chart_date)),
                         );
@@ -4165,6 +4413,7 @@ export default function App({
                               // eslint-disable-next-line react-hooks/refs
                               onChange={(nextDate) => handleMergedDisplayDateChange(activeMergedView, nextDate)}
                             />
+                            {praEntryControl}
                             {totalConflicts > 0 ? (
                               <Badge count={pendingConflicts} size="small">
                                 <Tooltip
@@ -4193,118 +4442,97 @@ export default function App({
                             </Tooltip>
                           </div>
                         );
-                      })()
-                    ) : (
-                      <>
-                        {activeChart ? (
-                          <>
-                            <div className="toolbar-group">
-                              <span className="toolbar-label">日期</span>
-                              <Input
-                                type="date"
-                                aria-label="检查日期"
-                                value={chartDate}
-                                disabled={readOnly}
-                                onChange={(e) => handleDateChange(e.target.value)}
-                                style={{ width: 146 }}
-                              />
-                              {activeChart.conflict_of_id ? (
-                                <Tag color="orange" className="toolbar-conflict-tag">
-                                  {formatChartConflictLabel(activeChart.created_at)}
-                                </Tag>
-                              ) : null}
-                            </div>
-                            <span className="toolbar-divider" aria-hidden="true" />
-                          </>
-                        ) : null}
-                        <div className="toolbar-group">
-                          <div className="toolbar-segmented" role="group" aria-label="撤销与重做">
+                      }
+
+                      return (
+                        <>
+                          <div className="toolbar-group">
                             <Tooltip
                               title={
-                                !activeChart
-                                  ? '请先选择或新建检查表'
-                                  : qrUndoMeta && isQrUndoActive
-                                    ? `撤销：扫码录入（${qrUndoMeta.time}）`
-                                    : '撤销'
+                                activeMergedViewId
+                                  ? MERGED_SCAN_BLOCKED_MESSAGE
+                                  : !activeChart
+                                    ? '扫码新建检查记录'
+                                    : '扫码导入'
                               }
                             >
                               <Button
-                                icon={<UndoOutlined />}
-                                disabled={!activeChart || effectiveReadOnly || !canUndo}
-                                onClick={handleUndo}
-                                aria-label="撤销"
+                                icon={<ScanOutlined />}
+                                aria-label="扫码导入"
+                                disabled={effectiveReadOnly || Boolean(activeMergedViewId)}
+                                onClick={() => {
+                                  if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
+                                    message.error(MERGED_SCAN_BLOCKED_MESSAGE);
+                                    return;
+                                  }
+                                  setCurrentChartData(latestChartDataRef.current);
+                                  setScanQrOpen(true);
+                                }}
                               />
                             </Tooltip>
-                            <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
+                            {activeChart ? (
+                              <>
+                                <Tooltip title="检查日期">
+                                  <Input
+                                    type="date"
+                                    aria-label="检查日期"
+                                    value={chartDate}
+                                    disabled={readOnly}
+                                    onChange={(e) => handleDateChange(e.target.value)}
+                                    style={{ width: 146 }}
+                                  />
+                                </Tooltip>
+                                {activeChart.conflict_of_id ? (
+                                  <Tag color="orange" className="toolbar-conflict-tag">
+                                    {formatChartConflictLabel(activeChart.created_at)}
+                                  </Tag>
+                                ) : null}
+                                {praEntryControl}
+                              </>
+                            ) : null}
+                            <Tooltip title={!activeChart ? '请先选择或新建检查表' : '检查表历史'}>
                               <Button
-                                icon={<RedoOutlined />}
-                                disabled={!activeChart || effectiveReadOnly || !canRedo}
-                                onClick={handleRedo}
-                                aria-label="重做"
+                                icon={<HistoryOutlined />}
+                                aria-label="检查表历史"
+                                disabled={!activeChart || isMergedViewActive}
+                                onClick={() => void openChartAudit()}
                               />
                             </Tooltip>
                           </div>
-                          <Tooltip
-                            title={
-                              activeMergedViewId
-                                ? MERGED_SCAN_BLOCKED_MESSAGE
-                                : !activeChart
-                                  ? '扫码新建检查记录'
-                                  : '扫码导入'
-                            }
-                          >
-                            <Button
-                              icon={<ScanOutlined />}
-                              aria-label="扫码导入"
-                              disabled={effectiveReadOnly || Boolean(activeMergedViewId)}
-                              onClick={() => {
-                                if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
-                                  message.error(MERGED_SCAN_BLOCKED_MESSAGE);
-                                  return;
+                          <span className="toolbar-divider" aria-hidden="true" />
+                          <div className="toolbar-group">
+                            <div className="toolbar-segmented" role="group" aria-label="撤销与重做">
+                              <Tooltip
+                                title={
+                                  !activeChart
+                                    ? '请先选择或新建检查表'
+                                    : qrUndoMeta && isQrUndoActive
+                                      ? `撤销：扫码录入（${qrUndoMeta.time}）`
+                                      : '撤销'
                                 }
-                                setCurrentChartData(latestChartDataRef.current);
-                                setScanQrOpen(true);
-                              }}
-                            />
-                          </Tooltip>
-                          <Tooltip title={!activeChart ? '请先选择或新建检查表' : undefined}>
-                            <Button
-                              icon={<HistoryOutlined />}
-                              disabled={!activeChart || isMergedViewActive}
-                              onClick={() => void openChartAudit()}
-                            >
-                              历史
-                            </Button>
-                          </Tooltip>
-                        </div>
-                      </>
-                    )}
+                              >
+                                <Button
+                                  icon={<UndoOutlined />}
+                                  disabled={!activeChart || effectiveReadOnly || !canUndo}
+                                  onClick={handleUndo}
+                                  aria-label="撤销"
+                                />
+                              </Tooltip>
+                              <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
+                                <Button
+                                  icon={<RedoOutlined />}
+                                  disabled={!activeChart || effectiveReadOnly || !canRedo}
+                                  onClick={handleRedo}
+                                  aria-label="重做"
+                                />
+                              </Tooltip>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
                     <span className="toolbar-spacer" />
-                    <span className="toolbar-divider" aria-hidden="true" />
                     <div className="toolbar-group">
-                      {isMergedViewActive ? null : readOnly ? (
-                        <span className="autosave-status">只读</span>
-                      ) : autoSave.status === 'dirty' ? (
-                        <span className="dirty-dot">● 未保存</span>
-                      ) : autoSave.status === 'saving' ? (
-                        <span className="autosave-status">保存中…</span>
-                      ) : autoSave.status === 'retrying' ? (
-                        <span className="autosave-status">保存重试中…</span>
-                      ) : autoSave.status === 'error' ? (
-                        <span className="autosave-status error">
-                          保存失败
-                          <Button type="link" size="small" onClick={() => void handleManualSave()}>
-                            重试
-                          </Button>
-                        </span>
-                      ) : autoSave.status === 'conflict' ? (
-                        <span className="autosave-status error">保存冲突</span>
-                      ) : autoSave.lastSavedAt ? (
-                        <span className="autosave-status">
-                          已于 {autoSave.lastSavedAt.toLocaleTimeString('zh-CN', { hour12: false })}{' '}
-                          自动保存
-                        </span>
-                      ) : null}
                       <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
                         <Dropdown
                           disabled={!activeChart && !isMergedViewActive}
@@ -4390,42 +4618,32 @@ export default function App({
                           onClick={handlePrintSingle}
                         />
                       </Tooltip>
-                      <Tooltip title={!activeChart ? '请先选择或新建检查表' : '保存'}>
-                        <Button
-                          type="primary"
-                          icon={<SaveOutlined />}
-                          aria-label="保存"
-                          disabled={!activeChart || effectiveReadOnly}
-                          loading={autoSave.status === 'saving'}
-                          onClick={() => void handleManualSave()}
-                        >
-                          保存
-                        </Button>
-                      </Tooltip>
                     </div>
                   </div>
 
                   {autoSave.status === 'conflict' && activeChart && !readOnly ? (
-                    <Alert
-                      type="error"
-                      showIcon
-                      style={{ marginBottom: 12 }}
-                      title="检查表已被其他设备修改，自动保存已暂停"
-                      action={
-                        <Space>
-                          <Button size="small" onClick={() => void handleConflictReload()}>
-                            加载最新
-                          </Button>
-                          <Button
-                            size="small"
-                            danger
-                            onClick={() => void handleConflictForce()}
-                          >
-                            强制覆盖
-                          </Button>
-                        </Space>
-                      }
-                    />
+                    <div ref={conflictAlertRef}>
+                      <Alert
+                        type="error"
+                        showIcon
+                        style={{ marginBottom: 12 }}
+                        title="检查表已被其他设备修改，自动保存已暂停"
+                        action={
+                          <Space>
+                            <Button size="small" onClick={() => void handleConflictReload()}>
+                              加载最新
+                            </Button>
+                            <Button
+                              size="small"
+                              danger
+                              onClick={() => void handleConflictForce()}
+                            >
+                              强制覆盖
+                            </Button>
+                          </Space>
+                        }
+                      />
+                    </div>
                   ) : null}
                   {(() => {
                     const showFloatInputGroup = Boolean(activeChart && !isMergedViewActive && !readOnly);
@@ -4433,125 +4651,124 @@ export default function App({
                       Boolean(activeChart && !isMergedViewActive) &&
                       ((!readOnly && Boolean(onPreferencesChange)) ||
                         !preferences.hideEntryItemsPanel);
-                    const showFloatRail = showFloatInputGroup || showFloatSettingsGroup;
+                    const showFloatAnalysisGroup = Boolean(activeChart || isMergedViewActive);
                     const renderRightRail = () => (
                       <aside
-                        className={`chart-right-rail${floatPanel ? ' is-active' : ''}`}
+                        className={`chart-right-rail${floatPanel || statsOpen || praOpen ? ' is-active' : ''}`}
                         aria-label="快捷工具栏"
                       >
-                        {showFloatRail ? (
-                          <div
-                            className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
-                            ref={floatActionsTopRef}
-                          >
-                            {showFloatInputGroup ? (
-                              <>
-                                <span className="float-rail-label" aria-hidden="true">录入</span>
-                                {voice.available ? (
-                                  <Tooltip placement="left" title="语音录入（Alt+V）">
-                                    <button
-                                      type="button"
-                                      className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
-                                      aria-label="语音录入"
-                                      aria-pressed={voice.panelOpen}
-                                      onClick={voice.toggleVoicePanel}
-                                    >
-                                      <AudioOutlined />
-                                    </button>
-                                  </Tooltip>
-                                ) : null}
-                                <Tooltip placement="left" title="DSL 快速录入（临床模式）">
+                        <div
+                          className={`float-actions-top${floatPanel || statsOpen || praOpen ? ' is-active' : ''}`}
+                          ref={floatActionsTopRef}
+                        >
+                          {showFloatInputGroup ? (
+                            <>
+                              <span className="float-rail-label" aria-hidden="true">录入</span>
+                              {voice.available ? (
+                                <Tooltip placement="left" title="语音录入（Alt+V）">
                                   <button
                                     type="button"
-                                    className={`float-icon-btn${dslOpen ? ' on' : ''}`}
-                                    aria-label="DSL 快速录入"
-                                    aria-pressed={dslOpen}
-                                    onClick={toggleDslDock}
+                                    className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
+                                    aria-label="语音录入"
+                                    aria-pressed={voice.panelOpen}
+                                    onClick={voice.toggleVoicePanel}
                                   >
-                                    <ThunderboltOutlined />
+                                    <AudioOutlined />
                                   </button>
                                 </Tooltip>
-                              </>
-                            ) : null}
-                            {showFloatInputGroup && showFloatSettingsGroup ? (
-                              <span className="float-rail-divider" aria-hidden="true" />
-                            ) : null}
-                            {showFloatSettingsGroup ? (
-                              <>
-                                <span className="float-rail-label" aria-hidden="true">设置</span>
-                                {!readOnly && onPreferencesChange ? (
-                                  <Tooltip
-                                    placement="left"
-                                    title={
-                                      preferences.entryOrder.skipFilled
-                                        ? '录入习惯（已开启跳过已填格）'
-                                        : '录入习惯'
-                                    }
+                              ) : null}
+                              <Tooltip placement="left" title="DSL 快速录入（临床模式）">
+                                <button
+                                  type="button"
+                                  className={`float-icon-btn${dslOpen ? ' on' : ''}`}
+                                  aria-label="DSL 快速录入"
+                                  aria-pressed={dslOpen}
+                                  onClick={toggleDslDock}
+                                >
+                                  <ThunderboltOutlined />
+                                </button>
+                              </Tooltip>
+                            </>
+                          ) : null}
+                          {showFloatInputGroup && showFloatSettingsGroup ? (
+                            <span className="float-rail-divider" aria-hidden="true" />
+                          ) : null}
+                          {showFloatSettingsGroup ? (
+                            <>
+                              <span className="float-rail-label" aria-hidden="true">设置</span>
+                              {!readOnly && onPreferencesChange ? (
+                                <Tooltip
+                                  placement="left"
+                                  title={
+                                    preferences.entryOrder.skipFilled
+                                      ? '录入习惯（已开启跳过已填格）'
+                                      : '录入习惯'
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
+                                    aria-label="录入习惯"
+                                    aria-expanded={floatPanel === 'order'}
+                                    aria-haspopup="dialog"
+                                    onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
                                   >
-                                    <button
-                                      type="button"
-                                      className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
-                                      aria-label="录入习惯"
-                                      aria-expanded={floatPanel === 'order'}
-                                      aria-haspopup="dialog"
-                                      onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
-                                    >
-                                      <SwapOutlined />
-                                      {preferences.entryOrder.skipFilled ? (
-                                        <span className="float-icon-dot" aria-hidden="true" />
-                                      ) : null}
-                                    </button>
-                                  </Tooltip>
-                                ) : null}
-                                {!preferences.hideEntryItemsPanel ? (
-                                  <Tooltip
-                                    placement="left"
-                                    title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                                    <SwapOutlined />
+                                    {preferences.entryOrder.skipFilled ? (
+                                      <span className="float-icon-dot" aria-hidden="true" />
+                                    ) : null}
+                                  </button>
+                                </Tooltip>
+                              ) : null}
+                              {!preferences.hideEntryItemsPanel ? (
+                                <Tooltip
+                                  placement="left"
+                                  title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                                >
+                                  <button
+                                    type="button"
+                                    className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
+                                    aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
+                                    aria-expanded={floatPanel === 'items'}
+                                    aria-haspopup="dialog"
+                                    onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
                                   >
-                                    <button
-                                      type="button"
-                                      className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
-                                      aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
-                                      aria-expanded={floatPanel === 'items'}
-                                      aria-haspopup="dialog"
-                                      onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
-                                    >
-                                      <AppstoreOutlined />
-                                    </button>
-                                  </Tooltip>
-                                ) : null}
-                              </>
-                            ) : null}
-                          </div>
-                        ) : null}
-                        <div
-                          className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
-                          ref={floatActionsRef}
-                        >
-                          <button
-                            type="button"
-                            className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
-                            onClick={() =>
-                              setFloatPanel((v) => {
-                                if (v !== 'stats') setCurrentChartData(latestChartDataRef.current);
-                                return v === 'stats' ? null : 'stats';
-                              })
-                            }
-                          >
-                            统计
-                          </button>
-                          <button
-                            type="button"
-                            className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
-                            onClick={() =>
-                              setFloatPanel((v) => {
-                                if (v !== 'pra') setCurrentChartData(latestChartDataRef.current);
-                                return v === 'pra' ? null : 'pra';
-                              })
-                            }
-                          >
-                            PRA
-                          </button>
+                                    <AppstoreOutlined />
+                                  </button>
+                                </Tooltip>
+                              ) : null}
+                            </>
+                          ) : null}
+                          {(showFloatInputGroup || showFloatSettingsGroup) && showFloatAnalysisGroup ? (
+                            <span className="float-rail-divider" aria-hidden="true" />
+                          ) : null}
+                          {showFloatAnalysisGroup ? (
+                            <>
+                              <span className="float-rail-label" aria-hidden="true">分析</span>
+                              <Tooltip placement="left" title={isMergedViewActive ? '合并检查统计' : '当次检查统计'}>
+                                <button
+                                  type="button"
+                                  className={`float-icon-btn${statsOpen ? ' on' : ''}`}
+                                  aria-label="统计"
+                                  aria-pressed={statsOpen}
+                                  onClick={handleToggleStatsDock}
+                                >
+                                  <BarChartOutlined />
+                                </button>
+                              </Tooltip>
+                              <Tooltip placement="left" title="PRA风险评估">
+                                <button
+                                  type="button"
+                                  className={`float-icon-btn${praOpen ? ' on' : ''}`}
+                                  aria-label="PRA风险评估"
+                                  aria-pressed={praOpen}
+                                  onClick={handleTogglePraDock}
+                                >
+                                  <RadarChartOutlined />
+                                </button>
+                              </Tooltip>
+                            </>
+                          ) : null}
                         </div>
                         {floatPanel === 'order' && showFloatSettingsGroup && !readOnly && onPreferencesChange ? (
                           <div
@@ -4603,180 +4820,6 @@ export default function App({
                                 </Checkbox>
                               ))}
                             </div>
-                          </div>
-                        ) : null}
-                        {floatPanel === 'stats' ? (
-                          <div
-                            className="float-card stats-float-card"
-                            ref={floatCardRef}
-                          >
-                            <div className="float-card-head">
-                              <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
-                              <button type="button" onClick={() => setFloatPanel(null)}>
-                                ✕
-                              </button>
-                            </div>
-                            <CurrentStatsPanel stats={currentStats} visibleItems={effectiveVisibleItems} />
-                          </div>
-                        ) : null}
-                        {floatPanel === 'pra' ? (
-                          <div
-                            className="float-card pra-float-card"
-                            ref={floatCardRef}
-                          >
-                            <div className="float-card-head">
-                              <strong>PRA 风险因素参考分层</strong>
-                              <PraOverallBadge pra={currentPra} />
-                              <button type="button" onClick={() => setFloatPanel(null)}>
-                                ✕
-                              </button>
-                            </div>
-                            <div className="pra-card-inputs">
-                              <label>
-                                <span>最大骨吸收</span>
-                                <Input
-                                  size="small"
-                                  type="number"
-                                  disabled={effectiveReadOnly}
-                                  min={0}
-                                  max={100}
-                                  suffix="%"
-                                  value={effectivePraInputs.boneLossPercent ?? ''}
-                                  onChange={(e) =>
-                                    updatePraInputs(
-                                      {
-                                        ...praInputsRef.current,
-                                        boneLossPercent:
-                                          e.target.value === '' ? null : Number(e.target.value),
-                                      },
-                                      'pra.boneLossPercent'
-                                    )
-                                  }
-                                />
-                              </label>
-                              <label>
-                                <span>吸烟</span>
-                                <Select<SmokingStatus>
-                                  size="small"
-                                  disabled={effectiveReadOnly}
-                                  value={effectivePraInputs.smoking}
-                                  onChange={(smoking) => {
-                                    const curCigs = praInputsRef.current.smokingCigsPerDay;
-                                    const clearCigs =
-                                      smoking === 'none'
-                                      || smoking === ''
-                                      || (curCigs != null && smokingTierFromCigs(curCigs) !== smoking);
-                                    updatePraInputs(
-                                      {
-                                        ...praInputsRef.current,
-                                        smoking,
-                                        ...(clearCigs ? { smokingCigsPerDay: null } : {}),
-                                      },
-                                      'pra.smoking'
-                                    );
-                                  }}
-                                  options={[
-                                    { value: '', label: '未记录' },
-                                    { value: 'none', label: SMOKING_LABELS.none },
-                                    { value: 'light', label: SMOKING_LABELS.light },
-                                    { value: 'heavy', label: SMOKING_LABELS.heavy },
-                                  ]}
-                                />
-                              </label>
-                              <label>
-                                <span>日吸烟支数</span>
-                                <InputNumber
-                                  size="small"
-                                  style={{ width: '100%' }}
-                                  disabled={
-                                    effectiveReadOnly
-                                    || (effectivePraInputs.smoking !== 'light'
-                                      && effectivePraInputs.smoking !== 'heavy')
-                                  }
-                                  min={0}
-                                  max={200}
-                                  precision={0}
-                                  placeholder={
-                                    effectivePraInputs.smoking === 'light'
-                                      ? '1–19 支/天'
-                                      : effectivePraInputs.smoking === 'heavy'
-                                        ? '≥20 支/天'
-                                        : '先选吸烟档位'
-                                  }
-                                  suffix="支/天"
-                                  value={effectivePraInputs.smokingCigsPerDay ?? null}
-                                  onChange={(val) => {
-                                    const cigs = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : null;
-                                    updatePraInputs(
-                                      {
-                                        ...praInputsRef.current,
-                                        smokingCigsPerDay: cigs,
-                                        ...(cigs !== null ? { smoking: smokingTierFromCigs(cigs) } : {}),
-                                      },
-                                      'pra.smokingCigsPerDay'
-                                    );
-                                  }}
-                                />
-                              </label>
-                              <label>
-                                <span>全身因素</span>
-                                <Select<SystemicFactor>
-                                  size="small"
-                                  disabled={effectiveReadOnly}
-                                  value={effectivePraInputs.systemic}
-                                  onChange={(systemic) =>
-                                    updatePraInputs(
-                                      {
-                                        ...praInputsRef.current,
-                                        systemic,
-                                        ...(systemic === 'none' || systemic === ''
-                                          ? { hba1c: null }
-                                          : {}),
-                                      },
-                                      'pra.systemic'
-                                    )
-                                  }
-                                  options={[
-                                    { value: '', label: '未记录' },
-                                    { value: 'none', label: SYSTEMIC_LABELS.none },
-                                    { value: 'present', label: SYSTEMIC_LABELS.present },
-                                  ]}
-                                />
-                              </label>
-                              <label>
-                                <span>HbA1c</span>
-                                <InputNumber
-                                  size="small"
-                                  style={{ width: '100%' }}
-                                  disabled={
-                                    effectiveReadOnly
-                                    || effectivePraInputs.systemic !== 'present'
-                                  }
-                                  min={3.0}
-                                  max={20.0}
-                                  step={0.1}
-                                  placeholder={
-                                    effectivePraInputs.systemic === 'present'
-                                      ? '选填'
-                                      : '先选全身因素'
-                                  }
-                                  suffix="%"
-                                  value={effectivePraInputs.hba1c ?? null}
-                                  onChange={(val) => {
-                                    const hba1c = typeof val === 'number' && Number.isFinite(val) ? val : null;
-                                    updatePraInputs(
-                                      {
-                                        ...praInputsRef.current,
-                                        hba1c,
-                                        ...(hba1c !== null ? { systemic: 'present' } : {}),
-                                      },
-                                      'pra.hba1c'
-                                    );
-                                  }}
-                                />
-                              </label>
-                            </div>
-                            <PraDetail pra={currentPra} radarSize={300} />
                           </div>
                         ) : null}
                       </aside>
@@ -4852,6 +4895,18 @@ export default function App({
                               />
                             </Card>
                           </div>
+                          {isInsightsDockVisible ? (
+                            <WorkbenchInsightsDock
+                              statsOpen={statsOpen}
+                              praOpen={praOpen}
+                              isMergedView={true}
+                              stats={currentStats}
+                              visibleItems={effectiveVisibleItems}
+                              pra={currentPra}
+                              onCloseStats={handleCloseStatsDock}
+                              onClosePra={handleClosePraDock}
+                            />
+                          ) : null}
                           {renderRightRail()}
                         </div>
                       );
@@ -4916,6 +4971,18 @@ export default function App({
                                 items: visibleItems,
                               } satisfies ChartMeta}
                               onApply={handleApplyDsl}
+                            />
+                          ) : null}
+                          {isInsightsDockVisible ? (
+                            <WorkbenchInsightsDock
+                              statsOpen={statsOpen}
+                              praOpen={praOpen}
+                              isMergedView={false}
+                              stats={currentStats}
+                              visibleItems={effectiveVisibleItems}
+                              pra={currentPra}
+                              onCloseStats={handleCloseStatsDock}
+                              onClosePra={handleClosePraDock}
                             />
                           ) : null}
                           {renderRightRail()}
