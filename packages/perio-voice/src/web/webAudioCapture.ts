@@ -170,6 +170,7 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
   private audioCtx: AudioContext | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
+  private sinkNode: GainNode | null = null;
   private startedAt = 0;
   private gated = false;
   private readonly frameListeners = new Set<(frame: AudioCaptureFrame) => void>();
@@ -253,7 +254,7 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const workletNode = new AudioWorkletNode(audioCtx, VOICE_AUDIO_WORKLET_PROCESSOR_NAME, {
         numberOfInputs: 1,
-        numberOfOutputs: 0,
+        numberOfOutputs: 1,
         processorOptions: {
           targetSampleRate: options.targetSampleRate,
           frameSamples,
@@ -275,10 +276,19 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
         workletNode.port.postMessage({ type: 'gate', gated: true });
       }
       sourceNode.connect(workletNode);
+      // Chromium only pulls the render graph toward destination: a worklet
+      // with no path to destination never gets process() called (mic shows
+      // active in Windows but no frames arrive). Route through a muted
+      // gain so capture runs without audible monitoring/feedback.
+      const sinkNode = audioCtx.createGain();
+      sinkNode.gain.value = 0;
+      workletNode.connect(sinkNode);
+      sinkNode.connect(audioCtx.destination);
       this.stream = stream;
       this.audioCtx = audioCtx;
       this.sourceNode = sourceNode;
       this.workletNode = workletNode;
+      this.sinkNode = sinkNode;
     } catch (err) {
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       stream.getTracks().forEach((t) => t.stop());
@@ -290,6 +300,10 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
   }
 
   async stop(): Promise<void> {
+    if (this.sinkNode) {
+      this.sinkNode.disconnect();
+      this.sinkNode = null;
+    }
     if (this.workletNode) {
       this.workletNode.port.onmessage = null;
       this.workletNode.disconnect();
