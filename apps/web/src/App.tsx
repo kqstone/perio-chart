@@ -549,7 +549,6 @@ export default function App({
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
-  const [floatTopOffset, setFloatTopOffset] = useState<number>(160);
   const [floatRightOffset, setFloatRightOffset] = useState<number | null>(null);
   const isWideDock = useIsWideViewport();
   const floatActionsRef = useRef<HTMLDivElement | null>(null);
@@ -671,29 +670,6 @@ export default function App({
   }, [activeMergedView, mergedPreviewSources]);
   const isMergedViewActive = Boolean(activeMergedView && activeMergedDerived);
   const effectiveReadOnly = readOnly || isMergedViewActive;
-  useEffect(() => {
-    if (!activeChart || isMergedViewActive) return undefined;
-    const measure = () => {
-      const firstRow = document.querySelector<HTMLElement>('.workspace-card .perio-arch-row');
-      if (!firstRow) return;
-      const top = Math.round(firstRow.getBoundingClientRect().top);
-      if (top >= 80 && top < window.innerHeight - 120) {
-        setFloatTopOffset((prev) => (prev === top ? prev : top));
-      }
-    };
-    const raf = window.requestAnimationFrame(measure);
-    window.addEventListener('resize', measure);
-    const bodyInner = document.querySelector('.patient-body-inner');
-    const ro = typeof ResizeObserver !== 'undefined' && bodyInner
-      ? new ResizeObserver(measure)
-      : null;
-    if (ro && bodyInner) ro.observe(bodyInner);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener('resize', measure);
-      ro?.disconnect();
-    };
-  }, [activeChart, isMergedViewActive, visibleItems, loadingChart]);
   useEffect(() => {
     if (activeMergedView && activeMergedDerived) {
       activeMergedSheetRef.current = {
@@ -1348,7 +1324,8 @@ export default function App({
         return;
       }
       const boardRect = board.getBoundingClientRect();
-      const next = Math.max(28, Math.round(window.innerWidth - boardRect.right + 8));
+      // Align the 46px bottom-right circles with the 44px outer rail slot (1px overhang outside the card border, clear of the dock).
+      const next = Math.max(12, Math.round(window.innerWidth - boardRect.right - 1));
       setFloatRightOffset((prev) => (prev === next ? prev : next));
     };
     const raf = window.requestAnimationFrame(measureRight);
@@ -4210,7 +4187,7 @@ export default function App({
                           (c) => !c.resolved,
                         ).length;
                         return (
-                          <>
+                          <div className="toolbar-group">
                             <span className="toolbar-label">
                               <CalendarOutlined /> 合并日期
                             </span>
@@ -4251,207 +4228,218 @@ export default function App({
                                 onClick={() => handleUnmergeView(activeMergedView)}
                               />
                             </Tooltip>
-                          </>
+                          </div>
                         );
                       })()
                     ) : (
                       <>
                         {activeChart ? (
                           <>
-                            <span className="toolbar-label">
-                              <CalendarOutlined /> 检查日期
-                            </span>
-                            <Input
-                              type="date"
-                              value={chartDate}
-                              disabled={readOnly}
-                              onChange={(e) => handleDateChange(e.target.value)}
-                              style={{ width: 150 }}
-                            />
-                            {activeChart.conflict_of_id ? (
-                              <Tag color="orange" className="toolbar-conflict-tag">
-                                {formatChartConflictLabel(activeChart.created_at)}
-                              </Tag>
-                            ) : null}
+                            <div className="toolbar-group">
+                              <span className="toolbar-label">日期</span>
+                              <Input
+                                type="date"
+                                aria-label="检查日期"
+                                value={chartDate}
+                                disabled={readOnly}
+                                onChange={(e) => handleDateChange(e.target.value)}
+                                style={{ width: 146 }}
+                              />
+                              {activeChart.conflict_of_id ? (
+                                <Tag color="orange" className="toolbar-conflict-tag">
+                                  {formatChartConflictLabel(activeChart.created_at)}
+                                </Tag>
+                              ) : null}
+                            </div>
+                            <span className="toolbar-divider" aria-hidden="true" />
                           </>
                         ) : null}
-                        <Tooltip
-                          title={
-                            activeMergedViewId
-                              ? MERGED_SCAN_BLOCKED_MESSAGE
-                              : !activeChart
-                                ? '扫码新建检查记录'
-                                : '扫码导入'
-                          }
-                        >
-                          <Button
-                            icon={<ScanOutlined />}
-                            aria-label="扫码导入"
-                            disabled={effectiveReadOnly || Boolean(activeMergedViewId)}
-                            onClick={() => {
-                              if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
-                                message.error(MERGED_SCAN_BLOCKED_MESSAGE);
-                                return;
+                        <div className="toolbar-group">
+                          <div className="toolbar-segmented" role="group" aria-label="撤销与重做">
+                            <Tooltip
+                              title={
+                                !activeChart
+                                  ? '请先选择或新建检查表'
+                                  : qrUndoMeta && isQrUndoActive
+                                    ? `撤销：扫码录入（${qrUndoMeta.time}）`
+                                    : '撤销'
                               }
-                              setCurrentChartData(latestChartDataRef.current);
-                              setScanQrOpen(true);
-                            }}
-                          />
-                        </Tooltip>
-                        <Tooltip
-                          title={
-                            !activeChart
-                              ? '请先选择或新建检查表'
-                              : qrUndoMeta && isQrUndoActive
-                                ? `撤销：扫码录入（${qrUndoMeta.time}）`
-                                : '撤销'
-                          }
-                        >
-                          <Button
-                            icon={<UndoOutlined />}
-                            disabled={!activeChart || effectiveReadOnly || !canUndo}
-                            onClick={handleUndo}
-                            aria-label="撤销"
-                          />
-                        </Tooltip>
-                        <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
-                          <Button
-                            icon={<RedoOutlined />}
-                            disabled={!activeChart || effectiveReadOnly || !canRedo}
-                            onClick={handleRedo}
-                            aria-label="重做"
-                          />
-                        </Tooltip>
-                        <Tooltip title={!activeChart ? '请先选择或新建检查表' : undefined}>
-                          <Button
-                            icon={<HistoryOutlined />}
-                            disabled={!activeChart || isMergedViewActive}
-                            onClick={() => void openChartAudit()}
+                            >
+                              <Button
+                                icon={<UndoOutlined />}
+                                disabled={!activeChart || effectiveReadOnly || !canUndo}
+                                onClick={handleUndo}
+                                aria-label="撤销"
+                              />
+                            </Tooltip>
+                            <Tooltip title={!activeChart ? '请先选择或新建检查表' : '重做'}>
+                              <Button
+                                icon={<RedoOutlined />}
+                                disabled={!activeChart || effectiveReadOnly || !canRedo}
+                                onClick={handleRedo}
+                                aria-label="重做"
+                              />
+                            </Tooltip>
+                          </div>
+                          <Tooltip
+                            title={
+                              activeMergedViewId
+                                ? MERGED_SCAN_BLOCKED_MESSAGE
+                                : !activeChart
+                                  ? '扫码新建检查记录'
+                                  : '扫码导入'
+                            }
                           >
-                            历史
-                          </Button>
-                        </Tooltip>
+                            <Button
+                              icon={<ScanOutlined />}
+                              aria-label="扫码导入"
+                              disabled={effectiveReadOnly || Boolean(activeMergedViewId)}
+                              onClick={() => {
+                                if (!canApplyScanToCurrent(activeMergedViewIdRef.current)) {
+                                  message.error(MERGED_SCAN_BLOCKED_MESSAGE);
+                                  return;
+                                }
+                                setCurrentChartData(latestChartDataRef.current);
+                                setScanQrOpen(true);
+                              }}
+                            />
+                          </Tooltip>
+                          <Tooltip title={!activeChart ? '请先选择或新建检查表' : undefined}>
+                            <Button
+                              icon={<HistoryOutlined />}
+                              disabled={!activeChart || isMergedViewActive}
+                              onClick={() => void openChartAudit()}
+                            >
+                              历史
+                            </Button>
+                          </Tooltip>
+                        </div>
                       </>
                     )}
                     <span className="toolbar-spacer" />
-                    {isMergedViewActive ? null : readOnly ? (
-                      <span className="autosave-status">只读</span>
-                    ) : autoSave.status === 'dirty' ? (
-                      <span className="dirty-dot">● 未保存</span>
-                    ) : autoSave.status === 'saving' ? (
-                      <span className="autosave-status">保存中…</span>
-                    ) : autoSave.status === 'retrying' ? (
-                      <span className="autosave-status">保存重试中…</span>
-                    ) : autoSave.status === 'error' ? (
-                      <span className="autosave-status error">
-                        保存失败
-                        <Button type="link" size="small" onClick={() => void handleManualSave()}>
-                          重试
-                        </Button>
-                      </span>
-                    ) : autoSave.status === 'conflict' ? (
-                      <span className="autosave-status error">保存冲突</span>
-                    ) : autoSave.lastSavedAt ? (
-                      <span className="autosave-status">
-                        已于 {autoSave.lastSavedAt.toLocaleTimeString('zh-CN', { hour12: false })}{' '}
-                        自动保存
-                      </span>
-                    ) : null}
-                    <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
-                      <Dropdown
-                        disabled={!activeChart && !isMergedViewActive}
-                        menu={{
-                          items: [
-                            {
-                              key: 'perio',
-                              icon: <FileTextOutlined />,
-                              label: isMergedViewActive
-                                ? '导出合并结果 .perio（纯临床 DSL，无隐私）'
-                                : '导出 .perio 文件（纯临床 DSL，无隐私）',
-                            },
-                            {
-                              key: 'qr',
-                              icon: <QrcodeOutlined />,
-                              label: isMergedViewActive
-                                ? '导出合并结果二维码（单向快照，不含源记录）'
-                                : '导出二维码',
-                            },
-                          ],
-                          onClick: ({ key }) => {
-                            if (key === 'perio') {
-                              const data =
-                                isMergedViewActive && activeMergedDerived
-                                  ? activeMergedDerived.data
-                                  : latestChartDataRef.current;
-                              const pra = isMergedViewActive && activeMergedDerived
-                                ? activeMergedDerived.praInputs
-                                : praInputsRef.current;
-                              const text = encodeSingleChartPerio(data, {
-                                date: effectiveChartDate || undefined,
-                                bl: pra.boneLossPercent,
-                                smoking: pra.smoking || undefined,
-                                cigs: pra.smokingCigsPerDay ?? undefined,
-                                systemic: pra.systemic || undefined,
-                                hba1c: pra.hba1c ?? undefined,
-                                items: effectiveVisibleItems,
-                              });
-                              const blob = new Blob([text], {
-                                type: 'text/vnd.perio-chart.dsl;charset=utf-8',
-                              });
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = `perio-chart-${effectiveChartDate || getLocalTodayDate()}.perio`;
-                              a.click();
-                              URL.revokeObjectURL(url);
-                              message.success('已导出单表 .perio 文件（不含患者隐私信息）');
-                              if (!isMergedViewActive && activeChart) {
-                                void recordChartAuditEvent(activeChart.id, 'export.perio').catch(
-                                  () => undefined
-                                );
+                    <span className="toolbar-divider" aria-hidden="true" />
+                    <div className="toolbar-group">
+                      {isMergedViewActive ? null : readOnly ? (
+                        <span className="autosave-status">只读</span>
+                      ) : autoSave.status === 'dirty' ? (
+                        <span className="dirty-dot">● 未保存</span>
+                      ) : autoSave.status === 'saving' ? (
+                        <span className="autosave-status">保存中…</span>
+                      ) : autoSave.status === 'retrying' ? (
+                        <span className="autosave-status">保存重试中…</span>
+                      ) : autoSave.status === 'error' ? (
+                        <span className="autosave-status error">
+                          保存失败
+                          <Button type="link" size="small" onClick={() => void handleManualSave()}>
+                            重试
+                          </Button>
+                        </span>
+                      ) : autoSave.status === 'conflict' ? (
+                        <span className="autosave-status error">保存冲突</span>
+                      ) : autoSave.lastSavedAt ? (
+                        <span className="autosave-status">
+                          已于 {autoSave.lastSavedAt.toLocaleTimeString('zh-CN', { hour12: false })}{' '}
+                          自动保存
+                        </span>
+                      ) : null}
+                      <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : undefined}>
+                        <Dropdown
+                          disabled={!activeChart && !isMergedViewActive}
+                          menu={{
+                            items: [
+                              {
+                                key: 'perio',
+                                icon: <FileTextOutlined />,
+                                label: isMergedViewActive
+                                  ? '导出合并结果 .perio（纯临床 DSL，无隐私）'
+                                  : '导出 .perio 文件（纯临床 DSL，无隐私）',
+                              },
+                              {
+                                key: 'qr',
+                                icon: <QrcodeOutlined />,
+                                label: isMergedViewActive
+                                  ? '导出合并结果二维码（单向快照，不含源记录）'
+                                  : '导出二维码',
+                              },
+                            ],
+                            onClick: ({ key }) => {
+                              if (key === 'perio') {
+                                const data =
+                                  isMergedViewActive && activeMergedDerived
+                                    ? activeMergedDerived.data
+                                    : latestChartDataRef.current;
+                                const pra = isMergedViewActive && activeMergedDerived
+                                  ? activeMergedDerived.praInputs
+                                  : praInputsRef.current;
+                                const text = encodeSingleChartPerio(data, {
+                                  date: effectiveChartDate || undefined,
+                                  bl: pra.boneLossPercent,
+                                  smoking: pra.smoking || undefined,
+                                  cigs: pra.smokingCigsPerDay ?? undefined,
+                                  systemic: pra.systemic || undefined,
+                                  hba1c: pra.hba1c ?? undefined,
+                                  items: effectiveVisibleItems,
+                                });
+                                const blob = new Blob([text], {
+                                  type: 'text/vnd.perio-chart.dsl;charset=utf-8',
+                                });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = `perio-chart-${effectiveChartDate || getLocalTodayDate()}.perio`;
+                                a.click();
+                                URL.revokeObjectURL(url);
+                                message.success('已导出单表 .perio 文件（不含患者隐私信息）');
+                                if (!isMergedViewActive && activeChart) {
+                                  void recordChartAuditEvent(activeChart.id, 'export.perio').catch(
+                                    () => undefined
+                                  );
+                                }
+                                return;
                               }
-                              return;
-                            }
-                            if (key === 'qr') {
-                              setExportQrData(
-                                isMergedViewActive && activeMergedDerived
-                                  ? activeMergedDerived.data
-                                  : latestChartDataRef.current,
-                              );
-                              setExportQrMerged(isMergedViewActive);
-                              setExportQrOpen(true);
-                              if (!isMergedViewActive && activeChart) {
-                                void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
-                                  () => undefined
+                              if (key === 'qr') {
+                                setExportQrData(
+                                  isMergedViewActive && activeMergedDerived
+                                    ? activeMergedDerived.data
+                                    : latestChartDataRef.current,
                                 );
+                                setExportQrMerged(isMergedViewActive);
+                                setExportQrOpen(true);
+                                if (!isMergedViewActive && activeChart) {
+                                  void recordChartAuditEvent(activeChart.id, 'export.qr').catch(
+                                    () => undefined
+                                  );
+                                }
                               }
-                            }
-                          },
-                        }}
-                      >
-                        <Button>
-                          导出 <DownOutlined />
+                            },
+                          }}
+                        >
+                          <Button>
+                            导出 <DownOutlined />
+                          </Button>
+                        </Dropdown>
+                      </Tooltip>
+                      <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : '打印'}>
+                        <Button
+                          icon={<PrinterOutlined />}
+                          aria-label="打印"
+                          disabled={!activeChart && !isMergedViewActive}
+                          onClick={handlePrintSingle}
+                        />
+                      </Tooltip>
+                      <Tooltip title={!activeChart ? '请先选择或新建检查表' : '保存'}>
+                        <Button
+                          type="primary"
+                          icon={<SaveOutlined />}
+                          aria-label="保存"
+                          disabled={!activeChart || effectiveReadOnly}
+                          loading={autoSave.status === 'saving'}
+                          onClick={() => void handleManualSave()}
+                        >
+                          保存
                         </Button>
-                      </Dropdown>
-                    </Tooltip>
-                    <Tooltip title={!activeChart && !isMergedViewActive ? '请先选择或新建检查表' : '打印'}>
-                      <Button
-                        icon={<PrinterOutlined />}
-                        aria-label="打印"
-                        disabled={!activeChart && !isMergedViewActive}
-                        onClick={handlePrintSingle}
-                      />
-                    </Tooltip>
-                    <Tooltip title={!activeChart ? '请先选择或新建检查表' : '保存'}>
-                      <Button
-                        type="primary"
-                        icon={<SaveOutlined />}
-                        aria-label="保存"
-                        disabled={!activeChart || effectiveReadOnly}
-                        loading={autoSave.status === 'saving'}
-                        onClick={() => void handleManualSave()}
-                      />
-                    </Tooltip>
+                      </Tooltip>
+                    </div>
                   </div>
 
                   {autoSave.status === 'conflict' && activeChart && !readOnly ? (
@@ -4540,147 +4528,215 @@ export default function App({
                       </Card>
                     </div>
                   ) : activeChart ? (
-                    <div className="chart-voice-split">
-                      <div className="chart-board-wrap">
-                        <Card size="small" loading={loadingChart} className="workspace-card">
-                          <PerioChartWorkspace
-                            key={`${activeChart.id}-${workspaceToken}`}
-                            initialChartData={activeChart.data}
-                            hideRecognize
-                            hideSave
-                            readOnly={readOnly}
-                            invertLingual={preferences.invertLingual}
-                            hideToothChart={preferences.hideToothChart}
-                            visibleItems={visibleItems}
-                            entryOrder={preferences.entryOrder}
-                            savedToken={savedToken}
-                            syncChartData={syncData}
-                            externalCursor={voice.externalCursor}
-                            onManualCursorChange={voice.handleManualCursorChange}
-                            onDirtyChange={handleWorkspaceDirty}
-                            onSave={handleManualSave}
-                          />
-                        </Card>
-                      </div>
-                      {isVoiceDockVisible ? (
-                        <WorkbenchVoiceDock
-                          open={isVoiceDockVisible}
-                          onClose={voice.closeVoicePanel}
-                          onOpenAudit={() => voice.setAuditOpen(true)}
-                          model={voice.panelModel}
-                          diagnostics={voice.diagnostics}
-                          samplesRef={voice.waveformSamplesRef}
-                          lastSampleAtRef={voice.waveformLastAtRef}
-                          onStart={voice.startVoice}
-                          onPause={voice.pauseVoice}
-                          onResume={voice.resumeVoice}
-                          onEnd={voice.endVoice}
-                          onUndo={voice.undoVoice}
-                          onConfirmPending={voice.confirmPending}
-                          onCancelPending={voice.cancelPending}
-                        />
-                      ) : null}
-                      {isDslDockVisible ? (
-                        <WorkbenchDslDock
-                          key={activePatient?.id && activeChart?.id ? `${activePatient.id}:${activeChart.id}` : 'closed'}
-                          open={isDslDockVisible}
-                          onClose={() => setDslOpen(false)}
-                          currentChart={currentChartData}
-                          chartMeta={{
-                            date: effectiveChartDate || null,
-                            bl: praInputs.boneLossPercent,
-                            smoking: praInputs.smoking,
-                            cigs: praInputs.smokingCigsPerDay ?? null,
-                            systemic: praInputs.systemic,
-                            hba1c: praInputs.hba1c ?? null,
-                            items: visibleItems,
-                          } satisfies ChartMeta}
-                          onApply={handleApplyDsl}
-                        />
-                      ) : null}
-                    </div>
+                    (() => {
+                      const showFloatInputGroup = !readOnly;
+                      const showFloatSettingsGroup =
+                        (!readOnly && Boolean(onPreferencesChange)) ||
+                        !preferences.hideEntryItemsPanel;
+                      const showFloatRail = showFloatInputGroup || showFloatSettingsGroup;
+                      return (
+                        <div className="chart-voice-split">
+                          <div className={`chart-board-wrap${showFloatRail ? ' has-float-rail' : ''}`}>
+                            <Card size="small" loading={loadingChart} className="workspace-card">
+                              <PerioChartWorkspace
+                                key={`${activeChart.id}-${workspaceToken}`}
+                                initialChartData={activeChart.data}
+                                hideRecognize
+                                hideSave
+                                readOnly={readOnly}
+                                invertLingual={preferences.invertLingual}
+                                hideToothChart={preferences.hideToothChart}
+                                visibleItems={visibleItems}
+                                entryOrder={preferences.entryOrder}
+                                savedToken={savedToken}
+                                syncChartData={syncData}
+                                externalCursor={voice.externalCursor}
+                                onManualCursorChange={voice.handleManualCursorChange}
+                                onDirtyChange={handleWorkspaceDirty}
+                                onSave={handleManualSave}
+                              />
+                            </Card>
+                            {showFloatRail ? (
+                              <div
+                                className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
+                                ref={floatActionsTopRef}
+                              >
+                                {showFloatInputGroup ? (
+                                  <>
+                                    <span className="float-rail-label" aria-hidden="true">录入</span>
+                                    {voice.available ? (
+                                      <Tooltip placement="left" title="语音录入（Alt+V）">
+                                        <button
+                                          type="button"
+                                          className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
+                                          aria-label="语音录入"
+                                          aria-pressed={voice.panelOpen}
+                                          onClick={voice.toggleVoicePanel}
+                                        >
+                                          <AudioOutlined />
+                                        </button>
+                                      </Tooltip>
+                                    ) : null}
+                                    <Tooltip placement="left" title="DSL 快速录入（临床模式）">
+                                      <button
+                                        type="button"
+                                        className={`float-icon-btn${dslOpen ? ' on' : ''}`}
+                                        aria-label="DSL 快速录入"
+                                        aria-pressed={dslOpen}
+                                        onClick={toggleDslDock}
+                                      >
+                                        <ThunderboltOutlined />
+                                      </button>
+                                    </Tooltip>
+                                  </>
+                                ) : null}
+                                {showFloatInputGroup && showFloatSettingsGroup ? (
+                                  <span className="float-rail-divider" aria-hidden="true" />
+                                ) : null}
+                                {showFloatSettingsGroup ? (
+                                  <>
+                                    <span className="float-rail-label" aria-hidden="true">设置</span>
+                                    {!readOnly && onPreferencesChange ? (
+                                      <Tooltip
+                                        placement="left"
+                                        title={
+                                          preferences.entryOrder.skipFilled
+                                            ? '录入习惯（已开启跳过已填格）'
+                                            : '录入习惯'
+                                        }
+                                      >
+                                        <button
+                                          type="button"
+                                          className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
+                                          aria-label="录入习惯"
+                                          aria-expanded={floatPanel === 'order'}
+                                          aria-haspopup="dialog"
+                                          onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
+                                        >
+                                          <SwapOutlined />
+                                          {preferences.entryOrder.skipFilled ? (
+                                            <span className="float-icon-dot" aria-hidden="true" />
+                                          ) : null}
+                                        </button>
+                                      </Tooltip>
+                                    ) : null}
+                                    {!preferences.hideEntryItemsPanel ? (
+                                      <Tooltip
+                                        placement="left"
+                                        title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                                      >
+                                        <button
+                                          type="button"
+                                          className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
+                                          aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
+                                          aria-expanded={floatPanel === 'items'}
+                                          aria-haspopup="dialog"
+                                          onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
+                                        >
+                                          <AppstoreOutlined />
+                                        </button>
+                                      </Tooltip>
+                                    ) : null}
+                                  </>
+                                ) : null}
+                              </div>
+                            ) : null}
+                            {floatPanel === 'order' && !readOnly && onPreferencesChange ? (
+                              <div
+                                className="float-card entry-order-float-card"
+                                ref={floatCardRef}
+                                role="dialog"
+                                aria-label="快捷切换录入习惯"
+                              >
+                                <div className="float-card-head">
+                                  <strong>录入习惯</strong>
+                                  <button type="button" onClick={() => setFloatPanel(null)}>
+                                    ✕
+                                  </button>
+                                </div>
+                                <EntryOrderFloatPanel
+                                  value={preferences.entryOrder}
+                                  onChange={(entryOrder) =>
+                                    onPreferencesChange({ ...preferences, entryOrder })
+                                  }
+                                  onSelectPreset={() => setFloatPanel(null)}
+                                />
+                              </div>
+                            ) : null}
+                            {floatPanel === 'items' && !preferences.hideEntryItemsPanel ? (
+                              <div
+                                className="float-card entry-items-float-card"
+                                ref={floatCardRef}
+                                role="dialog"
+                                aria-label="选择录入指标"
+                              >
+                                <div className="float-card-head">
+                                  <strong>录入指标</strong>
+                                  <button type="button" onClick={() => setFloatPanel(null)}>
+                                    ✕
+                                  </button>
+                                </div>
+                                <div className="entry-items-grid">
+                                  {ALL_PERIO_ITEMS.map((item) => (
+                                    <Checkbox
+                                      key={item}
+                                      checked={visibleItems.includes(item)}
+                                      disabled={
+                                        readOnly ||
+                                        (visibleItems.length === 1 && visibleItems.includes(item))
+                                      }
+                                      onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                                    >
+                                      {PERIO_ITEM_LABELS[item]}
+                                    </Checkbox>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                          {isVoiceDockVisible ? (
+                            <WorkbenchVoiceDock
+                              open={isVoiceDockVisible}
+                              onClose={voice.closeVoicePanel}
+                              onOpenAudit={() => voice.setAuditOpen(true)}
+                              model={voice.panelModel}
+                              diagnostics={voice.diagnostics}
+                              samplesRef={voice.waveformSamplesRef}
+                              lastSampleAtRef={voice.waveformLastAtRef}
+                              onStart={voice.startVoice}
+                              onPause={voice.pauseVoice}
+                              onResume={voice.resumeVoice}
+                              onEnd={voice.endVoice}
+                              onUndo={voice.undoVoice}
+                              onConfirmPending={voice.confirmPending}
+                              onCancelPending={voice.cancelPending}
+                            />
+                          ) : null}
+                          {isDslDockVisible ? (
+                            <WorkbenchDslDock
+                              key={activePatient?.id && activeChart?.id ? `${activePatient.id}:${activeChart.id}` : 'closed'}
+                              open={isDslDockVisible}
+                              onClose={() => setDslOpen(false)}
+                              currentChart={currentChartData}
+                              chartMeta={{
+                                date: effectiveChartDate || null,
+                                bl: praInputs.boneLossPercent,
+                                smoking: praInputs.smoking,
+                                cigs: praInputs.smokingCigsPerDay ?? null,
+                                systemic: praInputs.systemic,
+                                hba1c: praInputs.hba1c ?? null,
+                                items: visibleItems,
+                              } satisfies ChartMeta}
+                              onApply={handleApplyDsl}
+                            />
+                          ) : null}
+                        </div>
+                      );
+                    })()
                   ) : null}
 
                   {activeChart || isMergedViewActive ? (
                     <>
-                      {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
-                        <div
-                          className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
-                          style={{
-                            top: floatTopOffset,
-                            ...(effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset } : {}),
-                          }}
-                          ref={floatActionsTopRef}
-                        >
-                          {voice.available && !readOnly ? (
-                            <Tooltip placement="left" title="语音录入（Alt+V）">
-                              <button
-                                type="button"
-                                className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
-                                aria-label="语音录入"
-                                aria-pressed={voice.panelOpen}
-                                onClick={voice.toggleVoicePanel}
-                              >
-                                <AudioOutlined />
-                              </button>
-                            </Tooltip>
-                          ) : null}
-                          {!readOnly ? (
-                            <Tooltip placement="left" title="DSL 快速录入（临床模式）">
-                              <button
-                                type="button"
-                                className={`float-icon-btn${dslOpen ? ' on' : ''}`}
-                                aria-label="DSL 快速录入"
-                                aria-pressed={dslOpen}
-                                onClick={toggleDslDock}
-                              >
-                                <ThunderboltOutlined />
-                              </button>
-                            </Tooltip>
-                          ) : null}
-                          {!readOnly && onPreferencesChange ? (
-                            <Tooltip
-                              placement="left"
-                              title={
-                                preferences.entryOrder.skipFilled
-                                  ? '录入习惯（已开启跳过已填格）'
-                                  : '录入习惯'
-                              }
-                            >
-                              <button
-                                type="button"
-                                className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
-                                aria-label="录入习惯"
-                                aria-expanded={floatPanel === 'order'}
-                                aria-haspopup="dialog"
-                                onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
-                              >
-                                <SwapOutlined />
-                                {preferences.entryOrder.skipFilled ? (
-                                  <span className="float-icon-dot" aria-hidden="true" />
-                                ) : null}
-                              </button>
-                            </Tooltip>
-                          ) : null}
-                          {!preferences.hideEntryItemsPanel ? (
-                            <Tooltip
-                              placement="left"
-                              title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
-                            >
-                              <button
-                                type="button"
-                                className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
-                                aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
-                                aria-expanded={floatPanel === 'items'}
-                                aria-haspopup="dialog"
-                                onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
-                              >
-                                <AppstoreOutlined />
-                              </button>
-                            </Tooltip>
-                          ) : null}
-                        </div>
-                      ) : null}
                       <div
                         className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
                         style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset } : undefined}
@@ -4711,70 +4767,10 @@ export default function App({
                           PRA
                         </button>
                       </div>
-                      {floatPanel === 'order' && activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
-                        <div
-                          className="float-card entry-order-float-card"
-                          style={{
-                            top: floatTopOffset,
-                            ...(effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : {}),
-                          }}
-                          ref={floatCardRef}
-                          role="dialog"
-                          aria-label="快捷切换录入习惯"
-                        >
-                          <div className="float-card-head">
-                            <strong>录入习惯</strong>
-                            <button type="button" onClick={() => setFloatPanel(null)}>
-                              ✕
-                            </button>
-                          </div>
-                          <EntryOrderFloatPanel
-                            value={preferences.entryOrder}
-                            onChange={(entryOrder) =>
-                              onPreferencesChange({ ...preferences, entryOrder })
-                            }
-                            onSelectPreset={() => setFloatPanel(null)}
-                          />
-                        </div>
-                      ) : null}
-                      {floatPanel === 'items' && activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
-                        <div
-                          className="float-card entry-items-float-card"
-                          style={{
-                            top: floatTopOffset,
-                            ...(effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : {}),
-                          }}
-                          ref={floatCardRef}
-                          role="dialog"
-                          aria-label="选择录入指标"
-                        >
-                          <div className="float-card-head">
-                            <strong>录入指标</strong>
-                            <button type="button" onClick={() => setFloatPanel(null)}>
-                              ✕
-                            </button>
-                          </div>
-                          <div className="entry-items-grid">
-                            {ALL_PERIO_ITEMS.map((item) => (
-                              <Checkbox
-                                key={item}
-                                checked={visibleItems.includes(item)}
-                                disabled={
-                                  readOnly ||
-                                  (visibleItems.length === 1 && visibleItems.includes(item))
-                                }
-                                onChange={(e) => toggleVisibleItem(item, e.target.checked)}
-                              >
-                                {PERIO_ITEM_LABELS[item]}
-                              </Checkbox>
-                            ))}
-                          </div>
-                        </div>
-                      ) : null}
                       {floatPanel === 'stats' ? (
                         <div
                           className="float-card stats-float-card"
-                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : undefined}
+                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 56 } : undefined}
                           ref={floatCardRef}
                         >
                           <div className="float-card-head">
@@ -4789,7 +4785,7 @@ export default function App({
                       {floatPanel === 'pra' ? (
                         <div
                           className="float-card"
-                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : undefined}
+                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 56 } : undefined}
                           ref={floatCardRef}
                         >
                           <div className="float-card-head">
