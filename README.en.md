@@ -43,8 +43,7 @@ The repo ships in a few forms; pick the one that fits:
 </p>
 
 <p align="center">
-  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>Repo MP4 original (48s · captions &amp; BGM)</strong></a> ·
-  <a href="apps/website/public/videos/tutorial-full.mp4">10-chapter tutorial video</a>
+  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>Repo MP4 original (48s · captions &amp; BGM)</strong></a>
 </p>
 
 *Above is a silent looping preview; the full version with narration, captions and BGM is in the MP4 original. All visuals show a fictional case.*

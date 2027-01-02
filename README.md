@@ -43,8 +43,7 @@
 </p>
 
 <p align="center">
-  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>仓库 MP4 原片（48 秒 · 字幕与背景音乐）</strong></a> ·
-  <a href="apps/website/public/videos/tutorial-full.mp4">10 章使用指导视频</a>
+  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>仓库 MP4 原片（48 秒 · 字幕与背景音乐）</strong></a>
 </p>
 
 *上方为宣传片动图预览（无声循环）；完整版含旁白、字幕与背景音乐，见 MP4 原片。画面均为虚拟病例。*
