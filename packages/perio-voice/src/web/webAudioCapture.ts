@@ -9,10 +9,12 @@
  * - Enforces half-duplex anti-echo gating inside the Worklet processor itself.
  */
 import type {
+  AudioCaptureDiagnostics,
   AudioCaptureError,
   AudioCaptureFrame,
   AudioCapturePermissionState,
   AudioCaptureStartOptions,
+  AudioWorkletLoadStatus,
   VoiceAudioCapturePort,
 } from '../ports/audioCapture';
 
@@ -97,28 +99,53 @@ class PerioPcmCaptureProcessor extends AudioWorkletProcessor {
     this.targetRate = opts.targetSampleRate || 16000;
     this.frameSamples = opts.frameSamples || 1600;
     this.gated = false;
+    this.gatedSamples = 0;
     this.buffer = new Float32Array(0);
     this.port.onmessage = (ev) => {
       if (ev && ev.data && ev.data.type === 'gate') {
         this.gated = Boolean(ev.data.gated);
-        if (this.gated) this.buffer = new Float32Array(0);
+        if (this.gated) {
+          this.buffer = new Float32Array(0);
+          this.gatedSamples = 0;
+        }
       }
     };
   }
 
   process(inputs) {
-    const input = inputs && inputs[0] && inputs[0][0];
-    if (!input || input.length === 0) return true;
+    const channels = inputs && inputs[0];
+    if (!channels || channels.length === 0 || !channels[0] || channels[0].length === 0) return true;
+    const ch0 = channels[0];
+    let input = ch0;
+    if (channels.length > 1) {
+      const len = ch0.length;
+      const mixed = new Float32Array(len);
+      const count = channels.length;
+      for (let c = 0; c < count; c += 1) {
+        const ch = channels[c];
+        if (!ch) continue;
+        for (let i = 0; i < len; i += 1) mixed[i] += ch[i] || 0;
+      }
+      for (let i = 0; i < len; i += 1) mixed[i] /= count;
+      input = mixed;
+    }
+
+    const ratio = sampleRate / this.targetRate;
+    const inNeeded = Math.max(1, Math.ceil(this.frameSamples * ratio));
     if (this.gated) {
-      this.port.postMessage({ type: 'gatedFrame' });
+      this.gatedSamples += input.length;
+      if (this.gatedSamples >= inNeeded) {
+        this.gatedSamples -= inNeeded;
+        this.port.postMessage({ type: 'gatedFrame' });
+      }
       return true;
     }
+    this.gatedSamples = 0;
+
     const merged = new Float32Array(this.buffer.length + input.length);
     merged.set(this.buffer, 0);
     merged.set(input, this.buffer.length);
 
-    const ratio = sampleRate / this.targetRate;
-    const inNeeded = Math.ceil(this.frameSamples * ratio);
     let offset = 0;
     while (merged.length - offset >= inNeeded) {
       const pcm = new Int16Array(this.frameSamples);
@@ -171,10 +198,61 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private sinkNode: GainNode | null = null;
+  private resumeGestureCleanup: (() => void) | null = null;
   private startedAt = 0;
   private gated = false;
+
+  // Minimal privacy-safe diagnostics (zero audio content, zero secrets).
+  private workletStatus: AudioWorkletLoadStatus = 'idle';
+  private workletError = '';
+  private inputSampleRate = 0;
+  private targetSampleRate = 16000;
+  private channelCount = 0;
+  private trackMuted = false;
+  private trackReadyState: 'none' | 'live' | 'ended' = 'none';
+  private audioProcessing = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+  private frameCount = 0;
+  private gatedFrameCount = 0;
+  private lastRms = 0;
+  private peakRms = 0;
+  private lastFrameAt = 0;
+
   private readonly frameListeners = new Set<(frame: AudioCaptureFrame) => void>();
   private readonly errorListeners = new Set<(err: AudioCaptureError) => void>();
+
+  private clearResumeGestureListener(): void {
+    if (this.resumeGestureCleanup) {
+      this.resumeGestureCleanup();
+      this.resumeGestureCleanup = null;
+    }
+  }
+
+  private attachGestureResume(audioCtx: AudioContext): void {
+    this.clearResumeGestureListener();
+    if (typeof window === 'undefined') return;
+    const onGesture = () => {
+      if (this.audioCtx !== audioCtx) {
+        this.clearResumeGestureListener();
+        return;
+      }
+      if (audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => undefined);
+      }
+      if (audioCtx.state === 'running') {
+        this.clearResumeGestureListener();
+      }
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    this.resumeGestureCleanup = () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }
 
   isSupported(): { supported: boolean; reason?: string } {
     if (typeof window === 'undefined') {
@@ -217,27 +295,88 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
     }
     await this.stop();
 
+    const echoCancellation = options.echoCancellation ?? true;
+    const noiseSuppression = options.noiseSuppression ?? true;
+    const autoGainControl = options.autoGainControl ?? true;
+    this.audioProcessing = { echoCancellation, noiseSuppression, autoGainControl };
+    this.targetSampleRate = options.targetSampleRate;
+    this.workletStatus = 'loading';
+    this.workletError = '';
+    this.frameCount = 0;
+    this.gatedFrameCount = 0;
+    this.lastRms = 0;
+    this.peakRms = 0;
+    this.lastFrameAt = 0;
+
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
-          echoCancellation: options.echoCancellation ?? true,
-          noiseSuppression: options.noiseSuppression ?? true,
-          autoGainControl: options.autoGainControl ?? true,
+          echoCancellation,
+          noiseSuppression,
+          autoGainControl,
         },
       });
     } catch (err) {
-      const mapped = mapGetUserMediaError(err);
-      this.emitError(mapped);
-      throw new Error(mapped.message);
+      const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';
+      if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          this.audioProcessing = {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          };
+        } catch (fallbackErr) {
+          const mapped = mapGetUserMediaError(fallbackErr);
+          this.workletStatus = 'error';
+          this.workletError = mapped.message;
+          this.emitError(mapped);
+          throw new Error(mapped.message, { cause: fallbackErr });
+        }
+      } else {
+        const mapped = mapGetUserMediaError(err);
+        this.workletStatus = 'error';
+        this.workletError = mapped.message;
+        this.emitError(mapped);
+        throw new Error(mapped.message, { cause: err });
+      }
+    }
+
+    const audioTrack = stream.getAudioTracks()[0] ?? null;
+    if (audioTrack) {
+      const settings = typeof audioTrack.getSettings === 'function' ? audioTrack.getSettings() : {};
+      this.channelCount = typeof settings.channelCount === 'number' ? settings.channelCount : 1;
+      this.trackMuted = Boolean(audioTrack.muted);
+      this.trackReadyState = audioTrack.readyState === 'ended' ? 'ended' : 'live';
+      audioTrack.onmute = () => {
+        this.trackMuted = true;
+      };
+      audioTrack.onunmute = () => {
+        this.trackMuted = false;
+      };
+      audioTrack.onended = () => {
+        this.trackReadyState = 'ended';
+      };
+    } else {
+      this.channelCount = 0;
+      this.trackMuted = false;
+      this.trackReadyState = 'none';
     }
 
     const audioCtx = new AudioContext();
+    this.inputSampleRate = audioCtx.sampleRate || 0;
     let blobUrl: string | null = null;
     try {
       if (audioCtx.state === 'suspended') {
-        await audioCtx.resume();
+        await Promise.race([
+          audioCtx.resume().catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
+        if (audioCtx.state === 'suspended') {
+          this.attachGestureResume(audioCtx);
+        }
       }
       if (!audioCtx.audioWorklet) {
         throw new Error('当前浏览器不支持 AudioWorklet，请升级至新版 Chrome/Edge/Safari');
@@ -260,15 +399,36 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
           frameSamples,
         },
       });
+      workletNode.onprocessorerror = () => {
+        this.workletStatus = 'error';
+        this.workletError = 'AudioWorklet 音频处理线程异常';
+        this.emitError({ code: 'WORKLET_PROCESSOR_ERROR', message: this.workletError });
+      };
       this.startedAt = Date.now();
       workletNode.port.onmessage = (ev: MessageEvent) => {
         const data = ev.data as { type?: string; pcm16?: ArrayBuffer; rms?: number; level?: number };
-        if (data?.type !== 'frame' || !data.pcm16 || this.gated) return;
+        if (data?.type === 'gatedFrame') {
+          this.gatedFrameCount += 1;
+          this.lastFrameAt = Date.now();
+          return;
+        }
+        if (data?.type !== 'frame' || !data.pcm16) return;
+        if (this.gated) {
+          this.gatedFrameCount += 1;
+          this.lastFrameAt = Date.now();
+          return;
+        }
+        const rms = Number.isFinite(data.rms) ? Number(data.rms) : 0;
+        const level = Number.isFinite(data.level) ? Number(data.level) : 0;
+        this.frameCount += 1;
+        this.lastRms = rms;
+        if (rms > this.peakRms) this.peakRms = rms;
+        this.lastFrameAt = Date.now();
         const frame: AudioCaptureFrame = {
           pcm16: data.pcm16,
-          rms: Number.isFinite(data.rms) ? Number(data.rms) : 0,
-          level: Number.isFinite(data.level) ? Number(data.level) : 0,
-          elapsedMs: Math.max(0, Date.now() - this.startedAt),
+          rms,
+          level,
+          elapsedMs: Math.max(0, this.lastFrameAt - this.startedAt),
         };
         for (const cb of this.frameListeners) cb(frame);
       };
@@ -289,22 +449,29 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
       this.sourceNode = sourceNode;
       this.workletNode = workletNode;
       this.sinkNode = sinkNode;
+      this.workletStatus = 'ready';
+      this.workletError = '';
     } catch (err) {
+      this.clearResumeGestureListener();
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       stream.getTracks().forEach((t) => t.stop());
       await audioCtx.close().catch(() => undefined);
       const mapped = mapGetUserMediaError(err);
+      this.workletStatus = 'error';
+      this.workletError = mapped.message;
       this.emitError(mapped);
-      throw new Error(mapped.message);
+      throw new Error(mapped.message, { cause: err });
     }
   }
 
   async stop(): Promise<void> {
+    this.clearResumeGestureListener();
     if (this.sinkNode) {
       this.sinkNode.disconnect();
       this.sinkNode = null;
     }
     if (this.workletNode) {
+      this.workletNode.onprocessorerror = null;
       this.workletNode.port.onmessage = null;
       this.workletNode.disconnect();
       this.workletNode = null;
@@ -314,12 +481,22 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
       this.sourceNode = null;
     }
     if (this.stream) {
-      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream.getTracks().forEach((t) => {
+        t.onmute = null;
+        t.onunmute = null;
+        t.onended = null;
+        t.stop();
+      });
       this.stream = null;
     }
+    this.trackReadyState = 'none';
+    this.trackMuted = false;
     if (this.audioCtx) {
       await this.audioCtx.close().catch(() => undefined);
       this.audioCtx = null;
+    }
+    if (this.workletStatus === 'ready' || this.workletStatus === 'loading') {
+      this.workletStatus = 'idle';
     }
   }
 
@@ -328,6 +505,31 @@ export class WebAudioCaptureAdapter implements VoiceAudioCapturePort {
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'gate', gated });
     }
+  }
+
+  getDiagnostics(): AudioCaptureDiagnostics {
+    const track = this.stream?.getAudioTracks()[0] ?? null;
+    return {
+      workletStatus: this.workletStatus,
+      workletError: this.workletError,
+      audioContextState: this.audioCtx ? this.audioCtx.state : 'none',
+      inputSampleRate: this.audioCtx ? this.audioCtx.sampleRate : this.inputSampleRate,
+      targetSampleRate: this.targetSampleRate,
+      channelCount: this.channelCount,
+      trackMuted: track ? Boolean(track.muted) : this.trackMuted,
+      trackReadyState: track
+        ? track.readyState === 'ended'
+          ? 'ended'
+          : 'live'
+        : this.trackReadyState,
+      audioProcessing: { ...this.audioProcessing },
+      gated: this.gated,
+      frameCount: this.frameCount,
+      gatedFrameCount: this.gatedFrameCount,
+      lastRms: this.lastRms,
+      peakRms: this.peakRms,
+      lastFrameAt: this.lastFrameAt,
+    };
   }
 
   onFrame(cb: (frame: AudioCaptureFrame) => void): () => void {

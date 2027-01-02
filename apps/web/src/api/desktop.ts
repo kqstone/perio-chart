@@ -235,6 +235,20 @@ export interface DesktopRegistryCatalogResponse {
   ext_api_version: number;
 }
 
+export interface DesktopVoiceMainDiagnostics {
+  pcmFramesReceived: number;
+  pcmFramesDroppedGated: number;
+  pcmFramesForwardedCloud: number;
+  pcmFramesForwardedLocal: number;
+  vadSegmentsEmitted: number;
+  lastMainRms: number;
+  echoGated: boolean;
+  wsState: 'none' | 'connecting' | 'open' | 'started';
+  offlineWorkerState: 'idle' | 'ready' | 'error';
+  offlineLastError: string;
+  lastError: string;
+}
+
 export interface DesktopVoiceStatus {
   supported: boolean;
   listening: boolean;
@@ -256,6 +270,7 @@ export interface DesktopVoiceStatus {
   runtimeAvailable: boolean;
   runtimeReason: string;
   wakeWatchAvailable: boolean;
+  diagnostics?: DesktopVoiceMainDiagnostics;
 }
 
 export interface DesktopVoiceAsrEvent {

@@ -22,6 +22,31 @@ export interface AudioCaptureError {
   message: string;
 }
 
+export type AudioWorkletLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+/** Minimal, privacy-safe capture diagnostics (contains zero audio samples or secrets). */
+export interface AudioCaptureDiagnostics {
+  workletStatus: AudioWorkletLoadStatus;
+  workletError: string;
+  audioContextState: 'none' | 'suspended' | 'running' | 'closed' | 'interrupted';
+  inputSampleRate: number;
+  targetSampleRate: number;
+  channelCount: number;
+  trackMuted: boolean;
+  trackReadyState: 'none' | 'live' | 'ended';
+  audioProcessing: {
+    echoCancellation: boolean;
+    noiseSuppression: boolean;
+    autoGainControl: boolean;
+  };
+  gated: boolean;
+  frameCount: number;
+  gatedFrameCount: number;
+  lastRms: number;
+  peakRms: number;
+  lastFrameAt: number;
+}
+
 export interface VoiceAudioCapturePort {
   isSupported(): { supported: boolean; reason?: string };
   getPermissionState(): Promise<AudioCapturePermissionState>;
@@ -31,4 +56,6 @@ export interface VoiceAudioCapturePort {
   setGated(gated: boolean): void;
   onFrame(cb: (frame: AudioCaptureFrame) => void): () => void;
   onError(cb: (err: AudioCaptureError) => void): () => void;
+  /** Optional privacy-safe diagnostics snapshot. */
+  getDiagnostics?(): AudioCaptureDiagnostics;
 }

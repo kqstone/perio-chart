@@ -8,6 +8,7 @@ import {
   VoiceAuditStore,
   voiceCursorToBoardCursor,
   WebSpeechTtsAdapter,
+  type VoiceAsrRuntimeDiagnostics,
   type VoiceAsrRuntimePort,
   type VoicePanelViewModel,
   type VoiceTtsConfig,
@@ -19,10 +20,12 @@ import {
   type PerioCursorPosition,
 } from '@kqstone/perio-chart';
 import { isDesktopApp } from '../api';
+import type { DesktopVoiceMainDiagnostics } from '../api/desktop';
 import { ElectronDesktopAsrRuntime } from './electronAsrRuntime';
 import {
   hasVoicePrivacyAck,
   loadAuditSaveTranscript,
+  loadVoiceRawMicMode,
   loadVoiceTtsConfig,
   markVoicePrivacyAck,
   voiceAuditDbNameForUser,
@@ -69,6 +72,15 @@ export interface UseWorkbenchVoiceOptions {
   onRequireSetup?: () => void;
 }
 
+export interface WorkbenchVoiceDiagnostics {
+  convState: 'off' | 'standby' | 'active' | 'paused';
+  asrMode: 'cloud' | 'local';
+  ttsSpeaking: boolean;
+  echoGateState: 'open' | 'tts_speaking' | 'tail_guard';
+  runtime: VoiceAsrRuntimeDiagnostics | null;
+  main: DesktopVoiceMainDiagnostics | null;
+}
+
 export interface UseWorkbenchVoiceResult {
   available: boolean;
   panelOpen: boolean;
@@ -80,6 +92,7 @@ export interface UseWorkbenchVoiceResult {
   cancelPrivacyModal: () => void;
   auditStore: VoiceAuditStore;
   panelModel: VoicePanelViewModel;
+  diagnostics: WorkbenchVoiceDiagnostics;
   waveformSamplesRef: React.MutableRefObject<number[]>;
   waveformLastAtRef: React.MutableRefObject<number>;
   externalCursor: PerioCursorPosition | null;
@@ -180,7 +193,10 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
   const asrRuntimeRef = useRef<VoiceAsrRuntimePort | null>(null);
   if (!asrRuntimeRef.current) {
     if (isDesktopApp && typeof window !== 'undefined' && window.perioApi) {
-      asrRuntimeRef.current = new ElectronDesktopAsrRuntime({ api: window.perioApi });
+      asrRuntimeRef.current = new ElectronDesktopAsrRuntime({
+        api: window.perioApi,
+        getRawMicMode: () => loadVoiceRawMicMode(optionsRef.current.userId),
+      });
     } else if (options.createWebAsrRuntime) {
       asrRuntimeRef.current = options.createWebAsrRuntime();
     } else {
@@ -245,6 +261,73 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     if (!options.available) return;
     void controller.refreshAsrStatus();
   }, [controller, options.available]);
+
+  // Attempt standby wake-word watch once desktop offline model + runtime are ready
+  // on an editable chart (mirrors mobile VoiceMobileWorkspace behavior).
+  const startedStandbyWakeRef = useRef(false);
+  useEffect(() => {
+    if (snapshot.convState !== 'off') return;
+    if (!options.available || !options.hasActiveChart || options.readOnly) return;
+    if (!snapshot.asrStatus.supported || !snapshot.asrStatus.wakeWatchAvailable) return;
+    if (!snapshot.asrStatus.hasMicPermission) return;
+    if (startedStandbyWakeRef.current) return;
+    startedStandbyWakeRef.current = true;
+    void controller.tryStartStandbyWakeWatch().finally(() => {
+      if (controller.getSnapshot().convState === 'off') {
+        startedStandbyWakeRef.current = false;
+      }
+    });
+  }, [
+    controller,
+    options.available,
+    options.hasActiveChart,
+    options.readOnly,
+    snapshot.asrStatus.hasMicPermission,
+    snapshot.asrStatus.supported,
+    snapshot.asrStatus.wakeWatchAvailable,
+    snapshot.convState,
+  ]);
+
+  // Auto-open voice dock and sync chart when wake word activates dictation.
+  const prevConvStateRef = useRef(snapshot.convState);
+  useEffect(() => {
+    const prev = prevConvStateRef.current;
+    prevConvStateRef.current = snapshot.convState;
+    if (prev !== 'active' && snapshot.convState === 'active') {
+      controller.syncChart(optionsRef.current.latestChartDataRef.current);
+      setPanelOpen(true);
+    }
+  }, [controller, snapshot.convState]);
+
+  // Poll lightweight privacy-safe capture/main diagnostics while voice panel is open.
+  const [runtimeDiag, setRuntimeDiag] = useState<VoiceAsrRuntimeDiagnostics | null>(null);
+  const [mainDiag, setMainDiag] = useState<DesktopVoiceMainDiagnostics | null>(null);
+  useEffect(() => {
+    if (!panelOpen || !options.available) return;
+    let alive = true;
+    const poll = () => {
+      const rt = asrRuntimeRef.current;
+      setRuntimeDiag(rt?.getDiagnostics?.() ?? null);
+      if (rt instanceof ElectronDesktopAsrRuntime) {
+        const cached = rt.getMainDiagnostics();
+        if (cached) setMainDiag(cached);
+      }
+      if (isDesktopApp && window.perioApi?.voiceStatus) {
+        void window.perioApi
+          .voiceStatus({ checkServer: false })
+          .then((st) => {
+            if (alive) setMainDiag(st.diagnostics ?? null);
+          })
+          .catch(() => undefined);
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 600);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [options.available, panelOpen]);
 
   // Listen to settings updates (TTS, transcript retention, API key, channel mode, model download).
   useEffect(() => {
@@ -468,6 +551,18 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     [displayedCursor, options.latestChartDataRef, options.saveStatusLabel, snapshot],
   );
 
+  const diagnostics = useMemo<WorkbenchVoiceDiagnostics>(
+    () => ({
+      convState: snapshot.convState,
+      asrMode: snapshot.asrMode,
+      ttsSpeaking: snapshot.ttsSpeaking,
+      echoGateState: controller.getEchoGateState(),
+      runtime: runtimeDiag,
+      main: mainDiag,
+    }),
+    [controller, mainDiag, runtimeDiag, snapshot.asrMode, snapshot.convState, snapshot.ttsSpeaking],
+  );
+
   return {
     available: options.available,
     panelOpen,
@@ -479,6 +574,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     cancelPrivacyModal,
     auditStore,
     panelModel,
+    diagnostics,
     waveformSamplesRef,
     waveformLastAtRef,
     externalCursor,

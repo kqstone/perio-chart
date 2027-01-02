@@ -7,6 +7,7 @@
  */
 import { VoiceIdleAutoPauseMonitor } from '../engine/idleAutoPause';
 import type {
+  VoiceAsrRuntimeDiagnostics,
   VoiceAsrRuntimePort,
   VoiceAsrStatus,
   VoiceAsrTransportPort,
@@ -39,6 +40,7 @@ export class CompositeBrowserAsrRuntime implements VoiceAsrRuntimePort {
   private echoGated = false;
   private voicePhase: 'dictation' | 'wake' = 'wake';
   private lastSegmentText = '';
+  private lastError = '';
   private unsubs: Array<() => void> = [];
 
   private readonly partialListeners = new Set<(ev: { text: string; seq?: number }) => void>();
@@ -89,6 +91,7 @@ export class CompositeBrowserAsrRuntime implements VoiceAsrRuntimePort {
         this.transport.sendPcm(frame.pcm16);
       }),
       this.capture.onError((err) => {
+        this.lastError = err.message;
         for (const cb of this.errorListeners) cb({ code: err.code, message: err.message });
       }),
       this.transport.onEvent((ev) => {
@@ -105,6 +108,7 @@ export class CompositeBrowserAsrRuntime implements VoiceAsrRuntimePort {
             for (const cb of this.segmentListeners) cb({ text: ev.text, seq: ev.seq });
             break;
           case 'error':
+            this.lastError = ev.message;
             for (const cb of this.errorListeners) cb({ code: ev.code, message: ev.message });
             break;
           case 'finished':
@@ -231,6 +235,17 @@ export class CompositeBrowserAsrRuntime implements VoiceAsrRuntimePort {
   setEchoGated(gated: boolean): void {
     this.echoGated = gated;
     this.capture.setGated(gated);
+  }
+
+  getDiagnostics(): VoiceAsrRuntimeDiagnostics {
+    return {
+      listening: this.listening,
+      echoGated: this.echoGated,
+      mode: 'cloud',
+      voicePhase: this.voicePhase,
+      lastError: this.lastError,
+      capture: this.capture.getDiagnostics?.() ?? null,
+    };
   }
 
   private async handleIdleAutoPause(idleMs: number): Promise<void> {

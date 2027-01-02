@@ -10,7 +10,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   RmsVadSegmenter,
+  computeInt16Rms,
   detectWakeWord,
+  toInt16Array,
 } from './offlineSenseVoiceEngine.mjs';
 import { createWebSocket, DEFAULT_MAX_QUEUED_BYTES } from './wsClient.mjs';
 
@@ -128,13 +130,24 @@ export function createVoiceAsrManager({
   let ws = null;
   let wsTaskId = null;
   let wsTaskStarted = false;
+  let wsState = 'none';
   let pendingPcmChunks = [];
   let pendingPcmBytes = 0;
   let cloudFailedThisEntry = false;
   let finishWaiter = null;
 
+  // Minimal privacy-safe diagnostics (never stores audio samples or secrets).
+  let pcmFramesReceived = 0;
+  let pcmFramesDroppedGated = 0;
+  let pcmFramesForwardedCloud = 0;
+  let pcmFramesForwardedLocal = 0;
+  let vadSegmentsEmitted = 0;
+  let lastMainRms = 0;
+  let lastError = '';
+
   const vad = new RmsVadSegmenter({
     onSegment: (pcm) => {
+      vadSegmentsEmitted += 1;
       void handleOfflineSegment(pcm);
     },
   });
@@ -155,6 +168,7 @@ export function createVoiceAsrManager({
     }
     wsTaskStarted = false;
     wsTaskId = null;
+    wsState = 'none';
     clearPendingPcm();
     if (ws) {
       const target = ws;
@@ -261,6 +275,19 @@ export function createVoiceAsrManager({
       runtimeAvailable: runtime.available,
       runtimeReason: runtime.reason || '',
       wakeWatchAvailable: offlineReady,
+      diagnostics: {
+        pcmFramesReceived,
+        pcmFramesDroppedGated,
+        pcmFramesForwardedCloud,
+        pcmFramesForwardedLocal,
+        vadSegmentsEmitted,
+        lastMainRms,
+        echoGated,
+        wsState,
+        offlineWorkerState: offlineEngine.getDiagnostics?.().workerState ?? 'idle',
+        offlineLastError: offlineEngine.getDiagnostics?.().lastError ?? '',
+        lastError,
+      },
     };
   }
 
@@ -353,6 +380,7 @@ export function createVoiceAsrManager({
 
     socket.on('open', () => {
       if (mySeq !== sessionSeq || socket !== ws) return;
+      wsState = 'open';
       socket.sendText(JSON.stringify(buildRunTaskFrame(taskId, vocabularyId)));
     });
 
@@ -362,6 +390,7 @@ export function createVoiceAsrManager({
       switch (ev.type) {
         case 'started':
           wsTaskStarted = true;
+          wsState = 'started';
           for (const chunk of pendingPcmChunks) {
             socket.sendBinary(chunk);
           }
@@ -394,7 +423,9 @@ export function createVoiceAsrManager({
 
     socket.on('error', (err) => {
       if (mySeq !== sessionSeq || socket !== ws) return;
-      handleFailure(err instanceof Error ? err.message : '连接异常');
+      const msg = err instanceof Error ? err.message : '连接异常';
+      lastError = msg;
+      handleFailure(msg);
     });
 
     socket.on('close', (code) => {
@@ -485,6 +516,7 @@ export function createVoiceAsrManager({
         }
         activeMode = 'cloud';
         wsTaskId = randomUUID();
+        wsState = 'connecting';
         const socket = wsFactory(relayWsUrl, { headers: {} });
         ws = socket;
         attachWsHandlers(socket, wsTaskId, mySeq);
@@ -519,6 +551,7 @@ export function createVoiceAsrManager({
 
     activeMode = 'cloud';
     wsTaskId = randomUUID();
+    wsState = 'connecting';
     const socket = wsFactory(dashscopeUrl, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
@@ -530,17 +563,27 @@ export function createVoiceAsrManager({
   }
 
   function feedPcm(pcmChunk) {
-    if (!listening || echoGated || !pcmChunk) return false;
+    if (!pcmChunk) return false;
+    if (!listening) return false;
+    if (echoGated) {
+      pcmFramesDroppedGated += 1;
+      return false;
+    }
     const buf = Buffer.isBuffer(pcmChunk)
       ? pcmChunk
-      : pcmChunk instanceof ArrayBuffer
-        ? Buffer.from(pcmChunk)
-        : ArrayBuffer.isView(pcmChunk)
-          ? Buffer.from(pcmChunk.buffer, pcmChunk.byteOffset, pcmChunk.byteLength)
+      : ArrayBuffer.isView(pcmChunk)
+        ? Buffer.from(pcmChunk.buffer, pcmChunk.byteOffset, pcmChunk.byteLength)
+        : pcmChunk instanceof ArrayBuffer ||
+            Object.prototype.toString.call(pcmChunk) === '[object ArrayBuffer]'
+          ? Buffer.from(pcmChunk)
           : null;
     if (!buf || buf.byteLength === 0) return false;
 
+    pcmFramesReceived += 1;
+    lastMainRms = computeInt16Rms(toInt16Array(buf));
+
     if (voicePhase === 'wake' || activeMode === 'local') {
+      pcmFramesForwardedLocal += 1;
       vad.push(buf);
       return true;
     }
@@ -550,11 +593,14 @@ export function createVoiceAsrManager({
       if (pendingPcmBytes + buf.byteLength <= DEFAULT_MAX_QUEUED_BYTES) {
         pendingPcmChunks.push(buf);
         pendingPcmBytes += buf.byteLength;
+        pcmFramesForwardedCloud += 1;
         return true;
       }
       return false;
     }
-    return ws.sendBinary(buf);
+    const sent = ws.sendBinary(buf);
+    if (sent) pcmFramesForwardedCloud += 1;
+    return sent;
   }
 
   function setEchoGated(gated) {
@@ -612,6 +658,7 @@ export function createVoiceAsrManager({
     }
     closeWs();
     listening = false;
+    echoGated = false;
     voicePhase = 'wake';
     emit({
       type: 'stateChange',
@@ -627,6 +674,7 @@ export function createVoiceAsrManager({
     closeWs();
     vad.reset();
     listening = false;
+    echoGated = false;
     voicePhase = 'wake';
   }
 

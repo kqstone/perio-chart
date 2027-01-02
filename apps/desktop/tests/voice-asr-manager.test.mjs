@@ -380,3 +380,56 @@ test('voiceAsrManager emits explicit non-silent error when cloud fails without o
   await mgr.start('u1', { phase: 'dictation' });
   await waitFor(() => events.some((e) => e.type === 'error' && e.code === 'CLOUD_FAILED_NO_OFFLINE'));
 });
+
+test('voiceAsrManager tracks main-process PCM/gate/VAD diagnostics and resets echoGated on stop', async (t) => {
+  const store = makeTempStore(t);
+  const voiceSecrets = createVoiceSecrets(store.db, makeCipher());
+  const offlineEngine = createOfflineSenseVoiceEngine({
+    recognizerFn: async () => '小周小周',
+  });
+  const mgr = createVoiceAsrManager({
+    voiceSecrets,
+    modelManager: {
+      isModelReady: async () => true,
+      getStatus: async () => ({
+        modelReady: true,
+        downloading: false,
+        modelDir: '/tmp/mock',
+        progress: 100,
+        message: 'ready',
+      }),
+      cancelDownload: () => {},
+      deleteModel: async () => ({ deleted: true }),
+    },
+    offlineEngine,
+  });
+  t.after(() => mgr.dispose());
+
+  await mgr.start('u1', { phase: 'wake' });
+  const speech = new Uint8Array(3200);
+  const view = new DataView(speech.buffer);
+  for (let i = 0; i < 1600; i += 1) {
+    view.setInt16(i * 2, Math.round(0.25 * 32767 * Math.sin(i * 0.2)), true);
+  }
+  const silence = new Uint8Array(3200);
+
+  // Gated frames are counted as dropped and never forwarded.
+  mgr.setEchoGated(true);
+  assert.equal(mgr.feedPcm(speech), false);
+  mgr.setEchoGated(false);
+
+  for (let i = 0; i < 4; i += 1) assert.equal(mgr.feedPcm(speech), true);
+  for (let i = 0; i < 9; i += 1) assert.equal(mgr.feedPcm(silence), true);
+
+  const st = await mgr.getStatus('u1');
+  assert.equal(st.diagnostics.pcmFramesDroppedGated, 1);
+  assert.equal(st.diagnostics.pcmFramesReceived, 13);
+  assert.equal(st.diagnostics.pcmFramesForwardedLocal, 13);
+  assert.equal(st.diagnostics.vadSegmentsEmitted, 1);
+  assert.equal(st.diagnostics.echoGated, false);
+
+  mgr.setEchoGated(true);
+  await mgr.stop();
+  const afterStop = await mgr.getStatus('u1');
+  assert.equal(afterStop.diagnostics.echoGated, false);
+});

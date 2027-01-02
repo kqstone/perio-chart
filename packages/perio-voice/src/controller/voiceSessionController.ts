@@ -181,6 +181,8 @@ export class VoiceSessionController {
   private elapsedTimer: ReturnType<typeof setInterval> | null = null;
   private autoPauseTimer: ReturnType<typeof setInterval> | null = null;
   private pendingTimer: ReturnType<typeof setInterval> | null = null;
+  private echoGateReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private echoGateWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: VoiceSessionControllerDeps) {
     this.deps = deps;
@@ -404,6 +406,69 @@ export class VoiceSessionController {
   }
 
   // ---- TTS & Anti-Echo Gate ----
+  private clearEchoGateTimers(): void {
+    if (this.echoGateReleaseTimer !== null) {
+      clearTimeout(this.echoGateReleaseTimer);
+      this.echoGateReleaseTimer = null;
+    }
+    if (this.echoGateWatchdogTimer !== null) {
+      clearTimeout(this.echoGateWatchdogTimer);
+      this.echoGateWatchdogTimer = null;
+    }
+  }
+
+  /** Sync runtime/capture echo gate with `VoiceEchoGate` and return whether currently gated. */
+  syncEchoGate(at?: number): boolean {
+    const now = at ?? this.now();
+    const gated = this.echoGate.shouldDropAsr(now);
+    this.asr.setEchoGated?.(gated);
+    if (!gated) {
+      this.clearEchoGateTimers();
+    }
+    return gated;
+  }
+
+  /** Read-only anti-echo gate state for diagnostics UI. */
+  getEchoGateState(at?: number): 'open' | 'tts_speaking' | 'tail_guard' {
+    return this.echoGate.getState(at ?? this.now());
+  }
+
+  private scheduleEchoGateRelease(now: number): void {
+    if (this.echoGateReleaseTimer !== null) {
+      clearTimeout(this.echoGateReleaseTimer);
+      this.echoGateReleaseTimer = null;
+    }
+    if (!this.enableTimers || this.disposed) return;
+    const remaining = this.echoGate.remainingMs(now);
+    if (remaining <= 0) return;
+    this.echoGateReleaseTimer = setTimeout(() => {
+      this.echoGateReleaseTimer = null;
+      if (this.disposed) return;
+      this.syncEchoGate();
+    }, remaining + 10);
+  }
+
+  private scheduleEchoGateWatchdog(now: number): void {
+    if (this.echoGateWatchdogTimer !== null) {
+      clearTimeout(this.echoGateWatchdogTimer);
+      this.echoGateWatchdogTimer = null;
+    }
+    if (!this.enableTimers || this.disposed) return;
+    const remaining = this.echoGate.remainingMs(now);
+    if (remaining <= 0) return;
+    this.echoGateWatchdogTimer = setTimeout(() => {
+      this.echoGateWatchdogTimer = null;
+      if (this.disposed) return;
+      const checkNow = this.now();
+      const gated = this.syncEchoGate(checkNow);
+      if (!gated && this.snapshot.ttsSpeaking) {
+        this.activeTtsUtteranceId = null;
+        this.ttsScheduler.reset();
+        this.patch({ ttsSpeaking: false, ttsSpeakingText: null });
+      }
+    }, remaining + 20);
+  }
+
   private notifyTtsDegradedOnce(reason: string): void {
     if (!this.ttsConfig.enabled) return;
     const notice = this.degradeNotice.consume(reason);
@@ -427,9 +492,11 @@ export class VoiceSessionController {
 
     const { utteranceId, flush } = decision;
     this.activeTtsUtteranceId = utteranceId;
+    this.clearEchoGateTimers();
     this.echoGate.setTailGuardMs(cfg.tailGuardMs);
     this.echoGate.onSpeakStart(utteranceId, now);
     this.asr.setEchoGated?.(true);
+    this.scheduleEchoGateWatchdog(now);
 
     let pausedPending: VoicePendingAction | null = this.snapshot.pendingAction;
     if (this.engine?.pendingConfirm) {
@@ -463,16 +530,23 @@ export class VoiceSessionController {
 
   private handleTtsEnded(utteranceId: string, tailGuardMs?: number, degradeReason?: string): void {
     const endNow = this.now();
-    this.echoGate.onSpeakEnd(utteranceId, endNow);
+    const tailMs =
+      typeof tailGuardMs === 'number' && Number.isFinite(tailGuardMs)
+        ? tailGuardMs
+        : this.ttsConfig.tailGuardMs;
+    this.echoGate.onSpeakEnd(utteranceId, endNow, tailMs);
     this.ttsScheduler.onSpeakEnd(utteranceId);
     if (this.activeTtsUtteranceId === null || this.activeTtsUtteranceId === utteranceId) {
       this.activeTtsUtteranceId = null;
-      const tailMs =
-        typeof tailGuardMs === 'number' && Number.isFinite(tailGuardMs)
-          ? tailGuardMs
-          : this.ttsConfig.tailGuardMs;
+      if (this.echoGateWatchdogTimer !== null) {
+        clearTimeout(this.echoGateWatchdogTimer);
+        this.echoGateWatchdogTimer = null;
+      }
       const resumed = this.engine?.resumePendingTimeout(endNow, tailMs);
-      this.asr.setEchoGated?.(this.echoGate.shouldDropAsr(endNow));
+      const stillGated = this.syncEchoGate(endNow);
+      if (stillGated) {
+        this.scheduleEchoGateRelease(endNow);
+      }
       this.patch({
         ttsSpeaking: false,
         ttsSpeakingText: null,
@@ -486,6 +560,7 @@ export class VoiceSessionController {
 
   stopActiveTts(): void {
     this.activeTtsUtteranceId = null;
+    this.clearEchoGateTimers();
     void this.tts.stop().catch(() => undefined);
     this.echoGate.reset();
     this.ttsScheduler.reset();
@@ -603,6 +678,7 @@ export class VoiceSessionController {
     });
 
     try {
+      this.syncEchoGate();
       await this.asr.resumeDictation();
       this.speakAnnouncement(
         buildVoiceTtsAnnouncement({
@@ -745,6 +821,7 @@ export class VoiceSessionController {
   }
 
   checkAutoPauseTick(): void {
+    this.syncEchoGate();
     if (!this.engine || this.snapshot.convState !== 'active') return;
     const event = this.engine.checkAutoPause();
     if (!event) return;
@@ -1427,8 +1504,10 @@ export class VoiceSessionController {
       this.tts.onSpeakStart((ev) => {
         const now = this.now();
         this.activeTtsUtteranceId = ev.utteranceId;
+        this.clearEchoGateTimers();
         this.echoGate.onSpeakStart(ev.utteranceId, now);
         this.asr.setEchoGated?.(true);
+        this.scheduleEchoGateWatchdog(now);
         const p = this.engine?.pendingConfirm
           ? this.engine.pausePendingTimeout(now)
           : null;
@@ -1666,6 +1745,7 @@ export class VoiceSessionController {
   dispose(): void {
     this.disposed = true;
     this.llmCtrl.abort();
+    this.clearEchoGateTimers();
     if (this.elapsedTimer) clearInterval(this.elapsedTimer);
     if (this.autoPauseTimer) clearInterval(this.autoPauseTimer);
     if (this.pendingTimer) clearInterval(this.pendingTimer);

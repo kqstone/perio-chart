@@ -103,7 +103,21 @@ contextBridge.exposeInMainWorld('perioApi', {
   voiceAsrPause: () => ipcRenderer.invoke('perio:voiceAsrPause'),
   voiceAsrStop: () => ipcRenderer.invoke('perio:voiceAsrStop'),
   voiceAsrSetEchoGated: (gated) => ipcRenderer.invoke('perio:voiceAsrSetEchoGated', gated),
-  voiceAsrSendPcm: (pcm16) => ipcRenderer.send('perio:voiceAsrPcm', pcm16),
+  voiceAsrSendPcm: (pcm16) => {
+    if (!pcm16) return;
+    let chunk = null;
+    if (ArrayBuffer.isView(pcm16)) {
+      chunk = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
+    } else if (
+      pcm16 instanceof ArrayBuffer ||
+      Object.prototype.toString.call(pcm16) === '[object ArrayBuffer]'
+    ) {
+      chunk = new Uint8Array(pcm16);
+    }
+    if (chunk && chunk.byteLength > 0) {
+      ipcRenderer.send('perio:voiceAsrPcm', chunk);
+    }
+  },
   onVoiceAsrEvent: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('perio:voice-asr-event', listener);

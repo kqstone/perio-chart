@@ -22,9 +22,12 @@ import {
   SoundOutlined,
 } from '@ant-design/icons';
 import {
+  DASHSCOPE_SAMPLE_RATE,
   VoiceAuditDrawer,
   VoiceAuditStore,
+  WebAudioCaptureAdapter,
   WebSpeechTtsAdapter,
+  type AudioCaptureDiagnostics,
   type VoiceTtsConfig,
   type VoiceTtsStatus,
 } from '@kqstone/perio-voice';
@@ -32,8 +35,10 @@ import { isDesktopApp } from '../api';
 import type { DesktopVoiceAsrEvent, DesktopVoiceStatus } from '../api/desktop';
 import {
   loadAuditSaveTranscript,
+  loadVoiceRawMicMode,
   loadVoiceTtsConfig,
   saveAuditSaveTranscript,
+  saveVoiceRawMicMode,
   saveVoiceTtsConfig,
   voiceAuditDbNameForUser,
 } from './voiceLocalPrefs';
@@ -75,6 +80,10 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
   const [saveTranscript, setSaveTranscript] = useState<boolean>(() =>
     loadAuditSaveTranscript(userId),
   );
+  const [rawMicMode, setRawMicMode] = useState<boolean>(() => loadVoiceRawMicMode(userId));
+  const [micTesting, setMicTesting] = useState(false);
+  const [micTestDiag, setMicTestDiag] = useState<AudioCaptureDiagnostics | null>(null);
+  const [micTestError, setMicTestError] = useState('');
   const [auditOpen, setAuditOpen] = useState(false);
 
   const [auditStore] = useState(
@@ -226,6 +235,50 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
       void ttsAdapter.getStatus().then(setTtsStatus).catch(() => undefined);
     } finally {
       setTestingTts(false);
+    }
+  };
+
+  const handleToggleRawMic = (checked: boolean) => {
+    setRawMicMode(checked);
+    saveVoiceRawMicMode(checked, userId);
+    notifySettingsChanged();
+    message.info(
+      checked
+        ? '已切换为原始麦克风直通模式（下次开始或恢复录入时生效）'
+        : '已恢复浏览器音频增强（回声消除/降噪/自动增益）',
+    );
+  };
+
+  const handleTestMicCapture = async () => {
+    if (micTesting) return;
+    setMicTesting(true);
+    setMicTestError('');
+    const capture = new WebAudioCaptureAdapter();
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    try {
+      await capture.start({
+        targetSampleRate: DASHSCOPE_SAMPLE_RATE,
+        frameDurationMs: 100,
+        echoCancellation: !rawMicMode,
+        noiseSuppression: !rawMicMode,
+        autoGainControl: !rawMicMode,
+      });
+      setMicTestDiag(capture.getDiagnostics());
+      pollTimer = setInterval(() => {
+        setMicTestDiag(capture.getDiagnostics());
+      }, 200);
+      await new Promise<void>((resolve) => setTimeout(resolve, 3000));
+      setMicTestDiag(capture.getDiagnostics());
+    } catch (err) {
+      setMicTestDiag(capture.getDiagnostics());
+      const msg = err instanceof Error ? err.message : '麦克风测试失败';
+      setMicTestError(msg);
+      message.error(msg);
+    } finally {
+      if (pollTimer !== null) clearInterval(pollTimer);
+      await capture.stop().catch(() => undefined);
+      setMicTesting(false);
+      void refreshDesktopStatus(false);
     }
   };
 
@@ -446,6 +499,95 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             试播测试句
           </Button>
         </Space>
+      </div>
+
+      <div className="settings-card">
+        <div className="settings-card-title">麦克风与拾音诊断（不含音频内容与 Key）</div>
+        <div className="settings-pref-row" style={{ padding: '4px 0', border: 'none' }}>
+          <div className="settings-pref-text">
+            <div className="settings-pref-title">原始麦克风直通模式</div>
+            <div className="settings-pref-desc">
+              关闭浏览器回声消除 / 降噪 / 自动增益；若 Windows 音频驱动导致电平长期为 0，请尝试开启此项。
+            </div>
+          </div>
+          <Switch checked={rawMicMode} onChange={handleToggleRawMic} />
+        </div>
+        <Space wrap style={{ marginTop: 8, marginBottom: 8 }}>
+          <Button loading={micTesting} onClick={() => void handleTestMicCapture()}>
+            {micTesting ? '正在采集 3 秒（请对着麦克风说话）...' : '本地拾音测试（3秒，零云端额度）'}
+          </Button>
+          {isDesktopApp ? (
+            <Button onClick={() => void refreshDesktopStatus(false)}>刷新主进程诊断</Button>
+          ) : null}
+        </Space>
+        {micTestDiag ? (
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              fontSize: 12,
+              lineHeight: 1.6,
+              marginBottom: 8,
+            }}
+          >
+            <div>
+              Worklet: <strong>{micTestDiag.workletStatus}</strong> · AudioContext:{' '}
+              <strong>{micTestDiag.audioContextState}</strong> ({micTestDiag.inputSampleRate}Hz →{' '}
+              {micTestDiag.targetSampleRate}Hz)
+            </div>
+            <div>
+              音轨: <strong>{micTestDiag.trackReadyState}</strong>
+              {micTestDiag.trackMuted ? '（系统静音）' : ''} · 通道: {micTestDiag.channelCount} · 音频增强:{' '}
+              {micTestDiag.audioProcessing.echoCancellation ? '开' : '直通'}
+            </div>
+            <div>
+              采集帧数: <strong>{micTestDiag.frameCount}</strong>（门控拦截:{' '}
+              {micTestDiag.gatedFrameCount}）· 最近 RMS:{' '}
+              <strong>{micTestDiag.lastRms.toFixed(4)}</strong> · 峰值 RMS:{' '}
+              <strong>{micTestDiag.peakRms.toFixed(4)}</strong> · 门控:{' '}
+              <strong>{micTestDiag.gated ? '拦截中' : '放行'}</strong>
+            </div>
+            {micTestError || micTestDiag.workletError ? (
+              <Text type="danger" style={{ fontSize: 12 }}>
+                错误：{micTestError || micTestDiag.workletError}
+              </Text>
+            ) : null}
+          </div>
+        ) : null}
+        {isDesktopApp && desktopStatus?.diagnostics ? (
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              fontSize: 12,
+              lineHeight: 1.6,
+            }}
+          >
+            <div>
+              主进程 IPC: 收到 <strong>{desktopStatus.diagnostics.pcmFramesReceived}</strong> 帧 · 云端转发{' '}
+              {desktopStatus.diagnostics.pcmFramesForwardedCloud} · 本地转发{' '}
+              {desktopStatus.diagnostics.pcmFramesForwardedLocal} · 门控丢弃{' '}
+              {desktopStatus.diagnostics.pcmFramesDroppedGated}
+            </div>
+            <div>
+              主进程 RMS: <strong>{desktopStatus.diagnostics.lastMainRms.toFixed(4)}</strong> · 主进程门控:{' '}
+              <strong>{desktopStatus.diagnostics.echoGated ? '拦截中' : '放行'}</strong> · WS:{' '}
+              <strong>{desktopStatus.diagnostics.wsState}</strong> · 离线 VAD:{' '}
+              <strong>{desktopStatus.diagnostics.vadSegmentsEmitted}</strong> 段 · Worker:{' '}
+              <strong>{desktopStatus.diagnostics.offlineWorkerState}</strong>
+            </div>
+            {desktopStatus.diagnostics.offlineLastError || desktopStatus.diagnostics.lastError ? (
+              <Text type="danger" style={{ fontSize: 12 }}>
+                最近异常：
+                {desktopStatus.diagnostics.offlineLastError || desktopStatus.diagnostics.lastError}
+              </Text>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="settings-card">

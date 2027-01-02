@@ -4368,6 +4368,7 @@ export default function App({
                           onCloseAudit={() => voice.setAuditOpen(false)}
                           auditStore={voice.auditStore}
                           model={voice.panelModel}
+                          diagnostics={voice.diagnostics}
                           samplesRef={voice.waveformSamplesRef}
                           lastSampleAtRef={voice.waveformLastAtRef}
                           privacyModalOpen={voice.privacyModalOpen}

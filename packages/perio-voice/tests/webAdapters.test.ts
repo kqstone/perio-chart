@@ -125,10 +125,19 @@ describe('webAudioCapture pure helpers', () => {
     expect(VOICE_AUDIO_WORKLET_SOURCE).toContain('registerProcessor');
   });
 
-  it('reports unsupported in non-browser Node environment', async () => {
+  it('reports unsupported in non-browser Node environment and exposes safe default diagnostics', async () => {
     const adapter = new WebAudioCaptureAdapter();
     expect(adapter.isSupported().supported).toBe(false);
     expect(await adapter.getPermissionState()).toBe('unsupported');
+    expect(adapter.getDiagnostics()).toMatchObject({
+      workletStatus: 'idle',
+      audioContextState: 'none',
+      frameCount: 0,
+      gatedFrameCount: 0,
+      lastRms: 0,
+      peakRms: 0,
+      gated: false,
+    });
   });
 });
 

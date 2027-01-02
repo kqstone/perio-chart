@@ -1,3 +1,14 @@
+import type { AudioCaptureDiagnostics } from './audioCapture';
+
+export interface VoiceAsrRuntimeDiagnostics {
+  listening: boolean;
+  echoGated: boolean;
+  mode: 'cloud' | 'local';
+  voicePhase: 'dictation' | 'wake';
+  lastError: string;
+  capture: AudioCaptureDiagnostics | null;
+}
+
 export interface VoiceAsrStatus {
   supported: boolean;
   listening: boolean;
@@ -25,6 +36,8 @@ export interface VoiceAsrRuntimePort {
   stop(): Promise<{ text: string; timedOut?: boolean }>;
   /** Optional echo gate hook: Web/Desktop forward to AudioCapture; Android gates natively. */
   setEchoGated?(gated: boolean): void;
+  /** Optional privacy-safe live diagnostics snapshot. */
+  getDiagnostics?(): VoiceAsrRuntimeDiagnostics;
   onPartial(cb: (ev: { text: string; seq?: number }) => void): () => void;
   onSegment(cb: (ev: { text: string; seq?: number }) => void): () => void;
   onFinal(cb: (ev: { text: string; timedOut?: boolean }) => void): () => void;

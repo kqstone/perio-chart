@@ -8,6 +8,7 @@ import {
   type VoicePanelViewModel,
 } from '@kqstone/perio-voice';
 import '@kqstone/perio-voice/styles.css';
+import type { WorkbenchVoiceDiagnostics } from './useWorkbenchVoice';
 
 const { Text } = Typography;
 
@@ -19,6 +20,7 @@ export interface WorkbenchVoiceDockProps {
   onCloseAudit: () => void;
   auditStore: VoiceAuditStore;
   model: VoicePanelViewModel;
+  diagnostics?: WorkbenchVoiceDiagnostics;
   samplesRef: React.MutableRefObject<number[]>;
   lastSampleAtRef: React.MutableRefObject<number>;
   privacyModalOpen: boolean;
@@ -44,6 +46,7 @@ export const WorkbenchVoiceDock: React.FC<WorkbenchVoiceDockProps> = ({
   onCloseAudit,
   auditStore,
   model,
+  diagnostics,
   samplesRef,
   lastSampleAtRef,
   privacyModalOpen,
@@ -61,6 +64,27 @@ export const WorkbenchVoiceDock: React.FC<WorkbenchVoiceDockProps> = ({
   const [isWide, setIsWide] = useState(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= WIDE_BREAKPOINT,
   );
+  const [diagExpanded, setDiagExpanded] = useState(false);
+
+  const cap = diagnostics?.runtime?.capture ?? null;
+  const main = diagnostics?.main ?? null;
+  const workletLabel =
+    cap?.workletStatus === 'ready'
+      ? '就绪'
+      : cap?.workletStatus === 'loading'
+        ? '加载中'
+        : cap?.workletStatus === 'error'
+          ? '异常'
+          : '空闲';
+  const gateLabel =
+    diagnostics?.echoGateState === 'tts_speaking'
+      ? 'TTS门控'
+      : diagnostics?.echoGateState === 'tail_guard'
+        ? '尾音门控'
+        : diagnostics?.runtime?.echoGated || cap?.gated
+          ? '已门控'
+          : '放行';
+  const diagError = cap?.workletError || diagnostics?.runtime?.lastError || main?.offlineLastError || main?.lastError || '';
 
   useEffect(() => {
     const onResize = () => setIsWide(window.innerWidth >= WIDE_BREAKPOINT);
@@ -106,6 +130,65 @@ export const WorkbenchVoiceDock: React.FC<WorkbenchVoiceDockProps> = ({
         onConfirmPending={onConfirmPending}
         onCancelPending={onCancelPending}
       />
+      {diagnostics ? (
+        <div
+          style={{
+            marginTop: 8,
+            padding: '6px 8px',
+            borderRadius: 8,
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            fontSize: 11,
+            color: '#475569',
+            lineHeight: 1.5,
+          }}
+          aria-label="语音拾音诊断"
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <span>
+              采集:{workletLabel} · 帧:{cap?.frameCount ?? 0} · RMS:{(cap?.lastRms ?? 0).toFixed(3)} · 门控:{gateLabel}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDiagExpanded((v) => !v)}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: '#1677ff',
+                cursor: 'pointer',
+                padding: 0,
+                fontSize: 11,
+                flexShrink: 0,
+              }}
+            >
+              {diagExpanded ? '收起' : '诊断'}
+            </button>
+          </div>
+          {diagExpanded ? (
+            <div style={{ marginTop: 4, borderTop: '1px dashed #cbd5e1', paddingTop: 4 }}>
+              <div>
+                Worklet: {cap?.workletStatus ?? 'idle'} · Ctx: {cap?.audioContextState ?? 'none'} ({cap?.inputSampleRate ?? 0}Hz→{cap?.targetSampleRate ?? 16000}Hz)
+              </div>
+              <div>
+                音轨: {cap?.trackReadyState ?? 'none'}{cap?.trackMuted ? ' (系统静音)' : ''} · 通道:{cap?.channelCount ?? 0} · 峰值RMS:{(cap?.peakRms ?? 0).toFixed(3)} · 门控拦:{cap?.gatedFrameCount ?? 0}
+              </div>
+              <div>
+                状态: {diagnostics.convState}/{diagnostics.runtime?.voicePhase ?? 'wake'}/{diagnostics.asrMode} · 监听:{diagnostics.runtime?.listening ? '是' : '否'} · 音频增强:{cap?.audioProcessing.echoCancellation ? '开' : '直通'}
+              </div>
+              {main ? (
+                <div>
+                  主进程: 收{main.pcmFramesReceived}帧 (云{main.pcmFramesForwardedCloud}/本地{main.pcmFramesForwardedLocal}/拦{main.pcmFramesDroppedGated}) · RMS:{main.lastMainRms.toFixed(3)} · WS:{main.wsState} · VAD:{main.vadSegmentsEmitted}段 · Worker:{main.offlineWorkerState}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {diagError ? (
+            <div style={{ marginTop: 3, color: '#dc2626', wordBreak: 'break-all' }}>
+              错误: {diagError}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 

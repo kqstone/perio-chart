@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,6 +10,7 @@ import {
   OFFLINE_SAMPLE_RATE,
   RmsVadSegmenter,
   detectWakeWord,
+  resolveWorkerScriptPath,
 } from '../voice/offlineSenseVoiceEngine.mjs';
 
 function sha256(buf) {
@@ -138,4 +138,18 @@ test('RmsVadSegmenter emits speech segments with pre-roll and resets cleanly on 
   vad.reset();
   for (let i = 0; i < 9; i += 1) vad.push(silence);
   assert.equal(segments.length, 1);
+});
+
+test('resolveWorkerScriptPath prefers app.asar.unpacked when present on disk', (t) => {
+  const dir = makeTempDir(t);
+  const unpackedDir = join(dir, 'app.asar.unpacked', 'voice');
+  mkdirSync(unpackedDir, { recursive: true });
+  const unpackedFile = join(unpackedDir, 'offlineWorker.mjs');
+  writeFileSync(unpackedFile, '// worker\n');
+
+  const asarPath = join(dir, 'app.asar', 'voice', 'offlineWorker.mjs');
+  assert.equal(resolveWorkerScriptPath(asarPath), unpackedFile);
+
+  const missingPath = join(dir, 'other', 'app.asar', 'voice', 'offlineWorker.mjs');
+  assert.equal(resolveWorkerScriptPath(missingPath), missingPath);
 });

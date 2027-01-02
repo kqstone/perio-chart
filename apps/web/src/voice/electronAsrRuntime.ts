@@ -12,15 +12,21 @@ import {
   DASHSCOPE_SAMPLE_RATE,
   VoiceIdleAutoPauseMonitor,
   WebAudioCaptureAdapter,
+  type VoiceAsrRuntimeDiagnostics,
   type VoiceAsrRuntimePort,
   type VoiceAsrStatus,
   type VoiceAudioCapturePort,
 } from '@kqstone/perio-voice';
-import type { DesktopVoiceAsrEvent, PerioDesktopApi } from '../api/desktop';
+import type {
+  DesktopVoiceAsrEvent,
+  DesktopVoiceMainDiagnostics,
+  PerioDesktopApi,
+} from '../api/desktop';
 
 export interface ElectronDesktopAsrRuntimeOptions {
   api: PerioDesktopApi;
   capture?: VoiceAudioCapturePort;
+  getRawMicMode?: () => boolean;
   now?: () => number;
   idlePollIntervalMs?: number;
   autoPauseTimeoutMs?: number;
@@ -29,12 +35,16 @@ export interface ElectronDesktopAsrRuntimeOptions {
 export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
   private readonly api: PerioDesktopApi;
   private readonly capture: VoiceAudioCapturePort;
+  private readonly getRawMicMode: () => boolean;
   private readonly idleMonitor: VoiceIdleAutoPauseMonitor;
 
   private listening = false;
+  private captureActive = false;
   private echoGated = false;
   private activeMode: 'cloud' | 'local' = 'cloud';
   private voicePhase: 'dictation' | 'wake' = 'wake';
+  private lastError = '';
+  private lastMainDiagnostics: DesktopVoiceMainDiagnostics | null = null;
   private unsubCaptureFrame: (() => void) | null = null;
   private unsubCaptureError: (() => void) | null = null;
   private unsubMainEvent: (() => void) | null = null;
@@ -59,6 +69,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
   constructor(options: ElectronDesktopAsrRuntimeOptions) {
     this.api = options.api;
     this.capture = options.capture ?? new WebAudioCaptureAdapter();
+    this.getRawMicMode = options.getRawMicMode ?? (() => false);
     this.idleMonitor = new VoiceIdleAutoPauseMonitor({
       timeoutMs: options.autoPauseTimeoutMs,
       pollIntervalMs: options.idlePollIntervalMs,
@@ -88,6 +99,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     });
 
     this.unsubCaptureError = this.capture.onError((err) => {
+      this.lastError = err.message;
       for (const cb of this.errorListeners) cb({ code: err.code, message: err.message });
     });
 
@@ -117,6 +129,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
             }
             break;
           case 'error':
+            this.lastError = ev.message ?? '语音识别出错';
             for (const cb of this.errorListeners) {
               cb({ code: ev.code, message: ev.message ?? '语音识别出错' });
             }
@@ -148,6 +161,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     const cap = this.capture.isSupported();
     const perm = await this.capture.getPermissionState();
     const remote = await this.api.voiceStatus?.().catch(() => null);
+    this.lastMainDiagnostics = remote?.diagnostics ?? null;
     return {
       supported: cap.supported && Boolean(remote?.supported ?? true),
       listening: this.listening,
@@ -155,9 +169,22 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
       voicePhase: remote?.voicePhase ?? this.voicePhase,
       cloudReady: Boolean(remote?.cloudReady),
       modelReady: Boolean(remote?.modelReady),
-      hasMicPermission: perm === 'granted',
+      // Electron main unconditionally grants 'media' without a browser prompt;
+      // on file:// origins Chromium Permissions API may report 'prompt'.
+      hasMicPermission: cap.supported && perm !== 'denied',
       wakeWatchAvailable: Boolean(remote?.wakeWatchAvailable),
       unavailableReason: cap.reason,
+    };
+  }
+
+  private captureStartOptions() {
+    const rawMic = Boolean(this.getRawMicMode());
+    return {
+      targetSampleRate: DASHSCOPE_SAMPLE_RATE as 16000,
+      frameDurationMs: 100 as const,
+      echoCancellation: !rawMic,
+      noiseSuppression: !rawMic,
+      autoGainControl: !rawMic,
     };
   }
 
@@ -174,17 +201,15 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     this.voicePhase = 'wake';
     this.activeMode = 'local';
     try {
-      await this.capture.start({
-        targetSampleRate: DASHSCOPE_SAMPLE_RATE,
-        frameDurationMs: 100,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      });
+      await this.capture.start(this.captureStartOptions());
+      this.captureActive = true;
       this.capture.setGated(this.echoGated);
       this.listening = true;
+      this.lastError = '';
       return { started: true, wakeWatchAvailable: true };
-    } catch {
+    } catch (err) {
+      this.captureActive = false;
+      this.lastError = err instanceof Error ? err.message : '唤醒麦克风启动失败';
       await this.api.voiceAsrPause?.().catch(() => undefined);
       this.listening = false;
       return { started: false, wakeWatchAvailable: true };
@@ -203,19 +228,17 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     this.activeMode = startRes.mode ?? 'cloud';
     this.voicePhase = 'dictation';
     try {
-      await this.capture.start({
-        targetSampleRate: DASHSCOPE_SAMPLE_RATE,
-        frameDurationMs: 100,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      });
+      await this.capture.start(this.captureStartOptions());
+      this.captureActive = true;
     } catch (err) {
+      this.captureActive = false;
+      this.lastError = err instanceof Error ? err.message : '麦克风采集启动失败';
       await this.api.voiceAsrPause?.().catch(() => undefined);
       throw err;
     }
     this.capture.setGated(this.echoGated);
     this.listening = true;
+    this.lastError = '';
     this.idleMonitor.start();
     for (const cb of this.stateListeners) {
       cb({ listening: true, mode: this.activeMode, voicePhase: 'dictation' });
@@ -237,10 +260,26 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     };
     if (res.wakeWatchAvailable) {
       // Keep mic open locally ONLY for offline wake-word watch; cloud WS is already closed.
+      if (!this.captureActive) {
+        try {
+          await this.capture.start(this.captureStartOptions());
+          this.captureActive = true;
+          this.capture.setGated(this.echoGated);
+        } catch (err) {
+          this.captureActive = false;
+          this.listening = false;
+          this.lastError = err instanceof Error ? err.message : '唤醒监听采集启动失败';
+          for (const cb of this.stateListeners) {
+            cb({ listening: false, mode: this.activeMode, voicePhase: 'wake' });
+          }
+          return res;
+        }
+      }
       this.listening = true;
       this.activeMode = 'local';
     } else {
       this.listening = false;
+      this.captureActive = false;
       await this.capture.stop();
     }
     for (const cb of this.stateListeners) {
@@ -252,6 +291,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
   async stop(): Promise<{ text: string; timedOut?: boolean }> {
     this.idleMonitor.stop();
     this.listening = false;
+    this.captureActive = false;
     this.voicePhase = 'wake';
     await this.capture.stop();
     const res = await this.api.voiceAsrStop?.().catch(() => ({ text: '' }));
@@ -267,6 +307,21 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     this.echoGated = gated;
     this.capture.setGated(gated);
     void this.api.voiceAsrSetEchoGated?.(gated).catch(() => undefined);
+  }
+
+  getDiagnostics(): VoiceAsrRuntimeDiagnostics {
+    return {
+      listening: this.listening,
+      echoGated: this.echoGated,
+      mode: this.activeMode,
+      voicePhase: this.voicePhase,
+      lastError: this.lastError,
+      capture: this.capture.getDiagnostics?.() ?? null,
+    };
+  }
+
+  getMainDiagnostics(): DesktopVoiceMainDiagnostics | null {
+    return this.lastMainDiagnostics;
   }
 
   private async handleIdleAutoPause(idleMs: number): Promise<void> {
@@ -342,6 +397,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
   dispose(): void {
     this.idleMonitor.stop();
     this.listening = false;
+    this.captureActive = false;
     void this.capture.stop();
     this.unsubCaptureFrame?.();
     this.unsubCaptureError?.();

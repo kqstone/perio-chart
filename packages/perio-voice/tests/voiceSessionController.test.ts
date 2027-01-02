@@ -289,4 +289,83 @@ describe('VoiceSessionController (headless)', () => {
 
     ctrl.dispose();
   });
+
+  it('automatically releases echoGated(false) after tailGuardMs, immediately on spoken=false, and via watchdog', async () => {
+    vi.useFakeTimers();
+    try {
+      const asr = createMockAsr();
+      const tts = createMockTts();
+      const editLock = new LocalChartLockAdapter();
+      const auditStore = new VoiceAuditStore();
+      const ctrl = new VoiceSessionController({
+        asr: asr.port,
+        tts: tts.port,
+        editLock,
+        auditStore,
+        initialChart: createDefaultChartData(),
+        now: () => Date.now(),
+        enableTimers: true,
+        ttsConfig: {
+          enabled: true,
+          rate: 1.25,
+          volume: 1.0,
+          tailGuardMs: 280,
+          toothStyle: 'quadrant',
+        },
+        onChartCommit: () => {},
+      });
+
+      await ctrl.refreshAsrStatus();
+      await ctrl.refreshTtsStatus();
+      await ctrl.enterDictation();
+
+      // Wake TTS started -> echo gate must be true.
+      expect(asr.port.setEchoGated).toHaveBeenLastCalledWith(true);
+      expect(ctrl.getEchoGateState()).toBe('tts_speaking');
+
+      // TTS finishes with 280ms tail guard -> still gated at endNow, then auto-released after 280ms.
+      tts.endLast(280);
+      expect(ctrl.getEchoGateState()).toBe('tail_guard');
+      expect(asr.port.setEchoGated).toHaveBeenLastCalledWith(true);
+
+      vi.advanceTimersByTime(320);
+      expect(ctrl.getEchoGateState()).toBe('open');
+      expect(asr.port.setEchoGated).toHaveBeenLastCalledWith(false);
+
+      // When TTS fails to speak (e.g. missing zh voice -> spoken: false), gate releases immediately.
+      (tts.port.speak as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        spoken: false,
+        utteranceId: 'u-fail',
+        reason: '未检测到中文语音包',
+      });
+      ctrl.speakAnnouncement({
+        text: '测试失败',
+        priority: 'high',
+        category: 'state',
+        interrupt: true,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(ctrl.getEchoGateState()).toBe('open');
+      expect(asr.port.setEchoGated).toHaveBeenLastCalledWith(false);
+
+      // When TTS onSpeakEnd never arrives, watchdog self-heals echo gate and ttsSpeaking.
+      ctrl.speakAnnouncement({
+        text: '测试超时',
+        priority: 'high',
+        category: 'query',
+        interrupt: true,
+      });
+      expect(ctrl.getSnapshot().ttsSpeaking).toBe(true);
+      expect(asr.port.setEchoGated).toHaveBeenLastCalledWith(true);
+      vi.advanceTimersByTime(12_100);
+      expect(ctrl.getEchoGateState()).toBe('open');
+      expect(ctrl.getSnapshot().ttsSpeaking).toBe(false);
+      expect(asr.port.setEchoGated).toHaveBeenLastCalledWith(false);
+
+      ctrl.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

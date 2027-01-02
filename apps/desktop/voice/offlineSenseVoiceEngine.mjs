@@ -4,12 +4,26 @@
 // - Subprocess-isolated `sherpa-onnx-node` worker (injectable `recognizerFn` / `runtimeProbe`
 //   for deterministic unit tests without requiring `.onnx` binaries).
 import { fork } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT = join(__dirname, 'offlineWorker.mjs');
+
+/** Prefer app.asar.unpacked when packaged with asarUnpack so Node ESM fork loads cleanly. */
+export function resolveWorkerScriptPath(scriptPath = WORKER_SCRIPT) {
+  if (
+    typeof scriptPath === 'string' &&
+    scriptPath.includes('app.asar') &&
+    !scriptPath.includes('app.asar.unpacked')
+  ) {
+    const unpacked = scriptPath.replace('app.asar', 'app.asar.unpacked');
+    if (existsSync(unpacked)) return unpacked;
+  }
+  return scriptPath;
+}
 
 export const OFFLINE_SAMPLE_RATE = 16_000;
 export const VAD_SPEECH_RMS = 0.015;
@@ -199,11 +213,20 @@ export function createOfflineSenseVoiceEngine({
 } = {}) {
   let child = null;
   let workerReady = false;
+  let workerState = 'idle';
+  let lastError = '';
   let initPromise = null;
   let nextReqId = 1;
   const pending = new Map();
   let queue = Promise.resolve();
   let cachedProbe = null;
+
+  function getDiagnostics() {
+    return {
+      workerState,
+      lastError,
+    };
+  }
 
   function probeRuntime({ refresh = false } = {}) {
     if (recognizerFn) {
@@ -238,7 +261,8 @@ export function createOfflineSenseVoiceEngine({
         throw new Error('离线语音模型未下载或 SHA-256 校验未通过');
       }
       const { modelPath, tokensPath } = modelManager.getModelPaths();
-      const proc = fork(workerScript, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      const resolvedScript = resolveWorkerScriptPath(workerScript);
+      const proc = fork(resolvedScript, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
       child = proc;
 
       await new Promise((resolve, reject) => {
@@ -252,20 +276,38 @@ export function createOfflineSenseVoiceEngine({
           if (msg.type === 'ready') {
             clearTimeout(timer);
             workerReady = true;
+            workerState = 'ready';
+            lastError = '';
             resolve();
           } else if (msg.type === 'unavailable' || msg.type === 'error') {
             clearTimeout(timer);
-            reject(new Error(msg.reason || msg.message || '离线识别器初始化失败'));
+            const errMsg = msg.reason || msg.message || '离线识别器初始化失败';
+            workerState = 'error';
+            lastError = errMsg;
+            reject(new Error(errMsg));
           }
         };
         const onExit = (code) => {
           clearTimeout(timer);
           if (!workerReady) {
-            reject(new Error(`离线推理进程异常退出（code=${code}）`));
+            const errMsg = `离线推理进程异常退出（code=${code}）`;
+            workerState = 'error';
+            lastError = errMsg;
+            reject(new Error(errMsg));
+          }
+        };
+        const onError = (err) => {
+          clearTimeout(timer);
+          if (!workerReady) {
+            const errMsg = err instanceof Error ? err.message : '离线推理进程启动失败';
+            workerState = 'error';
+            lastError = errMsg;
+            reject(new Error(errMsg));
           }
         };
         proc.on('message', onMessage);
         proc.once('exit', onExit);
+        proc.once('error', onError);
         proc.send({ type: 'init', modelPath, tokensPath, numThreads });
       });
 
@@ -279,6 +321,7 @@ export function createOfflineSenseVoiceEngine({
       });
       proc.on('exit', () => {
         workerReady = false;
+        workerState = 'idle';
         child = null;
         for (const [, entry] of pending) {
           entry.reject(new Error('离线推理进程已退出'));
@@ -326,6 +369,7 @@ export function createOfflineSenseVoiceEngine({
 
   function dispose() {
     workerReady = false;
+    workerState = 'idle';
     initPromise = null;
     for (const [, entry] of pending) {
       entry.reject(new Error('离线识别器已关闭'));
@@ -355,6 +399,7 @@ export function createOfflineSenseVoiceEngine({
     isReady,
     ensureReady: ensureWorker,
     recognizePcm16,
+    getDiagnostics,
     dispose,
   };
 }

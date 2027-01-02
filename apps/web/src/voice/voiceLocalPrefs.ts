@@ -7,6 +7,7 @@ export const VOICE_TTS_CONFIG_KEY_PREFIX = 'perio_voice_tts_v1_';
 export const VOICE_AUDIT_SAVE_TRANSCRIPT_PREFIX = 'perio_voice_audit_transcript_v1_';
 export const VOICE_PRIVACY_ACK_PREFIX = 'perio_voice_privacy_ack_v1_';
 export const VOICE_AUDIT_DB_PREFIX = 'perio_voice_audit_v1_';
+export const VOICE_RAW_MIC_PREFIX = 'perio_voice_raw_mic_v1_';
 
 function safeUserKey(userId?: string | null): string {
   const raw = String(userId || 'anon').trim();
@@ -89,6 +90,27 @@ export function hasVoicePrivacyAck(userId?: string | null): boolean {
 export function markVoicePrivacyAck(userId?: string | null): void {
   try {
     localStorage.setItem(`${VOICE_PRIVACY_ACK_PREFIX}${safeUserKey(userId)}`, '1');
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * When true, disable browser AEC/NS/AGC constraints on getUserMedia so Windows
+ * audio drivers whose WASAPI processing suppresses mic input can pass raw PCM.
+ */
+export function loadVoiceRawMicMode(userId?: string | null): boolean {
+  try {
+    const raw = localStorage.getItem(`${VOICE_RAW_MIC_PREFIX}${safeUserKey(userId)}`);
+    return raw === '1' || raw === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveVoiceRawMicMode(rawMic: boolean, userId?: string | null): void {
+  try {
+    localStorage.setItem(`${VOICE_RAW_MIC_PREFIX}${safeUserKey(userId)}`, rawMic ? '1' : '0');
   } catch {
     // Ignore
   }

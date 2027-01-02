@@ -871,17 +871,31 @@ export class VoiceEchoGate {
     this.speakingStartedAtMs = now;
   }
 
-  onSpeakEnd(utteranceId: string, now: number = Date.now()): void {
+  onSpeakEnd(
+    utteranceId: string,
+    now: number = Date.now(),
+    overrideTailGuardMs?: number,
+  ): void {
     if (this.activeUtteranceId !== null && utteranceId !== this.activeUtteranceId) {
       return;
     }
     this.speaking = false;
     this.activeUtteranceId = null;
     this.speakingStartedAtMs = 0;
-    const until = now + this.tailGuardMs;
+    const effectiveTailMs =
+      typeof overrideTailGuardMs === 'number' && Number.isFinite(overrideTailGuardMs)
+        ? Math.max(0, Math.min(1500, overrideTailGuardMs))
+        : this.tailGuardMs;
+    const until = now + effectiveTailMs;
     if (until > this.blockedUntilMs) {
       this.blockedUntilMs = until;
     }
+  }
+
+  getState(now: number = Date.now()): 'open' | 'tts_speaking' | 'tail_guard' {
+    if (this.isSpeaking(now)) return 'tts_speaking';
+    if (now < this.blockedUntilMs) return 'tail_guard';
+    return 'open';
   }
 
   isSpeaking(now: number = Date.now()): boolean {

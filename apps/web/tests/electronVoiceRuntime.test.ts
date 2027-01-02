@@ -2,15 +2,18 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   AudioCaptureError,
   AudioCaptureFrame,
+  AudioCapturePermissionState,
+  AudioCaptureStartOptions,
   VoiceAudioCapturePort,
 } from '@kqstone/perio-voice';
 import type { DesktopVoiceAsrEvent, PerioDesktopApi } from '../src/api/desktop';
 import { ElectronDesktopAsrRuntime } from '../src/voice/electronAsrRuntime';
 import { WorkbenchLockAdapter } from '../src/voice/workbenchLockAdapter';
 
-function makeFakeCapture(): VoiceAudioCapturePort & {
+function makeFakeCapture(permission: AudioCapturePermissionState = 'granted'): VoiceAudioCapturePort & {
   started: boolean;
   gated: boolean;
+  lastStartOpts: AudioCaptureStartOptions | null;
   emitFrame: (rms: number) => void;
 } {
   const frameCbs = new Set<(f: AudioCaptureFrame) => void>();
@@ -18,10 +21,12 @@ function makeFakeCapture(): VoiceAudioCapturePort & {
   const fake = {
     started: false,
     gated: false,
+    lastStartOpts: null as AudioCaptureStartOptions | null,
     isSupported: () => ({ supported: true }),
-    getPermissionState: async () => 'granted' as const,
-    start: async () => {
+    getPermissionState: async () => permission,
+    start: async (opts: AudioCaptureStartOptions) => {
       fake.started = true;
+      fake.lastStartOpts = opts;
     },
     stop: async () => {
       fake.started = false;
@@ -135,6 +140,86 @@ describe('ElectronDesktopAsrRuntime', () => {
     await runtime.pauseDictation();
     expect(capture.started).toBe(false);
     runtime.dispose();
+  });
+
+  it('treats prompt permission as usable on Electron, supports raw mic mode, and starts wake capture on pause', async () => {
+    const sentPcm: ArrayBuffer[] = [];
+    const api = {
+      voiceStatus: vi.fn(async () => ({
+        supported: true,
+        listening: false,
+        mode: 'local' as const,
+        voicePhase: 'wake' as const,
+        cloudReady: false,
+        cloudKeySet: false,
+        channelMode: 'direct' as const,
+        serverSyncBound: false,
+        serverRelayAvailable: false,
+        serverRelayReason: '',
+        modelReady: true,
+        downloading: false,
+        downloadProgress: 100,
+        downloadMessage: '',
+        modelDir: '/tmp/m',
+        runtimeAvailable: true,
+        runtimeReason: '',
+        wakeWatchAvailable: true,
+      })),
+      voiceAsrStart: vi.fn(async () => ({ started: true, wakeWatchAvailable: true, mode: 'local' as const })),
+      voiceAsrPause: vi.fn(async () => ({
+        paused: true,
+        cloudDisconnected: true,
+        wakeWatchAvailable: true,
+      })),
+      voiceAsrStop: vi.fn(async () => ({ text: '' })),
+      voiceAsrSetEchoGated: vi.fn(async () => ({ ok: true })),
+      voiceAsrSendPcm: (pcm: ArrayBuffer) => sentPcm.push(pcm),
+      onVoiceAsrEvent: () => () => {},
+    } as unknown as PerioDesktopApi;
+
+    const capturePrompt = makeFakeCapture('prompt');
+    const runtime = new ElectronDesktopAsrRuntime({
+      api,
+      capture: capturePrompt,
+      getRawMicMode: () => true,
+      idlePollIntervalMs: 0,
+    });
+
+    const st = await runtime.getStatus();
+    expect(st.hasMicPermission).toBe(true);
+    expect(st.wakeWatchAvailable).toBe(true);
+
+    // Standby wake watch starts capture with raw mic constraints (AEC/NS/AGC disabled) and forwards PCM.
+    const wakeRes = await runtime.startWakeWatch();
+    expect(wakeRes).toEqual({ started: true, wakeWatchAvailable: true });
+    expect(capturePrompt.started).toBe(true);
+    expect(capturePrompt.lastStartOpts).toMatchObject({
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    });
+    capturePrompt.emitFrame(0.06);
+    expect(sentPcm.length).toBe(1);
+    expect(runtime.getDiagnostics()).toMatchObject({
+      listening: true,
+      echoGated: false,
+      mode: 'local',
+      voicePhase: 'wake',
+    });
+
+    // If capture was stopped before pauseDictation, pause restarts wake capture when wakeWatchAvailable=true.
+    await runtime.stop();
+    expect(capturePrompt.started).toBe(false);
+    await runtime.pauseDictation();
+    expect(capturePrompt.started).toBe(true);
+
+    // Denied permission is still reported as false.
+    const captureDenied = makeFakeCapture('denied');
+    const runtimeDenied = new ElectronDesktopAsrRuntime({ api, capture: captureDenied, idlePollIntervalMs: 0 });
+    expect((await runtimeDenied.getStatus()).hasMicPermission).toBe(false);
+
+    runtime.dispose();
+    runtimeDenied.dispose();
   });
 });
 

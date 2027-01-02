@@ -65,6 +65,10 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+// Allow local wake-word AudioContext and voice prompts to start without
+// blocking on Chromium's web autoplay gesture gate in the desktop app.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 let mainWindow = null;
 let store = null;
 let syncAuth = null;
