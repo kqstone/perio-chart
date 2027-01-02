@@ -37,6 +37,18 @@ export default defineConfig({
         replacement: resolve(__dirname, '../../packages/perio-chart/src/package/index.ts'),
       },
       {
+        find: '@kqstone/perio-voice/styles.css',
+        replacement: resolve(__dirname, '../../packages/perio-voice/src/styles/voice-panel.css'),
+      },
+      {
+        find: '@kqstone/perio-voice/llm',
+        replacement: resolve(__dirname, '../../packages/perio-voice/src/llm/index.ts'),
+      },
+      {
+        find: /^@kqstone\/perio-voice$/,
+        replacement: resolve(__dirname, '../../packages/perio-voice/src/index.ts'),
+      },
+      {
         find: /^@kqstone\/perio-chart$/,
         replacement: resolve(__dirname, '../../packages/perio-chart/src/index.ts'),
       },

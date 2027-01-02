@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_VOICE_TTS_CONFIG } from '@kqstone/perio-chart';
-import { loadVoiceTtsConfig, saveVoiceTtsConfig } from '../src/storage/localStore';
+import { DEFAULT_VOICE_TTS_CONFIG } from '@kqstone/perio-voice';
+import { loadVoiceTtsConfig, saveVoiceTtsConfig } from '../src/storage/voiceLocalStore';
 
 function installMemoryStorage() {
   const store = new Map<string, string>();

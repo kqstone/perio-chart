@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@kqstone/perio-chart": ["../perio-chart/src/index.ts"],
+      "@kqstone/perio-chart/dsl": ["../perio-chart/src/dsl/index.ts"],
+      "@kqstone/perio-chart/package": ["../perio-chart/src/package/index.ts"],
+      "@kqstone/dsl-ext-runtime": ["../dsl-ext-runtime/src/index.ts"],
+      "@kqstone/perio-voice": ["./src/index.ts"],
+      "@kqstone/perio-voice/llm": ["./src/llm/index.ts"]
+    }
+  },
+  "include": ["src", "tests"]
+}

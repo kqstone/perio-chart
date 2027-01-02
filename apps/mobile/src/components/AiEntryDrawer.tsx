@@ -23,9 +23,12 @@ import {
   type DslExtension,
   type PerioDslField,
 } from '@kqstone/perio-chart/dsl';
-import { generateAndApplyEntry, resolveEntryMode } from '../llm/applyVoiceEntry';
-import { setPreviousRound } from '../llm/entryContext';
-import { redactOutboundPii } from '../llm/llmDslCore';
+import {
+  generateAndApplyEntry,
+  redactOutboundPii,
+  resolveEntryMode,
+  setPreviousRound,
+} from '@kqstone/perio-voice/llm';
 import type { ChartData } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
 

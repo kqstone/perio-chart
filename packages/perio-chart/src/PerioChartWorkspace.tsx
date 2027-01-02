@@ -14,6 +14,7 @@ import { CHART_TYPE_LABEL } from './templates/templateTypes';
 import { formatShortDateTime } from './dateFormat';
 import type { PerioItem } from './visibleItems';
 import type { EntryOrderConfig } from './entrySequence';
+import type { CursorTarget, PerioCursorPosition } from './cursorHighlight';
 import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
 
@@ -64,6 +65,10 @@ export const PerioChartWorkspace: React.FC<{
   visibleItems?: readonly PerioItem[] | null;
   /** Custom entry progression habit (scope, quadrant order, snake/same, etc.). */
   entryOrder?: Partial<EntryOrderConfig> | null;
+  /** Optional controlled cursor position (e.g. synced from voice engine). */
+  externalCursor?: PerioCursorPosition | null;
+  /** Fired on user-initiated cursor selection (click/focus/keyboard). */
+  onManualCursorChange?: (target: CursorTarget) => void;
   recognitions?: PerioRecognitionRecord[];
   /** 深链：识别记录加载后自动打开该条（如 ?recognitionId=）。 */
   autoOpenRecognitionId?: string | null;
@@ -90,6 +95,8 @@ export const PerioChartWorkspace: React.FC<{
   hideToothChart = false,
   visibleItems,
   entryOrder,
+  externalCursor = null,
+  onManualCursorChange,
   recognitions = [],
   autoOpenRecognitionId,
   onSave,
@@ -385,6 +392,8 @@ export const PerioChartWorkspace: React.FC<{
         hideToothChart={hideToothChart}
         visibleItems={visibleItems}
         entryOrder={entryOrder}
+        externalCursor={externalCursor}
+        onManualCursorChange={onManualCursorChange}
         locale={locale ?? outer.locale}
         messages={messages}
         uncertainByTooth={uncertainByTooth}

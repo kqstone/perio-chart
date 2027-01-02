@@ -59,6 +59,9 @@ importers:
       '@kqstone/perio-chart':
         specifier: workspace:*
         version: link:../../packages/perio-chart
+      '@kqstone/perio-voice':
+        specifier: workspace:*
+        version: link:../../packages/perio-voice
       antd:
         specifier: ^6.3.6
         version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -260,6 +263,37 @@ importers:
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(postcss@8.5.35)(typescript@5.9.3)
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
+  packages/perio-voice:
+    dependencies:
+      '@kqstone/perio-chart':
+        specifier: workspace:*
+        version: link:../perio-chart
+    devDependencies:
+      '@ant-design/icons':
+        specifier: ^6.1.1
+        version: 6.3.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: ^24.12.2
+        version: 24.19.5
+      '@types/react':
+        specifier: ^19.2.14
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.4)
+      antd:
+        specifier: ^6.3.6
+        version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.2.5
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.5
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: ~5.9.3
         version: 5.9.3

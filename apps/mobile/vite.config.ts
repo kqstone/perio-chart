@@ -7,6 +7,15 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: [
+      // Standard Android flavor: exclude VoiceMobileWorkspace and voice CSS/engine (D9A).
+      ...(process.env.VITE_VOICE_APP !== '1'
+        ? [
+            {
+              find: /^\.\/VoiceMobileWorkspace$/,
+              replacement: resolve(__dirname, 'src/voiceWorkspaceStub.tsx'),
+            },
+          ]
+        : []),
       {
         find: '@kqstone/dsl-ext-runtime',
         replacement: resolve(__dirname, '../../packages/dsl-ext-runtime/src/index.ts'),
@@ -22,6 +31,18 @@ export default defineConfig({
       {
         find: '@kqstone/perio-chart/package',
         replacement: resolve(__dirname, '../../packages/perio-chart/src/package/index.ts'),
+      },
+      {
+        find: '@kqstone/perio-voice/styles.css',
+        replacement: resolve(__dirname, '../../packages/perio-voice/src/styles/voice-panel.css'),
+      },
+      {
+        find: '@kqstone/perio-voice/llm',
+        replacement: resolve(__dirname, '../../packages/perio-voice/src/llm/index.ts'),
+      },
+      {
+        find: /^@kqstone\/perio-voice$/,
+        replacement: resolve(__dirname, '../../packages/perio-voice/src/index.ts'),
       },
       {
         find: /^@kqstone\/perio-chart$/,
