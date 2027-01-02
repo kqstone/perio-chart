@@ -10,6 +10,7 @@ import { getAnatomicToothSideSvg } from './anatomicToothSvgPaths';
 import {
   computeCursorColumnSpan,
   cursorOutlineCacheKey,
+  ensureCursorToothVisible,
   findCursorElement,
   findCursorRowFallback,
   hideCursorOutline,
@@ -851,6 +852,7 @@ export const PerioChartBoard: React.FC<{
   const showLower = lowerRight.length + lowerLeft.length > 0;
   const cursorEnabled = !readOnly && !chartOnly;
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const touchKeypadCloseRef = useRef<(() => void) | null>(null);
   const suppressingExternalRef = useRef(false);
   const externalCursorRef = useRef<PerioCursorPosition | null>(externalCursor);
@@ -994,6 +996,10 @@ export const PerioChartBoard: React.FC<{
     st.fdi = target.fdi;
     st.rowKey = target.rowKey;
 
+    if (!forceMeasure) {
+      ensureCursorToothVisible(scrollerRef.current, rowEl, target.fdi, hideRowLabels);
+    }
+
     if (!nextOutlineEl || !span) {
       nextOutlineEl?.classList.remove('is-visible');
       st.outlineKey = null;
@@ -1022,7 +1028,7 @@ export const PerioChartBoard: React.FC<{
     };
     paintCursorOutline(nextOutlineEl, colRect, rowRect, archWidth, archEl.offsetHeight);
     st.outlineKey = nextOutlineKey;
-  }, [chartDisplayMode, clearCursor, cursorEnabled]);
+  }, [chartDisplayMode, clearCursor, cursorEnabled, hideRowLabels]);
 
   const applyExternalCursor = useCallback((pos: PerioCursorPosition | null, forceMeasure = false) => {
     const boardEl = boardRef.current;
@@ -1121,6 +1127,10 @@ export const PerioChartBoard: React.FC<{
     st.span = span;
     lastManualKeyRef.current = `${pos.fdi}|${rowKey}|${pos.siteIndex ?? ''}`;
 
+    if (!forceMeasure) {
+      ensureCursorToothVisible(scrollerRef.current, rowEl, pos.fdi, hideRowLabels);
+    }
+
     if (!nextOutlineEl || !span) {
       nextOutlineEl?.classList.remove('is-visible');
       st.outlineKey = null;
@@ -1141,7 +1151,7 @@ export const PerioChartBoard: React.FC<{
     };
     paintCursorOutline(nextOutlineEl, colRect, rowRect, archEl.offsetWidth, archEl.offsetHeight);
     st.outlineKey = cursorOutlineCacheKey(archIndex, pos.fdi, span, rowKey);
-  }, [applyCursor, chartDisplayMode, clearCursor, cursorEnabled]);
+  }, [applyCursor, chartDisplayMode, clearCursor, cursorEnabled, hideRowLabels]);
 
   const handleTouchActiveElement = useCallback((el: HTMLElement | null) => {
     if (suppressingExternalRef.current) return;
@@ -1277,10 +1287,13 @@ export const PerioChartBoard: React.FC<{
       className={`perio-section${chartDisplayMode === 'anatomic' ? ' perio-display-anatomic' : ''}${chartOnly ? ' perio-chart-only' : ''}${cursorEnabled ? ' perio-cursor-enabled' : ''}`}
     >
       <div
+        ref={scrollerRef}
         style={{
           overflowX: hideRowLabels ? 'visible' : 'auto',
           paddingTop: 2,
           paddingBottom: 16,
+          scrollPaddingLeft: hideRowLabels ? undefined : 'calc(var(--perio-row-label-width, 80px) + 8px)',
+          scrollPaddingRight: hideRowLabels ? undefined : 8,
         }}
       >
         {showUpper && (
