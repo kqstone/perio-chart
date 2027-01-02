@@ -73,6 +73,8 @@ export interface UseWorkbenchVoiceOptions {
   onFlushSave: () => void;
   /** Optional callback to open settings page directly to the Voice tab. */
   onRequireSetup?: () => void;
+  /** Optional callback invoked right before opening the voice dock panel (e.g. close competing dock). */
+  onBeforePanelOpen?: () => void;
 }
 
 export interface WorkbenchVoiceDiagnostics {
@@ -101,6 +103,7 @@ export interface UseWorkbenchVoiceResult {
   externalCursor: PerioCursorPosition | null;
   handleManualCursorChange: (target: CursorTarget | null) => void;
   toggleVoicePanel: () => void;
+  closeVoicePanel: () => void;
   startVoice: () => void;
   pauseVoice: () => void;
   resumeVoice: () => void;
@@ -173,6 +176,10 @@ class DisabledAsrRuntime implements VoiceAsrRuntimePort {
 export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkbenchVoiceResult {
   const { message } = AntdApp.useApp();
   const [panelOpen, setPanelOpen] = useState(false);
+  const panelOpenRef = useRef(false);
+  useEffect(() => {
+    panelOpenRef.current = panelOpen;
+  }, [panelOpen]);
   const [auditOpen, setAuditOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const pendingStartActionRef = useRef<'start' | 'resume' | null>(null);
@@ -318,6 +325,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     const prev = prevConvStateRef.current;
     prevConvStateRef.current = snapshot.convState;
     if (prev !== 'active' && snapshot.convState === 'active') {
+      optionsRef.current.onBeforePanelOpen?.();
       controller.syncChart(optionsRef.current.latestChartDataRef.current);
       setPanelOpen(true);
     }
@@ -416,6 +424,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
   }, [controller]);
 
   const executeStart = useCallback(async () => {
+    optionsRef.current.onBeforePanelOpen?.();
     setPanelOpen(true);
     controller.syncChart(optionsRef.current.latestChartDataRef.current);
     await controller.refreshAsrStatus();
@@ -479,16 +488,22 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     controller.cancelPending();
   }, [controller]);
 
+  const closeVoicePanel = useCallback(() => {
+    setPanelOpen(false);
+    if (controller.getSnapshot().convState === 'active') {
+      void controller.pauseVoice();
+    }
+  }, [controller]);
+
   const toggleVoicePanel = useCallback(() => {
     if (!optionsRef.current.available) return;
-    setPanelOpen((prev) => {
-      const next = !prev;
-      if (!next && controller.getSnapshot().convState === 'active') {
-        void controller.pauseVoice();
-      }
-      return next;
-    });
-  }, [controller]);
+    if (panelOpenRef.current) {
+      closeVoicePanel();
+      return;
+    }
+    optionsRef.current.onBeforePanelOpen?.();
+    setPanelOpen(true);
+  }, [closeVoicePanel]);
 
   // Global Alt+V shortcut (start / pause / resume) — ignores editable text fields.
   useEffect(() => {
@@ -599,6 +614,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     externalCursor,
     handleManualCursorChange,
     toggleVoicePanel,
+    closeVoicePanel,
     startVoice: () => requestStartWithPrivacyCheck('start'),
     pauseVoice,
     resumeVoice: () => requestStartWithPrivacyCheck('resume'),

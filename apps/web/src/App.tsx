@@ -32,6 +32,7 @@ import {
   DiffOutlined,
   DownloadOutlined,
   DeleteOutlined,
+  DoubleRightOutlined,
   DownOutlined,
   EditOutlined,
   FileTextOutlined,
@@ -111,7 +112,7 @@ import {
 } from './api';
 import type { DesktopSyncCallbacks, VoiceAuthContext } from './components/AuthGate';
 import { useWorkbenchVoice } from './voice/useWorkbenchVoice';
-import { WorkbenchVoiceDock } from './voice/WorkbenchVoiceDock';
+import { WorkbenchVoiceDock, WorkbenchVoiceOverlays } from './voice/WorkbenchVoiceDock';
 import { WebRelayAsrTransport } from './voice/webRelayAsrTransport';
 import {
   CompositeBrowserAsrRuntime,
@@ -121,6 +122,9 @@ import { formatChartConflictLabel } from './components/desktopSyncHelpers';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
 import { useAutoSave } from './hooks/useAutoSave';
+import { useIsWideViewport } from './hooks/useIsWideViewport';
+import { useDateListAutoCollapse } from './hooks/useDateListAutoCollapse';
+import { buildDateRailTooltip, formatShortDateForRail } from './hooks/dateRailState';
 import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
 import type { ApplyDslResult, ChartMeta } from '@kqstone/perio-chart/dsl';
@@ -128,7 +132,7 @@ import {
   encodePerioPackage,
   encodeSingleChartPerio,
 } from '@kqstone/perio-chart/package';
-import { DslEntryModal, type DslApplyMeta } from './components/DslEntryModal';
+import { WorkbenchDslDock, type DslApplyMeta } from './components/WorkbenchDslDock';
 import type { DslAuditMeta } from './api';
 import { QrScanModal } from './components/QrScanModal';
 import { PrintSheet } from './components/PrintSheet';
@@ -546,6 +550,8 @@ export default function App({
   const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
   const [floatTopOffset, setFloatTopOffset] = useState<number>(160);
+  const [floatRightOffset, setFloatRightOffset] = useState<number | null>(null);
+  const isWideDock = useIsWideViewport();
   const floatActionsRef = useRef<HTMLDivElement | null>(null);
   const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
   const floatCardRef = useRef<HTMLDivElement | null>(null);
@@ -585,6 +591,10 @@ export default function App({
   const [latestChart, setLatestChart] = useState<ChartDetail | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
   const [dslOpen, setDslOpen] = useState(false);
+  const dslOpenRef = useRef(false);
+  useEffect(() => {
+    dslOpenRef.current = dslOpen;
+  }, [dslOpen]);
   const livePanelsOpenRef = useRef(false);
   useEffect(() => {
     livePanelsOpenRef.current = floatPanel !== null || scanQrOpen || dslOpen || printMounted;
@@ -1274,7 +1284,86 @@ export default function App({
         void autoSaveRef.current.flushNow();
       }
     },
+    onBeforePanelOpen: () => {
+      if (dslOpenRef.current) {
+        setDslOpen(false);
+      }
+    },
   });
+
+  const isVoiceDockVisible =
+    tab === 'chart' &&
+    voice.available &&
+    voice.panelOpen &&
+    Boolean(activeChart) &&
+    !isMergedViewActive &&
+    !readOnly;
+  const isDslDockVisible =
+    tab === 'chart' &&
+    dslOpen &&
+    !isVoiceDockVisible &&
+    Boolean(activeChart) &&
+    !isMergedViewActive &&
+    !readOnly;
+  const anyDockOpen = isVoiceDockVisible || isDslDockVisible;
+
+  const { collapsed: dateListCollapsed, expandManually: expandDateListManually } =
+    useDateListAutoCollapse({
+      dockOpen: anyDockOpen,
+      isWide: isWideDock,
+      selectMode: chartSelectMode,
+    });
+
+  const openDslDock = useCallback(() => {
+    if (voice.panelOpen) {
+      voice.closeVoicePanel();
+    }
+    setCurrentChartData(latestChartDataRef.current);
+    setDslOpen(true);
+  }, [voice]);
+
+  const toggleDslDock = useCallback(() => {
+    if (dslOpenRef.current) {
+      setDslOpen(false);
+      return;
+    }
+    openDslDock();
+  }, [openDslDock]);
+
+  useEffect(() => {
+    if (!anyDockOpen || !isWideDock) {
+      return undefined;
+    }
+    const measureRight = () => {
+      const dock = document.querySelector<HTMLElement>('.wb-right-dock');
+      const board = document.querySelector<HTMLElement>('.chart-board-wrap');
+      if (!dock || !board) {
+        setFloatRightOffset((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const dockRect = dock.getBoundingClientRect();
+      // Wide screens (e.g. >=1440px) have ample gutter outside the dock — leave float buttons there.
+      if (window.innerWidth - dockRect.right >= 96) {
+        setFloatRightOffset((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const boardRect = board.getBoundingClientRect();
+      const next = Math.max(28, Math.round(window.innerWidth - boardRect.right + 8));
+      setFloatRightOffset((prev) => (prev === next ? prev : next));
+    };
+    const raf = window.requestAnimationFrame(measureRight);
+    window.addEventListener('resize', measureRight);
+    const split = document.querySelector('.chart-voice-split');
+    const ro =
+      typeof ResizeObserver !== 'undefined' && split ? new ResizeObserver(measureRight) : null;
+    if (ro && split) ro.observe(split);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measureRight);
+      ro?.disconnect();
+    };
+  }, [anyDockOpen, isWideDock, dateListCollapsed, loadingChart]);
+  const effectiveFloatRightOffset = anyDockOpen && isWideDock ? floatRightOffset : null;
 
   // Warn on close with unsaved changes; release the lock best-effort.
   useEffect(() => {
@@ -3792,37 +3881,69 @@ export default function App({
 
             {tab === 'chart' && activePatient ? (
               <div className="chart-layout">
-                <aside className="date-list">
+                <aside
+                  className={`date-list${dateListCollapsed ? ' is-collapsed' : ''}`}
+                  aria-label={dateListCollapsed ? '检查日期（已收起）' : '检查日期'}
+                >
                   <div className="date-list-head">
-                    <h4>检查日期</h4>
-                    {chartSelectMode ? (
-                      <div className="date-select-bar">
-                        <button
-                          type="button"
-                          className="date-select-link"
-                          onClick={exitChartSelectMode}
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="date-select-link"
-                          onClick={() =>
-                            setSelectedChartIds(eligibleCharts.map((c) => c.id))
-                          }
-                        >
-                          全选
-                        </button>
-                      </div>
+                    {dateListCollapsed ? (
+                      <>
+                        <Tooltip placement="right" title="展开检查日期" mouseEnterDelay={0.15}>
+                          <button
+                            type="button"
+                            className="date-rail-toggle"
+                            aria-label="展开检查日期"
+                            aria-expanded={false}
+                            onClick={expandDateListManually}
+                          >
+                            <DoubleRightOutlined />
+                          </button>
+                        </Tooltip>
+                        <Tooltip placement="right" title="新建检查" mouseEnterDelay={0.15}>
+                          <button
+                            type="button"
+                            className="date-item new date-rail-new"
+                            aria-label="新建检查"
+                            disabled={readOnly}
+                            onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
+                          >
+                            <PlusOutlined />
+                          </button>
+                        </Tooltip>
+                      </>
                     ) : (
-                      <button
-                        type="button"
-                        className="date-item new"
-                        disabled={readOnly}
-                        onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
-                      >
-                        <PlusOutlined /> 新建检查
-                      </button>
+                      <>
+                        <h4>检查日期</h4>
+                        {chartSelectMode ? (
+                          <div className="date-select-bar">
+                            <button
+                              type="button"
+                              className="date-select-link"
+                              onClick={exitChartSelectMode}
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="date-select-link"
+                              onClick={() =>
+                                setSelectedChartIds(eligibleCharts.map((c) => c.id))
+                              }
+                            >
+                              全选
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="date-item new"
+                            disabled={readOnly}
+                            onClick={() => void guardLeave(() => setNewChartModalOpen(true))}
+                          >
+                            <PlusOutlined /> 新建检查
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                   <div className="date-list-scroll">
@@ -3835,6 +3956,43 @@ export default function App({
                         const isSelected = chartSelectMode && selectedChartIds.includes(chart.id);
                         const isIneligible = chartSelectMode && isSourceChild;
                         const isActive = !activeMergedViewId && chart.id === activeChart?.id;
+                        const isLatest = chart.id === latestChartId;
+                        const isConflict = Boolean(chart.conflict_of_id);
+                        if (dateListCollapsed) {
+                          const short = formatShortDateForRail(chart.chart_date);
+                          const tooltipText = buildDateRailTooltip(chart.chart_date, {
+                            isLatest,
+                            isConflict,
+                          });
+                          return (
+                            <Tooltip
+                              key={chart.id}
+                              placement="right"
+                              title={tooltipText}
+                              mouseEnterDelay={0.15}
+                            >
+                              <div
+                                className={`date-item date-rail-item${isActive ? ' on' : ''}${isConflict ? ' is-conflict' : ''}`}
+                              >
+                                <button
+                                  type="button"
+                                  className="date-item-main date-rail-main"
+                                  aria-current={isActive ? 'true' : undefined}
+                                  aria-label={tooltipText}
+                                  onClick={() => handleChartRowClick(chart.id)}
+                                >
+                                  <span className="date-rail-md">{short.primary}</span>
+                                  {short.secondary ? (
+                                    <span className="date-rail-yr">{short.secondary}</span>
+                                  ) : null}
+                                  {isLatest ? (
+                                    <span className="date-latest-dot date-rail-dot" />
+                                  ) : null}
+                                </button>
+                              </div>
+                            </Tooltip>
+                          );
+                        }
                         return (
                           <div
                             key={chart.id}
@@ -3857,7 +4015,7 @@ export default function App({
                               onClick={() => handleChartRowClick(chart.id)}
                             >
                               <span className="date-item-text">{chart.chart_date}</span>
-                              {chart.conflict_of_id ? (
+                              {isConflict ? (
                                 <Tag
                                   color="orange"
                                   className="date-conflict-tag"
@@ -3866,7 +4024,7 @@ export default function App({
                                   冲突副本
                                 </Tag>
                               ) : null}
-                              {chart.id === latestChartId ? (
+                              {isLatest ? (
                                 <span className="date-latest-dot" title="最新" />
                               ) : null}
                             </button>
@@ -3900,6 +4058,42 @@ export default function App({
                         }
                         const { view, sources } = entry;
                         const isActiveMerged = activeMergedViewId === view.id;
+                        if (dateListCollapsed) {
+                          const short = formatShortDateForRail(view.displayDate);
+                          const tooltipText = buildDateRailTooltip(view.displayDate, {
+                            isMerged: true,
+                          });
+                          return (
+                            <Tooltip
+                              key={view.id}
+                              placement="right"
+                              title={tooltipText}
+                              mouseEnterDelay={0.15}
+                            >
+                              <div
+                                className={`date-item date-rail-item is-merged${isActiveMerged ? ' on' : ''}`}
+                                onContextMenu={(e) => e.preventDefault()}
+                              >
+                                <button
+                                  type="button"
+                                  className="date-item-main date-rail-main"
+                                  aria-current={isActiveMerged ? 'true' : undefined}
+                                  aria-label={tooltipText}
+                                  onClick={() => {
+                                    void guardLeave(async () => {
+                                      await openMergedView(view);
+                                    });
+                                  }}
+                                >
+                                  <span className="date-rail-md">{short.primary}</span>
+                                  {short.secondary ? (
+                                    <span className="date-rail-yr">{short.secondary}</span>
+                                  ) : null}
+                                </button>
+                              </div>
+                            </Tooltip>
+                          );
+                        }
                         return (
                           <div key={view.id} className="date-merged-group">
                             <div
@@ -3968,6 +4162,20 @@ export default function App({
                     >
                       合并所选（{selectedChartIds.length}）
                     </Button>
+                  ) : dateListCollapsed ? (
+                    <Tooltip
+                      placement="right"
+                      title={`打印全部（${displayChartList.length} 张）`}
+                      mouseEnterDelay={0.15}
+                    >
+                      <Button
+                        className="date-rail-print-btn"
+                        icon={<PrinterOutlined />}
+                        aria-label={`打印全部（${displayChartList.length} 张）`}
+                        disabled={displayChartList.length === 0}
+                        onClick={() => void handlePrintAll()}
+                      />
+                    </Tooltip>
                   ) : (
                     <Button
                       block
@@ -4354,22 +4562,15 @@ export default function App({
                           />
                         </Card>
                       </div>
-                      {voice.available ? (
+                      {isVoiceDockVisible ? (
                         <WorkbenchVoiceDock
-                          open={voice.panelOpen}
-                          onClose={() => voice.setPanelOpen(false)}
-                          auditOpen={voice.auditOpen}
+                          open={isVoiceDockVisible}
+                          onClose={voice.closeVoicePanel}
                           onOpenAudit={() => voice.setAuditOpen(true)}
-                          onCloseAudit={() => voice.setAuditOpen(false)}
-                          auditStore={voice.auditStore}
                           model={voice.panelModel}
                           diagnostics={voice.diagnostics}
                           samplesRef={voice.waveformSamplesRef}
                           lastSampleAtRef={voice.waveformLastAtRef}
-                          privacyModalOpen={voice.privacyModalOpen}
-                          onConfirmPrivacy={voice.confirmPrivacyAndStart}
-                          onCancelPrivacy={voice.cancelPrivacyModal}
-                          isDesktop={isDesktopApp}
                           onStart={voice.startVoice}
                           onPause={voice.pauseVoice}
                           onResume={voice.resumeVoice}
@@ -4377,6 +4578,24 @@ export default function App({
                           onUndo={voice.undoVoice}
                           onConfirmPending={voice.confirmPending}
                           onCancelPending={voice.cancelPending}
+                        />
+                      ) : null}
+                      {isDslDockVisible ? (
+                        <WorkbenchDslDock
+                          key={activePatient?.id && activeChart?.id ? `${activePatient.id}:${activeChart.id}` : 'closed'}
+                          open={isDslDockVisible}
+                          onClose={() => setDslOpen(false)}
+                          currentChart={currentChartData}
+                          chartMeta={{
+                            date: effectiveChartDate || null,
+                            bl: praInputs.boneLossPercent,
+                            smoking: praInputs.smoking,
+                            cigs: praInputs.smokingCigsPerDay ?? null,
+                            systemic: praInputs.systemic,
+                            hba1c: praInputs.hba1c ?? null,
+                            items: visibleItems,
+                          } satisfies ChartMeta}
+                          onApply={handleApplyDsl}
                         />
                       ) : null}
                     </div>
@@ -4387,7 +4606,10 @@ export default function App({
                       {activeChart && !isMergedViewActive && ((!readOnly && onPreferencesChange) || !preferences.hideEntryItemsPanel) ? (
                         <div
                           className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
-                          style={{ top: floatTopOffset }}
+                          style={{
+                            top: floatTopOffset,
+                            ...(effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset } : {}),
+                          }}
                           ref={floatActionsTopRef}
                         >
                           {voice.available && !readOnly ? (
@@ -4409,11 +4631,8 @@ export default function App({
                                 type="button"
                                 className={`float-icon-btn${dslOpen ? ' on' : ''}`}
                                 aria-label="DSL 快速录入"
-                                aria-haspopup="dialog"
-                                onClick={() => {
-                                  setCurrentChartData(latestChartDataRef.current);
-                                  setDslOpen(true);
-                                }}
+                                aria-pressed={dslOpen}
+                                onClick={toggleDslDock}
                               >
                                 <ThunderboltOutlined />
                               </button>
@@ -4464,6 +4683,7 @@ export default function App({
                       ) : null}
                       <div
                         className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
+                        style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset } : undefined}
                         ref={floatActionsRef}
                       >
                         <button
@@ -4494,7 +4714,10 @@ export default function App({
                       {floatPanel === 'order' && activeChart && !isMergedViewActive && !readOnly && onPreferencesChange ? (
                         <div
                           className="float-card entry-order-float-card"
-                          style={{ top: floatTopOffset }}
+                          style={{
+                            top: floatTopOffset,
+                            ...(effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : {}),
+                          }}
                           ref={floatCardRef}
                           role="dialog"
                           aria-label="快捷切换录入习惯"
@@ -4517,7 +4740,10 @@ export default function App({
                       {floatPanel === 'items' && activeChart && !isMergedViewActive && !preferences.hideEntryItemsPanel ? (
                         <div
                           className="float-card entry-items-float-card"
-                          style={{ top: floatTopOffset }}
+                          style={{
+                            top: floatTopOffset,
+                            ...(effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : {}),
+                          }}
                           ref={floatCardRef}
                           role="dialog"
                           aria-label="选择录入指标"
@@ -4546,7 +4772,11 @@ export default function App({
                         </div>
                       ) : null}
                       {floatPanel === 'stats' ? (
-                        <div className="float-card stats-float-card" ref={floatCardRef}>
+                        <div
+                          className="float-card stats-float-card"
+                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : undefined}
+                          ref={floatCardRef}
+                        >
                           <div className="float-card-head">
                             <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
                             <button type="button" onClick={() => setFloatPanel(null)}>
@@ -4557,7 +4787,11 @@ export default function App({
                         </div>
                       ) : null}
                       {floatPanel === 'pra' ? (
-                        <div className="float-card" ref={floatCardRef}>
+                        <div
+                          className="float-card"
+                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 72 } : undefined}
+                          ref={floatCardRef}
+                        >
                           <div className="float-card-head">
                             <strong>PRA 风险因素参考分层</strong>
                             <PraOverallBadge pra={currentPra} />
@@ -5160,22 +5394,17 @@ export default function App({
         chartData={exportQrData}
         mergedSnapshot={exportQrMerged}
       />
-      <DslEntryModal
-        key={activePatient?.id && activeChart?.id ? `${activePatient.id}:${activeChart.id}` : 'closed'}
-        open={dslOpen && activeChart != null && !activeMergedViewId && !readOnly}
-        onClose={() => setDslOpen(false)}
-        currentChart={currentChartData}
-        chartMeta={{
-          date: effectiveChartDate || null,
-          bl: praInputs.boneLossPercent,
-          smoking: praInputs.smoking,
-          cigs: praInputs.smokingCigsPerDay ?? null,
-          systemic: praInputs.systemic,
-          hba1c: praInputs.hba1c ?? null,
-          items: visibleItems,
-        } satisfies ChartMeta}
-        onApply={handleApplyDsl}
-      />
+      {voice.available ? (
+        <WorkbenchVoiceOverlays
+          auditOpen={voice.auditOpen}
+          onCloseAudit={() => voice.setAuditOpen(false)}
+          auditStore={voice.auditStore}
+          privacyModalOpen={voice.privacyModalOpen}
+          onConfirmPrivacy={voice.confirmPrivacyAndStart}
+          onCancelPrivacy={voice.cancelPrivacyModal}
+          isDesktop={isDesktopApp}
+        />
+      ) : null}
       <QrScanModal
         open={scanQrOpen}
         onClose={() => setScanQrOpen(false)}
