@@ -549,7 +549,6 @@ export default function App({
   );
   const pendingSyncDataRef = useRef<ChartData | null>(null);
   const [floatPanel, setFloatPanel] = useState<'stats' | 'pra' | 'order' | 'items' | null>(null);
-  const [floatRightOffset, setFloatRightOffset] = useState<number | null>(null);
   const isWideDock = useIsWideViewport();
   const floatActionsRef = useRef<HTMLDivElement | null>(null);
   const floatActionsTopRef = useRef<HTMLDivElement | null>(null);
@@ -1305,42 +1304,6 @@ export default function App({
     }
     openDslDock();
   }, [openDslDock]);
-
-  useEffect(() => {
-    if (!anyDockOpen || !isWideDock) {
-      return undefined;
-    }
-    const measureRight = () => {
-      const dock = document.querySelector<HTMLElement>('.wb-right-dock');
-      const board = document.querySelector<HTMLElement>('.chart-board-wrap');
-      if (!dock || !board) {
-        setFloatRightOffset((prev) => (prev === null ? prev : null));
-        return;
-      }
-      const dockRect = dock.getBoundingClientRect();
-      // Wide screens (e.g. >=1440px) have ample gutter outside the dock — leave float buttons there.
-      if (window.innerWidth - dockRect.right >= 96) {
-        setFloatRightOffset((prev) => (prev === null ? prev : null));
-        return;
-      }
-      const boardRect = board.getBoundingClientRect();
-      // Align the 46px bottom-right circles with the 44px outer rail slot (1px overhang outside the card border, clear of the dock).
-      const next = Math.max(12, Math.round(window.innerWidth - boardRect.right - 1));
-      setFloatRightOffset((prev) => (prev === next ? prev : next));
-    };
-    const raf = window.requestAnimationFrame(measureRight);
-    window.addEventListener('resize', measureRight);
-    const split = document.querySelector('.chart-voice-split');
-    const ro =
-      typeof ResizeObserver !== 'undefined' && split ? new ResizeObserver(measureRight) : null;
-    if (ro && split) ro.observe(split);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener('resize', measureRight);
-      ro?.disconnect();
-    };
-  }, [anyDockOpen, isWideDock, dateListCollapsed, loadingChart]);
-  const effectiveFloatRightOffset = anyDockOpen && isWideDock ? floatRightOffset : null;
 
   // Warn on close with unsaved changes; release the lock best-effort.
   useEffect(() => {
@@ -4464,79 +4427,439 @@ export default function App({
                       }
                     />
                   ) : null}
-                  {!activeChart && !isMergedViewActive ? (
-                    <Card className="chart-empty-card">
-                      <Empty
-                        description={
-                          <div className="chart-empty-copy">
-                            <strong>
-                              {activePatient.charts.length === 0
-                                ? '暂无检查表'
-                                : '请选择或新建牙周检查表'}
-                            </strong>
-                            <p>
-                              {activePatient.charts.length === 0
-                                ? `「${activePatient.name}」还没有牙周检查记录，可新建空白检查表或通过扫码直接新建。`
-                                : `已进入「${activePatient.name}」档案；为避免误改历史记录，未自动打开最近一次检查。`}
-                            </p>
-                          </div>
-                        }
+                  {(() => {
+                    const showFloatInputGroup = Boolean(activeChart && !isMergedViewActive && !readOnly);
+                    const showFloatSettingsGroup =
+                      Boolean(activeChart && !isMergedViewActive) &&
+                      ((!readOnly && Boolean(onPreferencesChange)) ||
+                        !preferences.hideEntryItemsPanel);
+                    const showFloatRail = showFloatInputGroup || showFloatSettingsGroup;
+                    const renderRightRail = () => (
+                      <aside
+                        className={`chart-right-rail${floatPanel ? ' is-active' : ''}`}
+                        aria-label="快捷工具栏"
                       >
-                        <Space wrap style={{ justifyContent: 'center' }}>
-                          <Button
-                            type="primary"
-                            icon={<PlusOutlined />}
-                            disabled={readOnly}
-                            onClick={() => setNewChartModalOpen(true)}
+                        {showFloatRail ? (
+                          <div
+                            className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
+                            ref={floatActionsTopRef}
                           >
-                            新建今日检查
-                          </Button>
-                          {activePatient.charts.length > 0 ? (
-                            <Button
-                              onClick={() => void loadChartDetail(activePatient.charts[0].id)}
-                            >
-                              打开最近记录（{activePatient.charts[0].chart_date}）
-                            </Button>
-                          ) : null}
-                          <Button
-                            icon={<ScanOutlined />}
-                            disabled={readOnly}
-                            onClick={() => {
-                              setCurrentChartData(latestChartDataRef.current);
-                              setScanQrOpen(true);
-                            }}
+                            {showFloatInputGroup ? (
+                              <>
+                                <span className="float-rail-label" aria-hidden="true">录入</span>
+                                {voice.available ? (
+                                  <Tooltip placement="left" title="语音录入（Alt+V）">
+                                    <button
+                                      type="button"
+                                      className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
+                                      aria-label="语音录入"
+                                      aria-pressed={voice.panelOpen}
+                                      onClick={voice.toggleVoicePanel}
+                                    >
+                                      <AudioOutlined />
+                                    </button>
+                                  </Tooltip>
+                                ) : null}
+                                <Tooltip placement="left" title="DSL 快速录入（临床模式）">
+                                  <button
+                                    type="button"
+                                    className={`float-icon-btn${dslOpen ? ' on' : ''}`}
+                                    aria-label="DSL 快速录入"
+                                    aria-pressed={dslOpen}
+                                    onClick={toggleDslDock}
+                                  >
+                                    <ThunderboltOutlined />
+                                  </button>
+                                </Tooltip>
+                              </>
+                            ) : null}
+                            {showFloatInputGroup && showFloatSettingsGroup ? (
+                              <span className="float-rail-divider" aria-hidden="true" />
+                            ) : null}
+                            {showFloatSettingsGroup ? (
+                              <>
+                                <span className="float-rail-label" aria-hidden="true">设置</span>
+                                {!readOnly && onPreferencesChange ? (
+                                  <Tooltip
+                                    placement="left"
+                                    title={
+                                      preferences.entryOrder.skipFilled
+                                        ? '录入习惯（已开启跳过已填格）'
+                                        : '录入习惯'
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
+                                      aria-label="录入习惯"
+                                      aria-expanded={floatPanel === 'order'}
+                                      aria-haspopup="dialog"
+                                      onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
+                                    >
+                                      <SwapOutlined />
+                                      {preferences.entryOrder.skipFilled ? (
+                                        <span className="float-icon-dot" aria-hidden="true" />
+                                      ) : null}
+                                    </button>
+                                  </Tooltip>
+                                ) : null}
+                                {!preferences.hideEntryItemsPanel ? (
+                                  <Tooltip
+                                    placement="left"
+                                    title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
+                                  >
+                                    <button
+                                      type="button"
+                                      className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
+                                      aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
+                                      aria-expanded={floatPanel === 'items'}
+                                      aria-haspopup="dialog"
+                                      onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
+                                    >
+                                      <AppstoreOutlined />
+                                    </button>
+                                  </Tooltip>
+                                ) : null}
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <div
+                          className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
+                          ref={floatActionsRef}
+                        >
+                          <button
+                            type="button"
+                            className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
+                            onClick={() =>
+                              setFloatPanel((v) => {
+                                if (v !== 'stats') setCurrentChartData(latestChartDataRef.current);
+                                return v === 'stats' ? null : 'stats';
+                              })
+                            }
                           >
-                            扫码新建
-                          </Button>
-                        </Space>
-                      </Empty>
-                    </Card>
-                  ) : isMergedViewActive && activeMergedView && activeMergedDerived ? (
-                    <div className="chart-board-wrap">
-                      <Card size="small" loading={loadingMerge} className="workspace-card">
-                        <PerioChartWorkspace
-                          key={`merged-${activeMergedView.id}-${mergedViewsSig}`}
-                          initialChartData={activeMergedDerived.data}
-                          hideRecognize
-                          hideSave
-                          readOnly
-                          invertLingual={preferences.invertLingual}
-                          hideToothChart={preferences.hideToothChart}
-                          visibleItems={activeMergedDerived.visibleItems}
-                          onSave={async () => undefined}
-                        />
-                      </Card>
-                    </div>
-                  ) : activeChart ? (
-                    (() => {
-                      const showFloatInputGroup = !readOnly;
-                      const showFloatSettingsGroup =
-                        (!readOnly && Boolean(onPreferencesChange)) ||
-                        !preferences.hideEntryItemsPanel;
-                      const showFloatRail = showFloatInputGroup || showFloatSettingsGroup;
+                            统计
+                          </button>
+                          <button
+                            type="button"
+                            className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
+                            onClick={() =>
+                              setFloatPanel((v) => {
+                                if (v !== 'pra') setCurrentChartData(latestChartDataRef.current);
+                                return v === 'pra' ? null : 'pra';
+                              })
+                            }
+                          >
+                            PRA
+                          </button>
+                        </div>
+                        {floatPanel === 'order' && showFloatSettingsGroup && !readOnly && onPreferencesChange ? (
+                          <div
+                            className="float-card entry-order-float-card"
+                            ref={floatCardRef}
+                            role="dialog"
+                            aria-label="快捷切换录入习惯"
+                          >
+                            <div className="float-card-head">
+                              <strong>录入习惯</strong>
+                              <button type="button" onClick={() => setFloatPanel(null)}>
+                                ✕
+                              </button>
+                            </div>
+                            <EntryOrderFloatPanel
+                              value={preferences.entryOrder}
+                              onChange={(entryOrder) =>
+                                onPreferencesChange({ ...preferences, entryOrder })
+                              }
+                              onSelectPreset={() => setFloatPanel(null)}
+                            />
+                          </div>
+                        ) : null}
+                        {floatPanel === 'items' && showFloatSettingsGroup && !preferences.hideEntryItemsPanel ? (
+                          <div
+                            className="float-card entry-items-float-card"
+                            ref={floatCardRef}
+                            role="dialog"
+                            aria-label="选择录入指标"
+                          >
+                            <div className="float-card-head">
+                              <strong>录入指标</strong>
+                              <button type="button" onClick={() => setFloatPanel(null)}>
+                                ✕
+                              </button>
+                            </div>
+                            <div className="entry-items-grid">
+                              {ALL_PERIO_ITEMS.map((item) => (
+                                <Checkbox
+                                  key={item}
+                                  checked={visibleItems.includes(item)}
+                                  disabled={
+                                    readOnly ||
+                                    (visibleItems.length === 1 && visibleItems.includes(item))
+                                  }
+                                  onChange={(e) => toggleVisibleItem(item, e.target.checked)}
+                                >
+                                  {PERIO_ITEM_LABELS[item]}
+                                </Checkbox>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                        {floatPanel === 'stats' ? (
+                          <div
+                            className="float-card stats-float-card"
+                            ref={floatCardRef}
+                          >
+                            <div className="float-card-head">
+                              <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
+                              <button type="button" onClick={() => setFloatPanel(null)}>
+                                ✕
+                              </button>
+                            </div>
+                            <CurrentStatsPanel stats={currentStats} visibleItems={effectiveVisibleItems} />
+                          </div>
+                        ) : null}
+                        {floatPanel === 'pra' ? (
+                          <div
+                            className="float-card pra-float-card"
+                            ref={floatCardRef}
+                          >
+                            <div className="float-card-head">
+                              <strong>PRA 风险因素参考分层</strong>
+                              <PraOverallBadge pra={currentPra} />
+                              <button type="button" onClick={() => setFloatPanel(null)}>
+                                ✕
+                              </button>
+                            </div>
+                            <div className="pra-card-inputs">
+                              <label>
+                                <span>最大骨吸收</span>
+                                <Input
+                                  size="small"
+                                  type="number"
+                                  disabled={effectiveReadOnly}
+                                  min={0}
+                                  max={100}
+                                  suffix="%"
+                                  value={effectivePraInputs.boneLossPercent ?? ''}
+                                  onChange={(e) =>
+                                    updatePraInputs(
+                                      {
+                                        ...praInputsRef.current,
+                                        boneLossPercent:
+                                          e.target.value === '' ? null : Number(e.target.value),
+                                      },
+                                      'pra.boneLossPercent'
+                                    )
+                                  }
+                                />
+                              </label>
+                              <label>
+                                <span>吸烟</span>
+                                <Select<SmokingStatus>
+                                  size="small"
+                                  disabled={effectiveReadOnly}
+                                  value={effectivePraInputs.smoking}
+                                  onChange={(smoking) => {
+                                    const curCigs = praInputsRef.current.smokingCigsPerDay;
+                                    const clearCigs =
+                                      smoking === 'none'
+                                      || smoking === ''
+                                      || (curCigs != null && smokingTierFromCigs(curCigs) !== smoking);
+                                    updatePraInputs(
+                                      {
+                                        ...praInputsRef.current,
+                                        smoking,
+                                        ...(clearCigs ? { smokingCigsPerDay: null } : {}),
+                                      },
+                                      'pra.smoking'
+                                    );
+                                  }}
+                                  options={[
+                                    { value: '', label: '未记录' },
+                                    { value: 'none', label: SMOKING_LABELS.none },
+                                    { value: 'light', label: SMOKING_LABELS.light },
+                                    { value: 'heavy', label: SMOKING_LABELS.heavy },
+                                  ]}
+                                />
+                              </label>
+                              <label>
+                                <span>日吸烟支数</span>
+                                <InputNumber
+                                  size="small"
+                                  style={{ width: '100%' }}
+                                  disabled={
+                                    effectiveReadOnly
+                                    || (effectivePraInputs.smoking !== 'light'
+                                      && effectivePraInputs.smoking !== 'heavy')
+                                  }
+                                  min={0}
+                                  max={200}
+                                  precision={0}
+                                  placeholder={
+                                    effectivePraInputs.smoking === 'light'
+                                      ? '1–19 支/天'
+                                      : effectivePraInputs.smoking === 'heavy'
+                                        ? '≥20 支/天'
+                                        : '先选吸烟档位'
+                                  }
+                                  suffix="支/天"
+                                  value={effectivePraInputs.smokingCigsPerDay ?? null}
+                                  onChange={(val) => {
+                                    const cigs = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : null;
+                                    updatePraInputs(
+                                      {
+                                        ...praInputsRef.current,
+                                        smokingCigsPerDay: cigs,
+                                        ...(cigs !== null ? { smoking: smokingTierFromCigs(cigs) } : {}),
+                                      },
+                                      'pra.smokingCigsPerDay'
+                                    );
+                                  }}
+                                />
+                              </label>
+                              <label>
+                                <span>全身因素</span>
+                                <Select<SystemicFactor>
+                                  size="small"
+                                  disabled={effectiveReadOnly}
+                                  value={effectivePraInputs.systemic}
+                                  onChange={(systemic) =>
+                                    updatePraInputs(
+                                      {
+                                        ...praInputsRef.current,
+                                        systemic,
+                                        ...(systemic === 'none' || systemic === ''
+                                          ? { hba1c: null }
+                                          : {}),
+                                      },
+                                      'pra.systemic'
+                                    )
+                                  }
+                                  options={[
+                                    { value: '', label: '未记录' },
+                                    { value: 'none', label: SYSTEMIC_LABELS.none },
+                                    { value: 'present', label: SYSTEMIC_LABELS.present },
+                                  ]}
+                                />
+                              </label>
+                              <label>
+                                <span>HbA1c</span>
+                                <InputNumber
+                                  size="small"
+                                  style={{ width: '100%' }}
+                                  disabled={
+                                    effectiveReadOnly
+                                    || effectivePraInputs.systemic !== 'present'
+                                  }
+                                  min={3.0}
+                                  max={20.0}
+                                  step={0.1}
+                                  placeholder={
+                                    effectivePraInputs.systemic === 'present'
+                                      ? '选填'
+                                      : '先选全身因素'
+                                  }
+                                  suffix="%"
+                                  value={effectivePraInputs.hba1c ?? null}
+                                  onChange={(val) => {
+                                    const hba1c = typeof val === 'number' && Number.isFinite(val) ? val : null;
+                                    updatePraInputs(
+                                      {
+                                        ...praInputsRef.current,
+                                        hba1c,
+                                        ...(hba1c !== null ? { systemic: 'present' } : {}),
+                                      },
+                                      'pra.hba1c'
+                                    );
+                                  }}
+                                />
+                              </label>
+                            </div>
+                            <PraDetail pra={currentPra} radarSize={300} />
+                          </div>
+                        ) : null}
+                      </aside>
+                    );
+
+                    if (!activeChart && !isMergedViewActive) {
+                      return (
+                        <Card className="chart-empty-card">
+                          <Empty
+                            description={
+                              <div className="chart-empty-copy">
+                                <strong>
+                                  {activePatient.charts.length === 0
+                                    ? '暂无检查表'
+                                    : '请选择或新建牙周检查表'}
+                                </strong>
+                                <p>
+                                  {activePatient.charts.length === 0
+                                    ? `「${activePatient.name}」还没有牙周检查记录，可新建空白检查表或通过扫码直接新建。`
+                                    : `已进入「${activePatient.name}」档案；为避免误改历史记录，未自动打开最近一次检查。`}
+                                </p>
+                              </div>
+                            }
+                          >
+                            <Space wrap style={{ justifyContent: 'center' }}>
+                              <Button
+                                type="primary"
+                                icon={<PlusOutlined />}
+                                disabled={readOnly}
+                                onClick={() => setNewChartModalOpen(true)}
+                              >
+                                新建今日检查
+                              </Button>
+                              {activePatient.charts.length > 0 ? (
+                                <Button
+                                  onClick={() => void loadChartDetail(activePatient.charts[0].id)}
+                                >
+                                  打开最近记录（{activePatient.charts[0].chart_date}）
+                                </Button>
+                              ) : null}
+                              <Button
+                                icon={<ScanOutlined />}
+                                disabled={readOnly}
+                                onClick={() => {
+                                  setCurrentChartData(latestChartDataRef.current);
+                                  setScanQrOpen(true);
+                                }}
+                              >
+                                扫码新建
+                              </Button>
+                            </Space>
+                          </Empty>
+                        </Card>
+                      );
+                    }
+
+                    if (isMergedViewActive && activeMergedView && activeMergedDerived) {
                       return (
                         <div className="chart-voice-split">
-                          <div className={`chart-board-wrap${showFloatRail ? ' has-float-rail' : ''}`}>
+                          <div className="chart-board-wrap">
+                            <Card size="small" loading={loadingMerge} className="workspace-card">
+                              <PerioChartWorkspace
+                                key={`merged-${activeMergedView.id}-${mergedViewsSig}`}
+                                initialChartData={activeMergedDerived.data}
+                                hideRecognize
+                                hideSave
+                                readOnly
+                                invertLingual={preferences.invertLingual}
+                                hideToothChart={preferences.hideToothChart}
+                                visibleItems={activeMergedDerived.visibleItems}
+                                onSave={async () => undefined}
+                              />
+                            </Card>
+                          </div>
+                          {renderRightRail()}
+                        </div>
+                      );
+                    }
+
+                    if (activeChart) {
+                      return (
+                        <div className="chart-voice-split">
+                          <div className="chart-board-wrap">
                             <Card size="small" loading={loadingChart} className="workspace-card">
                               <PerioChartWorkspace
                                 key={`${activeChart.id}-${workspaceToken}`}
@@ -4556,143 +4879,6 @@ export default function App({
                                 onSave={handleManualSave}
                               />
                             </Card>
-                            {showFloatRail ? (
-                              <div
-                                className={`float-actions-top${floatPanel === 'order' || floatPanel === 'items' ? ' is-active' : ''}`}
-                                ref={floatActionsTopRef}
-                              >
-                                {showFloatInputGroup ? (
-                                  <>
-                                    <span className="float-rail-label" aria-hidden="true">录入</span>
-                                    {voice.available ? (
-                                      <Tooltip placement="left" title="语音录入（Alt+V）">
-                                        <button
-                                          type="button"
-                                          className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
-                                          aria-label="语音录入"
-                                          aria-pressed={voice.panelOpen}
-                                          onClick={voice.toggleVoicePanel}
-                                        >
-                                          <AudioOutlined />
-                                        </button>
-                                      </Tooltip>
-                                    ) : null}
-                                    <Tooltip placement="left" title="DSL 快速录入（临床模式）">
-                                      <button
-                                        type="button"
-                                        className={`float-icon-btn${dslOpen ? ' on' : ''}`}
-                                        aria-label="DSL 快速录入"
-                                        aria-pressed={dslOpen}
-                                        onClick={toggleDslDock}
-                                      >
-                                        <ThunderboltOutlined />
-                                      </button>
-                                    </Tooltip>
-                                  </>
-                                ) : null}
-                                {showFloatInputGroup && showFloatSettingsGroup ? (
-                                  <span className="float-rail-divider" aria-hidden="true" />
-                                ) : null}
-                                {showFloatSettingsGroup ? (
-                                  <>
-                                    <span className="float-rail-label" aria-hidden="true">设置</span>
-                                    {!readOnly && onPreferencesChange ? (
-                                      <Tooltip
-                                        placement="left"
-                                        title={
-                                          preferences.entryOrder.skipFilled
-                                            ? '录入习惯（已开启跳过已填格）'
-                                            : '录入习惯'
-                                        }
-                                      >
-                                        <button
-                                          type="button"
-                                          className={`float-icon-btn${floatPanel === 'order' ? ' on' : ''}`}
-                                          aria-label="录入习惯"
-                                          aria-expanded={floatPanel === 'order'}
-                                          aria-haspopup="dialog"
-                                          onClick={() => setFloatPanel((v) => (v === 'order' ? null : 'order'))}
-                                        >
-                                          <SwapOutlined />
-                                          {preferences.entryOrder.skipFilled ? (
-                                            <span className="float-icon-dot" aria-hidden="true" />
-                                          ) : null}
-                                        </button>
-                                      </Tooltip>
-                                    ) : null}
-                                    {!preferences.hideEntryItemsPanel ? (
-                                      <Tooltip
-                                        placement="left"
-                                        title={`录入指标（${visibleItems.length}/${ALL_PERIO_ITEMS.length}）`}
-                                      >
-                                        <button
-                                          type="button"
-                                          className={`float-icon-btn${floatPanel === 'items' ? ' on' : ''}`}
-                                          aria-label={`录入指标 ${visibleItems.length}/${ALL_PERIO_ITEMS.length}`}
-                                          aria-expanded={floatPanel === 'items'}
-                                          aria-haspopup="dialog"
-                                          onClick={() => setFloatPanel((v) => (v === 'items' ? null : 'items'))}
-                                        >
-                                          <AppstoreOutlined />
-                                        </button>
-                                      </Tooltip>
-                                    ) : null}
-                                  </>
-                                ) : null}
-                              </div>
-                            ) : null}
-                            {floatPanel === 'order' && !readOnly && onPreferencesChange ? (
-                              <div
-                                className="float-card entry-order-float-card"
-                                ref={floatCardRef}
-                                role="dialog"
-                                aria-label="快捷切换录入习惯"
-                              >
-                                <div className="float-card-head">
-                                  <strong>录入习惯</strong>
-                                  <button type="button" onClick={() => setFloatPanel(null)}>
-                                    ✕
-                                  </button>
-                                </div>
-                                <EntryOrderFloatPanel
-                                  value={preferences.entryOrder}
-                                  onChange={(entryOrder) =>
-                                    onPreferencesChange({ ...preferences, entryOrder })
-                                  }
-                                  onSelectPreset={() => setFloatPanel(null)}
-                                />
-                              </div>
-                            ) : null}
-                            {floatPanel === 'items' && !preferences.hideEntryItemsPanel ? (
-                              <div
-                                className="float-card entry-items-float-card"
-                                ref={floatCardRef}
-                                role="dialog"
-                                aria-label="选择录入指标"
-                              >
-                                <div className="float-card-head">
-                                  <strong>录入指标</strong>
-                                  <button type="button" onClick={() => setFloatPanel(null)}>
-                                    ✕
-                                  </button>
-                                </div>
-                                <div className="entry-items-grid">
-                                  {ALL_PERIO_ITEMS.map((item) => (
-                                    <Checkbox
-                                      key={item}
-                                      checked={visibleItems.includes(item)}
-                                      disabled={
-                                        readOnly ||
-                                        (visibleItems.length === 1 && visibleItems.includes(item))
-                                      }
-                                      onChange={(e) => toggleVisibleItem(item, e.target.checked)}
-                                    >
-                                      {PERIO_ITEM_LABELS[item]}
-                                    </Checkbox>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : null}
                           </div>
                           {isVoiceDockVisible ? (
                             <WorkbenchVoiceDock
@@ -4730,221 +4916,13 @@ export default function App({
                               onApply={handleApplyDsl}
                             />
                           ) : null}
+                          {renderRightRail()}
                         </div>
                       );
-                    })()
-                  ) : null}
+                    }
 
-                  {activeChart || isMergedViewActive ? (
-                    <>
-                      <div
-                        className={`float-actions${floatPanel === 'stats' || floatPanel === 'pra' ? ' is-active' : ''}`}
-                        style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset } : undefined}
-                        ref={floatActionsRef}
-                      >
-                        <button
-                          type="button"
-                          className={`float-btn${floatPanel === 'stats' ? ' on' : ''}`}
-                          onClick={() =>
-                            setFloatPanel((v) => {
-                              if (v !== 'stats') setCurrentChartData(latestChartDataRef.current);
-                              return v === 'stats' ? null : 'stats';
-                            })
-                          }
-                        >
-                          统计
-                        </button>
-                        <button
-                          type="button"
-                          className={`float-btn alt${floatPanel === 'pra' ? ' on' : ''}`}
-                          onClick={() =>
-                            setFloatPanel((v) => {
-                              if (v !== 'pra') setCurrentChartData(latestChartDataRef.current);
-                              return v === 'pra' ? null : 'pra';
-                            })
-                          }
-                        >
-                          PRA
-                        </button>
-                      </div>
-                      {floatPanel === 'stats' ? (
-                        <div
-                          className="float-card stats-float-card"
-                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 56 } : undefined}
-                          ref={floatCardRef}
-                        >
-                          <div className="float-card-head">
-                            <strong>{isMergedViewActive ? '合并检查统计' : '当次检查统计'}</strong>
-                            <button type="button" onClick={() => setFloatPanel(null)}>
-                              ✕
-                            </button>
-                          </div>
-                          <CurrentStatsPanel stats={currentStats} visibleItems={effectiveVisibleItems} />
-                        </div>
-                      ) : null}
-                      {floatPanel === 'pra' ? (
-                        <div
-                          className="float-card"
-                          style={effectiveFloatRightOffset != null ? { right: effectiveFloatRightOffset + 56 } : undefined}
-                          ref={floatCardRef}
-                        >
-                          <div className="float-card-head">
-                            <strong>PRA 风险因素参考分层</strong>
-                            <PraOverallBadge pra={currentPra} />
-                            <button type="button" onClick={() => setFloatPanel(null)}>
-                              ✕
-                            </button>
-                          </div>
-                          <div className="pra-card-inputs">
-                            <label>
-                              <span>最大骨吸收</span>
-                              <Input
-                                size="small"
-                                type="number"
-                                disabled={effectiveReadOnly}
-                                min={0}
-                                max={100}
-                                suffix="%"
-                                value={effectivePraInputs.boneLossPercent ?? ''}
-                                onChange={(e) =>
-                                  updatePraInputs(
-                                    {
-                                      ...praInputsRef.current,
-                                      boneLossPercent:
-                                        e.target.value === '' ? null : Number(e.target.value),
-                                    },
-                                    'pra.boneLossPercent'
-                                  )
-                                }
-                              />
-                            </label>
-                            <label>
-                              <span>吸烟</span>
-                              <Select<SmokingStatus>
-                                size="small"
-                                disabled={effectiveReadOnly}
-                                value={effectivePraInputs.smoking}
-                                onChange={(smoking) => {
-                                  const curCigs = praInputsRef.current.smokingCigsPerDay;
-                                  const clearCigs =
-                                    smoking === 'none'
-                                    || smoking === ''
-                                    || (curCigs != null && smokingTierFromCigs(curCigs) !== smoking);
-                                  updatePraInputs(
-                                    {
-                                      ...praInputsRef.current,
-                                      smoking,
-                                      ...(clearCigs ? { smokingCigsPerDay: null } : {}),
-                                    },
-                                    'pra.smoking'
-                                  );
-                                }}
-                                options={[
-                                  { value: '', label: '未记录' },
-                                  { value: 'none', label: SMOKING_LABELS.none },
-                                  { value: 'light', label: SMOKING_LABELS.light },
-                                  { value: 'heavy', label: SMOKING_LABELS.heavy },
-                                ]}
-                              />
-                            </label>
-                            <label>
-                              <span>日吸烟支数</span>
-                              <InputNumber
-                                size="small"
-                                style={{ width: '100%' }}
-                                disabled={
-                                  effectiveReadOnly
-                                  || (effectivePraInputs.smoking !== 'light'
-                                    && effectivePraInputs.smoking !== 'heavy')
-                                }
-                                min={0}
-                                max={200}
-                                precision={0}
-                                placeholder={
-                                  effectivePraInputs.smoking === 'light'
-                                    ? '1–19 支/天'
-                                    : effectivePraInputs.smoking === 'heavy'
-                                      ? '≥20 支/天'
-                                      : '先选吸烟档位'
-                                }
-                                suffix="支/天"
-                                value={effectivePraInputs.smokingCigsPerDay ?? null}
-                                onChange={(val) => {
-                                  const cigs = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : null;
-                                  updatePraInputs(
-                                    {
-                                      ...praInputsRef.current,
-                                      smokingCigsPerDay: cigs,
-                                      ...(cigs !== null ? { smoking: smokingTierFromCigs(cigs) } : {}),
-                                    },
-                                    'pra.smokingCigsPerDay'
-                                  );
-                                }}
-                              />
-                            </label>
-                            <label>
-                              <span>全身因素</span>
-                              <Select<SystemicFactor>
-                                size="small"
-                                disabled={effectiveReadOnly}
-                                value={effectivePraInputs.systemic}
-                                onChange={(systemic) =>
-                                  updatePraInputs(
-                                    {
-                                      ...praInputsRef.current,
-                                      systemic,
-                                      ...(systemic === 'none' || systemic === ''
-                                        ? { hba1c: null }
-                                        : {}),
-                                    },
-                                    'pra.systemic'
-                                  )
-                                }
-                                options={[
-                                  { value: '', label: '未记录' },
-                                  { value: 'none', label: SYSTEMIC_LABELS.none },
-                                  { value: 'present', label: SYSTEMIC_LABELS.present },
-                                ]}
-                              />
-                            </label>
-                            <label>
-                              <span>HbA1c</span>
-                              <InputNumber
-                                size="small"
-                                style={{ width: '100%' }}
-                                disabled={
-                                  effectiveReadOnly
-                                  || effectivePraInputs.systemic !== 'present'
-                                }
-                                min={3.0}
-                                max={20.0}
-                                step={0.1}
-                                placeholder={
-                                  effectivePraInputs.systemic === 'present'
-                                    ? '选填'
-                                    : '先选全身因素'
-                                }
-                                suffix="%"
-                                value={effectivePraInputs.hba1c ?? null}
-                                onChange={(val) => {
-                                  const hba1c = typeof val === 'number' && Number.isFinite(val) ? val : null;
-                                  updatePraInputs(
-                                    {
-                                      ...praInputsRef.current,
-                                      hba1c,
-                                      ...(hba1c !== null ? { systemic: 'present' } : {}),
-                                    },
-                                    'pra.hba1c'
-                                  );
-                                }}
-                              />
-                            </label>
-                          </div>
-                          <PraDetail pra={currentPra} radarSize={300} />
-                        </div>
-                      ) : null}
-                    </>
-                  ) : null}
+                    return null;
+                  })()}
                 </section>
               </div>
             ) : null}
