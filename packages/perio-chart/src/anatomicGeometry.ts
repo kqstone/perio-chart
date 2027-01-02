@@ -464,12 +464,8 @@ export function solveGmProximalPointSvg(
   const proxCej = side === 'left' ? spec.cejLeft : spec.cejRight;
   const yRef = proxCej.y + offsetSvg;
 
-  const evalTargetY = (xSvg: number): number => {
-    if (spec.toothType === 'implant') {
-      return spec.cejY + offsetSvg;
-    }
-    return evalCejArcY(xSvg, spec.cejLeft, spec.cejVertex, spec.cejRight) + offsetSvg;
-  };
+  const evalTargetY = (xSvg: number): number =>
+    evalCejArcY(xSvg, spec.cejLeft, spec.cejVertex, spec.cejRight) + offsetSvg;
 
   const residualAtY = (ySvg: number): number => {
     const xSvg = queryAnatomicContourX(lut, side, ySvg);
@@ -639,8 +635,8 @@ function clampFritschCarlsonSlopes(
 
 /**
  * Interproximal GM connection between two adjacent teeth (left.right -> right.left).
- * - Healthy (-2 on both natural/crown sides): direct sharp contact tip, no bridge arc.
- * - Implant adjacent (Decision 7B): low, flat peri-implant papilla (zero arch rise).
+ * - Healthy (-2 on both sides, including implants using their half-height virtual CEJ):
+ *   direct sharp contact tip, no bridge arc.
  * - Recession: low, smooth Hermite connection, strictly never coronal to contact point;
  *   unilateral recession preserves sharp tip on the healthy contact side.
  */
@@ -670,33 +666,6 @@ export function connectAnatomicGmPair(
   const leftAtContact = a0 <= aCpL + contactEps;
   const rightAtContact = a1 <= aCpR + contactEps;
   const dx = p1.x - p0.x;
-
-  // Decision 7B: implant adjacent -> flat/low peri-implant papilla.
-  const isImplantPair =
-    leftPlacement.toothType === 'implant' || rightPlacement.toothType === 'implant';
-  if (isImplantPair) {
-    if (dx <= 1e-4) {
-      return {
-        leftFdi: leftPlacement.fdi,
-        rightFdi: rightPlacement.fdi,
-        kind: 'implant-flat',
-        points: Math.hypot(dx, p1.y - p0.y) <= 1e-3 ? [] : [p1],
-        contactCeilingY,
-      };
-    }
-    const chordA = (a1 - a0) / dx;
-    const rawMa0 = leftPlacement.toothType === 'implant' ? 0 : 0.25 * apicalDir * (leftGm.slopeRight ?? 0);
-    const rawMa1 = rightPlacement.toothType === 'implant' ? 0 : 0.25 * apicalDir * (rightGm.slopeLeft ?? 0);
-    const [ma0, ma1] = clampFritschCarlsonSlopes(rawMa0, rawMa1, chordA);
-    const pts = sampleCubicHermite(p0, apicalDir * ma0, p1, apicalDir * ma1, JOIN_SAMPLES, false);
-    return {
-      leftFdi: leftPlacement.fdi,
-      rightFdi: rightPlacement.fdi,
-      kind: 'implant-flat',
-      points: pts,
-      contactCeilingY,
-    };
-  }
 
   // Healthy (-2 on both sides): sharp papilla at contact, zero bridge curve.
   if (leftAtContact && rightAtContact) {
@@ -856,27 +825,25 @@ export function computeAnatomicToothGm(
   const effectiveRightDefault = placement.cejRight;
 
   // Default CEJ reference curve for implicit GM=0 (pure PD, Decision 8A).
-  const cejRefCurve =
-    spec.toothType === 'implant'
-      ? [effectiveLeftDefault, effectiveCenterDefault, effectiveRightDefault]
-      : [
-          ...sampleBacHalf(
-            effectiveLeftDefault,
-            effectiveCenterDefault,
-            effectiveCenterDefault,
-            effectiveLeftDefault,
-            BAC_HALF_SAMPLES,
-            true,
-          ),
-          ...sampleBacHalf(
-            effectiveCenterDefault,
-            effectiveRightDefault,
-            effectiveCenterDefault,
-            effectiveRightDefault,
-            BAC_HALF_SAMPLES,
-            false,
-          ),
-        ];
+  // Implants use their calculation-only half-height virtual p=2.8 arc.
+  const cejRefCurve = [
+    ...sampleBacHalf(
+      effectiveLeftDefault,
+      effectiveCenterDefault,
+      effectiveCenterDefault,
+      effectiveLeftDefault,
+      BAC_HALF_SAMPLES,
+      true,
+    ),
+    ...sampleBacHalf(
+      effectiveCenterDefault,
+      effectiveRightDefault,
+      effectiveCenterDefault,
+      effectiveRightDefault,
+      BAC_HALF_SAMPLES,
+      false,
+    ),
+  ];
 
   if (isExcluded) {
     return {
@@ -1257,8 +1224,8 @@ function roundSegmentClampedApical(
 /**
  * Main pure geometric engine entry point for anatomic mode.
  * Computes unified row layout, separator boundaries, CEJ arcs, GM curves (with
- * healthy contact tips, recession connections, implant flattening, and bridge dashed
- * mucosal lines), PD curves (parametric GM-arc offset + cross-tooth Fritsch-Carlson
+ * healthy contact tips, recession connections including implant virtual half-height
+ * CEJ arcs, and bridge dashed mucosal lines), PD curves (parametric GM-arc offset + cross-tooth Fritsch-Carlson
  * Hermite + non-crossing clamp), synchronized curved depthFills, KTW full-curve clamp,
  * contour-aligned BOP/SUP/PI markers (Decision 10B), and furcation markers.
  *
@@ -1302,8 +1269,17 @@ export function buildAnatomicArchGeometry(
     }
     const pts: DepthPoint[] = [];
     if (spec.toothType === 'implant') {
-      pts.push({ x: roundCoord(pl.cejLeft.x), y: roundCoord(pl.cejLeft.y) });
-      pts.push({ x: roundCoord(pl.cejRight.x), y: roundCoord(pl.cejRight.y) });
+      // Keep cejItems aligned with the rendered flat abutment-crown junction line.
+      const flatLeftX = findOutlineWallX(spec.outlinePoints, spec.cejY, 'left') ?? spec.xMin;
+      const flatRightX = findOutlineWallX(spec.outlinePoints, spec.cejY, 'right') ?? spec.xMax;
+      pts.push({
+        x: roundCoord(pl.translateX + flatLeftX * pl.scale),
+        y: roundCoord(pl.cejVertexY),
+      });
+      pts.push({
+        x: roundCoord(pl.translateX + flatRightX * pl.scale),
+        y: roundCoord(pl.cejVertexY),
+      });
     } else {
       const cejV = { x: pl.centerX, y: pl.cejVertexY };
       const raw = [
@@ -1766,7 +1742,6 @@ export function buildAnatomicArchGeometry(
     ];
 
     const evalLocalCejPxY = (xPx: number): number => {
-      if (spec.toothType === 'implant') return pl.cejVertexY;
       const xSvg = (xPx - pl.translateX) / pl.scale;
       const ySvg = evalCejArcY(xSvg, spec.cejLeft, spec.cejVertex, spec.cejRight);
       return pl.translateY + ySvg * pl.scale;

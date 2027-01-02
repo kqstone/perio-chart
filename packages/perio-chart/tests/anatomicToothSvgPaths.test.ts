@@ -183,23 +183,87 @@ describe('Anatomic tooth SVG specs (35/36 agy specification)', () => {
     }
   });
 
-  it('handles all prosthetic variants cleanly (implant flat shoulder, bridge/removable/missing null CEJ)', () => {
+  it('handles all prosthetic variants cleanly (implant flat shoulder SVG + half-height virtual CEJ, bridge/removable/missing null CEJ)', () => {
     const types: ToothType[] = ['natural', 'crown', 'implant', 'bridge', 'removable', 'missing'];
     for (const t of types) {
       const s16 = getAnatomicToothSideSvg(16, 'buccal', t)!;
       const s46 = getAnatomicToothSideSvg(46, 'buccal', t)!;
+      const nat16 = getAnatomicToothSideSvg(16, 'buccal', 'natural')!;
       expect(s16.outline).toMatch(/^M\s+.*Z$/);
       expect(s46.outline).toMatch(/^M\s+.*Z$/);
       if (t === 'natural' || t === 'crown') {
         expect(s16.cejPath).toMatch(/^M\s+.*C\s+/);
       } else if (t === 'implant') {
-        expect(s16.cejPath).toMatch(/^M\s+[\d.]+\s+62\s+L\s+[\d.]+\s+62$/);
-        expect(s16.arcHeightLeftMm).toBe(0);
-        expect(s16.arcHeightRightMm).toBe(0);
+        // Rendered abutment-crown junction line remains strictly flat at cejY with exact wall endpoints.
+        const flatL = findOutlineWallX(s16.outlinePoints, s16.cejY, 'left')!;
+        const flatR = findOutlineWallX(s16.outlinePoints, s16.cejY, 'right')!;
+        const fmt = (v: number) => {
+          const r = Number(v.toFixed(3));
+          return Object.is(r, -0) ? '0' : String(r);
+        };
+        expect(s16.cejPath).toBe(`M ${fmt(flatL)} ${fmt(s16.cejY)} L ${fmt(flatR)} ${fmt(s16.cejY)}`);
+        // Calculation-only virtual CEJ arc is half of the natural tooth (16 buccal: 0.8/1.0 -> 0.4/0.5).
+        expect(s16.cejY).toBe(nat16.cejY);
+        expect(s16.arcHeightLeftMm).toBeCloseTo(0.4, 6);
+        expect(s16.arcHeightRightMm).toBeCloseTo(0.5, 6);
       } else {
         expect(s16.cejPath).toBeNull();
       }
     }
+  });
+
+  it('gives every implant tooth across all 32 FDI positions half-height virtual CEJ while keeping SVG paths flat and unchanged', () => {
+    const fmt = (v: number) => {
+      const r = Number(v.toFixed(3));
+      return Object.is(r, -0) ? '0' : String(r);
+    };
+    const expectedOffset = ANATOMIC_CONTACT_CEJ_OFFSET_MM * ANATOMIC_SVG_UNITS_PER_MM;
+
+    for (const fdi of ALL_32_FDI) {
+      for (const side of ['buccal', 'lingual'] as const) {
+        const nat = getAnatomicToothSideSvg(fdi, side, 'natural')!;
+        const imp = getAnatomicToothSideSvg(fdi, side, 'implant')!;
+
+        // Central CEJ vertex stays identical to the natural tooth.
+        expect(imp.cejY).toBe(nat.cejY);
+        expect(imp.cejVertex).toEqual(nat.cejVertex);
+
+        // Half-height virtual arc (screen left/right order preserved, including mirroring).
+        expect(imp.arcHeightLeftMm).toBeCloseTo(nat.arcHeightLeftMm * 0.5, 6);
+        expect(imp.arcHeightRightMm).toBeCloseTo(nat.arcHeightRightMm * 0.5, 6);
+        expect(imp.cejLeft.y).toBeCloseTo(
+          imp.cejY + imp.coronalDir * imp.arcHeightLeftMm * ANATOMIC_SVG_UNITS_PER_MM,
+          4,
+        );
+        expect(imp.cejRight.y).toBeCloseTo(
+          imp.cejY + imp.coronalDir * imp.arcHeightRightMm * ANATOMIC_SVG_UNITS_PER_MM,
+          4,
+        );
+
+        // Contact points lie strictly 2.0mm coronal to the virtual proximal CEJ points.
+        expect(imp.coronalDir * (imp.contactLeft.y - imp.cejLeft.y)).toBeCloseTo(expectedOffset, 4);
+        expect(imp.coronalDir * (imp.contactRight.y - imp.cejRight.y)).toBeCloseTo(expectedOffset, 4);
+
+        // Rendered CEJ path stays strictly horizontal at y = cejY matching outline crossings at cejY.
+        const flatL = findOutlineWallX(imp.outlinePoints, imp.cejY, 'left')!;
+        const flatR = findOutlineWallX(imp.outlinePoints, imp.cejY, 'right')!;
+        expect(imp.cejPath).toBe(`M ${fmt(flatL)} ${fmt(imp.cejY)} L ${fmt(flatR)} ${fmt(imp.cejY)}`);
+      }
+    }
+
+    // Explicit worked examples from spec:
+    // 11 buccal: distal 2.4 / mesial 3.0 -> 1.2 / 1.5 (right quadrant: left=distal, right=mesial)
+    const imp11B = getAnatomicToothSideSvg(11, 'buccal', 'implant')!;
+    expect(imp11B.arcHeightLeftMm).toBeCloseTo(1.2, 6);
+    expect(imp11B.arcHeightRightMm).toBeCloseTo(1.5, 6);
+    // 21 buccal mirrored: left=mesial 1.5, right=distal 1.2
+    const imp21B = getAnatomicToothSideSvg(21, 'buccal', 'implant')!;
+    expect(imp21B.arcHeightLeftMm).toBeCloseTo(1.5, 6);
+    expect(imp21B.arcHeightRightMm).toBeCloseTo(1.2, 6);
+    // 16 buccal: distal 0.8 / mesial 1.0 -> 0.4 / 0.5
+    const imp16B = getAnatomicToothSideSvg(16, 'buccal', 'implant')!;
+    expect(imp16B.arcHeightLeftMm).toBeCloseTo(0.4, 6);
+    expect(imp16B.arcHeightRightMm).toBeCloseTo(0.5, 6);
   });
 });
 

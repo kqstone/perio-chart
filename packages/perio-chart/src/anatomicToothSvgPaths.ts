@@ -46,12 +46,19 @@ export interface AnatomicToothSideSvg {
   apicalDir: 1 | -1;
   /** Horizontal scale around x=30 (1.0 upper arch, 1.065 lower arch). */
   xScale: number;
-  /** CEJ arc heights in mm in screen left/right order (0 for implant/bridge/removable/missing). */
+  /**
+   * CEJ arc heights in mm in screen left/right order: full natural arc for natural/crown,
+   * half-height virtual calculation arc for implants, 0 for bridge/removable/missing.
+   */
   arcHeightLeftMm: number;
   arcHeightRightMm: number;
   /** Central CEJ vertex (30, cejY) in SVG space. */
   cejVertex: SvgPoint;
-  /** Proximal CEJ endpoints on the left/right outline walls in SVG space. */
+  /**
+   * Proximal CEJ endpoints on the left/right outline walls in SVG space.
+   * For implants these represent the calculation-only half-height virtual CEJ arc;
+   * the rendered `cejPath` remains the flat abutment-crown junction at `cejY`.
+   */
   cejLeft: SvgPoint;
   cejRight: SvgPoint;
   /** Proximal contact points on the left/right outline walls (strictly 2.0mm coronal to cejLeft/cejRight). */
@@ -86,6 +93,8 @@ export const ANATOMIC_CONTACT_CEJ_OFFSET_MM = 2.0;
 export const ANATOMIC_LOWER_ARCH_X_SCALE = 1.065;
 /** CEJ and gingival margin BAC arc exponent (p = 2.8, fine papilla family). */
 export const ANATOMIC_CEJ_EXPONENT = 2.8;
+/** Calculation-only virtual CEJ arc height ratio for implants relative to same-position natural teeth. */
+const IMPLANT_VIRTUAL_CEJ_RATIO = 0.5;
 
 /**
  * Canonical CEJ arc heights (mm) per 35-agy-hydrogen-spec / draw35.py.
@@ -404,9 +413,17 @@ function buildAnatomicSide(
 
   const hasCurvedCej = toothType === 'natural' || toothType === 'crown';
   const hasFlatCej = toothType === 'implant';
-  const arcMm = hasCurvedCej
-    ? getAnatomicCejArcHeightsMm(fdi, side)
-    : { left: 0, right: 0, distal: 0, mesial: 0 };
+  const naturalArcMm = hasCurvedCej || hasFlatCej ? getAnatomicCejArcHeightsMm(fdi, side) : null;
+  const arcMm = hasCurvedCej && naturalArcMm
+    ? naturalArcMm
+    : hasFlatCej && naturalArcMm
+      ? {
+          left: naturalArcMm.left * IMPLANT_VIRTUAL_CEJ_RATIO,
+          right: naturalArcMm.right * IMPLANT_VIRTUAL_CEJ_RATIO,
+          distal: naturalArcMm.distal * IMPLANT_VIRTUAL_CEJ_RATIO,
+          mesial: naturalArcMm.mesial * IMPLANT_VIRTUAL_CEJ_RATIO,
+        }
+      : { left: 0, right: 0, distal: 0, mesial: 0 };
 
   const yCejL = cejY + coronalDir * arcMm.left * ANATOMIC_SVG_UNITS_PER_MM;
   const yCejR = cejY + coronalDir * arcMm.right * ANATOMIC_SVG_UNITS_PER_MM;
@@ -429,7 +446,11 @@ function buildAnatomicSide(
   if (hasCurvedCej) {
     cejPath = buildCejArcSvgPath(cejLeft, cejVertex, cejRight, ANATOMIC_CEJ_EXPONENT);
   } else if (hasFlatCej) {
-    cejPath = `M ${fmtNum(cejLeft.x)} ${fmtNum(cejY)} L ${fmtNum(cejRight.x)} ${fmtNum(cejY)}`;
+    // Keep the visible implant abutment-crown junction strictly flat at cejY;
+    // the half-height virtual CEJ arc (cejLeft/cejVertex/cejRight) is calculation-only.
+    const flatLeftX = findOutlineWallX(outlinePoints, cejY, 'left') ?? xMin;
+    const flatRightX = findOutlineWallX(outlinePoints, cejY, 'right') ?? xMax;
+    cejPath = `M ${fmtNum(flatLeftX)} ${fmtNum(cejY)} L ${fmtNum(flatRightX)} ${fmtNum(cejY)}`;
   }
 
   return {

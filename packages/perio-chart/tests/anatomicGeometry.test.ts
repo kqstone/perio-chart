@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   ANATOMIC_MIN_HALF_WIDTH_PX,
   buildAnatomicArchGeometry,
+  evalBacY,
   type AnatomicArchGeometry,
   type AnatomicToothPlacement,
 } from '../src/anatomicGeometry';
 import {
+  ANATOMIC_CEJ_EXPONENT,
+  ANATOMIC_SVG_UNITS_PER_MM,
   findOutlineWallX,
   getAnatomicToothSideSvg,
 } from '../src/anatomicToothSvgPaths';
-import type { DepthPoint } from '../src/toothDepthLines';
+import { buildQuadrantDepthLines, type DepthPoint } from '../src/toothDepthLines';
 import {
   LOWER_TEETH_LEFT_TO_RIGHT,
   UPPER_TEETH_LEFT_TO_RIGHT,
@@ -418,7 +421,7 @@ describe('Anatomic geometry engine (T1-T12 + finalized decisions)', () => {
     expect(geom.toothPd[0].center!.y).toBeCloseTo(pl14.cejVertexY - 2 * pl14.pxPerMm, 3);
   });
 
-  it('T11 (Decisions 6B & 7B): prosthetics mix — bridge dashed GM / broken PD, flat implant papilla, missing/removable breaks', () => {
+  it('T11 (Decision 6B + implant virtual half-height CEJ): prosthetics mix — bridge dashed GM / broken PD, implant half-height CEJ normal join, missing/removable breaks', () => {
     const chart = createDefaultChartData();
     chart['16'] = { ...createDefaultToothData(), tooth_type: 'natural', recession_buccal: [-2, -1, -2], probing_depth_buccal: [2, 2, 2] };
     chart['15'] = { ...createDefaultToothData(), tooth_type: 'bridge', recession_buccal: [0, 0, 0], probing_depth_buccal: [5, 5, 5] };
@@ -438,15 +441,152 @@ describe('Anatomic geometry engine (T1-T12 + finalized decisions)', () => {
     expect(geom.bridgeGmSegments[0][0].x).toBeCloseTo(geom.toothGm[0].right!.x, 2);
     expect(geom.bridgeGmSegments[0][geom.bridgeGmSegments[0].length - 1].x).toBeCloseTo(geom.toothGm[2].left!.x, 2);
 
-    // Implant (14): flat shoulder CEJ, PD on implant fixture outline (<0.05px), no furcation, implant-flat join with 13
+    // Implant (14): rendered cejPath stays flat at cejY, calculation uses half-height virtual CEJ (0.55/0.7mm),
+    // PD on implant fixture outline (<0.05px), no furcation, normal recession join (no longer implant-flat)
     const pl14 = geom.layout.placements[2];
-    expect(pl14.cejLeft.y).toBeCloseTo(pl14.cejVertexY, 4);
-    expect(pl14.cejRight.y).toBeCloseTo(pl14.cejVertexY, 4);
+    const spec14 = getAnatomicToothSideSvg(14, 'buccal', 'implant')!;
+    expect(geom.cejItems[2].localPath).toBe(spec14.cejPath);
+    expect(geom.cejItems[2].points.every((p) => Math.abs(p.y - pl14.cejVertexY) < 1e-3)).toBe(true);
+    expect(pl14.cejLeft.y).toBeCloseTo(pl14.cejVertexY + 0.55 * pl14.pxPerMm, 3);
+    expect(pl14.cejRight.y).toBeCloseTo(pl14.cejVertexY + 0.7 * pl14.pxPerMm, 3);
     expect(outlineErrorPx(geom.toothPd[2].left!, pl14, 'buccal', 'left')).toBeLessThan(0.05);
     expect(outlineErrorPx(geom.toothPd[2].right!, pl14, 'buccal', 'right')).toBeLessThan(0.05);
     expect(geom.furcationMarkers).toHaveLength(0);
     const impJoin = geom.gmJoins.find((j) => j.leftFdi === 14 && j.rightFdi === 13);
-    expect(impJoin?.kind).toBe('implant-flat');
+    expect(impJoin?.kind).toBe('recession');
+  });
+
+  it('implant virtual half-height CEJ drives GM, pure-PD implicit GM=0, KTW, markers, and normal joins while leaving classic unchanged', () => {
+    // 1. Healthy upper anterior implants 11-21 flanked by natural 12, 22 (-2, -1, -2 / 2, 1, 2)
+    const chartHealthy = createDefaultChartData();
+    const teethFront = [12, 11, 21, 22];
+    for (const fdi of teethFront) {
+      chartHealthy[String(fdi)] = {
+        ...createDefaultToothData(),
+        tooth_type: fdi === 11 || fdi === 21 ? 'implant' : 'natural',
+        recession_buccal: [-2, -1, -2],
+        probing_depth_buccal: [2, 1, 2],
+        keratinized_tissue_width: 3,
+        bleeding_buccal: [true, true, true],
+        suppuration_buccal: [false, true, false],
+        plaque: [true, true, true, true],
+      };
+    }
+
+    const chartAllNat = createDefaultChartData();
+    for (const fdi of teethFront) {
+      chartAllNat[String(fdi)] = {
+        ...chartHealthy[String(fdi)],
+        tooth_type: 'natural',
+      };
+    }
+
+    const allItems = ['pd', 'gm', 'bop', 'sup', 'pi', 'ktw', 'furc'] as const;
+    const gFront = buildAnatomicArchGeometry(teethFront, chartHealthy, 'buccal', { visibleItems: allItems });
+    const gNat = buildAnatomicArchGeometry(teethFront, chartAllNat, 'buccal', { visibleItems: allItems });
+    assertAllFinite(gFront);
+
+    // No implant-flat joins anywhere.
+    expect(gFront.gmJoins).toHaveLength(3);
+    for (const j of gFront.gmJoins) {
+      expect(j.kind).toBe('contact-tip');
+      expect(j.points).toHaveLength(0);
+    }
+
+    // 11 implant central GM peak matches natural 11; mesial contact tip is at 1.5 + 2.0 = 3.5mm
+    // (exact midpoint between flat 2.0mm and natural 5.0mm).
+    const pl11 = gFront.layout.placements[1];
+    const pl11Nat = gNat.layout.placements[1];
+    expect(pl11.cejVertexY).toBeCloseTo(pl11Nat.cejVertexY, 4);
+    expect(gFront.toothGm[1].center!.y).toBeCloseTo(gNat.toothGm[1].center!.y, 4);
+    expect(gFront.toothGm[1].right!.y).toBeCloseTo(pl11.cejVertexY + 3.5 * pl11.pxPerMm, 2);
+    expect(gFront.toothGm[1].left!.y).toBeCloseTo(pl11.cejVertexY + 3.2 * pl11.pxPerMm, 2);
+
+    // Implant single-tooth GM curve follows p=2.8 arc through (L, A, R).
+    const gm11Curve = gFront.toothGm[1].gmCurve;
+    const midRightX = 0.5 * (gFront.toothGm[1].center!.x + gFront.toothGm[1].right!.x);
+    const yMidRight = evalPolyAtX(gm11Curve, midRightX)!;
+    const expectedRatio = Math.pow(0.5, ANATOMIC_CEJ_EXPONENT);
+    const actualRatio =
+      (yMidRight - gFront.toothGm[1].center!.y) /
+      (gFront.toothGm[1].right!.y - gFront.toothGm[1].center!.y);
+    expect(actualRatio).toBeCloseTo(expectedRatio, 2);
+
+    // BOP & PI markers on implant follow virtual CEJ arc vertically (proximal markers coronal to center).
+    const imp11Bop = gFront.bopDots.slice(3, 6);
+    expect(imp11Bop).toHaveLength(3);
+    expect(imp11Bop[0].y).toBeGreaterThan(imp11Bop[1].y);
+    expect(imp11Bop[2].y).toBeGreaterThan(imp11Bop[0].y);
+    const imp11Pi = gFront.plaqueDots.slice(3, 6);
+    expect(imp11Pi).toHaveLength(3);
+    expect(imp11Pi[0].y).toBeGreaterThan(imp11Pi[1].y);
+    expect(imp11Pi[2].y).toBeGreaterThan(imp11Pi[0].y);
+
+    // KTW curve on implant starts at exact center anchor, derives side knots from virtual CEJ GM,
+    // and stays strictly apical to GM.
+    expect(gFront.ktwSegments).toHaveLength(1);
+    const ktwCenterY = evalPolyAtX(gFront.ktwSegments[0], pl11.centerX)!;
+    expect(ktwCenterY).toBeCloseTo(gFront.toothGm[1].center!.y - 3 * pl11.pxPerMm, 2);
+    const ktw11RightY = evalPolyAtX(gFront.ktwSegments[0], gFront.toothGm[1].right!.x)!;
+    const expectedKtw11RightY =
+      ktwCenterY + 0.5 * (gFront.toothGm[1].right!.y - gFront.toothGm[1].center!.y);
+    expect(ktw11RightY).toBeCloseTo(expectedKtw11RightY, 1);
+    for (const p of gFront.ktwSegments[0]) {
+      const gmY = evalPolyAtX(gFront.gmSegments[0], p.x);
+      if (gmY !== null) expect(-1 * (p.y - gmY)).toBeGreaterThanOrEqual(-1e-4);
+    }
+
+    // Recessed implant-implant pair (11-21) uses normal 'recession' join, never 'implant-flat'.
+    const chartRec = createDefaultChartData();
+    chartRec['11'] = { ...createDefaultToothData(), tooth_type: 'implant', recession_buccal: [1, 2, 1], probing_depth_buccal: [3, 2, 3] };
+    chartRec['21'] = { ...createDefaultToothData(), tooth_type: 'implant', recession_buccal: [1, 2, 1], probing_depth_buccal: [3, 2, 3] };
+    const gRec = buildAnatomicArchGeometry([11, 21], chartRec, 'buccal');
+    expect(gRec.gmJoins).toHaveLength(1);
+    expect(gRec.gmJoins[0].kind).toBe('recession');
+
+    // 2. Pure-PD (implicit GM=0) on implant 16 uses virtual half-height 0.4/0.5mm arc.
+    const chartPurePd = createDefaultChartData();
+    chartPurePd['16'] = {
+      ...createDefaultToothData(),
+      tooth_type: 'implant',
+      probing_depth_buccal: [3, 2, 3],
+    };
+    const gPure = buildAnatomicArchGeometry([16], chartPurePd, 'buccal');
+    const pl16 = gPure.layout.placements[0];
+    expect(gPure.gmSegments).toHaveLength(0);
+    expect(gPure.pdSegments).toHaveLength(1);
+    expect(gPure.depthFills).toHaveLength(1);
+    // Implicit GM=0 effective endpoints reflect half-height virtual CEJ (0.4mm distal left, 0.5mm mesial right).
+    expect(gPure.toothGm[0].effectiveLeft.y).toBeCloseTo(pl16.cejVertexY + 0.4 * pl16.pxPerMm, 3);
+    expect(gPure.toothGm[0].effectiveRight.y).toBeCloseTo(pl16.cejVertexY + 0.5 * pl16.pxPerMm, 3);
+    // PD proximal endpoints offset apically by 3mm from the virtual CEJ arc (not flat cejY).
+    expect(gPure.toothPd[0].left!.y).toBeCloseTo(pl16.cejVertexY + (0.4 - 3) * pl16.pxPerMm, 3);
+    expect(gPure.toothPd[0].center!.y).toBeCloseTo(pl16.cejVertexY - 2 * pl16.pxPerMm, 3);
+    expect(gPure.toothPd[0].right!.y).toBeCloseTo(pl16.cejVertexY + (0.5 - 3) * pl16.pxPerMm, 3);
+    // Depth fill upper boundary curves with the virtual arc (p=2.8) evaluated at PD's narrower fixture X.
+    const fill16 = gPure.depthFills[0];
+    const upper16 = fill16.points.slice(0, fill16.points.length / 2);
+    const fillMidY = evalPolyAtX(upper16, pl16.centerX)!;
+    expect(fillMidY).toBeCloseTo(pl16.cejVertexY, 2);
+    const { effectiveLeft, effectiveCenter, effectiveRight } = gPure.toothGm[0];
+    expect(upper16[0].y).toBeCloseTo(
+      evalBacY(upper16[0].x, effectiveLeft, effectiveCenter, effectiveRight),
+      2,
+    );
+    expect(upper16[upper16.length - 1].y).toBeCloseTo(
+      evalBacY(upper16[upper16.length - 1].x, effectiveLeft, effectiveCenter, effectiveRight),
+      2,
+    );
+    // Proximal upper fill endpoints are strictly coronal to the central vertex (curved, not flat).
+    expect(upper16[0].y).toBeGreaterThan(pl16.cejVertexY + 0.1 * pl16.pxPerMm);
+    expect(upper16[upper16.length - 1].y).toBeGreaterThan(pl16.cejVertexY + 0.1 * pl16.pxPerMm);
+    // Verify ANATOMIC_SVG_UNITS_PER_MM consistency
+    expect(pl16.pxPerMm).toBeCloseTo(ANATOMIC_SVG_UNITS_PER_MM * pl16.scale, 6);
+
+    // 3. Classic mode has zero difference between implant and natural tooth (except furcation, already excluded).
+    const classicImp = buildQuadrantDepthLines(teethFront, chartHealthy, 'buccal', 0, false, allItems);
+    const classicNat = buildQuadrantDepthLines(teethFront, chartAllNat, 'buccal', 0, false, allItems);
+    expect(classicImp).toEqual(classicNat);
   });
 
   it('T12 (visibleItems decoupling, KTW full-curve clamp, Decision 10B contour-aligned markers)', () => {
