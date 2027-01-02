@@ -489,18 +489,19 @@ describe('Anatomic geometry engine (T1-T12 + finalized decisions)', () => {
       }
     }
 
-    // Decision 10B: BOP/SUP/PI X coordinates follow B/C contour X
+    // Decision 10B: BOP/SUP/PI X follow B/C contour, proximal markers pulled
+    // 5px toward the centre so neighbouring teeth's markers separate
     const gm14 = gAll.toothGm[0];
     expect(gAll.bopDots).toHaveLength(2);
-    expect(gAll.bopDots[0].x).toBeCloseTo(gm14.left!.x, 2);
-    expect(gAll.bopDots[1].x).toBeCloseTo(gm14.right!.x, 2);
+    expect(gAll.bopDots[0].x).toBeCloseTo(gm14.left!.x + 5, 2);
+    expect(gAll.bopDots[1].x).toBeCloseTo(gm14.right!.x - 5, 2);
     expect(gAll.supDots).toHaveLength(2);
     expect(gAll.supDots[0].x).toBeCloseTo(gm14.center!.x, 2);
-    expect(gAll.supDots[1].x).toBeCloseTo(gm14.right!.x, 2);
+    expect(gAll.supDots[1].x).toBeCloseTo(gm14.right!.x - 5, 2);
     expect(gAll.supDots[1].coPositiveWithBop).toBe(true);
-    expect(gAll.plaqueDots[0].x).toBeCloseTo(gm14.left!.x, 2);
+    expect(gAll.plaqueDots[0].x).toBeCloseTo(gm14.left!.x + 5, 2);
     expect(gAll.plaqueDots[1].x).toBeCloseTo(gm14.center!.x, 2);
-    expect(gAll.plaqueDots[2].x).toBeCloseTo(gm14.right!.x, 2);
+    expect(gAll.plaqueDots[2].x).toBeCloseTo(gm14.right!.x - 5, 2);
   });
 
   it('Decision 1丙 & 9A & degradation: separator boundaries, reverse arc, missing central A, single tooth', () => {

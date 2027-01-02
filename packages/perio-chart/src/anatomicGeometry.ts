@@ -1755,10 +1755,14 @@ export function buildAnatomicArchGeometry(
     if (isExcluded) continue;
 
     const coronalDir = spec.coronalDir;
+    // Proximal markers sit on the contour at the contact point, so the two
+    // neighbouring teeth's markers nearly touch; pull them slightly toward
+    // the tooth centre to separate the pair (centre marker unchanged).
+    const markerPullPx = 5;
     const xs: [number, number, number] = [
-      gm.effectiveLeft.x,
+      Math.min(gm.effectiveLeft.x + markerPullPx, pl.centerX),
       pl.centerX,
-      gm.effectiveRight.x,
+      Math.max(gm.effectiveRight.x - markerPullPx, pl.centerX),
     ];
 
     const evalLocalCejPxY = (xPx: number): number => {
