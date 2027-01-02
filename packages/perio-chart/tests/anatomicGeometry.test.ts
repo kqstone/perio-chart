@@ -80,6 +80,21 @@ describe('Anatomic geometry engine (T1-T12 + finalized decisions)', () => {
     expect(modes).toEqual(['classic', 'anatomic']);
   });
 
+  it('full arch width basically matches the equal-width input grid row width', () => {
+    const chart = createDefaultChartData();
+    for (const teeth of [UPPER_TEETH_LEFT_TO_RIGHT, LOWER_TEETH_LEFT_TO_RIGHT]) {
+      for (const side of ['buccal', 'lingual'] as const) {
+        const { layout } = buildAnatomicArchGeometry(teeth, chart, side);
+        // 16 teeth * 50px grid = 800px; arch fills >=97% of it, never overflows.
+        expect(layout.rowWidth).toBe(800);
+        expect(layout.archWidthPx).toBeGreaterThanOrEqual(0.97 * layout.rowWidth);
+        expect(layout.archWidthPx).toBeLessThanOrEqual(layout.rowWidth);
+        expect(layout.archLeftX).toBeGreaterThanOrEqual(0);
+        expect(layout.archRightX).toBeLessThanOrEqual(layout.rowWidth);
+      }
+    }
+  });
+
   it('T1: healthy upper 16-11 (-2,-1,-2 / 2,1,2) lands B/C on contacts with sharp papilla, <0.05px contour error, zero crossing', () => {
     const chart = createDefaultChartData();
     const teeth = [16, 15, 14, 13, 12, 11];

@@ -41,11 +41,12 @@ import { normalizeVisibleItems, type PerioItem } from './visibleItems';
 
 /**
  * Default anatomic tooth-chart SVG height (px).
- * At 176px (104 SVG units -> 1.6923 px/unit), the 16-tooth upper arch spans ~740px
- * and the lower arch spans ~723px (97.7% of upper), fitting cleanly inside the
- * 800px equal-width input grid row with 1:1 anatomical aspect ratio (5.415 px/mm).
+ * At 190px (104 SVG units -> 1.8269 px/unit, uniform 1:1 anatomical aspect ratio,
+ * 5.846 px/mm), the 16-tooth upper arch spans ~796px and the lower arch ~781px
+ * (97.7% of upper), so the arch width basically matches the 800px equal-width
+ * input grid row width instead of leaving ~30px margins on each side.
  */
-export const ANATOMIC_DEFAULT_SVG_HEIGHT = 176;
+export const ANATOMIC_DEFAULT_SVG_HEIGHT = 190;
 /** Minimum safe half-width in render pixels when clamping extreme out-of-bounds depths (T5). */
 export const ANATOMIC_MIN_HALF_WIDTH_PX = 3.0;
 const BAC_HALF_SAMPLES = 24;
@@ -58,7 +59,7 @@ const MARKER_EDGE_MARGIN_PX = 6;
 export interface AnatomicLayoutOptions {
   /** Equal-width input grid total width (px). Defaults to teeth.length * TOOTH_COL_WIDTH + midlineGap. */
   rowWidth?: number;
-  /** Tooth-chart SVG height (px). Defaults to ANATOMIC_DEFAULT_SVG_HEIGHT (176). */
+  /** Tooth-chart SVG height (px). Defaults to ANATOMIC_DEFAULT_SVG_HEIGHT (190). */
   svgHeight?: number;
   /** Input grid midline divider width (px). Defaults to 0. */
   midlineGap?: number;
