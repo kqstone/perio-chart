@@ -1,3 +1,6 @@
+import { SiteHeader } from './components/SiteHeader';
+import { SiteFooter } from './components/SiteFooter';
+
 const ISSUES_URL = 'https://github.com/kqstone/perio-chart/issues';
 
 type Section = { title: string; body: string[] };
@@ -5,14 +8,14 @@ type LegalDoc = { title: string; updated: string; intro: string; sections: Secti
 
 const TERMS_ZH: LegalDoc = {
   title: '用户协议',
-  updated: '更新日期：2026-12-19',
+  updated: '更新日期：2026-12-31',
   intro:
     'PerioChart（以下简称“本工具”）是牙周检查数据的记录与统计工具。注册或使用本工具，即表示你已阅读并同意本协议与《隐私政策》。',
   sections: [
     {
       title: '一、工具性质',
       body: [
-        '本工具用于记录牙周检查数据（探诊深度、退缩、探诊出血、菌斑、松动度、根分叉等），并对已录入数据做统计汇总和历次对比。',
+        '本工具用于记录牙周检查数据（探诊深度、龈缘位置、探诊出血、菌斑、松动度、根分叉以及可选的角化组织宽度 KTW、溢脓 SUP 等），并对已录入数据做统计汇总和历次对比。可选的 .pdslx DSL 扩展包仅供教学、演示、模拟或个人测试使用，不属于临床测量工具，生成数值不得冒充真实病历。',
         '本工具不是医疗器械，不提供诊断、治疗或其他医疗服务。页面中的统计数值，以及基于 Lang & Tonetti 文献模型的风险因素参考分层与文献建议的复查间隔参考，均只是对录入数据的计算结果，不构成诊断或治疗建议。是否采纳、如何处理，由使用者结合临床检查独立判断。',
       ],
     },
@@ -66,7 +69,7 @@ const TERMS_ZH: LegalDoc = {
 
 const PRIVACY_ZH: LegalDoc = {
   title: '隐私政策',
-  updated: '更新日期：2026-12-19',
+  updated: '更新日期：2026-12-31',
   intro:
     '本政策说明 PerioChart 网页版收集哪些信息、如何使用和保护。桌面版数据只保存在本机，不适用本政策的服务器部分。',
   sections: [
@@ -127,14 +130,14 @@ const PRIVACY_ZH: LegalDoc = {
 
 const TERMS_EN: LegalDoc = {
   title: 'Terms of Use',
-  updated: 'Last updated: 2026-12-19',
+  updated: 'Last updated: 2026-12-31',
   intro:
     'PerioChart (the "Tool") is a recording and statistics tool for periodontal examination data. By registering or using the Tool you agree to these Terms and the Privacy Policy.',
   sections: [
     {
       title: '1. Nature of the Tool',
       body: [
-        'The Tool records periodontal examination data (probing depth, recession, bleeding on probing, plaque, mobility, furcation, etc.) and computes summaries and comparisons over time from the data you enter.',
+        'The Tool records periodontal examination data (probing depth, gingival margin, bleeding on probing, plaque, mobility, furcation, and optional KTW / SUP) and computes summaries and comparisons over time from the data you enter. Optional .pdslx DSL extensions are strictly for teaching, demonstration, simulation, or testing and must never be passed off as real patient records.',
         'The Tool is not a medical device and does not provide diagnosis, treatment or any other medical service. Statistics shown in the Tool, and the risk-factor reference stratification and literature-suggested recall interval based on the Lang & Tonetti model, are computations over entered data only. They are not diagnostic or treatment advice. Clinical decisions remain with the treating professional.',
       ],
     },
@@ -188,7 +191,7 @@ const TERMS_EN: LegalDoc = {
 
 const PRIVACY_EN: LegalDoc = {
   title: 'Privacy Policy',
-  updated: 'Last updated: 2026-12-19',
+  updated: 'Last updated: 2026-12-31',
   intro:
     'This policy explains what the PerioChart web version collects and how it is used and protected. The desktop version keeps data on your own computer; the server parts below do not apply to it.',
   sections: [
@@ -268,23 +271,12 @@ export function LegalPage({ pathname }: { pathname: string }) {
   const zhPath = pathname.replace(/\/en$/, '');
   return (
     <>
-      <header>
-        <div className="nav">
-          <a className="logo" href="/" style={{ color: 'inherit', textDecoration: 'none' }}>
-            <img src="/logo.svg" alt="" />
-            PerioChart 牙周检查表
-          </a>
-          <div className="sp" />
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">{en ? 'Plugin' : '插件'}</a>
-          <a href={zhPath}>中文</a>
-          <a href={`${zhPath}/en`}>English</a>
-          <a className="btn" href="/app/">
-            {en ? 'Open workbench' : '进入工作台'}
-          </a>
-        </div>
-      </header>
+      <SiteHeader currentPath={pathname} en={en} />
       <main className="legal">
+        <div className="dsl-lang legal-lang-row">
+          <a href={zhPath} className={!en ? 'active' : ''}>中文</a>
+          <a href={`${zhPath}/en`} className={en ? 'active' : ''}>English</a>
+        </div>
         <h1>{doc.title}</h1>
         <p className="legal-updated">{doc.updated}</p>
         <p>{doc.intro}</p>
@@ -302,19 +294,7 @@ export function LegalPage({ pathname }: { pathname: string }) {
           <a href={ISSUES_URL}>GitHub Issues</a>
         </p>
       </main>
-      <footer>
-        <div className="foot">
-          <span>© 2026 PerioChart</span>
-          <a href="/dsl">DSL</a>
-          <a href="/plugin">{en ? 'Plugin' : '插件'}</a>
-          <a href="/terms">用户协议</a>
-          <a href="/privacy">隐私政策</a>
-          <a href="/terms/en">Terms</a>
-          <a href="/privacy/en">Privacy</a>
-          <div className="sp" />
-          <span>periochart.gingiva.top</span>
-        </div>
-      </footer>
+      <SiteFooter en={en} />
     </>
   );
 }

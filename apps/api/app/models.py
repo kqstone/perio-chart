@@ -106,7 +106,9 @@ class Chart(SyncColumns, Base):
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     bone_loss_percent: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     smoking: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    smoking_cigs_per_day: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     systemic: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    hba1c: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     # Entry items shown for this chart (subset of pd/gm/bop/pi/mob/furc);
     # NULL means all items. Hidden items keep their recorded data.
     visible_items: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)

@@ -1,27 +1,16 @@
 #!/usr/bin/env python3
-"""Regenerate public/videos/tutorial-full.mp4 with Chinese narration.
+"""Phase 3 Tutorial Composer: 9 chapters, real UI renders + edge-tts narration ONLY (no BGM).
 
-The 1.0 silent master (120s: 4s intro + 8 chapters x (2.5s title +
-2x6s scenes), shipped in git history before this script) provides the
-picture. Each segment is time-stretched to fit its narration, so the
-8-chapter structure and burned-in captions are preserved while the
-total length follows the spoken script.
+User decision (2026-12-26 & 5A): narration only, zero background music so voice
+stays crystal clear. Fixes all legacy issues: no 1.0 title card, no whitespace
+chart, no English Right/Left screen, no admin login into doctor workbench.
 
-Narration: Microsoft Edge neural TTS via the open-source edge-tts
-client (voice zh-CN-XiaoxiaoNeural), synthesized at build time; no
-recorded human voice. Narration only, no background music (user
-decision 2026-12-26: music buried the voice in the previous cut).
-
-Usage:
-  pip install edge-tts   # plus ffmpeg on PATH
-  python3 scripts/make-tutorial.py --source <silent-master.mp4>
-  # Behind a proxy: EDGE_TTS_PROXY=socks5h://... python3 ...
-Prints chapter start times as JSON; paste them into
-src/App.tsx TUTORIAL_CHAPTERS and update the duration label.
-Output: H.264 High yuv420p + AAC stereo, faststart.
+Outputs:
+  - public/videos/tutorial-full.mp4 (1280x720, 30fps, H.264 High yuv420p, AAC, faststart)
+  - public/videos/tutorial-full-poster.jpg + tutorial-full-poster.webp
+  - Prints JSON with exact duration & 9 chapter start timestamps for App.tsx
 """
 import argparse
-import asyncio
 import json
 import os
 import subprocess
@@ -29,181 +18,184 @@ import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
+W, H, FPS = 1280, 720, 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUB = os.path.join(ROOT, "public")
-FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
-VOICE = "zh-CN-XiaoxiaoNeural"
+OUT_DIR = os.path.join(PUB, "videos")
+FONT_BOLD = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+FONT_REG = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+BG = (4, 47, 46)
+TEAL = (45, 212, 191)
 
-# (source_start, source_seconds, narration) -- intro, then per chapter:
-# title card, scene 1, scene 2. Source timings of the silent master.
-SEGMENTS = [
-    (0, 4, "欢迎使用 PerioChart 使用指导。接下来用八章，走完从注册、录入，"
-           "到统计、打印和导出的完整流程。画面均为示例数据。"),
-    (4, 2.5, "第一章，注册与新建患者。"),
-    (6.5, 6, "注册账号后登录工作台。新建患者时填写姓名和病历号，"
-             "病历号可以区分同名患者。"),
-    (12.5, 6, "进入患者后新建检查表，历次检查按日期排列。"
-              "选择新建时带入最近一次的牙齿类型，指标保持空白；"
-              "也可以基于历史检查复制整表。"),
-    (18.5, 2.5, "第二章，键盘快速录入。"),
-    (21, 6, "探诊深度和龈缘位置用数字键连续录入六个位点，自动跳到下一格；"
-            "出血、菌斑和溢脓用按键切换阳性。"),
-    (27, 6, "右上角录入指标浮窗可以按表勾选八项指标；"
-            "在设置里设好默认录入指标，每次建表会自动套用。"),
-    (33, 2.5, "第三章，触摸键盘录入。"),
-    (35.5, 6, "点选位点会弹出触摸键盘，点数字录入并自动跳到下一格，"
-              "不用调出系统键盘遮挡画面。"),
-    (41.5, 6, "颊侧和舌侧同屏显示，边录边看牙位图："
-              "角化组织宽度是粉色虚线，溢脓是黄色菱形，"
-              "与出血的红圆、菌斑的橙点一目了然。"),
-    (47.5, 2.5, "第四章，自动保存、撤销与同步。"),
-    (50, 6, "录入会自动保存，右上角有保存状态提示；"
-            "录错了可以撤销、重做，扫码导入也可以整次撤销。"),
-    (56, 6, "多次检查可以合并查看，合并结果会保存下来；"
-            "客户端登录服务器后，数据会自动双向同步。"),
-    (62, 2.5, "第五章，指标统计与 PRA。"),
-    (64.5, 6, "当次统计自动汇总：探诊深度分布、出血和溢脓阳性率、"
-              "角化组织宽度、缺失牙和 PSR 六分区，不用手工计算。"),
-    (70.5, 6, "历次指标变化用趋势图对比，PRA 给出风险分层参考，"
-              "帮助判断复查间隔。"),
-    (76.5, 2.5, "第六章，打印检查表。"),
-    (79, 6, "桌面端打印是单弹窗：左侧预览整页，右侧选打印机、份数和单双面，"
-            "确认无误一键打印。"),
-    (85, 6, "打印为 A4 一页，包含检查表、当次统计和 PRA，"
-            "八项指标全开也放得下。"),
-    (91, 2.5, "第七章，二维码导入。"),
-    (93.5, 6, "移动端辅助录入后生成二维码，在电脑上扫码导入检查表；"
-              "覆盖非当日或非空的表时，会先弹窗确认。"),
-    (99.5, 6, "导入后先核对牙位图和指标，确认无误再保存；"
-              "角化组织宽度和溢脓会随二维码一并带入。"),
-    (105.5, 2.5, "第八章，批量导出与导入。"),
-    (108, 6, "导入时先预览再确认，支持多文件和外部格式；"
-             "病历号撞号时可以选择改号或覆盖。"),
-    (114, 6, "定期导出备份，换机或重装都不丢数据；"
-             "导出文件包含历次检查和合并视图。"),
+CHAPTER_TITLES = [
+    "注册与新建患者",
+    "键盘快录、游标与自定义顺序",
+    "触摸键盘与八项指标勾选",
+    "PerioDSL 2.0 快速录表",
+    "自动保存、撤销、合并检查与桌面同步",
+    "当次统计、PRA 参考分层与双栏变化",
+    "A4 一页打印",
+    "移动端二维码交换与扫码枪",
+    "批量导入导出与自部署备份概览",
 ]
-OUTRO_TEXT = ("以上就是完整流程。网页端直接使用、客户端本地或登录同步、"
-              "自部署，任选其一即可开始。祝录入顺利。")
 
 
 def run(cmd):
     subprocess.run(cmd, check=True)
 
 
-def probe_duration(path):
-    out = subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "csv=p=0", path])
-    return float(out)
+def probe_duration(path: str) -> float:
+    out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "csv=p=0", path,
+    ])
+    return float(out.strip())
 
 
-async def synth_all(texts, tmp):
-    import edge_tts
-    proxy = os.environ.get("EDGE_TTS_PROXY") or os.environ.get("SOCKS_PROXY_URL")
-    paths = [os.path.join(tmp, f"voice{i:02d}.mp3")
-             for i in range(len(texts))]
-    sem = asyncio.Semaphore(4)
-
-    async def one(i, text):
-        async with sem:
-            await edge_tts.Communicate(text, VOICE, rate="-4%",
-                                       proxy=proxy).save(paths[i])
-
-    await asyncio.gather(*(one(i, t) for i, t in enumerate(texts)))
-    return paths
+def font(size, bold=True):
+    return ImageFont.truetype(FONT_BOLD if bold else FONT_REG, size)
 
 
-def outro_card(path):
-    im = Image.new("RGB", (1280, 720), (4, 47, 46))
+def make_card(path: str, kicker: str, title: str, sub: str):
+    im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
-    d.rectangle([0, 710, 1280, 720], fill=(45, 212, 191))
+    d.rectangle([0, H - 10, W, H], fill=TEAL)
 
-    def center(y, text, size, fill):
-        f = ImageFont.truetype(FONT, size)
+    def center(y, text, f, fill):
         bb = d.textbbox((0, 0), text, font=f)
-        d.text(((1280 - (bb[2] - bb[0])) // 2 - bb[0], y), text,
-               font=f, fill=fill)
+        d.text(((W - (bb[2] - bb[0])) // 2 - bb[0], y), text, font=f, fill=fill)
 
-    center(240, "开始使用", 84, (255, 255, 255))
-    center(380, "网页端 · 客户端本地 / 同步 · 自部署", 38, (204, 251, 241))
+    center(200, kicker, font(28, True), (94, 234, 212))
+    center(262, title, font(68, True), (255, 255, 255))
+    center(390, sub, font(28, False), (204, 251, 241))
+    d.rounded_rectangle([W // 2 - 70, 462, W // 2 + 70, 470], 4, fill=TEAL)
     im.save(path)
 
+
+def render_seq_segment(frames_dir: str, out_mp4: str, dur: float):
+    imgs = sorted(f for f in os.listdir(frames_dir) if f.endswith(".png"))
+    per = dur / len(imgs)
+    lst = out_mp4 + ".txt"
+    with open(lst, "w") as f:
+        for img in imgs:
+            f.write(f"file '{os.path.join(frames_dir, img)}'\n")
+            f.write(f"duration {per:.4f}\n")
+        f.write(f"file '{os.path.join(frames_dir, imgs[-1])}'\n")
+    run([
+        "ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+        "-i", lst, "-t", f"{dur:.3f}", "-vf", f"fps={FPS},scale={W}:{H},format=yuv420p",
+        "-c:v", "libx264", "-crf", "22", "-preset", "veryfast", "-an", out_mp4,
+    ])
+
+
+def render_still_segment(img_path: str, out_mp4: str, dur: float):
+    run([
+        "ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", str(FPS),
+        "-t", f"{dur:.3f}", "-i", img_path,
+        "-vf", f"scale={W}:{H},format=yuv420p",
+        "-c:v", "libx264", "-crf", "22", "-preset", "veryfast", "-an", out_mp4,
+    ])
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", required=True,
-                    help="silent 120s master tutorial-full.mp4")
+    ap.add_argument("--scenes-dir", default="/tmp/video-scenes")
+    ap.add_argument("--voice-dir", default="/tmp/tut-work")
     args = ap.parse_args()
-    tmp = tempfile.mkdtemp(prefix="tutorial-")
-    texts = [s[2] for s in SEGMENTS] + [OUTRO_TEXT]
-    voices = asyncio.run(synth_all(texts, tmp))
 
-    outro = os.path.join(tmp, "outro.png")
-    outro_card(outro)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="tut-build-")
 
-    durations, starts, acc = [], [], 0.0
-    for i, (start, dur, _text) in enumerate(SEGMENTS):
-        seg_dur = max(dur, probe_duration(voices[i]) + 0.9, 2.8)
-        if i >= 1 and (i - 1) % 3 == 0:
-            starts.append(round(acc, 2))
-        durations.append(seg_dur)
+    intro_card = os.path.join(tmp, "intro.png")
+    make_card(intro_card, "PerioChart 2.0", "使用指导（9 章完整版）", "记录与统计工具 · 非医疗器械 · 画面均为虚拟脱敏示例")
+    outro_card = os.path.join(tmp, "outro.png")
+    make_card(outro_card, "PerioChart 2.0", "开始使用", "网页端 · 桌面离线 / 同步 · Android 辅助 · 内网自部署")
+
+    # (voice_key, chapter_idx_or_None, visual_kind, visual_target)
+    plan = [
+        ("intro", None, "still", intro_card),
+        ("ch1", 0, "still", os.path.join(args.scenes_dir, "tut_ch1.png")),
+        ("ch2", 1, "seq", os.path.join(args.scenes_dir, "tut_ch2")),
+        ("ch3", 2, "seq", os.path.join(args.scenes_dir, "tut_ch3")),
+        ("ch4", 3, "seq", os.path.join(args.scenes_dir, "tut_ch4")),
+        ("ch5", 4, "seq", os.path.join(args.scenes_dir, "tut_ch5")),
+        ("ch6a", 5, "still", os.path.join(args.scenes_dir, "tut_ch6_a.png")),
+        ("ch6b", None, "still", os.path.join(args.scenes_dir, "tut_ch6_b.png")),
+        ("ch7", 6, "still", os.path.join(args.scenes_dir, "tut_ch7.png")),
+        ("ch8", 7, "still", os.path.join(args.scenes_dir, "tut_ch8.png")),
+        ("ch9", 8, "still", os.path.join(args.scenes_dir, "tut_ch9.png")),
+        ("outro", None, "still", outro_card),
+    ]
+
+    v_segs, a_segs = [], []
+    chapter_starts = [0.0] * 9
+    acc = 0.0
+    for i, (vkey, ch_idx, kind, target) in enumerate(plan):
+        mp3 = os.path.join(args.voice_dir, f"voice_{vkey}.mp3")
+        vdur = probe_duration(mp3)
+        seg_dur = round(vdur + 0.9, 3)
+        if ch_idx is not None:
+            chapter_starts[ch_idx] = round(acc, 2)
+
+        v_out = os.path.join(tmp, f"v{i:02d}.mp4")
+        if kind == "seq":
+            render_seq_segment(target, v_out, seg_dur)
+        else:
+            render_still_segment(target, v_out, seg_dur)
+        v_segs.append(v_out)
+
+        a_out = os.path.join(tmp, f"a{i:02d}.wav")
+        run([
+            "ffmpeg", "-y", "-v", "error", "-i", mp3,
+            "-af", f"aresample=48000,adelay=350|350,apad=whole_dur={seg_dur:.3f},atrim=0:{seg_dur:.3f}",
+            "-ac", "2", a_out,
+        ])
+        a_segs.append(a_out)
         acc += seg_dur
-    outro_dur = probe_duration(voices[-1]) + 1.2
-    durations.append(outro_dur)
-    acc += outro_dur
 
-    # Single encode pass: trim+stretch each source segment, concat,
-    # narration per segment. No background music.
-    inputs = ["-i", args.source, "-loop", "1", "-framerate", "30",
-              "-t", f"{outro_dur:.3f}", "-i", outro]
-    for v in voices:
-        inputs += ["-i", v]
-    n = len(SEGMENTS)
-    filt = [f"[0:v]split={n}" + "".join(f"[s{i}]" for i in range(n))]
-    for i, (start, dur, _t) in enumerate(SEGMENTS):
-        filt.append(
-            f"[s{i}]trim=start={start}:end={start + dur},"
-            f"setpts=(PTS-STARTPTS)*{durations[i] / dur:.4f},fps=30,"
-            f"scale=1280:720,format=yuv420p[v{i}]")
-    filt.append(
-        "[1:v]scale=1408:792,zoompan=z='1+0.04*on/(30*"
-        + f"{outro_dur:.2f}" + ")':x='iw/2-(iw/zoom/2)'"
-        ":y='ih/2-(ih/zoom/2)':d=1:s=1280x720:fps=30,format=yuv420p"
-        f"[v{n}]")
-    filt.append("".join(f"[v{i}]" for i in range(n + 1))
-                + f"concat=n={n + 1}:v=1:a=0[v]")
-    for i in range(n + 1):
-        filt.append(
-            f"[{2 + i}:a]aresample=44100,adelay=400|400,apad,"
-            f"atrim=0:{durations[i]:.3f},asetpts=PTS-STARTPTS[a{i}]")
-    filt.append("".join(f"[a{i}]" for i in range(n + 1))
-                + f"concat=n={n + 1}:v=0:a=1[voice]")
-    filt.append("[voice]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]")
+    vlist = os.path.join(tmp, "vlist.txt")
+    alist = os.path.join(tmp, "alist.txt")
+    with open(vlist, "w") as f:
+        for p in v_segs:
+            f.write(f"file '{p}'\n")
+    with open(alist, "w") as f:
+        for p in a_segs:
+            f.write(f"file '{p}'\n")
 
-    out_mp4 = os.path.join(PUB, "videos", "tutorial-full.mp4")
-    run(["ffmpeg", "-y", "-v", "error", *inputs,
-         "-filter_complex", ";".join(filt),
-         "-map", "[v]", "-map", "[a]", "-t", f"{acc:.3f}",
-         "-r", "30", "-c:v", "libx264", "-profile:v", "high",
-         "-level", "4.0", "-pix_fmt", "yuv420p", "-crf", "23",
-         "-preset", "veryfast", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-         "-movflags", "+faststart", out_mp4])
-    # Guard against the 2026-12-26 bug where the final mux silently
-    # carried only the music pad (120s) instead of the narration:
-    # the audio stream must span the whole video.
-    audio_dur = float(subprocess.check_output(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0",
-         "-show_entries", "stream=duration", "-of", "csv=p=0", out_mp4]))
+    out_mp4 = os.path.join(OUT_DIR, "tutorial-full.mp4")
+    run([
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "concat", "-safe", "0", "-i", vlist,
+        "-f", "concat", "-safe", "0", "-i", alist,
+        "-c:v", "libx264", "-profile:v", "high", "-level", "4.0",
+        "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "veryfast",
+        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+        "-movflags", "+faststart", "-shortest", out_mp4,
+    ])
+
+    audio_dur = float(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=duration", "-of", "csv=p=0", out_mp4,
+    ]))
     if abs(audio_dur - acc) > 1.5:
-        raise SystemExit(
-            f"audio stream {audio_dur:.1f}s != video {acc:.1f}s; "
-            "narration mux failed, do not ship")
-    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{starts[1] + 4:.2f}",
-         "-i", out_mp4, "-frames:v", "1", "-vf", "format=yuvj420p",
-         os.path.join(PUB, "videos", "tutorial-full-poster.jpg")])
-    print(json.dumps({"duration": round(acc, 2), "chapter_starts": starts,
-                      "bytes": os.path.getsize(out_mp4)}))
+        raise SystemExit(f"audio {audio_dur:.1f}s != video {acc:.1f}s")
+
+    poster_jpg = os.path.join(OUT_DIR, "tutorial-full-poster.jpg")
+    poster_webp = os.path.join(OUT_DIR, "tutorial-full-poster.webp")
+    run([
+        "ffmpeg", "-y", "-v", "error", "-ss", f"{chapter_starts[1] + 2.0:.2f}",
+        "-i", out_mp4, "-frames:v", "1", "-q:v", "3", poster_jpg,
+    ])
+    Image.open(poster_jpg).save(poster_webp, "WEBP", quality=85)
+
+    meta = {
+        "duration": round(acc, 2),
+        "bytes": os.path.getsize(out_mp4),
+        "chapter_starts": chapter_starts,
+        "chapters": [{"title": t, "start": s} for t, s in zip(CHAPTER_TITLES, chapter_starts)],
+    }
+    print(json.dumps(meta, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

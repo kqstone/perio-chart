@@ -552,7 +552,10 @@ export function createSyncEngine({
         data: normalizeJsonValue(row.data_json, {}),
         bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
         smoking: row.smoking ?? '',
+        smoking_cigs_per_day:
+          row.smoking_cigs_per_day == null ? null : Number(row.smoking_cigs_per_day),
         systemic: row.systemic ?? '',
+        hba1c: row.hba1c == null ? null : Number(row.hba1c),
         visible_items:
           row.visible_items_json == null ? null : safeJsonParse(row.visible_items_json, null),
       };
@@ -1080,7 +1083,8 @@ export function createSyncEngine({
       db.prepare(
         `UPDATE charts SET
            patient_id = ?, chart_date = ?, data_json = ?, bone_loss_percent = ?,
-           smoking = ?, systemic = ?, visible_items_json = ?, conflict_of_id = ?,
+           smoking = ?, smoking_cigs_per_day = ?, systemic = ?, hba1c = ?,
+           visible_items_json = ?, conflict_of_id = ?,
            version = ?, base_version = ?, server_seq = ?, dirty = 0, dirty_fields = NULL,
            updated_at = ?, deleted_at = ?
          WHERE id = ? AND owner_id = ?`
@@ -1090,7 +1094,13 @@ export function createSyncEngine({
         dataJson,
         bone,
         'smoking' in row && row.smoking !== undefined ? row.smoking ?? '' : partial ? existing.smoking : '',
+        'smoking_cigs_per_day' in row && row.smoking_cigs_per_day !== undefined
+          ? (row.smoking_cigs_per_day == null ? null : Number(row.smoking_cigs_per_day))
+          : partial ? existing.smoking_cigs_per_day : null,
         'systemic' in row && row.systemic !== undefined ? row.systemic ?? '' : partial ? existing.systemic : '',
+        'hba1c' in row && row.hba1c !== undefined
+          ? (row.hba1c == null ? null : Number(row.hba1c))
+          : partial ? existing.hba1c : null,
         visibleJson,
         resolvedConflictOf,
         ver,
@@ -1117,10 +1127,10 @@ export function createSyncEngine({
     db.prepare(
       `INSERT INTO charts (
          id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-         smoking, systemic, visible_items_json, conflict_of_id,
+         smoking, smoking_cigs_per_day, systemic, hba1c, visible_items_json, conflict_of_id,
          version, base_version, server_seq, dirty, dirty_fields, local_rev,
          created_at, updated_at, deleted_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0, ?, ?, ?)`
     ).run(
       id,
       ownerId,
@@ -1129,7 +1139,9 @@ export function createSyncEngine({
       JSON.stringify(normalizeJsonValue(row.data, {})),
       row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
       row.smoking ?? '',
+      row.smoking_cigs_per_day == null ? null : Number(row.smoking_cigs_per_day),
       row.systemic ?? '',
+      row.hba1c == null ? null : Number(row.hba1c),
       normalizeVisibleItemsValue(row.visible_items),
       resolvedConflictOf,
       ver,

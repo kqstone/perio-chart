@@ -6,13 +6,16 @@ const ACTION_TAGS: Record<string, { label: string; color: string }> = {
   'patient.create': { label: '新建患者', color: 'green' },
   'patient.update': { label: '基本信息', color: 'blue' },
   'patient.delete': { label: '删除患者', color: 'red' },
+  'patient.export': { label: '导出档案包', color: 'purple' },
+  'patient.import': { label: '导入档案包', color: 'geekblue' },
   'chart.create': { label: '新建检查表', color: 'green' },
   'chart.update': { label: '编辑', color: 'blue' },
   'chart.delete': { label: '删除检查表', color: 'red' },
   'chart.force_overwrite': { label: '强制覆盖', color: 'volcano' },
   'chart.dsl_apply': { label: 'DSL 录入', color: 'cyan' },
   'lock.takeover': { label: '接管编辑', color: 'orange' },
-  'export.qr': { label: '导出', color: 'purple' },
+  'export.qr': { label: '导出二维码', color: 'purple' },
+  'export.perio': { label: '导出 .perio', color: 'purple' },
   print: { label: '打印', color: 'purple' },
 };
 
@@ -83,21 +86,63 @@ export function AuditTimeline({
                     .join('、')}
                 </span>
               ) : null}
-              {item.changes.length > 0 ? (
+              {typeof item.metadata?.export_format === 'string'
+                ? ` · ${item.metadata.export_format}`
+                : ''}
+              {typeof item.metadata?.import_format === 'string'
+                ? ` · 来源 ${item.metadata.import_format}`
+                : ''}
+              {item.metadata?.pii_encrypted === true ? (
+                <Tag color="green" style={{ marginInlineStart: 6 }}>
+                  隐私已加密
+                </Tag>
+              ) : null}
+              {typeof item.metadata?.package_sha256 === 'string' ? (
+                <span style={{ marginInlineStart: 4, fontFamily: 'monospace', fontSize: 11 }}>
+                  · #{item.metadata.package_sha256.slice(0, 12)}
+                </span>
+              ) : null}
+              {item.changes.length > 0 || typeof item.metadata?.dsl_patch === 'string' ? (
                 <Button type="link" size="small" onClick={() => toggle(item.id)}>
-                  {open ? '收起' : `${item.changes.length} 处变化`}
+                  {open
+                    ? '收起'
+                    : item.changes.length > 0
+                      ? `${item.changes.length} 处变化`
+                      : '查看 DSL'}
                 </Button>
               ) : null}
             </div>
             {open ? (
-              <ul className="audit-changes">
-                {item.changes.map((change, i) => (
-                  <li key={`${change.path}-${i}`}>
-                    {change.label}：{fmtValue(change.old)} → {fmtValue(change.new)}
-                  </li>
-                ))}
-                {item.metadata?.truncated ? <li>…变化过多，已截断展示</li> : null}
-              </ul>
+              <div className="audit-changes-wrap">
+                {item.changes.length > 0 ? (
+                  <ul className="audit-changes">
+                    {item.changes.map((change, i) => (
+                      <li key={`${change.path}-${i}`}>
+                        {change.label}：{fmtValue(change.old)} → {fmtValue(change.new)}
+                      </li>
+                    ))}
+                    {item.metadata?.truncated ? <li>…变化过多，已截断展示</li> : null}
+                  </ul>
+                ) : null}
+                {typeof item.metadata?.dsl_patch === 'string' && item.metadata.dsl_patch ? (
+                  <pre
+                    style={{
+                      margin: '6px 0 0',
+                      padding: '6px 8px',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 4,
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      overflowX: 'auto',
+                      maxHeight: 160,
+                    }}
+                  >
+                    {item.metadata.dsl_patch}
+                    {item.metadata.dsl_patch_truncated ? '\n# …DSL patch 已截断' : ''}
+                  </pre>
+                ) : null}
+              </div>
             ) : null}
           </div>
         );

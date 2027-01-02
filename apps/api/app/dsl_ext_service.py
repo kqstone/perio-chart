@@ -16,13 +16,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import ipaddress
 import json
+import os
 import re
 import stat
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from cryptography.exceptions import InvalidSignature
@@ -51,6 +55,19 @@ MAX_SINGLE_FILE_BYTES = 4 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 20
 MAX_ENTRIES = 20
 
+# Signed registry limits & cache policy (Decisions 2B, 3A, 6B).
+DEFAULT_REGISTRY_URLS: tuple[str, ...] = (
+    "https://periochart.gingiva.top:18443/api/downloads/extensions-registry.json",
+    "https://github.com/kqstone/perio-chart/releases/download/dsl-ext-registry/extensions-registry.json",
+)
+MAX_REGISTRY_BYTES = 512 * 1024
+MAX_SIG_BYTES = 16 * 1024
+REGISTRY_CACHE_TTL_SECONDS = 300
+REGISTRY_STALE_SECONDS = 7 * 24 * 3600
+
+RISK_RANK = {"low": 0, "medium": 1, "high": 2}
+IMPACT_RANK = {"none": 0, "derived": 1, "synthetic": 2}
+
 EXTENSION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,47}$")
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -77,6 +94,27 @@ class VerifiedPdslx:
     package_sha256: str
     trust_level: str  # "official" | "custom"
     signing_key_id: str
+
+
+@dataclass
+class VerifiedRegistry:
+    registry: dict[str, Any]
+    signature: dict[str, Any]
+    trust_level: str  # "official" | "custom"
+    signing_key_id: str
+    registry_bytes: bytes
+
+
+@dataclass
+class RegistryFetchResult:
+    registry: dict[str, Any] | None
+    source_url: str | None
+    fetched_at: str | None
+    from_cache: bool
+    stale: bool
+    verification_failed: bool
+    error_code: str | None
+    error_message: str | None
 
 
 def extensions_base_dir() -> Path:
@@ -425,21 +463,434 @@ def delete_package_dir(extension_id: str) -> None:
             pass
 
 
-async def download_package_bytes(url: str, *, timeout_seconds: float = 30.0) -> bytes:
-    if not (url.startswith("https://") or url.startswith("http://")):
+def compare_semver(a: str, b: str) -> int:
+    return _cmp_semver(a, b)
+
+
+def requires_reconsent_on_upgrade(prev_manifest: dict[str, Any] | None, next_manifest: dict[str, Any]) -> bool:
+    """Decision 6B: pause & require re-consent only on consentVersion bump or risk/impact escalation."""
+    if not prev_manifest:
+        return False
+    prev_consent = int(prev_manifest.get("consentVersion", 1) or 1)
+    next_consent = int(next_manifest.get("consentVersion", 1) or 1)
+    if next_consent > prev_consent:
+        return True
+    if RISK_RANK.get(str(next_manifest.get("riskLevel", "low")), 0) > RISK_RANK.get(
+        str(prev_manifest.get("riskLevel", "low")), 0
+    ):
+        return True
+    if IMPACT_RANK.get(str(next_manifest.get("clinicalDataImpact", "none")), 0) > IMPACT_RANK.get(
+        str(prev_manifest.get("clinicalDataImpact", "none")), 0
+    ):
+        return True
+    return False
+
+
+def derive_signature_url(registry_url: str) -> str:
+    trimmed = registry_url.strip()
+    if "?" in trimmed:
+        base, query = trimmed.split("?", 1)
+        query = f"?{query}"
+    else:
+        base, query = trimmed, ""
+    if base.endswith(".json"):
+        return f"{base[:-5]}.sig{query}"
+    return f"{base}.sig{query}"
+
+
+def configured_registry_urls() -> list[str]:
+    raw = settings.PERIO_DSL_EXT_REGISTRY_URLS.strip()
+    if not raw:
+        return list(DEFAULT_REGISTRY_URLS)
+    if raw.lower() in ("none", "off", "disabled"):
+        return []
+    return [u.strip() for u in raw.split(",") if u.strip()]
+
+
+def prioritize_package_urls(urls: list[str]) -> list[str]:
+    """Decision 2B: domestic NAS mirror first, GitHub Release fallback, then others."""
+    nas: list[str] = []
+    github: list[str] = []
+    other: list[str] = []
+    seen: set[str] = set()
+    for raw in urls:
+        u = str(raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        parsed = urlparse(u)
+        host = (parsed.hostname or "").lower()
+        path = parsed.path or ""
+        if "periochart.gingiva.top" in host or path.startswith("/api/downloads/"):
+            nas.append(u)
+        elif host == "github.com" or host.endswith(".github.com") or host.endswith(".githubusercontent.com"):
+            github.append(u)
+        else:
+            other.append(u)
+    return nas + github + other
+
+
+def find_revocation_match(
+    revoked_list: list[dict[str, Any]] | None,
+    *,
+    ext_id: str,
+    version: str | None = None,
+    sha256: str | None = None,
+) -> dict[str, Any] | None:
+    if not revoked_list:
+        return None
+    sha_norm = sha256.lower() if sha256 else None
+    for rec in revoked_list:
+        if not isinstance(rec, dict) or rec.get("id") != ext_id:
+            continue
+        rec_sha = rec.get("sha256")
+        if rec_sha:
+            if sha_norm and str(rec_sha).lower() == sha_norm:
+                return rec
+            continue
+        rec_ver = rec.get("version")
+        if rec_ver:
+            if version and str(rec_ver) == version:
+                return rec
+            continue
+        return rec
+    return None
+
+
+def is_registry_entry_compatible(entry: dict[str, Any]) -> tuple[bool, str | None]:
+    ext_api = entry.get("extApiVersion")
+    if ext_api != HOST_EXT_API_VERSION:
+        return (
+            False,
+            f"需要扩展接口 v{ext_api}（当前宿主为 v{HOST_EXT_API_VERSION}），请升级应用或使用兼容版本的扩展包",
+        )
+    core_range = entry.get("coreVersionRange")
+    if not isinstance(core_range, str) or not satisfies_semver_range(CORE_HOST_VERSION, core_range):
+        return (
+            False,
+            f"需要 PerioDSL 核心 {core_range}（当前为 v{CORE_HOST_VERSION}）",
+        )
+    return (True, None)
+
+
+def registry_cache_path() -> Path:
+    return extensions_base_dir() / "registry-cache.json"
+
+
+def verify_signed_registry_bytes(
+    registry_bytes: bytes,
+    signature_obj: dict[str, Any],
+    *,
+    trusted_pubkeys: dict[str, str] | None = None,
+    extra_trusted_pubkeys: dict[str, str] | None = None,
+    revoked_key_ids: set[str] | None = None,
+) -> VerifiedRegistry:
+    if not isinstance(signature_obj, dict):
+        raise PdslxError("INVALID_SIGNATURE", "extensions-registry.sig must be a JSON object")
+    pub_key, trust_level = _resolve_signing_key(
+        signature_obj,
+        trusted_pubkeys=trusted_pubkeys,
+        extra_trusted_pubkeys=extra_trusted_pubkeys,
+        revoked_key_ids=revoked_key_ids,
+    )
+    try:
+        raw_sig = base64.b64decode(str(signature_obj.get("signatureBase64", "")).strip(), validate=True)
+        pub_key.verify(raw_sig, registry_bytes)
+    except (InvalidSignature, ValueError) as exc:
+        raise PdslxError("INVALID_SIGNATURE", "Registry Ed25519 signature verification failed") from exc
+
+    try:
+        parsed = json.loads(registry_bytes.decode("utf-8"))
+    except Exception as exc:
+        raise PdslxError("INVALID_REGISTRY", "extensions-registry.json is not valid UTF-8 JSON") from exc
+
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("schemaVersion") != 1
+        or not isinstance(parsed.get("generatedAt"), str)
+        or not parsed["generatedAt"].strip()
+        or not isinstance(parsed.get("extensions"), list)
+    ):
+        raise PdslxError("INVALID_REGISTRY", "Malformed extensions-registry.json")
+    revoked = parsed.get("revokedExtensions")
+    if revoked is not None:
+        if not isinstance(revoked, list):
+            raise PdslxError("INVALID_REGISTRY", "revokedExtensions must be an array")
+        for rec in revoked:
+            if (
+                not isinstance(rec, dict)
+                or not isinstance(rec.get("id"), str)
+                or not isinstance(rec.get("reason"), dict)
+                or not isinstance(rec["reason"].get("zh"), str)
+                or not isinstance(rec.get("revokedAt"), str)
+            ):
+                raise PdslxError("INVALID_REGISTRY", "Malformed revokedExtensions entry")
+    return VerifiedRegistry(
+        registry=parsed,
+        signature=signature_obj,
+        trust_level=trust_level,
+        signing_key_id=str(signature_obj["keyId"]),
+        registry_bytes=registry_bytes,
+    )
+
+
+def _parse_iso_ts(value: str | None) -> float | None:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        s = value.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def save_cached_registry(registry_bytes: bytes, signature_obj: dict[str, Any], source_url: str) -> None:
+    path = registry_cache_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "registry_text": registry_bytes.decode("utf-8"),
+        "signature": signature_obj,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "source_url": source_url,
+    }
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_cached_registry(
+    *,
+    trusted_pubkeys: dict[str, str] | None = None,
+    extra_trusted_pubkeys: dict[str, str] | None = None,
+    revoked_key_ids: set[str] | None = None,
+) -> dict[str, Any] | None:
+    path = registry_cache_path()
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        reg_text = raw["registry_text"]
+        sig_obj = raw["signature"]
+        fetched_at = str(raw.get("fetched_at") or "")
+        source_url = str(raw.get("source_url") or "")
+        verified = verify_signed_registry_bytes(
+            reg_text.encode("utf-8"),
+            sig_obj,
+            trusted_pubkeys=trusted_pubkeys,
+            extra_trusted_pubkeys=extra_trusted_pubkeys,
+            revoked_key_ids=revoked_key_ids,
+        )
+    except Exception:
+        return None
+    fetched_ts = _parse_iso_ts(fetched_at) or 0.0
+    age_seconds = max(0.0, datetime.now(timezone.utc).timestamp() - fetched_ts)
+    return {
+        "verified": verified,
+        "fetched_at": fetched_at,
+        "source_url": source_url,
+        "age_seconds": age_seconds,
+        "stale": age_seconds > REGISTRY_STALE_SECONDS,
+    }
+
+
+def _assert_safe_download_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise PdslxError("INVALID_URL", "Download URL must use http:// or https://")
+    host = parsed.hostname
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    # Block link-local / cloud metadata endpoints while keeping RFC1918 intranet usable.
+    if ip.is_link_local:
+        raise PdslxError("INVALID_URL", f"Blocked link-local metadata address: {host}")
+
+
+async def _stream_get_capped(url: str, *, max_bytes: int, timeout_seconds: float) -> bytes:
+    _assert_safe_download_url(url)
     total = 0
     chunks: list[bytes] = []
-    async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout_seconds, follow_redirects=True, max_redirects=5, trust_env=False
+    ) as client:
         async with client.stream("GET", url) as resp:
             if resp.status_code != 200:
                 raise PdslxError("DOWNLOAD_FAILED", f"HTTP {resp.status_code} from {url}")
             cl = resp.headers.get("content-length")
-            if cl and cl.isdigit() and int(cl) > MAX_ARCHIVE_BYTES:
-                raise PdslxError("ARCHIVE_TOO_LARGE", f"Remote package exceeds {MAX_ARCHIVE_BYTES} bytes")
+            if cl and cl.isdigit() and int(cl) > max_bytes:
+                raise PdslxError("ARCHIVE_TOO_LARGE", f"Remote response exceeds {max_bytes} bytes")
             async for chunk in resp.aiter_bytes():
                 total += len(chunk)
-                if total > MAX_ARCHIVE_BYTES:
-                    raise PdslxError("ARCHIVE_TOO_LARGE", f"Streamed package exceeds {MAX_ARCHIVE_BYTES} bytes")
+                if total > max_bytes:
+                    raise PdslxError("ARCHIVE_TOO_LARGE", f"Streamed response exceeds {max_bytes} bytes")
                 chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def fetch_registry_with_fallback(
+    *,
+    force_refresh: bool = False,
+    timeout_seconds: float = 10.0,
+) -> RegistryFetchResult:
+    cached = load_cached_registry()
+    if (
+        not force_refresh
+        and cached is not None
+        and cached["age_seconds"] < REGISTRY_CACHE_TTL_SECONDS
+    ):
+        return RegistryFetchResult(
+            registry=cached["verified"].registry,
+            source_url=cached["source_url"],
+            fetched_at=cached["fetched_at"],
+            from_cache=True,
+            stale=cached["stale"],
+            verification_failed=False,
+            error_code=None,
+            error_message=None,
+        )
+
+    urls = configured_registry_urls()
+    if not urls:
+        if cached is not None:
+            return RegistryFetchResult(
+                registry=cached["verified"].registry,
+                source_url=cached["source_url"],
+                fetched_at=cached["fetched_at"],
+                from_cache=True,
+                stale=cached["stale"],
+                verification_failed=False,
+                error_code="REGISTRY_DISABLED",
+                error_message="已关闭外网扩展目录拉取，当前显示本地缓存",
+            )
+        return RegistryFetchResult(
+            registry=None,
+            source_url=None,
+            fetched_at=None,
+            from_cache=False,
+            stale=False,
+            verification_failed=False,
+            error_code="REGISTRY_DISABLED",
+            error_message="已关闭外网扩展目录拉取，可使用离线上传或手动 URL 安装",
+        )
+
+    min_ts = (
+        _parse_iso_ts(cached["verified"].registry.get("generatedAt"))
+        if cached is not None
+        else None
+    )
+    errors: list[str] = []
+    verification_failed = False
+    last_verify_code: str | None = None
+
+    for reg_url in urls:
+        sig_url = derive_signature_url(reg_url)
+        try:
+            reg_bytes = await _stream_get_capped(
+                reg_url, max_bytes=MAX_REGISTRY_BYTES, timeout_seconds=timeout_seconds
+            )
+            sig_bytes = await _stream_get_capped(
+                sig_url, max_bytes=MAX_SIG_BYTES, timeout_seconds=timeout_seconds
+            )
+        except Exception as exc:
+            errors.append(f"{reg_url}: {exc}")
+            continue
+
+        try:
+            sig_obj = json.loads(sig_bytes.decode("utf-8"))
+            verified = verify_signed_registry_bytes(reg_bytes, sig_obj)
+        except PdslxError as exc:
+            verification_failed = True
+            last_verify_code = exc.code
+            errors.append(f"{reg_url}: {exc.code} ({exc.message})")
+            continue
+        except Exception as exc:
+            verification_failed = True
+            last_verify_code = "INVALID_SIGNATURE"
+            errors.append(f"{reg_url}: INVALID_SIGNATURE ({exc})")
+            continue
+
+        next_ts = _parse_iso_ts(verified.registry.get("generatedAt"))
+        if min_ts is not None and (next_ts is None or next_ts < min_ts):
+            verification_failed = True
+            last_verify_code = "REGISTRY_ROLLBACK_REJECTED"
+            errors.append(
+                f"{reg_url}: REGISTRY_ROLLBACK_REJECTED ({verified.registry.get('generatedAt')})"
+            )
+            continue
+
+        save_cached_registry(reg_bytes, sig_obj, reg_url)
+        return RegistryFetchResult(
+            registry=verified.registry,
+            source_url=reg_url,
+            fetched_at=datetime.now(timezone.utc).isoformat(),
+            from_cache=False,
+            stale=False,
+            verification_failed=False,
+            error_code=None,
+            error_message=None,
+        )
+
+    err_code = last_verify_code if verification_failed else "REGISTRY_OFFLINE"
+    err_msg = (
+        f"远端扩展目录签名校验失败（{'；'.join(errors)}）"
+        if verification_failed
+        else f"无法连接扩展目录源（{'；'.join(errors)}）"
+    )
+    if cached is not None:
+        return RegistryFetchResult(
+            registry=cached["verified"].registry,
+            source_url=cached["source_url"],
+            fetched_at=cached["fetched_at"],
+            from_cache=True,
+            stale=cached["stale"],
+            verification_failed=verification_failed,
+            error_code=err_code,
+            error_message=err_msg,
+        )
+    return RegistryFetchResult(
+        registry=None,
+        source_url=None,
+        fetched_at=None,
+        from_cache=False,
+        stale=False,
+        verification_failed=verification_failed,
+        error_code=err_code,
+        error_message=err_msg,
+    )
+
+
+async def download_package_bytes(url: str, *, timeout_seconds: float = 30.0) -> bytes:
+    return await _stream_get_capped(url, max_bytes=MAX_ARCHIVE_BYTES, timeout_seconds=timeout_seconds)
+
+
+async def download_package_with_fallback(
+    urls: list[str],
+    *,
+    expected_sha256: str | None = None,
+    timeout_seconds: float = 15.0,
+) -> tuple[bytes, str]:
+    ordered = prioritize_package_urls(urls)
+    if not ordered:
+        raise PdslxError("NO_SOURCE_URL", "扩展条目未配置下载地址")
+    errors: list[str] = []
+    for url in ordered:
+        try:
+            data = await download_package_bytes(url, timeout_seconds=timeout_seconds)
+        except Exception as exc:
+            errors.append(f"{url}: {exc}")
+            continue
+        if expected_sha256:
+            got = hashlib.sha256(data).hexdigest()
+            if got != expected_sha256.lower():
+                raise PdslxError(
+                    "HASH_MISMATCH",
+                    f"扩展包 SHA-256 与签名目录不一致（expected {expected_sha256.lower()}, got {got}）",
+                )
+        return (data, url)
+    raise PdslxError("ALL_SOURCES_FAILED", f"所有扩展源下载失败（{'；'.join(errors)}）")

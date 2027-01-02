@@ -81,7 +81,7 @@ export async function listHostExtensions(): Promise<AvailableDslExtensionItem[]>
   }
   const token = getToken();
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch('/api/dsl-extensions/available', { headers });
+  const res = await fetch('/api/dsl-extensions/available', { headers, cache: 'no-store' });
   if (!res.ok) return [];
   const data = (await res.json()) as { items?: AvailableDslExtensionItem[] };
   return Array.isArray(data?.items) ? data.items : [];
@@ -115,14 +115,24 @@ export async function recordHostExtensionConsent(
   }
 }
 
-export async function fetchHostExtensionArchive(extId: string): Promise<Uint8Array> {
+export async function fetchHostExtensionArchive(
+  extId: string,
+  version?: string,
+  packageSha256?: string,
+): Promise<Uint8Array> {
   if (isDesktopExtHost()) {
     const payload = await window.perioApi!.dslExtReadPackage!(extId);
     return base64ToBytes(payload.base64);
   }
   const token = getToken();
-  const res = await fetch(`/api/dsl-extensions/${encodeURIComponent(extId)}/package`, {
+  // Versioned URL: unchanged version+sha hits browser cache (immutable),
+  // an upgrade changes the URL so a stale package can never be served.
+  const qs = version && packageSha256
+    ? `?v=${encodeURIComponent(version)}&sha=${encodeURIComponent(packageSha256)}`
+    : '';
+  const res = await fetch(`/api/dsl-extensions/${encodeURIComponent(extId)}/package${qs}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
+    ...(qs ? {} : { cache: 'no-store' as const }),
   });
   if (!res.ok) {
     throw new Error(`下载扩展包失败（HTTP ${res.status}）`);
@@ -137,8 +147,10 @@ export async function fetchHostExtensionArchive(extId: string): Promise<Uint8Arr
 export async function loadVerifiedHostExtension(
   extId: string,
   trustOptions: TrustOptions = {},
+  version?: string,
+  packageSha256?: string,
 ): Promise<DslExtension> {
-  const bytes = await fetchHostExtensionArchive(extId);
+  const bytes = await fetchHostExtensionArchive(extId, version, packageSha256);
   const { extension } = verifyAndLoadPdslx(bytes, trustOptions);
   return extension;
 }

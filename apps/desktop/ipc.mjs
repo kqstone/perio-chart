@@ -123,7 +123,9 @@ export function createIpcHandlers(
       notifyWrite(store.patientsUpdate(id, payload))
     ),
     'perio:patientsDelete': guarded((_e, id) => notifyWrite(store.patientsDelete(id))),
-    'perio:patientsBatchExport': guarded((_e, ids) => store.patientsBatchExport(ids)),
+    'perio:patientsBatchExport': guarded((_e, ids, auditMeta) =>
+      store.patientsBatchExport(ids, auditMeta)
+    ),
     'perio:patientsBatchImport': guarded((_e, payload) =>
       notifyWrite(store.patientsBatchImport(payload))
     ),
@@ -242,6 +244,12 @@ export function createIpcHandlers(
   if (dslExtManager) {
     const owner = () => String(store.auth.requireAuth().id);
     handlers['perio:dslExtList'] = guarded(() => dslExtManager.listForOwner(owner()));
+    handlers['perio:dslExtFetchRegistry'] = guarded((_e, options) =>
+      dslExtManager.fetchRegistry(owner(), options || {})
+    );
+    handlers['perio:dslExtInstallFromRegistry'] = guarded((_e, extId, options) =>
+      dslExtManager.installFromRegistry(owner(), extId, options || {})
+    );
     handlers['perio:dslExtImportFile'] = guarded((_e, filePath) =>
       dslExtManager.importFromFile(owner(), filePath)
     );
@@ -258,10 +266,10 @@ export function createIpcHandlers(
       dslExtManager.disableForOwner(owner(), extId)
     );
     handlers['perio:dslExtRollback'] = guarded((_e, extId) =>
-      dslExtManager.rollback(extId)
+      dslExtManager.rollback(extId, owner())
     );
     handlers['perio:dslExtUninstall'] = guarded((_e, extId) =>
-      dslExtManager.uninstall(extId)
+      dslExtManager.uninstall(extId, owner())
     );
     handlers['perio:dslExtReadPackage'] = guarded((_e, extId) =>
       dslExtManager.readPackageBase64(owner(), extId)

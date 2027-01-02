@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "revokedExtensions": [],
+  "notes": {
+    "perio-dsl-random@1.1.0": {
+      "zh": "新增 PD/GM/MOB/KTW 随机变化量（正负可调、边界截断、null 不参与）、GM→KTW/KMW 默认联动（可调概率/幅度/开关）及 BOP%/PI% 目标阳性率采样（默认仅已查位点）。",
+      "en": "Added signed PD/GM/MOB/KTW deltas (boundary-clamped, null untouched), default GM->KTW/KMW linkage (adjustable probability/amplitude/toggle), and target-rate BOP%/PI% sampling (examined sites only by default)."
+    },
+    "perio-dsl-rules@1.0.0": {
+      "zh": "首次发布：零能力 WASM 声明式联动规则扩展，支持 PD→BOP、PI→BOP（4 位点映射）、CAL→MOB、CAL→FURC（多根磨牙保护）及多规则顺序覆盖。",
+      "en": "Initial release: zero-capability WASM declarative rules extension supporting PD->BOP, PI->BOP (4-site mapping), CAL->MOB, CAL->FURC (multi-rooted molar guard), and sequential rule override."
+    },
+    "perio-dsl-random@1.1.1": {
+      "zh": "新增速查短版（cheatSheet），宿主 DSL 速查卡展示已开启扩展语法。",
+      "en": "Added short cheatSheet shown in host DSL cheat card for enabled extensions."
+    },
+    "perio-dsl-rules@1.0.1": {
+      "zh": "新增速查短版（cheatSheet），宿主 DSL 速查卡展示已开启扩展语法。",
+      "en": "Added short cheatSheet shown in host DSL cheat card for enabled extensions."
+    }
+  }
+}

@@ -65,7 +65,7 @@ const BASE_TABS: SettingsTabItem[] = [
 const EXTENSIONS_TAB: SettingsTabItem = {
   key: 'extensions',
   label: 'DSL 扩展',
-  desc: '离线导入与管理 .pdslx 扩展包',
+  desc: '在线获取、离线导入与管理 .pdslx 扩展包',
   icon: <AppstoreAddOutlined />,
   color: '#d97706',
 };

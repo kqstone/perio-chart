@@ -105,7 +105,7 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 ### 范围与注意
 
 - 覆盖范围：检查表录入标签与牙位图行标签、指标悬停全称、牙齿类型选择面板、触摸键盘、工作台的保存/图片识别文案、识别对照。纸质表模板管理（`PerioTemplatesPage` / `PerioTemplateEditor`）暂未接入，仍为中文。
-- 指标标签与 hover 全称已纳入 `PerioMessages`（共 19 个键）：`pdLabel` / `pdTitle`、`gmLabel` / `gmTitle`、`bopLabel` / `bopTitle`、`piLabel` / `piTitle`、`mobLabel` / `mobTitle`、`furcLabel` / `furcTitle`、`calLabel` / `calTitle`、`ktwLabel` / `ktwTitle` / `kmwTitle`、`supLabel` / `supTitle`。缩写默认中英一致（`PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` / `KTW` / `SUP`；种植体 KTW 录入标签固定显示 `KMW`），可通过 `messages` 覆盖（如 `{ gmLabel: 'REC' }`）。中文 hover 默认显示「中文全称（英文全称）」，英文 hover 显示英文全称：
+- 指标标签与 hover 全称已纳入 `PerioMessages`（共 19 个键）：`pdLabel` / `pdTitle`、`gmLabel` / `gmTitle`、`bopLabel` / `bopTitle`、`piLabel` / `piTitle`、`mobLabel` / `mobTitle`、`furcLabel` / `furcTitle`、`calLabel` / `calTitle`、`ktwLabel` / `ktwTitle` / `kmwTitle`、`supLabel` / `supTitle`。缩写默认中英一致（`PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` / `KTW` / `SUP`；种植体 KTW 录入标签固定显示 `KMW`），可通过 `messages` 覆盖（如 `{ pdLabel: 'Pocket' }`）。中文 hover 默认显示「中文全称（英文全称）」，英文 hover 显示英文全称：
   - `pdTitle`：探诊深度（Probing Depth） / Probing Depth
   - `gmTitle`：龈缘位置（Gingival Margin） / Gingival Margin
   - `bopTitle`：探诊出血（Bleeding on Probing） / Bleeding on Probing
@@ -128,8 +128,9 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
   - `MOB` 为 `0..3`、`FURC` 为 `0..4`（支持 IV 度）、`KTW` 为 `0..15`。
   - 根入口新增导出常量：`PD_MIN`、`PD_MAX`、`GM_MIN`、`GM_MAX`、`MOB_MIN`、`MOB_MAX`、`FURC_MIN`、`FURC_MAX`。
   - `ToothColumn` 快捷键/输入、触摸键盘 `touchDigitValue` 与二维码编码 `encodeChartQrPayload` 均统一按 `PD 0–19`、`GM -19–19` 限幅。
+- **`.perio` 档案包子路径导出 `@kqstone/perio-chart/package`**：纯文本分块封包编解码（临床正文 PerioDSL 明文、5 个隐私键可选口令加密 PBKDF2+AES-256-GCM、SHA-256 校验和、合并视图只存引用），与 `@meta cigs=/hba1c=` 快照键配套。
 - **PerioDSL 2.0 子路径导出 `@kqstone/perio-chart/dsl`**：
-  - 核心引擎（临床确定性内核）：提供手写有限状态词法器、递归下降解析器（`strict`/`lenient` 双模式）、确定性执行器、Flat / Compact Canonical 往返幂等序列化器与结构化诊断（含行列定位、`expected`/`actual`/`fixSuggestion`）。支持 `@perio 2`、`@meta`（仅非隐私表元信息，含 PII 键直接阻断）、`@scope`（`SCOPE_CONFLICT`）、`@mode`（`MODE_CONFLICT`）、`skip`、`default`、`preset normal`（默认 `pd=212`、`gm=-2,-1,-2`，不含 `ktw`）、牙位主体句、例外清单（不自动补阴性）与覆盖全部 8 项指标的 `seq`（`@m2d`/`@d2m`/`@flow`；降序牙段省略方向 `strict` 报错、`lenient` 告警）。**已彻底移除旧别名 `REC`/`PLQ`/`PCR`/`PLAQUE`/`TM`/`FI`/`KMW`**（`strict` 与 `lenient` 均报 `LEGACY_ALIAS_REJECTED`），**不含任何 `eval`/`new Function`/具体扩展代码**；输入硬上限 64KB / 1000 行 / 2000 语句 / 5000 补丁。
+  - 核心引擎（临床确定性内核）：提供手写有限状态词法器、递归下降解析器（`strict`/`lenient` 双模式）、确定性执行器、Flat / Compact Canonical 往返幂等序列化器与结构化诊断（含行列定位、`expected`/`actual`/`fixSuggestion`）。支持 `@perio 2`、`@meta`（仅非隐私表元信息，含 PII 键直接阻断）、`@scope`（`SCOPE_CONFLICT`）、`@mode`（`MODE_CONFLICT`）、`skip`、`default`、`preset normal`（默认 `pd=212`、`gm=-2,-1,-2`，不含 `ktw`）、牙位主体句、例外清单（不自动补阴性）与覆盖全部 8 项指标的 `seq`（`@m2d`/`@d2m`/`@flow`；降序牙段省略方向 `strict` 报错、`lenient` 告警）。**已彻底移除旧字段别名**（`strict` 与 `lenient` 均报 `LEGACY_ALIAS_REJECTED`），**不含任何 `eval`/`new Function`/具体扩展代码**；输入硬上限 64KB / 1000 行 / 2000 语句 / 5000 补丁。
   - 统一扩展接口 v1：核心仅预留 `DslExtension`、`DslExtensionManifest`、`DSL_EXTENSION_API_VERSION`、`KNOWN_DSL_EXTENSION_CAPABILITIES` 与 `@ext.<id>` 通用命名空间钩子，支持覆盖全部 8 项指标的值/相对增减/默认钩子、自定义命名空间语句、只读质控诊断与宿主 A/B 自动补全；所有扩展返回值均经核心强制二次边界校验（禁止 clamp），多扩展冲突报 `EXTENSION_CONFLICT`，序列化器永远输出 100% 标准核心 DSL。可选扩展以签名的 `.pdslx` 特殊包经应用内验签后按次通过 `options.extensions` 挂载。
 - **BOP / SUP / PI 未检查态与 `null` 统一**：
   - 所有未录入 / 未检查状态统一使用 `null`（输入侧仍保留 `?` 兼容老数据，运行态由 `buildChartData` / `normalize*` 统一归一为 `null`，不再 `delete` 属性）。
@@ -157,6 +158,8 @@ getToothTypeLabel('crown', 'en'); // 'Crown'，不依赖 React 上下文
 - 二维码编解码：`encodeChartQrPayload`、`decodeChartQrPayload`、`summarizeChart`。
 - 撤销/重做：`useChartHistory`（快照栈，上限 50 步；同位点连续修改按 `coalesceKey` 合并，扫码/语音批量改用 `transaction: true` 算一步；宿主把 data 与自有输入一起打包成快照，`undo()`/`redo()` 返回快照由宿主应用）。`PerioChartWorkspace` 可选 prop `syncChartData` 供宿主在撤销/导入后同步数据不重挂载。
 - 多语言：`PerioI18nProvider`、`usePerioI18n`、`PERIO_MESSAGES`、`resolvePerioMessages`、`getToothTypeLabel` 及 `PerioLocale` / `PerioMessages` 类型（见上文「多语言」）。
+- 录入顺序与游标：`EntryOrderProvider`、`useEntryOrder`、`ENTRY_ORDER_PRESETS`、`buildEntrySequence`、`DEFAULT_ENTRY_ORDER` 等。
+- 牙位图与严重度：`ToothSvg`、`buildQuadrantDepthLines`、`getPdSeverity`、`pdSeverityCellStyle` 等。
 - 模板布局工具：`normalizeLayout`、`mapLayout`、`pinColumn`、`setRowHeight` 等。
 
 完整清单以仓库的 `packages/perio-chart/src/index.ts` 为准。PRA、统计趋势、患者管理在仓库的 `apps/web` 里，不在这个包内。
@@ -272,7 +275,7 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 ### Scope and notes
 
 - Covered: chart entry and tooth-chart row labels, index hover tooltips, the tooth-type picker, the touch keypad, workspace save/image-recognition copy, and recognition comparison. Paper-chart template management (`PerioTemplatesPage` / `PerioTemplateEditor`) is not localized yet and stays Chinese.
-- Index labels and hover titles are configurable via 19 keys in `PerioMessages`: `pdLabel` / `pdTitle`, `gmLabel` / `gmTitle`, `bopLabel` / `bopTitle`, `piLabel` / `piTitle`, `mobLabel` / `mobTitle`, `furcLabel` / `furcTitle`, `calLabel` / `calTitle`, `ktwLabel` / `ktwTitle` / `kmwTitle`, and `supLabel` / `supTitle`. Abbreviations default to `PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` / `KTW` / `SUP` in both locales (the KTW entry label for implants is fixed as `KMW`) and can be overridden via `messages` (e.g. `{ gmLabel: 'REC' }`). Chinese hover titles default to `中文全称（English Full Name）`, and English hover titles show the English full name:
+- Index labels and hover titles are configurable via 19 keys in `PerioMessages`: `pdLabel` / `pdTitle`, `gmLabel` / `gmTitle`, `bopLabel` / `bopTitle`, `piLabel` / `piTitle`, `mobLabel` / `mobTitle`, `furcLabel` / `furcTitle`, `calLabel` / `calTitle`, `ktwLabel` / `ktwTitle` / `kmwTitle`, and `supLabel` / `supTitle`. Abbreviations default to `PD` / `GM` / `BOP` / `PI` / `MOB` / `FURC` / `CAL` / `KTW` / `SUP` in both locales (the KTW entry label for implants is fixed as `KMW`) and can be overridden via `messages` (e.g. `{ pdLabel: 'Pocket' }`). Chinese hover titles default to `中文全称（English Full Name）`, and English hover titles show the English full name:
   - `pdTitle`: 探诊深度（Probing Depth） / Probing Depth
   - `gmTitle`: 龈缘位置（Gingival Margin） / Gingival Margin
   - `bopTitle`: 探诊出血（Bleeding on Probing） / Bleeding on Probing
@@ -296,7 +299,7 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
   - Root entry exports `PD_MIN`, `PD_MAX`, `GM_MIN`, `GM_MAX`, `MOB_MIN`, `MOB_MAX`, `FURC_MIN`, `FURC_MAX`.
   - `ToothColumn` entry/shortcuts, `touchDigitValue`, and `encodeChartQrPayload` all clamp to `PD 0–19` and `GM -19–19`.
 - **PerioDSL 2.0 subpath export `@kqstone/perio-chart/dsl`**:
-  - Core engine (clinical deterministic core): hand-written finite-state lexer, recursive-descent parser (`strict`/`lenient` modes), deterministic executor, lossless Flat & Compact Canonical serializers, and structured diagnostics (`line`, `column`, `expected`, `actual`, `fixSuggestion`). Supports `@perio 2`, non-PII `@meta` (blocks PII keys), `@scope` (`SCOPE_CONFLICT`), `@mode` (`MODE_CONFLICT`), `skip`, `default`, `preset normal` (`pd=212`, `gm=-2,-1,-2`, excludes `ktw`), tooth statements, exception lists (no implicit negative fill), and `seq` across all 8 metrics (`@m2d`/`@d2m`/`@flow`; descending range without direction errors in `strict` and warns in `lenient`). **All legacy aliases (`REC`/`PLQ`/`PCR`/`PLAQUE`/`TM`/`FI`/`KMW`) are rejected in both modes** (`LEGACY_ALIAS_REJECTED`). **Zero `eval`/`new Function`/extension-specific code**; bounded to 64KB / 1000 lines / 2000 statements / 5000 patches.
+  - Core engine (clinical deterministic core): hand-written finite-state lexer, recursive-descent parser (`strict`/`lenient` modes), deterministic executor, lossless Flat & Compact Canonical serializers, and structured diagnostics (`line`, `column`, `expected`, `actual`, `fixSuggestion`). Supports `@perio 2`, non-PII `@meta` (blocks PII keys), `@scope` (`SCOPE_CONFLICT`), `@mode` (`MODE_CONFLICT`), `skip`, `default`, `preset normal` (`pd=212`, `gm=-2,-1,-2`, excludes `ktw`), tooth statements, exception lists (no implicit negative fill), and `seq` across all 8 metrics (`@m2d`/`@d2m`/`@flow`; descending range without direction errors in `strict` and warns in `lenient`). **All legacy field aliases are rejected in both modes** (`LEGACY_ALIAS_REJECTED`). **Zero `eval`/`new Function`/extension-specific code**; bounded to 64KB / 1000 lines / 2000 statements / 5000 patches.
   - Unified Extension API v1: the core exposes only neutral extension contracts (`DslExtension`, `DslExtensionManifest`, `DSL_EXTENSION_API_VERSION`, `KNOWN_DSL_EXTENSION_CAPABILITIES`) and `@ext.<id>` namespaced statements supporting value/delta/default hooks across all 8 metrics, custom statements, read-only post-validation diagnostics, and autofill providers. Extension return values are strictly re-validated by core bounds (no clamping), multi-extension claims fail with `EXTENSION_CONFLICT`, and serializers always emit standard core DSL. Signed `.pdslx` packages are verified by the host and attached per call via `options.extensions`.
 - **Unexamined state for BOP / SUP / PI and `null` unification**:
   - Runtime, default, storage, sync, and export representations now use explicit `null` for unrecorded/unexamined states (optional `?` remains for legacy inputs; `buildChartData` / `normalize*` normalize `undefined` to `null` instead of deleting keys).
@@ -324,6 +327,8 @@ Tooth-type labels: 天然牙 / Natural, 种植体 / Implant, 冠修复 / Crown, 
 - QR codec: `encodeChartQrPayload`, `decodeChartQrPayload`, `summarizeChart`.
 - Undo/redo: `useChartHistory` (snapshot stack, 50 steps; same-site edits merge by `coalesceKey`, batch changes such as QR/voice import use `transaction: true` as one step; the host bundles chart data with its own inputs and applies snapshots returned by `undo()`/`redo()`). The optional `syncChartData` prop on `PerioChartWorkspace` lets the host push data back after undo/import without remounting.
 - i18n: `PerioI18nProvider`, `usePerioI18n`, `PERIO_MESSAGES`, `resolvePerioMessages`, `getToothTypeLabel`, and the `PerioLocale` / `PerioMessages` types (see "Internationalization" above).
+- Entry order & cursor: `EntryOrderProvider`, `useEntryOrder`, `ENTRY_ORDER_PRESETS`, `buildEntrySequence`, `DEFAULT_ENTRY_ORDER`, etc.
+- Tooth SVG & severity helpers: `ToothSvg`, `buildQuadrantDepthLines`, `getPdSeverity`, `pdSeverityCellStyle`, etc.
 - Template layout helpers: `normalizeLayout`, `mapLayout`, `pinColumn`, `setRowHeight`, etc.
 
 See `packages/perio-chart/src/index.ts` in the repo for the full list. PRA, trend charts and patient management live in the repo's `apps/web`, not in this package.

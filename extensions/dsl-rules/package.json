@@ -1,0 +1,13 @@
+{
+  "name": "@kqstone/dsl-ext-rules",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "asc assembly/index.ts --target release --use abort=assembly/index/abortTrap --runtime stub --initialMemory 4 --maximumMemory 16 --noAssert --optimizeLevel 3 --shrinkLevel 2 -o build/module.wasm",
+    "pack": "node scripts/build-pdslx.mjs"
+  },
+  "devDependencies": {
+    "assemblyscript": "^0.28.21"
+  }
+}

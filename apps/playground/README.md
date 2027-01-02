@@ -6,11 +6,13 @@ npm 包 [packages/perio-chart](../../packages/perio-chart/README.md)
 不连后端、不存真实数据。项目总览见仓库根
 [README.md](../../README.md)。
 
-## 1.0 要点
+## 现行要点（2.0）
 
-- 可验证可选指标 KTW/SUP 的录入与显现（默认六项、有数据
-  自动显现、`DEFAULT_PERIO_ITEMS` / `autoRevealDataItems`）、
-  二维码 v3 编解码（兼容 v1/v2）、中英双语 `locale` /
+- 可验证八项指标（PD 0–19、GM -19–19、BOP、PI、MOB 0–3、FURC 0–4、
+  KTW 0–15、SUP）的录入、游标与显现（默认六项、有数据自动显现、
+  `DEFAULT_PERIO_ITEMS` / `autoRevealDataItems`、空不等于 0 与未检查态
+  语义）、`@kqstone/perio-chart/dsl`（PerioDSL 2.0 核心引擎与扩展接口）、
+  二维码 `PC1:` v4 编解码（兼容 v1–v4）、中英双语 `locale` /
   `messages` 覆盖等包级行为。
 - 模板管理组件（`PerioTemplatesPage` / `PerioTemplateEditor`）
   在此用模拟布局调试坐标微调。

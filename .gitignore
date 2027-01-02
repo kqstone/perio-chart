@@ -19,3 +19,6 @@ __pycache__/
 # Built DSL extension archives (produced locally/by CI release workflow)
 extensions/*/build/
 *.pdslx
+
+# Website raw video source clips (Flow originals kept outside git)
+apps/website/assets-src/

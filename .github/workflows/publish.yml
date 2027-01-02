@@ -43,6 +43,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run lint
+      - name: Build DSL extension runtime (registry CLI test needs dist)
+        run: pnpm --filter @kqstone/dsl-ext-runtime run build
       - run: pnpm test
       - run: pnpm run build
       - run: npm pack --dry-run

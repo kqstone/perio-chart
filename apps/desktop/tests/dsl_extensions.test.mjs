@@ -8,7 +8,14 @@ import { deflateRawSync } from 'node:zlib';
 
 import { openStore } from '../db/sqlite.mjs';
 import * as dslExtensions from '../dslExtensions.mjs';
-import { createDesktopDslExtensionManager, verifyPdslxBuffer } from '../dslExtensions.mjs';
+import {
+  DEFAULT_REGISTRY_SOURCES,
+  createDesktopDslExtensionManager,
+  fetchBufferWithFallback,
+  prioritizePackageUrls,
+  requiresReconsentOnUpgrade,
+  verifyPdslxBuffer,
+} from '../dslExtensions.mjs';
 import { createIpcHandlers } from '../ipc.mjs';
 
 // Minimal ZIP writer using node:zlib (matches ZIP central directory format).
@@ -75,7 +82,19 @@ function crc32(buf) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function buildSignedPackage(privKey, keyId, { id = 'desk-ext-demo', version = '1.0.0', tamper = false, extraSigFields = {} } = {}) {
+function buildSignedPackage(
+  privKey,
+  keyId,
+  {
+    id = 'desk-ext-demo',
+    version = '1.0.0',
+    tamper = false,
+    extraSigFields = {},
+    consentVersion = 1,
+    riskLevel = 'high',
+    clinicalDataImpact = 'synthetic',
+  } = {}
+) {
   const rules = Buffer.from(JSON.stringify({ schemaVersion: 1 }));
   const license = Buffer.from('MIT');
   const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -91,9 +110,9 @@ function buildSignedPackage(privKey, keyId, { id = 'desk-ext-demo', version = '1
     license: 'MIT',
     runtime: 'declarative-v1',
     capabilities: ['value_expr'],
-    riskLevel: 'high',
-    clinicalDataImpact: 'synthetic',
-    consentVersion: 1,
+    riskLevel,
+    clinicalDataImpact,
+    consentVersion,
     riskSummary: { zh: '非临床', en: 'Non-clinical' },
     files: {
       'payload/rules.json': sha(rules),
@@ -301,4 +320,202 @@ test('Desktop DSL extensions: Plan B single-key, rotation, revocation, custom ke
     () => verifyPdslxBuffer(pkgExtraField, { trustedPubkeys }),
     (err) => err.code === 'INVALID_SIGNATURE' && /unexpectedField/.test(err.message)
   );
+});
+
+test('Desktop DSL extensions: registry catalog, NAS-first fallback, cache, streaming cap, downgrade guard, 6B escalation, and revocation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'perio-desk-reg-'));
+  try {
+    const store = openStore({ dataDir: dir, loginDelayMs: 0 });
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const pubB64 = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64');
+    const sha = (b) => createHash('sha256').update(b).digest('hex');
+
+    assert.equal(DEFAULT_REGISTRY_SOURCES[0].name, '国内镜像');
+    assert.equal(DEFAULT_REGISTRY_SOURCES[1].name, 'GitHub');
+    assert.deepEqual(
+      prioritizePackageUrls(['https://github.com/a/b.pdslx', 'https://periochart.gingiva.top:18443/api/downloads/b.pdslx']),
+      ['https://periochart.gingiva.top:18443/api/downloads/b.pdslx', 'https://github.com/a/b.pdslx']
+    );
+    assert.equal(
+      requiresReconsentOnUpgrade({ consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' }, { consentVersion: 2, riskLevel: 'low', clinicalDataImpact: 'none' }),
+      true
+    );
+
+    const v10 = buildSignedPackage(privateKey, 'desk-k1', { id: 'desk-cat', version: '1.0.0', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' });
+    const v11 = buildSignedPackage(privateKey, 'desk-k1', { id: 'desk-cat', version: '1.1.0', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' });
+    const v12 = buildSignedPackage(privateKey, 'desk-k1', { id: 'desk-cat', version: '1.2.0', consentVersion: 2, riskLevel: 'high', clinicalDataImpact: 'synthetic' });
+
+    const remoteFiles = new Map();
+    let nasDown = false;
+    let offline = false;
+    let fetchCalls = 0;
+
+    const mockFetch = async (url) => {
+      fetchCalls += 1;
+      const u = String(url);
+      if (offline) throw new Error('ECONNREFUSED');
+      if (nasDown && u.includes('periochart.gingiva.top')) return new Response('down', { status: 502 });
+      const data = remoteFiles.get(u);
+      if (!data) return new Response('not found', { status: 404 });
+      return new Response(data, { status: 200 });
+    };
+
+    const setRemote = (ver, pkgBuf, { generatedAt, consentVersion, riskLevel, clinicalDataImpact, shaOverride, tamper = false, revoked } = {}) => {
+      const regObj = {
+        schemaVersion: 1,
+        generatedAt,
+        extensions: [
+          {
+            id: 'desk-cat',
+            version: ver,
+            extApiVersion: 1,
+            coreVersionRange: '>=2.0.0 <3.0.0',
+            name: { zh: '目录扩展', en: 'Catalog Ext' },
+            description: { zh: '测试', en: 'Test' },
+            riskLevel,
+            clinicalDataImpact,
+            consentVersion,
+            sizeBytes: pkgBuf.length,
+            sha256: shaOverride || sha(pkgBuf),
+            urls: [
+              'https://github.com/kqstone/perio-chart/releases/download/tag/desk-cat.pdslx',
+              'https://periochart.gingiva.top:18443/api/downloads/desk-cat.pdslx',
+            ],
+          },
+        ],
+        ...(revoked ? { revokedExtensions: revoked } : {}),
+      };
+      const regBytes = Buffer.from(JSON.stringify(regObj));
+      const sigBytes = Buffer.from(JSON.stringify({
+        keyId: 'desk-k1',
+        algorithm: 'Ed25519',
+        signatureBase64: sign(null, regBytes, privateKey).toString('base64'),
+        signedAt: generatedAt,
+      }));
+      const outReg = tamper ? Buffer.concat([regBytes, Buffer.from(' ')]) : regBytes;
+      remoteFiles.set(DEFAULT_REGISTRY_SOURCES[0].registryUrl, outReg);
+      remoteFiles.set(DEFAULT_REGISTRY_SOURCES[0].signatureUrl, sigBytes);
+      remoteFiles.set(DEFAULT_REGISTRY_SOURCES[1].registryUrl, outReg);
+      remoteFiles.set(DEFAULT_REGISTRY_SOURCES[1].signatureUrl, sigBytes);
+      remoteFiles.set('https://periochart.gingiva.top:18443/api/downloads/desk-cat.pdslx', pkgBuf);
+      remoteFiles.set('https://github.com/kqstone/perio-chart/releases/download/tag/desk-cat.pdslx', pkgBuf);
+    };
+
+    const mgr = createDesktopDslExtensionManager(store, {
+      trustOptions: { trustedPubkeys: { 'desk-k1': pubB64 } },
+      fetchImpl: mockFetch,
+    });
+    const docA = store.authCreateUser('catDocA', 'PassA123!');
+    store.authLogout();
+    const docB = store.authCreateUser('catDocB', 'PassB123!');
+    store.authLogout();
+    store.authLogin(docA.user.id, 'PassA123!');
+
+    // Streaming overflow cap (> maxBytes) aborts immediately
+    await assert.rejects(
+      () => fetchBufferWithFallback(['https://example.com/big.pdslx'], {
+        maxBytes: 1024,
+        fetchImpl: async () => new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(600));
+            controller.enqueue(new Uint8Array(600));
+            controller.close();
+          },
+        }), { status: 200 }),
+      }),
+      /ARCHIVE_TOO_LARGE/
+    );
+
+    // 1. NAS down -> GitHub fallback; 5-min cache hit
+    setRemote('1.0.0', v10, { generatedAt: '2026-12-31T01:00:00Z', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' });
+    nasDown = true;
+    const cat1 = await mgr.fetchRegistry(docA.user.id);
+    assert.equal(cat1.source_name, 'GitHub');
+    assert.equal(cat1.from_cache, false);
+    assert.equal(cat1.items[0].status, 'not_installed');
+
+    const beforeCalls = fetchCalls;
+    const catCached = await mgr.fetchRegistry(docA.user.id);
+    assert.equal(catCached.from_cache, true);
+    assert.equal(fetchCalls, beforeCalls);
+    nasDown = false;
+
+    // 2. Offline falls back to valid cache
+    offline = true;
+    const catOff = await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    assert.equal(catOff.from_cache, true);
+    assert.equal(catOff.verification_failed, false);
+    assert.equal(catOff.error_code, 'REGISTRY_OFFLINE');
+    offline = false;
+
+    // 3. Tampered signature -> verification_failed=true, falls back to valid cache
+    setRemote('1.0.0', v10, { generatedAt: '2026-12-31T02:00:00Z', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none', tamper: true });
+    const catTamper = await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    assert.equal(catTamper.verification_failed, true);
+    assert.equal(catTamper.from_cache, true);
+
+    // 4. Timestamp rollback rejected
+    setRemote('1.0.0', v10, { generatedAt: '2026-12-30T00:00:00Z', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' });
+    const catRb = await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    assert.equal(catRb.verification_failed, true);
+    assert.equal(catRb.error_code, 'REGISTRY_ROLLBACK_REJECTED');
+
+    // 5. SHA-256 mismatch rejected on install
+    setRemote('1.0.0', v10, { generatedAt: '2026-12-31T03:00:00Z', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none', shaOverride: '0'.repeat(64) });
+    await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    await assert.rejects(
+      () => mgr.installFromRegistry(docA.user.id, 'desk-cat'),
+      (err) => err.code === 'HASH_MISMATCH'
+    );
+
+    // 6. Install v1.0.0, enable for both docA and docB
+    setRemote('1.0.0', v10, { generatedAt: '2026-12-31T04:00:00Z', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' });
+    await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    const inst10 = await mgr.installFromRegistry(docA.user.id, 'desk-cat', { expectedVersion: '1.0.0' });
+    assert.equal(inst10.version, '1.0.0');
+    mgr.enableForOwner(docA.user.id, 'desk-cat', { consent_accepted: true, consent_text_sha256: 'a'.repeat(64) });
+    mgr.enableForOwner(docB.user.id, 'desk-cat', { consent_accepted: true, consent_text_sha256: 'b'.repeat(64) });
+
+    // 7. Regular update v1.0.0 -> v1.1.0 keeps enabled=true (6B)
+    setRemote('1.1.0', v11, { generatedAt: '2026-12-31T05:00:00Z', consentVersion: 1, riskLevel: 'low', clinicalDataImpact: 'none' });
+    await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    const up11 = await mgr.installFromRegistry(docA.user.id, 'desk-cat', { expectedVersion: '1.1.0' });
+    assert.equal(up11.enabled, true);
+    assert.equal(up11.reconsent_required, false);
+
+    // 8. Downgrade rejected
+    assert.throws(
+      () => mgr.importFromBase64(docA.user.id, v10.toString('base64')),
+      (err) => err.code === 'DOWNGRADE_REJECTED'
+    );
+
+    // 9. Escalation update v1.1.0 -> v1.2.0 disables ALL owners (6B) while preserving consents
+    setRemote('1.2.0', v12, { generatedAt: '2026-12-31T06:00:00Z', consentVersion: 2, riskLevel: 'high', clinicalDataImpact: 'synthetic' });
+    const cat12 = await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    assert.equal(cat12.items[0].reconsent_on_update, true);
+    const up12 = await mgr.installFromRegistry(docA.user.id, 'desk-cat', { expectedVersion: '1.2.0' });
+    assert.equal(up12.reconsent_required, true);
+    assert.equal(up12.enabled, false);
+    assert.equal(mgr.listForOwner(docB.user.id)[0].enabled, false);
+    assert.equal(store.dslExtDb.listConsentsForOwner(docA.user.id).length, 1);
+
+    // 10. Package-level revocation blocks enable & readPackageBase64
+    setRemote('1.2.0', v12, {
+      generatedAt: '2026-12-31T07:00:00Z',
+      consentVersion: 2,
+      riskLevel: 'high',
+      clinicalDataImpact: 'synthetic',
+      revoked: [{ id: 'desk-cat', version: '1.2.0', reason: { zh: '高危缺陷' }, revokedAt: '2026-12-31T07:00:00Z' }],
+    });
+    const catRev = await mgr.fetchRegistry(docA.user.id, { forceRefresh: true });
+    assert.equal(catRev.items[0].status, 'revoked');
+    assert.throws(
+      () => mgr.enableForOwner(docA.user.id, 'desk-cat', { consent_accepted: true, consent_text_sha256: 'c'.repeat(64) }),
+      (err) => err.code === 'EXTENSION_REVOKED'
+    );
+
+    store.db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

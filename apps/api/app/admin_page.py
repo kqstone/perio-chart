@@ -601,62 +601,146 @@ function consentModal6B(ext){
     });
   });
 }
-async function renderDslExt(){
+function fmtBytes(n){
+  if(!n||n<=0)return '-';
+  return n>=1024*1024?(n/(1024*1024)).toFixed(2)+' MB':(n/1024).toFixed(1)+' KB';
+}
+function impactLabel(v){
+  return v==='synthetic'?'模拟合成数据':(v==='derived'?'规则派生':'只读质控');
+}
+async function renderDslExt(forceRefresh){
   var el=document.getElementById('panel');
   try{
-    var r=await api('/api/admin/dsl-extensions');
+    var r=await api('/api/admin/dsl-extensions/registry?refresh='+(forceRefresh?1:0));
     var users=await api('/api/v1/admin/account/users');
     var normalUsers=users.filter(function(u){return !u.is_admin});
     var items=r.items||[];
-    var rows=items.map(function(ext){
+    var installedItems=items.filter(function(x){return !!x.installed});
+    var catalogItems=items.filter(function(x){return !x.installed});
+
+    var sourceLabel=r.source_url?(r.source_url.indexOf('github.com')>=0?'GitHub':'国内镜像'):'未连接';
+    var syncMeta='目录来源：'+esc(sourceLabel)+
+      (r.fetched_at?' · 上次同步：'+esc(r.fetched_at.slice(0,19).replace('T',' ')):'')+
+      (r.from_cache?'（本地缓存）':'')+
+      (r.stale?' · 目录已超过 7 天未更新':'');
+    var bannerHtml='';
+    if(r.verification_failed){
+      bannerHtml='<div class="card err" style="margin:10px 0;padding:10px 12px"><b>安全警告：</b>远端扩展目录签名校验失败（'+esc(r.error_code||'INVALID_SIGNATURE')+'），已拒绝加载。'+esc(r.error_message||'')+'</div>';
+    }else if(r.error_code&&r.error_code!==''){
+      bannerHtml='<div class="note" style="margin:10px 0;padding:8px 10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;color:#92400e">'+esc(r.error_message||'网络不可达，正在显示缓存目录。')+'</div>';
+    }
+
+    var instRows=installedItems.map(function(entry){
+      var ext=entry.installed;
       var m=ext.manifest||{};
       var zhName=(m.name&&m.name.zh)||ext.extension_id;
       var trust=ext.trust_level==='custom'?'<span class="tag warn">机构自定义密钥</span>':'<span class="tag">官方签名</span>';
       var riskTag=m.riskLevel==='high'?'<span class="tag red">高风险</span>':(m.riskLevel==='medium'?'<span class="tag warn">中风险</span>':'<span class="tag">低风险</span>');
-      var status=ext.enabled?'<span class="tag">已启用</span>':'<span class="tag grey">已停用</span>';
+      var impTag='<span class="tag grey">'+esc(impactLabel(m.clinicalDataImpact))+'</span>';
+      var isRevoked=entry.status==='revoked';
+      var status=isRevoked?'<span class="tag red">已吊销</span>':(ext.enabled?'<span class="tag">已启用</span>':'<span class="tag grey">已停用</span>');
       var scopeTxt=ext.scope==='all_users'?'全站用户':'白名单（'+(ext.granted_user_ids||[]).length+' 人）';
       var verWarn=(ext.admin_consented_version&&ext.admin_consented_version!==ext.version)
         ?'<div class="note" style="color:#92400e">版本已变更：'+esc(ext.admin_consented_version)+' → '+esc(ext.version)+'</div>':'';
-      return '<tr><td><b>'+esc(zhName)+'</b><div class="note">'+esc(ext.extension_id)+' · v'+esc(ext.version)+'</div>'+verWarn+'</td>'+
-        '<td>'+trust+' '+riskTag+'</td>'+
+      var updHtml='';
+      if(entry.update_status==='available'&&entry.available_version){
+        var rn=(entry.release_notes&&entry.release_notes.zh)?'：'+esc(entry.release_notes.zh):'';
+        updHtml='<div class="note" style="color:#0369a1">可更新至 v'+esc(entry.available_version)+(entry.reconsent_on_update?'（风险或同意版本升级，更新后需重新勾选同意）':'')+rn+'</div>';
+      }else if(entry.update_status==='incompatible'&&entry.available_version){
+        updHtml='<div class="note" style="color:#92400e">有新版 v'+esc(entry.available_version)+'（需先升级核心：'+esc(entry.incompatibility_reason||'')+'）</div>';
+      }
+      var revHtml=isRevoked?'<div class="note" style="color:#b91c1c">吊销原因：'+esc(entry.revocation_reason||'已吊销')+'</div>':'';
+      var hashWarn=entry.registry_hash_mismatch?'<div class="note" style="color:#92400e">本地包校验和与官方目录不一致</div>':'';
+      return '<tr><td><b>'+esc(zhName)+'</b><div class="note">'+esc(ext.extension_id)+' · v'+esc(ext.version)+'</div>'+verWarn+updHtml+revHtml+hashWarn+'</td>'+
+        '<td>'+trust+' '+riskTag+' '+impTag+'</td>'+
         '<td>'+status+'<div class="note">'+esc(scopeTxt)+'</div></td>'+
         '<td>'+
-          (ext.enabled
-            ?'<button class="small" data-eact="disable" data-id="'+esc(ext.extension_id)+'">停用</button> '
-            :'<button class="small primary" data-eact="enable" data-id="'+esc(ext.extension_id)+'">开启</button> ')+
+          (isRevoked
+            ?''
+            :(ext.enabled
+              ?'<button class="small" data-eact="disable" data-id="'+esc(ext.extension_id)+'">停用</button> '
+              :'<button class="small primary" data-eact="enable" data-id="'+esc(ext.extension_id)+'">开启</button> '))+
+          (!isRevoked&&entry.update_status==='available'
+            ?'<button class="small primary" data-eact="update" data-id="'+esc(ext.extension_id)+'" data-ver="'+esc(entry.available_version)+'">更新 v'+esc(entry.available_version)+'</button> ':'')+
           '<button class="small" data-eact="scope" data-id="'+esc(ext.extension_id)+'">授权范围</button> '+
           (ext.can_rollback?'<button class="small" data-eact="rollback" data-id="'+esc(ext.extension_id)+'">回滚 v'+esc(ext.previous_version)+'</button> ':'')+
           '<button class="small danger" data-eact="uninstall" data-id="'+esc(ext.extension_id)+'">卸载</button>'+
         '</td></tr>';
     }).join('');
+
+    var catRows=catalogItems.map(function(entry){
+      var rm=entry.remote||{};
+      var zhName=(rm.name&&rm.name.zh)||entry.extension_id;
+      var desc=(rm.description&&rm.description.zh)||'';
+      var riskTag=rm.riskLevel==='high'?'<span class="tag red">高风险</span>':(rm.riskLevel==='medium'?'<span class="tag warn">中风险</span>':'<span class="tag">低风险</span>');
+      var impTag='<span class="tag grey">'+esc(impactLabel(rm.clinicalDataImpact))+'</span>';
+      var isRevoked=entry.status==='revoked';
+      var isIncompat=entry.status==='incompatible';
+      var shaShort=rm.sha256?String(rm.sha256).slice(0,12)+'…':'-';
+      var extra=isRevoked?'<div class="note" style="color:#b91c1c">已吊销：'+esc(entry.revocation_reason||'')+'</div>'
+        :(isIncompat?'<div class="note" style="color:#92400e">不兼容：'+esc(entry.incompatibility_reason||'')+'</div>':'');
+      return '<tr><td><b>'+esc(zhName)+'</b><div class="note">'+esc(entry.extension_id)+' · v'+esc(rm.version||'')+' · '+esc(fmtBytes(rm.sizeBytes))+'</div><div class="note">'+esc(desc)+'</div>'+extra+'</td>'+
+        '<td>'+riskTag+' '+impTag+'<div class="note" title="'+esc(rm.sha256||'')+'">SHA-256: '+esc(shaShort)+'</div></td>'+
+        '<td><div class="note">'+esc(rm.coreVersionRange||'-')+'</div></td>'+
+        '<td>'+(isRevoked
+          ?'<span class="tag red">已吊销</span>'
+          :(isIncompat
+            ?'<button class="small" disabled>不兼容</button>'
+            :'<button class="small primary" data-cinstall="'+esc(entry.extension_id)+'" data-ver="'+esc(rm.version||'')+'">下载并安装</button>'))+'</td></tr>';
+    }).join('');
+
     el.innerHTML='<div class="card"><h2>DSL 扩展包管理（.pdslx）</h2>'+
-      '<p class="note">仅管理员可安装、启停与授权 DSL 扩展包。所有扩展包均强制执行 Ed25519 验签与完整性校验；默认按用户白名单授权（最小权限），也可显式切换全站。管理员仍不能进入工作台或查看患者数据。</p>'+
+      '<p class="note">仅管理员可安装、启停与授权 DSL 扩展包。默认国内镜像优先、失败回退 GitHub；所有目录与包体均强制 Ed25519 验签与 SHA-256 校验；默认按用户白名单授权（最小权限），管理员仍不能进入工作台或查看患者数据。</p>'+
+      '<div class="row" style="margin:10px 0;justify-content:space-between;align-items:center">'+
+      '<div class="note">'+syncMeta+'</div>'+
+      '<div><button class="small" id="extRefreshBtn">刷新扩展目录</button></div></div>'+
+      bannerHtml+
+      '<h3 style="margin:14px 0 8px">已安装扩展</h3>'+
+      (installedItems.length
+        ?'<table><tr><th>扩展</th><th>信任与风险</th><th>状态与范围</th><th>操作</th></tr>'+instRows+'</table>'
+        :'<p class="note">尚未安装任何 DSL 扩展包。</p>')+
+      '<h3 style="margin:18px 0 8px">可安装扩展目录</h3>'+
+      (catalogItems.length
+        ?'<table><tr><th>扩展</th><th>风险与校验</th><th>兼容核心</th><th>操作</th></tr>'+catRows+'</table>'
+        :'<p class="note">'+(r.error_message?'当前暂无可展示的远端扩展条目。':'目录中的官方扩展均已安装，或当前目录为空。')+'</p>')+
+      '<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">离线上传 .pdslx / 手动 URL 安装</summary>'+
       '<div class="row" style="margin:12px 0;align-items:end">'+
       '<div><label>离线上传 .pdslx</label><input type="file" id="extFile" accept=".pdslx,application/zip"></div>'+
       '<div><button class="primary" id="extUploadBtn">上传并验签安装</button></div>'+
-      '<div><label>或从 URL 下载安装</label><input type="text" id="extUrl" placeholder="https://example.org/perio-dsl-random-1.0.0.pdslx"></div>'+
-      '<div><button id="extUrlBtn">下载并验签安装</button></div></div>'+
-      (items.length
-        ?'<table><tr><th>扩展</th><th>信任与风险</th><th>状态与范围</th><th>操作</th></tr>'+rows+'</table>'
-        :'<p class="note">尚未安装任何 DSL 扩展包。</p>')+
+      '<div><label>或从 URL 下载安装</label><input type="text" id="extUrl" placeholder="https://example.org/extension-1.0.0.pdslx"></div>'+
+      '<div><button id="extUrlBtn">下载并验签安装</button></div></div></details>'+
       '</div>';
+
+    document.getElementById('extRefreshBtn').onclick=function(){renderDslExt(true)};
     document.getElementById('extUploadBtn').onclick=async function(){
       var fi=document.getElementById('extFile');
       if(!fi.files||!fi.files[0]){msg('请先选择 .pdslx 文件','err');return}
       var fd=new FormData();fd.append('file',fi.files[0]);
-      try{await api('/api/admin/dsl-extensions/upload',{method:'POST',body:fd});msg('已验签并安装扩展包','ok');renderDslExt()}
+      try{var res=await api('/api/admin/dsl-extensions/upload',{method:'POST',body:fd});msg(res.reconsent_required?'已更新；因风险或同意版本升级，已自动暂停请重新确认开启':'已验签并安装扩展包','ok');renderDslExt(false)}
       catch(e){msg(e.message,'err')}
     };
     document.getElementById('extUrlBtn').onclick=async function(){
       var u=document.getElementById('extUrl').value.trim();
       if(!u){msg('请输入扩展包 URL','err');return}
-      try{await api('/api/admin/dsl-extensions/install-url',{method:'POST',body:{url:u}});msg('已下载验签并安装','ok');renderDslExt()}
+      try{var res=await api('/api/admin/dsl-extensions/install-url',{method:'POST',body:{url:u}});msg(res.reconsent_required?'已更新；因风险或同意版本升级，已自动暂停请重新确认开启':'已下载验签并安装','ok');renderDslExt(false)}
       catch(e){msg(e.message,'err')}
     };
+    el.querySelectorAll('button[data-cinstall]').forEach(function(b){
+      b.onclick=async function(){
+        var id=b.getAttribute('data-cinstall'),ver=b.getAttribute('data-ver');
+        b.disabled=true;
+        try{
+          await api('/api/admin/dsl-extensions/install-registry',{method:'POST',body:{extension_id:id,expected_version:ver||undefined}});
+          msg('已从目录验签安装 '+id+' v'+ver,'ok');
+          renderDslExt(false);
+        }catch(e){b.disabled=false;msg(e.message,'err')}
+      };
+    });
     el.querySelectorAll('button[data-eact]').forEach(function(b){
       b.onclick=async function(){
         var act=b.getAttribute('data-eact'),id=b.getAttribute('data-id');
-        var ext=items.find(function(x){return x.extension_id===id});
+        var entry=installedItems.find(function(x){return x.extension_id===id});
+        var ext=entry&&entry.installed;
         if(!ext)return;
         try{
           if(act==='enable'){
@@ -666,6 +750,11 @@ async function renderDslExt(){
           }else if(act==='disable'){
             await api('/api/admin/dsl-extensions/'+encodeURIComponent(id)+'/disable',{method:'POST'});
             msg('已停用扩展 '+id,'ok');
+          }else if(act==='update'){
+            var ver=b.getAttribute('data-ver');
+            if(!await confirmBox('更新扩展','确定将 '+esc(id)+' 从 v'+esc(ext.version)+' 更新至 v'+esc(ver)+'？'+(entry.reconsent_on_update?'（该版本风险或同意版本升级，更新后将自动暂停并需重新勾选同意）':''),'更新',false))return;
+            var res=await api('/api/admin/dsl-extensions/install-registry',{method:'POST',body:{extension_id:id,expected_version:ver||undefined}});
+            msg(res.reconsent_required?'已更新至 v'+ver+'；已自动暂停，请重新确认开启':'已更新扩展 '+id+' 至 v'+ver,'ok');
           }else if(act==='rollback'){
             if(!await confirmBox('回滚扩展','确定将 '+esc(id)+' 回滚到上一版本 v'+esc(ext.previous_version)+'？','回滚',false))return;
             await api('/api/admin/dsl-extensions/'+encodeURIComponent(id)+'/rollback',{method:'POST'});
@@ -701,7 +790,7 @@ async function renderDslExt(){
               });
             });
           }
-          renderDslExt();
+          renderDslExt(false);
         }catch(e){msg(e.message,'err')}
       };
     });

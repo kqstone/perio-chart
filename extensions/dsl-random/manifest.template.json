@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "perio-dsl-random",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "extApiVersion": 1,
   "coreVersionRange": ">=2.0.0 <3.0.0",
   "name": {
@@ -9,8 +9,8 @@
     "en": "Random Range Simulation Extension"
   },
   "description": {
-    "zh": "提供非临床演示、教学与测试用途的确定性区间随机采样语法（a-b、~s、~t、~adj）。",
-    "en": "Deterministic range sampling syntax (a-b, ~s, ~t, ~adj) strictly for non-clinical demos, teaching, and testing."
+    "zh": "提供非临床演示、教学与测试用途的确定性区间随机采样（a-b、~s、~t、~adj）、PD/GM/MOB/KTW 随机变化量（含 GM→KTW/KMW 联动与边界截断）及 BOP%/PI% 目标阳性率采样。",
+    "en": "Deterministic range sampling (a-b, ~s, ~t, ~adj), signed PD/GM/MOB/KTW deltas (with GM->KTW/KMW linkage and boundary clamping), and BOP%/PI% target-rate sampling strictly for non-clinical demos, teaching, and testing."
   },
   "author": "PerioChart",
   "license": "MIT",
@@ -20,6 +20,7 @@
     "value_expr",
     "delta_expr",
     "default_expr",
+    "custom_statement",
     "autofill_provider"
   ],
   "riskLevel": "high",
@@ -31,6 +32,11 @@
   },
   "deterministicSeedable": true,
   "promptHints": {
-    "zh": "支持范围区间 a-b（含 GM 负区间如 -3-1）及控制后缀：~s 按位点稳定哈希、~t 逐牙一致随机、~adj 邻牙平滑相关；支持相对增减区间如 @ovr 11 pd-=1-4~s 及默认区间 default pd=2-4~adj。仅限非临床演示/教学。"
-  }
+    "zh": "1) 区间采样：a-b（含 GM 负区间如 -3-1）及后缀 ~s（按位点稳定）、~t（逐牙一致）、~adj（邻牙平滑）；支持 @ovr 11 pd-=1-4~s 与 default pd=2-4~adj。2) 随机变化量（正负可调、越界截断、null 不变）：@ext.random.delta [<牙位>] pd[.<位点>]=lo..hi[~s|~t|~adj] gm[.<位点>]=lo..hi mob=lo..hi ktw=lo..hi [p=0..1|0%..100%] [mean=数] [ktw=on|off] [ktw_p=0.7] [ktw_scale=1.0] [ktw_amp=lo..hi]；GM 变化默认联动已有 KTW/KMW（GM 增大退缩时 KTW 倾向减小，改善时倾向增大），ktw=off 关闭。3) 按比例随机：@ext.random.bop [<牙位>] <0..100>% [init=all|none]、@ext.random.pi [<牙位>] <0..100>% [init=all|none]（4位点）；<牙位> 支持列表（如 16,26,36）、同象限范围（如 16-18）及 UPPER/LOWER/ALL 等牙群，百分比仅在指定牙位已查侧/位点内计算采样，范围外牙位不动，init=all 也只初始化指定牙位。仅限非临床演示/教学。",
+    "en": "1) Range sampling: a-b (negative GM allowed, e.g. -3-1) with ~s (site-stable), ~t (per-tooth), ~adj (adjacent smooth); supports @ovr 11 pd-=1-4~s and default pd=2-4~adj. 2) Signed deltas (clamped to valid ranges, null untouched): @ext.perio-dsl-random.delta [<teeth>] pd[.<site>]=lo..hi[~s|~t|~adj] gm[.<site>]=lo..hi mob=lo..hi ktw=lo..hi [p=0..1|pct%] [mean=num] [ktw=on|off] [ktw_p=0.7] [ktw_scale=1.0] [ktw_amp=lo..hi]. GM changes link to existing KTW/KMW by default (recession decreases KTW, improvement increases KTW); pass ktw=off to disable. 3) Target percentage sampling: @ext.perio-dsl-random.bop [<teeth>] <pct>% [init=all|none] and @ext.perio-dsl-random.pi [<teeth>] <pct>% [init=all|none] (4-site); <teeth> supports explicit lists (e.g. 16,26,36), same-quadrant ranges (e.g. 16-18), and groups (UPPER/LOWER/ALL, etc.). Sampling and init=all apply strictly to the specified teeth (examined sides/sites only by default), leaving all other teeth untouched. Non-clinical demos/teaching only."
+  },
+  "cheatSheet": {
+    "zh": "区间采样：pd=2-4~adj（~s 位点稳定/~t 逐牙一致/~adj 邻牙平滑，GM 负区间 -3-1）\n变化量：@ext.random.delta pd=-1..1 gm=-1..0（正负可调、越界截断、空值不变，GM 联动 KTW）\n阳性率：@ext.random.bop 30% / .pi 16-18 40%（可指定牙位，只在已检查侧/位点内）\n示例：@ovr 11 pd-=1-4~s"
+  },
+  "alias": "random"
 }

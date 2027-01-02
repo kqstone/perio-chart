@@ -16,6 +16,7 @@ from app.audit import (
     save_snapshot,
     summarize,
 )
+from app.audit_dsl_patch import build_chart_dsl_patch
 from app.db import get_db
 from app.edit_lock import assert_lock_holder
 from app.merged_views import lock_patient_row, views_using_chart
@@ -28,6 +29,7 @@ from app.schemas import (
     DeletePayload,
     apply_inherited_tooth_types,
     preserve_optional_metric_fields,
+    smoking_tier_from_cigs,
 )
 from app.serializers import chart_detail
 from app.sync_changelog import (
@@ -72,12 +74,38 @@ async def create_chart(
         smoking=(
             payload.smoking
             if "smoking" in fields and payload.smoking is not None
-            else (latest.smoking if latest else "")
+            else (
+                payload.smoking
+                if "smoking_cigs_per_day" in fields and payload.smoking_cigs_per_day is not None and payload.smoking is not None
+                else (latest.smoking if latest else "")
+            )
+        ),
+        smoking_cigs_per_day=(
+            payload.smoking_cigs_per_day
+            if "smoking_cigs_per_day" in fields
+            else (
+                None
+                if "smoking" in fields and payload.smoking == "none"
+                else (latest.smoking_cigs_per_day if latest and "smoking" not in fields else None)
+            )
         ),
         systemic=(
             payload.systemic
             if "systemic" in fields and payload.systemic is not None
-            else (latest.systemic if latest else "")
+            else (
+                payload.systemic
+                if "hba1c" in fields and payload.hba1c is not None and payload.systemic is not None
+                else (latest.systemic if latest else "")
+            )
+        ),
+        hba1c=(
+            payload.hba1c
+            if "hba1c" in fields
+            else (
+                None
+                if "systemic" in fields and payload.systemic == "none"
+                else (latest.hba1c if latest and "systemic" not in fields else None)
+            )
         ),
         visible_items=payload.visible_items if "visible_items" in fields else None,
     )
@@ -157,8 +185,30 @@ async def update_chart(
         chart.bone_loss_percent = payload.bone_loss_percent
     if "smoking" in fields and payload.smoking is not None:
         chart.smoking = payload.smoking
+        if "smoking_cigs_per_day" not in fields and (
+            payload.smoking in ("", "none")
+            or (
+                chart.smoking_cigs_per_day is not None
+                and smoking_tier_from_cigs(chart.smoking_cigs_per_day) != payload.smoking
+            )
+        ):
+            chart.smoking_cigs_per_day = None
+    elif (
+        "smoking_cigs_per_day" in fields
+        and payload.smoking_cigs_per_day is not None
+        and payload.smoking is not None
+    ):
+        chart.smoking = payload.smoking
+    if "smoking_cigs_per_day" in fields:
+        chart.smoking_cigs_per_day = payload.smoking_cigs_per_day
     if "systemic" in fields and payload.systemic is not None:
         chart.systemic = payload.systemic
+        if payload.systemic == "none" and "hba1c" not in fields:
+            chart.hba1c = None
+    elif "hba1c" in fields and payload.hba1c is not None and payload.systemic is not None:
+        chart.systemic = payload.systemic
+    if "hba1c" in fields:
+        chart.hba1c = payload.hba1c
     if "visible_items" in fields:
         chart.visible_items = payload.visible_items
     changed_sync = diff_chart_fields(before_sync, chart_fields(chart))
@@ -191,6 +241,7 @@ async def update_chart(
                 patient_id=chart.patient_id, chart_id=chart.id,
                 changes=changes,
                 summary=summarize("chart.force_overwrite", changes),
+                metadata=build_chart_dsl_patch(before, after),
                 base_version=base_version, new_version=int(chart.version or 1),
                 snapshot_id=snap.id, request=request,
             )
@@ -233,6 +284,7 @@ async def update_chart(
                     ]
                 if dsl_meta and dsl_meta.synthetic_data is not None:
                     meta["synthetic_data"] = bool(dsl_meta.synthetic_data)
+                meta.update(build_chart_dsl_patch(before, after))
                 if len(changes) > 200:
                     meta["truncated"] = True
                 await record_event(

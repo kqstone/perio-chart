@@ -16,6 +16,7 @@ import type {
   DesktopLocalUser,
   PatientDetail,
   PatientPage,
+  PackageAuditMeta,
   PatientBatchImportResult,
   PatientExportPackage,
   PatientImportConflictStrategy,
@@ -202,6 +203,38 @@ export interface SyncUserSettingRow<T = unknown> {
   updated_at: string;
 }
 
+export interface DesktopRegistryCatalogItem {
+  extension_id: string;
+  origin: 'registry' | 'local_only';
+  status: 'revoked' | 'installed_enabled' | 'installed_disabled' | 'incompatible' | 'not_installed';
+  update_status: 'none' | 'available' | 'incompatible' | 'revoked';
+  installed: (import('../dslExtensions').AvailableDslExtensionItem & {
+    revoked?: boolean;
+    revocation_reason?: string | null;
+  }) | null;
+  remote: import('@kqstone/dsl-ext-runtime').ExtensionRegistryEntry | null;
+  available_version: string | null;
+  release_notes: { readonly zh: string; readonly en?: string } | null;
+  registry_hash_mismatch: boolean;
+  revocation_reason: string | null;
+  incompatibility_reason: string | null;
+  reconsent_on_update: boolean;
+}
+
+export interface DesktopRegistryCatalogResponse {
+  items: DesktopRegistryCatalogItem[];
+  source_url: string | null;
+  source_name: string | null;
+  fetched_at: string | null;
+  from_cache: boolean;
+  stale: boolean;
+  verification_failed: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  core_version: string;
+  ext_api_version: number;
+}
+
 export interface PerioDesktopApi {
   configGet(): Promise<AuthConfig>;
   authStatus(): Promise<DesktopAuthStatus>;
@@ -216,10 +249,11 @@ export interface PerioDesktopApi {
   patientsCreate(payload: PatientPayload): Promise<PatientDetail>;
   patientsUpdate(id: string, payload: PatientUpdatePayload): Promise<PatientDetail>;
   patientsDelete(id: string): Promise<{ deleted: boolean }>;
-  patientsBatchExport(ids: string[]): Promise<PatientExportPackage>;
+  patientsBatchExport(ids: string[], auditMeta?: PackageAuditMeta): Promise<PatientExportPackage>;
   patientsBatchImport(payload: {
     package: PatientExportPackage;
     conflict_strategy: PatientImportConflictStrategy;
+    audit_meta?: PackageAuditMeta;
   }): Promise<PatientBatchImportResult>;
   patientsBatchDelete(ids: string[]): Promise<{ deleted: number; charts: number }>;
   chartsCreate(patientId: string, payload: ChartPayload): Promise<ChartDetail>;
@@ -281,10 +315,15 @@ export interface PerioDesktopApi {
   consumePendingOpen(): Promise<HospitalOpenRequest | null>;
   onOpenPatient(callback: (request: HospitalOpenRequest) => void): () => void;
   dslExtList?: () => Promise<import('../dslExtensions').AvailableDslExtensionItem[]>;
+  dslExtFetchRegistry?: (options?: { forceRefresh?: boolean }) => Promise<DesktopRegistryCatalogResponse>;
+  dslExtInstallFromRegistry?: (
+    extId: string,
+    options?: { expectedVersion?: string },
+  ) => Promise<import('../dslExtensions').AvailableDslExtensionItem & { reconsent_required?: boolean }>;
   dslExtPickFile?: () => Promise<string | null>;
-  dslExtImportFile?: (filePath: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem>;
-  dslExtImportBase64?: (base64: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem>;
-  dslExtInstallUrl?: (url: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem>;
+  dslExtImportFile?: (filePath: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem & { reconsent_required?: boolean }>;
+  dslExtImportBase64?: (base64: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem & { reconsent_required?: boolean }>;
+  dslExtInstallUrl?: (url: string) => Promise<import('../dslExtensions').AvailableDslExtensionItem & { reconsent_required?: boolean }>;
   dslExtEnable?: (
     extId: string,
     payload: { consent_accepted: boolean; consent_text_sha256: string },
@@ -340,15 +379,24 @@ export function deletePatient(id: string): Promise<{ deleted: boolean }> {
   return api().patientsDelete(id);
 }
 
-export function exportPatients(ids: string[]): Promise<PatientExportPackage> {
-  return api().patientsBatchExport(ids);
+export function exportPatients(
+  ids: string[],
+  auditMeta?: PackageAuditMeta
+): Promise<PatientExportPackage> {
+  return api().patientsBatchExport(ids, auditMeta);
 }
 
 export function importPatients(
   pkg: PatientExportPackage,
-  conflictStrategy: PatientImportConflictStrategy
+  conflictStrategy: PatientImportConflictStrategy,
+  _holderId?: string,
+  auditMeta?: PackageAuditMeta
 ): Promise<PatientBatchImportResult> {
-  return api().patientsBatchImport({ package: pkg, conflict_strategy: conflictStrategy });
+  return api().patientsBatchImport({
+    package: pkg,
+    conflict_strategy: conflictStrategy,
+    ...(auditMeta ? { audit_meta: auditMeta } : {}),
+  });
 }
 
 export function deletePatientsBatch(ids: string[]): Promise<{ deleted: number; charts: number }> {
@@ -428,7 +476,7 @@ export function fetchChartAudit(id: string): Promise<{ items: AuditEventItem[] }
 
 export function recordChartAuditEvent(
   id: string,
-  action: 'export.qr' | 'print'
+  action: 'export.qr' | 'export.perio' | 'print'
 ): Promise<{ recorded: boolean }> {
   return api().auditRecord(id, action);
 }

@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { currentVersion, LATEST_VERSION, runMigrations } from './migrations.mjs';
 import { createDesktopAuth } from './auth.mjs';
-import { AUDIT_CAP, MAX_CHANGES, diffChartStates, diffPatient, summarize } from './audit.mjs';
+import { AUDIT_CAP, MAX_CHANGES, buildChartDslPatch, diffChartStates, diffPatient, summarize } from './audit.mjs';
 import {
   ALL_CHART_DIRTY_FIELDS_JSON,
   ALL_MERGED_VIEW_DIRTY_FIELDS_JSON,
@@ -50,6 +50,64 @@ const DSL_META_KEYS = new Set([
 const DSL_EXT_IMPACTS = new Set(['none', 'derived', 'synthetic']);
 const DSL_EXT_ID_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
 const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+const PACKAGE_AUDIT_META_KEYS = new Set([
+  'export_format',
+  'import_format',
+  'package_sha256',
+  'compressed',
+  'pii_encrypted',
+]);
+const EXPORT_FORMATS = new Set(['perio-pkg-v1', 'perio-dsl-v2']);
+
+function smokingTierFromCigs(cigs) {
+  if (cigs <= 0) return 'none';
+  if (cigs < 20) return 'light';
+  return 'heavy';
+}
+
+function normalizePackageAuditMeta(rawMeta, mode) {
+  if (rawMeta === undefined || rawMeta === null) return {};
+  if (typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+    throw new Error('audit_meta 须为对象');
+  }
+  for (const key of Object.keys(rawMeta)) {
+    if (!PACKAGE_AUDIT_META_KEYS.has(key)) {
+      throw new Error(`audit_meta 含未知/禁止字段: ${key}`);
+    }
+  }
+  const out = {};
+  if (mode === 'export' && rawMeta.export_format !== undefined && rawMeta.export_format !== null) {
+    if (typeof rawMeta.export_format !== 'string' || !EXPORT_FORMATS.has(rawMeta.export_format)) {
+      throw new Error(`audit_meta.export_format 不合法: ${String(rawMeta.export_format)}`);
+    }
+    out.export_format = rawMeta.export_format;
+  }
+  if (mode === 'import' && rawMeta.import_format !== undefined && rawMeta.import_format !== null) {
+    if (typeof rawMeta.import_format !== 'string' || rawMeta.import_format.length > 64) {
+      throw new Error('audit_meta.import_format 不合法');
+    }
+    out.import_format = rawMeta.import_format;
+  }
+  if (rawMeta.package_sha256 !== undefined && rawMeta.package_sha256 !== null) {
+    if (typeof rawMeta.package_sha256 !== 'string' || !SHA256_HEX_RE.test(rawMeta.package_sha256)) {
+      throw new Error('audit_meta.package_sha256 须为 64 位十六进制 SHA-256');
+    }
+    out.package_sha256 = rawMeta.package_sha256.toLowerCase();
+  }
+  if (rawMeta.compressed !== undefined && rawMeta.compressed !== null) {
+    if (typeof rawMeta.compressed !== 'boolean') {
+      throw new Error('audit_meta.compressed 须为布尔值');
+    }
+    out.compressed = rawMeta.compressed;
+  }
+  if (rawMeta.pii_encrypted !== undefined && rawMeta.pii_encrypted !== null) {
+    if (typeof rawMeta.pii_encrypted !== 'boolean') {
+      throw new Error('audit_meta.pii_encrypted 须为布尔值');
+    }
+    out.pii_encrypted = rawMeta.pii_encrypted;
+  }
+  return out;
+}
 
 function normalizeDslAuditMeta(rawMeta, auditSource) {
   const inferredSource =
@@ -359,7 +417,13 @@ function changedChartFields(row, next) {
   const newBone = next.bone_loss_percent == null ? null : Number(next.bone_loss_percent);
   if (oldBone !== newBone) changed.push('bone_loss_percent');
   if ((next.smoking ?? '') !== (row.smoking ?? '')) changed.push('smoking');
+  const oldCigs = row.smoking_cigs_per_day == null ? null : Number(row.smoking_cigs_per_day);
+  const newCigs = next.smoking_cigs_per_day == null ? null : Number(next.smoking_cigs_per_day);
+  if (oldCigs !== newCigs) changed.push('smoking_cigs_per_day');
   if ((next.systemic ?? '') !== (row.systemic ?? '')) changed.push('systemic');
+  const oldHba1c = row.hba1c == null ? null : Number(row.hba1c);
+  const newHba1c = next.hba1c == null ? null : Number(next.hba1c);
+  if (oldHba1c !== newHba1c) changed.push('hba1c');
   if ((next.visible_items_json ?? null) !== (row.visible_items_json ?? null)) {
     changed.push('visible_items');
   }
@@ -660,7 +724,9 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
       chart_date: row.chart_date,
       bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
       smoking: row.smoking,
+      smoking_cigs_per_day: row.smoking_cigs_per_day == null ? null : Number(row.smoking_cigs_per_day),
       systemic: row.systemic,
+      hba1c: row.hba1c == null ? null : Number(row.hba1c),
       visible_items: parseVisibleItems(row.visible_items_json),
       conflict_of_id: row.conflict_of_id ?? null,
       version: Number(row.version ?? 1),
@@ -734,12 +800,65 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
         }
       }
     }
-    const smoking = payload.smoking === undefined ? fallback.smoking ?? '' : String(payload.smoking);
+    let smoking = payload.smoking === undefined ? fallback.smoking ?? '' : String(payload.smoking);
     if (!SMOKING_VALUES.has(smoking)) throw new Error('吸烟状态不合法');
-    const systemic =
+    let smokingCigs = fallback.smoking_cigs_per_day ?? null;
+    if ('smoking_cigs_per_day' in payload) {
+      if (payload.smoking_cigs_per_day == null || payload.smoking_cigs_per_day === '') {
+        smokingCigs = null;
+      } else if (typeof payload.smoking_cigs_per_day === 'boolean') {
+        throw new Error('每日吸烟支数须为 0–200 的整数');
+      } else {
+        const c = Number(payload.smoking_cigs_per_day);
+        if (!Number.isInteger(c) || c < 0 || c > 200) {
+          throw new Error('每日吸烟支数须为 0–200 的整数');
+        }
+        smokingCigs = c;
+      }
+    } else if (payload.smoking === 'none') {
+      smokingCigs = null;
+    } else if (payload.smoking !== undefined && smoking !== (fallback.smoking ?? '')) {
+      smokingCigs = null;
+    }
+    if (smokingCigs !== null) {
+      const folded = smokingTierFromCigs(smokingCigs);
+      if (payload.smoking !== undefined && payload.smoking !== '' && payload.smoking !== folded) {
+        throw new Error(`吸烟档位 ${payload.smoking} 与每日吸烟支数 ${smokingCigs} 矛盾`);
+      }
+      if (payload.smoking === undefined || payload.smoking === '') smoking = folded;
+    }
+    let systemic =
       payload.systemic === undefined ? fallback.systemic ?? '' : String(payload.systemic);
     if (!SYSTEMIC_VALUES.has(systemic)) throw new Error('全身因素不合法');
-    return { bone_loss_percent: bone, smoking, systemic };
+    let hba1c = fallback.hba1c ?? null;
+    if ('hba1c' in payload) {
+      if (payload.hba1c == null || payload.hba1c === '') {
+        hba1c = null;
+      } else if (typeof payload.hba1c === 'boolean') {
+        throw new Error('HbA1c 须在 3.0–20.0 之间');
+      } else {
+        const h = Number(payload.hba1c);
+        if (!Number.isFinite(h) || h < 3.0 || h > 20.0) {
+          throw new Error('HbA1c 须在 3.0–20.0 之间');
+        }
+        hba1c = h;
+      }
+    } else if (payload.systemic === 'none') {
+      hba1c = null;
+    }
+    if (hba1c !== null) {
+      if (payload.systemic === 'none') {
+        throw new Error(`全身因素 none 与 HbA1c=${hba1c} 矛盾`);
+      }
+      if (payload.systemic === undefined || payload.systemic === '') systemic = 'present';
+    }
+    return {
+      bone_loss_percent: bone,
+      smoking,
+      smoking_cigs_per_day: smokingCigs,
+      systemic,
+      hba1c,
+    };
   }
 
   // --- local audit (best-effort: failures never break business writes) ---
@@ -749,7 +868,9 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
       data: JSON.parse(row.data_json || '{}'),
       bone_loss_percent: row.bone_loss_percent == null ? null : Number(row.bone_loss_percent),
       smoking: row.smoking || '',
+      smoking_cigs_per_day: row.smoking_cigs_per_day == null ? null : Number(row.smoking_cigs_per_day),
       systemic: row.systemic || '',
+      hba1c: row.hba1c == null ? null : Number(row.hba1c),
       visible_items: parseVisibleItems(row.visible_items_json),
     };
   }
@@ -832,15 +953,17 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
       'SELECT * FROM local_edit_audit_buffer WHERE chart_id = ?'
     ).get(chartId);
     if (!buf) return;
-    const changes = diffChartStates(
-      JSON.parse(buf.base_state_json || '{}'),
-      JSON.parse(buf.latest_state_json || '{}')
-    );
+    const baseState = JSON.parse(buf.base_state_json || '{}');
+    const latestState = JSON.parse(buf.latest_state_json || '{}');
+    const changes = diffChartStates(baseState, latestState);
     if (changes.length) {
       recordEvent({
         patientId: buf.patient_id, chartId, entityType: 'chart', entityId: chartId,
         action: 'chart.update', changes,
-        metadata: buf.source ? { source: buf.source } : {},
+        metadata: {
+          ...(buf.source ? { source: buf.source } : {}),
+          ...buildChartDslPatch(baseState, latestState),
+        },
         baseVersion: buf.base_version, newVersion: buf.latest_version,
       });
     }
@@ -1018,6 +1141,30 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
         return db
           .prepare('SELECT * FROM dsl_extension_consents WHERE owner_id = ? ORDER BY created_at DESC')
           .all(String(owner));
+      },
+      disableAllOwnersForExtension(extId) {
+        db.prepare(
+          'UPDATE user_dsl_extension_state SET enabled = 0, updated_at = ? WHERE extension_id = ?'
+        ).run(nowIso(), String(extId));
+      },
+      recordLocalExtensionAudit(owner, action, summary, metadata = {}) {
+        try {
+          db.prepare(
+            `INSERT INTO local_audit_events
+               (id, occurred_at, actor_name, patient_id, chart_id, entity_type, entity_id,
+                action, summary, changes_json, metadata_json)
+             VALUES (?, ?, ?, NULL, NULL, 'dsl_extension', NULL, ?, ?, '[]', ?)`
+          ).run(
+            randomUUID(),
+            nowIso(),
+            String(owner || 'local'),
+            String(action),
+            String(summary || ''),
+            JSON.stringify(metadata || {})
+          );
+        } catch {
+          // Local audit failure must not break extension management flows.
+        }
       },
     },
 
@@ -1284,9 +1431,10 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
     },
 
 
-    patientsBatchExport(patientIds) {
+    patientsBatchExport(patientIds, auditMeta) {
       const ids = [...new Set(patientIds || [])];
       if (!ids.length) throw new Error('未选择患者');
+      const auditExtra = normalizePackageAuditMeta(auditMeta, 'export');
       const patients = ids.map((id) => {
         const row = patientRow(id);
         if (!row) throw new Error('部分患者不存在');
@@ -1323,6 +1471,7 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
           metadata: {
             chart_count: charts.length, batch_size: ids.length,
             merged_view_count: mergedViews.length,
+            ...auditExtra,
           },
         }));
         return {
@@ -1332,7 +1481,10 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
             export_id: exportIdByChartId.get(c.id),
             chart_date: c.chart_date, data: JSON.parse(c.data_json || '{}'),
             bone_loss_percent: c.bone_loss_percent == null ? null : Number(c.bone_loss_percent),
-            smoking: c.smoking || '', systemic: c.systemic || '',
+            smoking: c.smoking || '',
+            smoking_cigs_per_day: c.smoking_cigs_per_day == null ? null : Number(c.smoking_cigs_per_day),
+            systemic: c.systemic || '',
+            hba1c: c.hba1c == null ? null : Number(c.hba1c),
             visible_items: parseVisibleItems(c.visible_items_json),
           })),
           merged_views: mergedViews,
@@ -1347,6 +1499,7 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
     patientsBatchImport(payload) {
       const pkg = payload?.package;
       const strategy = payload?.conflict_strategy || 'skip';
+      const auditExtra = normalizePackageAuditMeta(payload?.audit_meta, 'import');
       // v2/v3/v4 carry merged_views via package-local export_id refs;
       // v1 (no merged_views / export_id) imports charts only.
       if (!pkg || pkg.format !== 'perio-chart-patient-export'
@@ -1519,12 +1672,12 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
             }
             db.prepare(
               `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-                 smoking, systemic, visible_items_json, dirty, dirty_fields, local_rev, base_version,
-                 created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
+                 smoking, smoking_cigs_per_day, systemic, hba1c, visible_items_json, dirty, dirty_fields,
+                 local_rev, base_version, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
             ).run(chartId, ownerId(), patientId, c.chart_date || ts.slice(0, 10),
-              JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking,
-              pra.systemic, normalizeVisibleItemsPayload(c, null), ALL_CHART_DIRTY_FIELDS_JSON, ts, ts);
+              JSON.stringify(c.data || {}), pra.bone_loss_percent, pra.smoking, pra.smoking_cigs_per_day,
+              pra.systemic, pra.hba1c, normalizeVisibleItemsPayload(c, null), ALL_CHART_DIRTY_FIELDS_JSON, ts, ts);
           }
           for (const view of mergedViews) {
             const sourceIds = view.source_refs.map((r) => newIdByExportId.get(r));
@@ -1554,6 +1707,7 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
             metadata: {
               status, chart_count: charts.length,
               merged_view_count: mergedViews.length, conflict_strategy: strategy,
+              ...auditExtra,
             },
           }));
         }
@@ -1638,9 +1792,9 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
       const ts = nowIso();
       db.prepare(
         `INSERT INTO charts (id, owner_id, patient_id, chart_date, data_json, bone_loss_percent,
-           smoking, systemic, visible_items_json, dirty, dirty_fields, local_rev, base_version,
-           created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
+           smoking, smoking_cigs_per_day, systemic, hba1c, visible_items_json, dirty, dirty_fields,
+           local_rev, base_version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, NULL, ?, ?)`
       ).run(
         id,
         ownerId(),
@@ -1649,7 +1803,9 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
         JSON.stringify(data),
         pra.bone_loss_percent,
         pra.smoking,
+        pra.smoking_cigs_per_day,
         pra.systemic,
+        pra.hba1c,
         normalizeVisibleItemsPayload(payload, null),
         ALL_CHART_DIRTY_FIELDS_JSON,
         ts,
@@ -1703,13 +1859,15 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
         data_json: payload.data !== undefined ? JSON.stringify(payload.data) : row.data_json,
         bone_loss_percent: pra.bone_loss_percent,
         smoking: pra.smoking,
+        smoking_cigs_per_day: pra.smoking_cigs_per_day,
         systemic: pra.systemic,
+        hba1c: pra.hba1c,
         visible_items_json: normalizeVisibleItemsPayload(payload, row.visible_items_json),
       };
       const syncState = computeNextDirty(row, changedChartFields(row, next));
       db.prepare(
         `UPDATE charts SET chart_date = ?, data_json = ?, bone_loss_percent = ?,
-           smoking = ?, systemic = ?, visible_items_json = ?,
+           smoking = ?, smoking_cigs_per_day = ?, systemic = ?, hba1c = ?, visible_items_json = ?,
            updated_at = ?, version = version + 1, dirty = ?, dirty_fields = ?, local_rev = ?
          WHERE id = ?`
       ).run(
@@ -1717,7 +1875,9 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
         next.data_json,
         next.bone_loss_percent,
         next.smoking,
+        next.smoking_cigs_per_day,
         next.systemic,
+        next.hba1c,
         next.visible_items_json,
         nowIso(),
         syncState.dirty,
@@ -1736,6 +1896,7 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
           recordEvent({
             patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
             action: 'chart.force_overwrite', changes,
+            metadata: buildChartDslPatch(before, after),
             baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
           });
         } else if (dslAuditMeta) {
@@ -1747,7 +1908,7 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
               patientId: row.patient_id, chartId: id, entityType: 'chart', entityId: id,
               action: 'chart.dsl_apply', changes,
               summary: summarize('chart.dsl_apply', changes),
-              metadata: dslAuditMeta,
+              metadata: { ...dslAuditMeta, ...buildChartDslPatch(before, after) },
               baseVersion, newVersion: Number(updated.version ?? 1), snapshotId,
             });
           }
@@ -1894,7 +2055,7 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
     auditRecord(chartId, action) {
       const row = chartRow(chartId);
       if (!row) throw new Error('未找到');
-      if (!['export.qr', 'print'].includes(action)) throw new Error('不支持的审计动作');
+      if (!['export.qr', 'export.perio', 'print'].includes(action)) throw new Error('不支持的审计动作');
       auditSafe(() => {
         flushBuffer(chartId);
         recordEvent({

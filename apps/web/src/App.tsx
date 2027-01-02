@@ -11,12 +11,14 @@ import {
   Dropdown,
   Empty,
   Input,
+  InputNumber,
   Modal,
   Popconfirm,
   Radio,
   Select,
   Space,
   Spin,
+  Switch,
   Tabs,
   Tag,
   Tooltip,
@@ -31,7 +33,9 @@ import {
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
+  FileTextOutlined,
   HistoryOutlined,
+  LockOutlined,
   MergeCellsOutlined,
   PlusOutlined,
   PrinterOutlined,
@@ -112,6 +116,10 @@ import { useAutoSave } from './hooks/useAutoSave';
 import { AuditTimeline } from './components/AuditTimeline';
 import { QrExportModal } from './components/QrExportModal';
 import type { ApplyDslResult, ChartMeta } from '@kqstone/perio-chart/dsl';
+import {
+  encodePerioPackage,
+  encodeSingleChartPerio,
+} from '@kqstone/perio-chart/package';
 import { DslEntryModal, type DslApplyMeta } from './components/DslEntryModal';
 import type { DslAuditMeta } from './api';
 import { QrScanModal } from './components/QrScanModal';
@@ -136,7 +144,7 @@ import {
   saveMergedCollapsed,
 } from './mergedViewPersistence';
 import {
-  planImportBatch,
+  planImportBatchAsync,
   type DetectedImportFormat,
   type ImportBatchPlan,
   type ImportSourceFile,
@@ -154,6 +162,9 @@ import {
   SYSTEMIC_LABELS,
   computeExamStats,
   computePra,
+  formatSmokingDisplay,
+  formatSystemicDisplay,
+  smokingTierFromCigs,
   type PraInputs,
   type SmokingStatus,
   type SystemicFactor,
@@ -169,7 +180,9 @@ interface ChartSnapshot {
   data: ChartData;
   boneLossPercent: number | null;
   smoking: SmokingStatus;
+  smokingCigsPerDay: number | null;
   systemic: SystemicFactor;
+  hba1c: number | null;
   chartDate: string;
   visibleItems: PerioItem[];
 }
@@ -347,7 +360,21 @@ export default function App({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedPatientIds, setSelectedPatientIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
-  const [importState, setImportState] = useState<{ plan: ImportBatchPlan } | null>(null);
+  const [importState, setImportState] = useState<{
+    plan: ImportBatchPlan;
+    sources: ImportSourceFile[];
+    passphrase: string;
+    singleChartPatients: Record<
+      string,
+      { record_no: string; name: string; gender?: 'male' | 'female' | ''; birth_date?: string }
+    >;
+    decryptBusy?: boolean;
+  } | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportEncryptPii, setExportEncryptPii] = useState(true);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [exportPassphraseConfirm, setExportPassphraseConfirm] = useState('');
+  const [exportCompressGzip, setExportCompressGzip] = useState(false);
   const [importConflict, setImportConflict] = useState<{
     conflicts: Array<{ record_no: string; name: string }>;
     strategy: 'overwrite' | 'rename';
@@ -449,7 +476,9 @@ export default function App({
   const [praInputs, setPraInputs] = useState<PraInputs>({
     boneLossPercent: null,
     smoking: '',
+    smokingCigsPerDay: null,
     systemic: '',
+    hba1c: null,
   });
   const praInputsRef = useRef(praInputs);
   useEffect(() => {
@@ -465,7 +494,7 @@ export default function App({
       new ChartHistoryController<HistorySnapshot>({
         data: createDefaultChartData(),
         chartDate: '',
-        pra: { boneLossPercent: null, smoking: '', systemic: '' },
+        pra: { boneLossPercent: null, smoking: '', smokingCigsPerDay: null, systemic: '', hba1c: null },
         visibleItems: [...DEFAULT_PERIO_ITEMS],
       })
   );
@@ -748,7 +777,9 @@ export default function App({
             : buildChartData(d.data),
         bone_loss_percent: d.bone_loss_percent,
         smoking: d.smoking ?? '',
+        smoking_cigs_per_day: d.smoking_cigs_per_day ?? null,
         systemic: d.systemic ?? '',
+        hba1c: d.hba1c ?? null,
         visible_items:
           !activeMergedViewId && d.id === activeChartRef.current?.id
             ? visibleItemsRef.current
@@ -901,14 +932,18 @@ export default function App({
         const inputs: PraInputs = {
           boneLossPercent: detail.bone_loss_percent,
           smoking: detail.smoking ?? '',
+          smokingCigsPerDay: detail.smoking_cigs_per_day ?? null,
           systemic: detail.systemic ?? '',
+          hba1c: detail.hba1c ?? null,
         };
         const items = autoRevealDataItems(detail.visible_items, normalized);
         snapshotRef.current = {
           data: normalized,
           boneLossPercent: inputs.boneLossPercent,
           smoking: inputs.smoking,
+          smokingCigsPerDay: inputs.smokingCigsPerDay ?? null,
           systemic: inputs.systemic,
+          hba1c: inputs.hba1c ?? null,
           chartDate: detail.chart_date,
           visibleItems: items,
         };
@@ -946,7 +981,9 @@ export default function App({
             data: normalized,
             bone_loss_percent: inputs.boneLossPercent,
             smoking: inputs.smoking,
+            smoking_cigs_per_day: inputs.smokingCigsPerDay ?? null,
             systemic: inputs.systemic,
+            hba1c: inputs.hba1c ?? null,
             visible_items: detail.visible_items,
           },
         }));
@@ -973,7 +1010,13 @@ export default function App({
         diff.bone_loss_percent = current.boneLossPercent;
       }
       if (baseline.smoking !== current.smoking) diff.smoking = current.smoking;
+      if (baseline.smokingCigsPerDay !== current.smokingCigsPerDay) {
+        diff.smoking_cigs_per_day = current.smokingCigsPerDay;
+      }
       if (baseline.systemic !== current.systemic) diff.systemic = current.systemic;
+      if (baseline.hba1c !== current.hba1c) {
+        diff.hba1c = current.hba1c;
+      }
       if (baseline.chartDate !== current.chartDate) diff.chart_date = current.chartDate;
       if (!sameChartValue(baseline.visibleItems, current.visibleItems)) {
         diff.visible_items = isDefaultVisibleItems(current.visibleItems)
@@ -1039,7 +1082,9 @@ export default function App({
             data: latestChartDataRef.current,
             bone_loss_percent: praInputsRef.current.boneLossPercent,
             smoking: praInputsRef.current.smoking,
+            smoking_cigs_per_day: praInputsRef.current.smokingCigsPerDay ?? null,
             systemic: praInputsRef.current.systemic,
+            hba1c: praInputsRef.current.hba1c ?? null,
             visible_items: isDefaultVisibleItems(visibleItemsRef.current)
               ? null
               : visibleItemsRef.current,
@@ -1063,7 +1108,9 @@ export default function App({
       data: latestChartDataRef.current,
       boneLossPercent: praInputs.boneLossPercent,
       smoking: praInputs.smoking,
+      smokingCigsPerDay: praInputs.smokingCigsPerDay ?? null,
       systemic: praInputs.systemic,
+      hba1c: praInputs.hba1c ?? null,
       chartDate,
       visibleItems,
     };
@@ -1160,7 +1207,13 @@ export default function App({
 
   const clearActiveChartState = useCallback(() => {
     const blankData = createDefaultChartData();
-    const blankPra: PraInputs = { boneLossPercent: null, smoking: '', systemic: '' };
+    const blankPra: PraInputs = {
+      boneLossPercent: null,
+      smoking: '',
+      smokingCigsPerDay: null,
+      systemic: '',
+      hba1c: null,
+    };
     const blankItems: PerioItem[] = [...DEFAULT_PERIO_ITEMS];
     snapshotRef.current = null;
     latestChartDataRef.current = blankData;
@@ -1652,29 +1705,74 @@ export default function App({
     enterSelectionMode(id);
   };
 
-  const handleBatchExport = async () => {
+  const resetExportModal = () => {
+    setExportModalOpen(false);
+    setExportPassphrase('');
+    setExportPassphraseConfirm('');
+    setExportEncryptPii(true);
+    setExportCompressGzip(false);
+  };
+
+  const handleBatchExport = () => {
     if (!selectedPatientIds.length) return;
+    setExportPassphrase('');
+    setExportPassphraseConfirm('');
+    setExportEncryptPii(true);
+    setExportCompressGzip(false);
+    setExportModalOpen(true);
+  };
+
+  const handleConfirmBatchExport = async () => {
+    if (!selectedPatientIds.length) return;
+    if (exportEncryptPii) {
+      if (!exportPassphrase) {
+        message.error('请输入隐私加密口令');
+        return;
+      }
+      if (exportPassphrase.length < 6) {
+        message.error('口令长度至少 6 位');
+        return;
+      }
+      if (exportPassphrase !== exportPassphraseConfirm) {
+        message.error('两次输入的口令不一致');
+        return;
+      }
+    }
+    const localPassphrase = exportEncryptPii ? exportPassphrase : undefined;
+    const compress = exportCompressGzip;
+    // Clear passphrase from React state immediately before async I/O.
+    setExportPassphrase('');
+    setExportPassphraseConfirm('');
     setBatchBusy(true);
     try {
-      const pkg = await exportPatients(selectedPatientIds);
-      const blob = new Blob([JSON.stringify(pkg, null, 2)], {
-        type: 'application/json;charset=utf-8',
+      const pkg = await exportPatients(selectedPatientIds, {
+        export_format: 'perio-pkg-v1',
+        compressed: compress,
+        pii_encrypted: Boolean(localPassphrase),
+      });
+      const encoded = await encodePerioPackage(pkg, {
+        compact: true,
+        source: isDesktopApp ? 'perio-chart/desktop' : 'perio-chart/web',
+        passphrase: localPassphrase,
+        compress,
+      });
+      const blob = new Blob([encoded.bytes as BlobPart], {
+        type: compress ? 'application/gzip' : 'text/vnd.perio-chart.dsl;charset=utf-8',
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
       a.href = url;
-      a.download = `perio-patients-${stamp}.json`;
+      a.download = `perio-patients-${stamp}.${compress ? 'perio.gz' : 'perio'}`;
       a.click();
       URL.revokeObjectURL(url);
+      setExportModalOpen(false);
       const mergedCount = pkg.patients.reduce(
         (sum, p) => sum + (p.merged_views?.length ?? 0),
         0,
       );
       message.success(
-        mergedCount > 0
-          ? `已导出 ${pkg.patients.length} 位患者（含 ${mergedCount} 个合并视图）`
-          : `已导出 ${pkg.patients.length} 位患者`,
+        `已导出 ${pkg.patients.length} 位患者${mergedCount > 0 ? `（含 ${mergedCount} 个合并视图）` : ''}（${encoded.encrypted ? '隐私已加密' : '明文'}${compress ? ' / gzip' : ''}）`,
       );
     } catch (err) {
       message.error(err instanceof Error ? err.message : '批量导出失败');
@@ -1689,7 +1787,11 @@ export default function App({
     const sources: ImportSourceFile[] = await Promise.all(
       selected.map(async (file) => {
         try {
-          return { name: file.name, text: await file.text() };
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          const isGzip = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+          const text = isGzip ? '' : new TextDecoder('utf-8').decode(bytes);
+          return { name: file.name, text, bytes };
         } catch (err) {
           return {
             name: file.name,
@@ -1699,8 +1801,42 @@ export default function App({
         }
       }),
     );
-    const plan = planImportBatch(sources);
-    setImportState({ plan });
+    const plan = await planImportBatchAsync(sources);
+    setImportState({ plan, sources, passphrase: '', singleChartPatients: {} });
+  };
+
+  const handleReplanImport = async (opts?: {
+    passphrase?: string;
+    singleChartPatients?: Record<
+      string,
+      { record_no: string; name: string; gender?: 'male' | 'female' | ''; birth_date?: string }
+    >;
+  }) => {
+    if (!importState) return;
+    const nextPass = opts?.passphrase ?? importState.passphrase;
+    const nextSingle = opts?.singleChartPatients ?? importState.singleChartPatients;
+    setImportState((prev) => (prev ? { ...prev, decryptBusy: true } : prev));
+    try {
+      const plan = await planImportBatchAsync(importState.sources, {
+        passphrase: nextPass || undefined,
+        singleChartPatients: nextSingle,
+      });
+      setImportState((prev) =>
+        prev
+          ? {
+              ...prev,
+              plan,
+              // Keep passphrase only if more decryption retries are needed; clear on full success.
+              passphrase: plan.requiresPassphrase ? nextPass : '',
+              singleChartPatients: nextSingle,
+              decryptBusy: false,
+            }
+          : null,
+      );
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '重新解析导入文件失败');
+      setImportState((prev) => (prev ? { ...prev, decryptBusy: false } : prev));
+    }
   };
 
   const executeImport = async (strategy: PatientImportConflictStrategy) => {
@@ -1712,6 +1848,7 @@ export default function App({
         importState.plan.package,
         strategy,
         isDesktopApp ? undefined : lockHolderId(),
+        importState.plan.auditMeta,
       );
       setImportConflict(null);
       setImportState(null);
@@ -2414,7 +2551,9 @@ export default function App({
           data: isLiveActive ? latestChartDataRef.current : buildChartData(d.data),
           bone_loss_percent: d.bone_loss_percent,
           smoking: d.smoking ?? '',
+          smoking_cigs_per_day: d.smoking_cigs_per_day ?? null,
           systemic: d.systemic ?? '',
+          hba1c: d.hba1c ?? null,
           visible_items: isLiveActive
             ? visibleItemsRef.current
             : normalizeVisibleItems(d.visible_items),
@@ -2433,7 +2572,9 @@ export default function App({
             pra: {
               boneLossPercent: s.bone_loss_percent,
               smoking: s.smoking,
+              smokingCigsPerDay: s.smoking_cigs_per_day ?? null,
               systemic: s.systemic,
+              hba1c: s.hba1c ?? null,
             },
             visibleItems: normalizeVisibleItems(s.visible_items),
           });
@@ -2541,7 +2682,9 @@ export default function App({
           data,
           boneLossPercent: praInputsRef.current.boneLossPercent,
           smoking: praInputsRef.current.smoking,
+          smokingCigsPerDay: praInputsRef.current.smokingCigsPerDay ?? null,
           systemic: praInputsRef.current.systemic,
+          hba1c: praInputsRef.current.hba1c ?? null,
           chartDate: chartDateRef.current,
           visibleItems: visibleItemsRef.current,
         };
@@ -2800,6 +2943,43 @@ export default function App({
       const normalizedData = buildChartData(nextChartData, { legacyZeroBlank: false });
       const nextItems = autoRevealDataItems(visibleItemsRef.current, normalizedData);
       const preservedDate = chartDateRef.current;
+      const curPra = praInputsRef.current;
+      const nextPra: PraInputs = { ...curPra };
+      let praChanged = false;
+      if (result.meta.bl !== undefined && result.meta.bl !== curPra.boneLossPercent) {
+        nextPra.boneLossPercent = result.meta.bl;
+        praChanged = true;
+      }
+      if (result.meta.cigs !== undefined) {
+        nextPra.smokingCigsPerDay = result.meta.cigs;
+        if (result.meta.cigs != null) {
+          nextPra.smoking = smokingTierFromCigs(result.meta.cigs);
+        } else if (result.meta.smoking !== undefined) {
+          nextPra.smoking = result.meta.smoking ?? '';
+        }
+        praChanged = true;
+      } else if (result.meta.smoking !== undefined && (result.meta.smoking ?? '') !== curPra.smoking) {
+        nextPra.smoking = result.meta.smoking ?? '';
+        if (nextPra.smoking === 'none') nextPra.smokingCigsPerDay = null;
+        praChanged = true;
+      }
+      if (result.meta.hba1c !== undefined) {
+        nextPra.hba1c = result.meta.hba1c;
+        if (result.meta.hba1c != null) {
+          nextPra.systemic = 'present';
+        } else if (result.meta.systemic !== undefined) {
+          nextPra.systemic = result.meta.systemic ?? '';
+        }
+        praChanged = true;
+      } else if (result.meta.systemic !== undefined && (result.meta.systemic ?? '') !== curPra.systemic) {
+        nextPra.systemic = result.meta.systemic ?? '';
+        if (nextPra.systemic === 'none') nextPra.hba1c = null;
+        praChanged = true;
+      }
+      if (praChanged) {
+        praInputsRef.current = nextPra;
+        setPraInputs(nextPra);
+      }
       visibleItemsRef.current = nextItems;
       setVisibleItems(nextItems);
       setActiveChart((prev) => (prev ? { ...prev, data: normalizedData } : null));
@@ -2807,7 +2987,7 @@ export default function App({
         {
           data: normalizedData,
           chartDate: preservedDate,
-          pra: praInputsRef.current,
+          pra: nextPra,
           visibleItems: nextItems,
         },
         { transaction: true }
@@ -3005,7 +3185,9 @@ export default function App({
             data: buildChartData(d.data),
             bone_loss_percent: d.bone_loss_percent,
             smoking: d.smoking ?? '',
+            smoking_cigs_per_day: d.smoking_cigs_per_day ?? null,
             systemic: d.systemic ?? '',
+            hba1c: d.hba1c ?? null,
             visible_items: d.visible_items,
           });
         }
@@ -3023,7 +3205,9 @@ export default function App({
                 {
                   boneLossPercent: s.bone_loss_percent,
                   smoking: s.smoking,
+                  smokingCigsPerDay: s.smoking_cigs_per_day ?? null,
                   systemic: s.systemic,
+                  hba1c: s.hba1c ?? null,
                 },
                 activePatient.birth_date,
                 s.visible_items,
@@ -3103,7 +3287,9 @@ export default function App({
             {
               boneLossPercent: latestChart.bone_loss_percent,
               smoking: latestChart.smoking ?? '',
+              smokingCigsPerDay: latestChart.smoking_cigs_per_day ?? null,
               systemic: latestChart.systemic ?? '',
+              hba1c: latestChart.hba1c ?? null,
             },
             draft.birth_date,
             latestChart.chart_date,
@@ -3188,7 +3374,7 @@ export default function App({
                 <input
                   ref={importFileRef}
                   type="file"
-                  accept=".json,.txt,application/json,text/plain"
+                  accept=".perio,.perio.gz,.gz,.json,.txt,application/json,application/gzip,text/plain"
                   multiple
                   hidden
                   onChange={(e) => {
@@ -3451,7 +3637,7 @@ export default function App({
                         readOnly
                         value={
                           latestChart
-                            ? `${SMOKING_LABELS[latestChart.smoking ?? '']} · ${latestChart.chart_date}`
+                            ? `${formatSmokingDisplay(latestChart.smoking ?? '', latestChart.smoking_cigs_per_day)} · ${latestChart.chart_date}`
                             : '未记录'
                         }
                       />
@@ -3463,7 +3649,7 @@ export default function App({
                         readOnly
                         value={
                           latestChart
-                            ? `${SYSTEMIC_LABELS[latestChart.systemic ?? '']} · ${latestChart.chart_date}`
+                            ? `${formatSystemicDisplay(latestChart.systemic ?? '', latestChart.hba1c)} · ${latestChart.chart_date}`
                             : '未记录'
                         }
                       />
@@ -3882,6 +4068,13 @@ export default function App({
                         menu={{
                           items: [
                             {
+                              key: 'perio',
+                              icon: <FileTextOutlined />,
+                              label: isMergedViewActive
+                                ? '导出合并结果 .perio（纯临床 DSL，无隐私）'
+                                : '导出 .perio 文件（纯临床 DSL，无隐私）',
+                            },
+                            {
                               key: 'qr',
                               icon: <QrcodeOutlined />,
                               label: isMergedViewActive
@@ -3890,6 +4083,40 @@ export default function App({
                             },
                           ],
                           onClick: ({ key }) => {
+                            if (key === 'perio') {
+                              const data =
+                                isMergedViewActive && activeMergedDerived
+                                  ? activeMergedDerived.data
+                                  : latestChartDataRef.current;
+                              const pra = isMergedViewActive && activeMergedDerived
+                                ? activeMergedDerived.praInputs
+                                : praInputsRef.current;
+                              const text = encodeSingleChartPerio(data, {
+                                date: effectiveChartDate || undefined,
+                                bl: pra.boneLossPercent,
+                                smoking: pra.smoking || undefined,
+                                cigs: pra.smokingCigsPerDay ?? undefined,
+                                systemic: pra.systemic || undefined,
+                                hba1c: pra.hba1c ?? undefined,
+                                items: effectiveVisibleItems,
+                              });
+                              const blob = new Blob([text], {
+                                type: 'text/vnd.perio-chart.dsl;charset=utf-8',
+                              });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `perio-chart-${effectiveChartDate || getLocalTodayDate()}.perio`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                              message.success('已导出单表 .perio 文件（不含患者隐私信息）');
+                              if (!isMergedViewActive && activeChart) {
+                                void recordChartAuditEvent(activeChart.id, 'export.perio').catch(
+                                  () => undefined
+                                );
+                              }
+                              return;
+                            }
                             if (key === 'qr') {
                               setExportQrData(
                                 isMergedViewActive && activeMergedDerived
@@ -4238,15 +4465,62 @@ export default function App({
                                 size="small"
                                 disabled={effectiveReadOnly}
                                 value={effectivePraInputs.smoking}
-                                onChange={(smoking) =>
-                                  updatePraInputs({ ...praInputsRef.current, smoking }, 'pra.smoking')
-                                }
+                                onChange={(smoking) => {
+                                  const curCigs = praInputsRef.current.smokingCigsPerDay;
+                                  const clearCigs =
+                                    smoking === 'none'
+                                    || smoking === ''
+                                    || (curCigs != null && smokingTierFromCigs(curCigs) !== smoking);
+                                  updatePraInputs(
+                                    {
+                                      ...praInputsRef.current,
+                                      smoking,
+                                      ...(clearCigs ? { smokingCigsPerDay: null } : {}),
+                                    },
+                                    'pra.smoking'
+                                  );
+                                }}
                                 options={[
                                   { value: '', label: '未记录' },
                                   { value: 'none', label: SMOKING_LABELS.none },
                                   { value: 'light', label: SMOKING_LABELS.light },
                                   { value: 'heavy', label: SMOKING_LABELS.heavy },
                                 ]}
+                              />
+                            </label>
+                            <label>
+                              <span>日吸烟支数</span>
+                              <InputNumber
+                                size="small"
+                                style={{ width: '100%' }}
+                                disabled={
+                                  effectiveReadOnly
+                                  || (effectivePraInputs.smoking !== 'light'
+                                    && effectivePraInputs.smoking !== 'heavy')
+                                }
+                                min={0}
+                                max={200}
+                                precision={0}
+                                placeholder={
+                                  effectivePraInputs.smoking === 'light'
+                                    ? '1–19 支/天'
+                                    : effectivePraInputs.smoking === 'heavy'
+                                      ? '≥20 支/天'
+                                      : '先选吸烟档位'
+                                }
+                                suffix="支/天"
+                                value={effectivePraInputs.smokingCigsPerDay ?? null}
+                                onChange={(val) => {
+                                  const cigs = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : null;
+                                  updatePraInputs(
+                                    {
+                                      ...praInputsRef.current,
+                                      smokingCigsPerDay: cigs,
+                                      ...(cigs !== null ? { smoking: smokingTierFromCigs(cigs) } : {}),
+                                    },
+                                    'pra.smokingCigsPerDay'
+                                  );
+                                }}
                               />
                             </label>
                             <label>
@@ -4257,7 +4531,13 @@ export default function App({
                                 value={effectivePraInputs.systemic}
                                 onChange={(systemic) =>
                                   updatePraInputs(
-                                    { ...praInputsRef.current, systemic },
+                                    {
+                                      ...praInputsRef.current,
+                                      systemic,
+                                      ...(systemic === 'none' || systemic === ''
+                                        ? { hba1c: null }
+                                        : {}),
+                                    },
                                     'pra.systemic'
                                   )
                                 }
@@ -4266,6 +4546,38 @@ export default function App({
                                   { value: 'none', label: SYSTEMIC_LABELS.none },
                                   { value: 'present', label: SYSTEMIC_LABELS.present },
                                 ]}
+                              />
+                            </label>
+                            <label>
+                              <span>HbA1c</span>
+                              <InputNumber
+                                size="small"
+                                style={{ width: '100%' }}
+                                disabled={
+                                  effectiveReadOnly
+                                  || effectivePraInputs.systemic !== 'present'
+                                }
+                                min={3.0}
+                                max={20.0}
+                                step={0.1}
+                                placeholder={
+                                  effectivePraInputs.systemic === 'present'
+                                    ? '选填'
+                                    : '先选全身因素'
+                                }
+                                suffix="%"
+                                value={effectivePraInputs.hba1c ?? null}
+                                onChange={(val) => {
+                                  const hba1c = typeof val === 'number' && Number.isFinite(val) ? val : null;
+                                  updatePraInputs(
+                                    {
+                                      ...praInputsRef.current,
+                                      hba1c,
+                                      ...(hba1c !== null ? { systemic: 'present' } : {}),
+                                    },
+                                    'pra.hba1c'
+                                  );
+                                }}
                               />
                             </label>
                           </div>
@@ -4291,13 +4603,74 @@ export default function App({
 
 
       <Modal
+        open={exportModalOpen}
+        title="导出 .perio 档案包"
+        width={480}
+        okText={exportCompressGzip ? '导出 .perio.gz' : '导出 .perio'}
+        cancelText="取消"
+        confirmLoading={batchBusy}
+        destroyOnHidden
+        onCancel={resetExportModal}
+        onOk={() => void handleConfirmBatchExport()}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ fontSize: 13, color: '#475569' }}>
+            即将导出 <strong>{selectedPatientIds.length}</strong> 位患者为纯文本分块 <code>.perio</code> 格式（临床正文明文可读；JSON 导出已下线）。
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>
+              <LockOutlined style={{ marginRight: 6 }} />
+              加密患者隐私字段（默认开启）
+            </span>
+            <Switch checked={exportEncryptPii} onChange={setExportEncryptPii} />
+          </div>
+          {exportEncryptPii ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <Alert
+                type="info"
+                showIcon
+                title="仅加密 5 个隐私键：姓名、病历号、电话、身份证号、出生日期（PBKDF2-SHA256 + AES-256-GCM）；临床数据保持明文。口令绝不落盘或写入日志。"
+              />
+              <Input.Password
+                autoComplete="new-password"
+                placeholder="请输入加密口令（至少 6 位）"
+                value={exportPassphrase}
+                onChange={(e) => setExportPassphrase(e.target.value)}
+              />
+              <Input.Password
+                autoComplete="new-password"
+                placeholder="再次输入口令以确认"
+                value={exportPassphraseConfirm}
+                onChange={(e) => setExportPassphraseConfirm(e.target.value)}
+              />
+            </div>
+          ) : (
+            <Alert
+              type="warning"
+              showIcon
+              title="关闭加密后，患者姓名、病历号、电话、身份证号、出生日期将以明文写入 .perio 文件，请妥善保管。"
+            />
+          )}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>Gzip 压缩（输出 .perio.gz）</span>
+            <Switch checked={exportCompressGzip} onChange={setExportCompressGzip} />
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
         open={importState !== null}
         title="批量导入患者"
         width={680}
         okText="开始导入"
         cancelText="取消"
         confirmLoading={batchBusy}
-        okButtonProps={{ disabled: !importState?.plan.package }}
+        destroyOnHidden
+        okButtonProps={{
+          disabled:
+            !importState?.plan.package
+            || Boolean(importState?.plan.requiresPassphrase),
+        }}
         onCancel={() => setImportState(null)}
         onOk={() => void handleBatchImport()}
       >
@@ -4305,14 +4678,120 @@ export default function App({
           const { plan } = importState;
           const { summary } = plan;
           const formatLabel = (fmt: DetectedImportFormat) => {
+            if (fmt === 'perio-pkg-v1') return { text: '.perio 档案包', color: 'cyan' };
+            if (fmt === 'perio-dsl-v2') return { text: '单表 .perio', color: 'green' };
             if (fmt === 'perio-chart-v1') return { text: '自有 v1', color: 'blue' };
             if (fmt === 'perio-chart-v2') return { text: '自有 v2', color: 'geekblue' };
             if (fmt === 'perio-chart-v3') return { text: '自有 v3', color: 'blue' };
+            if (fmt === 'perio-chart-v4') return { text: '自有 v4', color: 'blue' };
             if (fmt === 'periochart.flat.v3') return { text: 'flat.v3', color: 'purple' };
             return { text: '未识别', color: 'red' };
           };
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {plan.requiresPassphrase ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="检测到隐私字段已加密的 .perio 档案包，请输入解密口令"
+                  description={
+                    <Space orientation="vertical" style={{ width: '100%', marginTop: 6 }}>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <Input.Password
+                          autoComplete="off"
+                          placeholder="输入导出时设置的口令（不落盘、不记录）"
+                          value={importState.passphrase}
+                          onChange={(e) =>
+                            setImportState((prev) =>
+                              prev ? { ...prev, passphrase: e.target.value } : null,
+                            )
+                          }
+                          onPressEnter={() => void handleReplanImport()}
+                        />
+                        <Button
+                          type="primary"
+                          loading={importState.decryptBusy}
+                          onClick={() => void handleReplanImport()}
+                        >
+                          解密并预览
+                        </Button>
+                      </div>
+                    </Space>
+                  }
+                />
+              ) : null}
+
+              {plan.singleChartDrafts && plan.singleChartDrafts.length > 0 ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="以下单表 .perio 不含患者身份信息，请补全病历号与姓名后重新预览"
+                  description={
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                      {plan.singleChartDrafts.map((draftItem) => {
+                        const cur = importState.singleChartPatients[draftItem.fileName] ?? {
+                          record_no: '',
+                          name: '',
+                        };
+                        return (
+                          <div key={draftItem.fileName} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <span style={{ fontSize: 12, minWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {draftItem.fileName}
+                            </span>
+                            <Input
+                              size="small"
+                              placeholder="病历号（必填）"
+                              value={cur.record_no}
+                              onChange={(e) =>
+                                setImportState((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        singleChartPatients: {
+                                          ...prev.singleChartPatients,
+                                          [draftItem.fileName]: { ...cur, record_no: e.target.value },
+                                        },
+                                      }
+                                    : null,
+                                )
+                              }
+                            />
+                            <Input
+                              size="small"
+                              placeholder="姓名（必填）"
+                              value={cur.name}
+                              onChange={(e) =>
+                                setImportState((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        singleChartPatients: {
+                                          ...prev.singleChartPatients,
+                                          [draftItem.fileName]: { ...cur, name: e.target.value },
+                                        },
+                                      }
+                                    : null,
+                                )
+                              }
+                            />
+                          </div>
+                        );
+                      })}
+                      <div>
+                        <Button
+                          size="small"
+                          type="primary"
+                          loading={importState.decryptBusy}
+                          onClick={() => void handleReplanImport()}
+                        >
+                          更新预览
+                        </Button>
+                      </div>
+                    </div>
+                  }
+                />
+              ) : null}
+
               <div style={{ fontSize: 13 }}>
                 共选择 <strong>{summary.totalFiles}</strong> 个文件（成功 {summary.succeededFiles} 个
                 {summary.failedFiles > 0 ? (
@@ -4336,12 +4815,27 @@ export default function App({
                 <Alert
                   type="error"
                   showIcon
-                  title={`${plan.failedFiles.length} 个文件解析失败（不影响其余文件导入）`}
+                  title={`${plan.failedFiles.length} 个文件解析失败（未纳入本次导入）`}
                   description={
-                    <ul style={{ paddingLeft: 18, margin: '4px 0 0', maxHeight: 110, overflowY: 'auto' }}>
+                    <ul style={{ paddingLeft: 18, margin: '4px 0 0', maxHeight: 140, overflowY: 'auto' }}>
                       {plan.failedFiles.map((f, idx) => (
                         <li key={`${f.fileName}-${idx}`}>
                           <strong>{f.fileName}</strong>：{f.error || '未知错误'}
+                          {f.diagnostics && f.diagnostics.length > 1 ? (
+                            <ul style={{ paddingLeft: 16, marginTop: 2, fontSize: 11 }}>
+                              {f.diagnostics
+                                .filter((d) => d.severity === 'error')
+                                .slice(0, 8)
+                                .map((d, dIdx) => (
+                                  <li key={`${d.code}-${d.fileLine}-${dIdx}`}>
+                                    [L{d.fileLine}
+                                    {d.patientRecordNo ? ` ${d.patientRecordNo}` : ''}
+                                    {d.chartExportId ? `/${d.chartExportId}` : ''}{' '}
+                                    {d.dslCode || d.code}] {d.message}
+                                  </li>
+                                ))}
+                            </ul>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -4546,7 +5040,9 @@ export default function App({
           date: effectiveChartDate || null,
           bl: praInputs.boneLossPercent,
           smoking: praInputs.smoking,
+          cigs: praInputs.smokingCigsPerDay ?? null,
           systemic: praInputs.systemic,
+          hba1c: praInputs.hba1c ?? null,
           items: visibleItems,
         } satisfies ChartMeta}
         onApply={handleApplyDsl}

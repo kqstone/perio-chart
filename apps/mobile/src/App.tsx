@@ -4,6 +4,7 @@ import {
   AudioOutlined,
   FileAddOutlined,
   LockOutlined,
+  FileTextOutlined,
   QrcodeOutlined,
   RollbackOutlined,
   SettingOutlined,
@@ -39,6 +40,7 @@ import {
 import '@kqstone/perio-chart/css';
 import './mobile.css';
 import { AiEntryDrawer } from './components/AiEntryDrawer';
+import { PerioDslFileModal } from './components/PerioDslFileModal';
 import { QrExportModal } from './components/QrExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { VoiceAuditDrawer } from './components/VoiceAuditDrawer';
@@ -205,6 +207,7 @@ function MobileWorkspace() {
   const [aiInitialText, setAiInitialText] = useState('');
   const [aiInitialTextKey, setAiInitialTextKey] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
+  const [perioFileOpen, setPerioFileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loadedExts, setLoadedExts] = useState<LoadedMobileExtensionsResult>(() =>
     loadActiveMobileExtensions(),
@@ -2307,6 +2310,17 @@ function MobileWorkspace() {
             <button
               type="button"
               className="mobile-fab"
+              aria-label=".perio 文件"
+              onClick={() => setPerioFileOpen(true)}
+            >
+              <FileTextOutlined />
+            </button>
+            <span>.perio</span>
+          </div>
+          <div className="mobile-fab-item">
+            <button
+              type="button"
+              className="mobile-fab"
               aria-label="导出二维码"
               onClick={() => setQrOpen(true)}
             >
@@ -2353,6 +2367,13 @@ function MobileWorkspace() {
       />
 
       <QrExportModal open={qrOpen} onClose={() => setQrOpen(false)} chartData={chartData} />
+
+      <PerioDslFileModal
+        open={perioFileOpen}
+        onClose={() => setPerioFileOpen(false)}
+        chartData={chartData}
+        onApplyChart={handleApplyAiChart}
+      />
 
       <SettingsModal
         open={settingsOpen}

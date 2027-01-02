@@ -10,8 +10,8 @@ import {
 } from '@kqstone/perio-chart';
 import {
   RISK_LABELS,
-  SMOKING_LABELS,
-  SYSTEMIC_LABELS,
+  formatSmokingDisplay,
+  formatSystemicDisplay,
   type ExamStats,
   type PraInputs,
   type PraResult,
@@ -572,7 +572,7 @@ const praScore = (r: StatsRow) =>
   r.pra.parameters.reduce((sum, p) => sum + (p.level === 'high' ? 2 : p.level === 'moderate' ? 1 : 0), 0);
 
 const praInputsText = (r: StatsRow) =>
-  `骨吸收 ${r.praInputs.boneLossPercent != null ? `${r.praInputs.boneLossPercent}%` : '未记录'} · 吸烟 ${SMOKING_LABELS[r.praInputs.smoking]} · 全身 ${SYSTEMIC_LABELS[r.praInputs.systemic]}`;
+  `骨吸收 ${r.praInputs.boneLossPercent != null ? `${r.praInputs.boneLossPercent}%` : '未记录'} · 吸烟 ${formatSmokingDisplay(r.praInputs.smoking, r.praInputs.smokingCigsPerDay)} · 全身 ${formatSystemicDisplay(r.praInputs.systemic, r.praInputs.hba1c)}`;
 
 /** 指标变化 tab：8 趋势 + 历次检查（点开只读牙图，点牙单牙对比）。 */
 export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: boolean }> = ({ rows, invertLingual }) => {

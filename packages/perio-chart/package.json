@@ -1,6 +1,6 @@
 {
   "name": "@kqstone/perio-chart",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Periodontal chart React UI components: tooth grid, entry workspace, recognition compare, and template editor",
   "keywords": [
     "periodontal",
@@ -26,6 +26,11 @@
       "types": "./dist/dsl.d.ts",
       "import": "./dist/dsl.js",
       "default": "./dist/dsl.js"
+    },
+    "./package": {
+      "types": "./dist/package.d.ts",
+      "import": "./dist/package.js",
+      "default": "./dist/package.js"
     },
     "./css": {
       "types": "./dist/css.d.ts",

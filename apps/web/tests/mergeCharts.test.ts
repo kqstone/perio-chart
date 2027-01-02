@@ -182,7 +182,9 @@ describe('deriveMerge', () => {
     expect(result.praInputs).toEqual({
       boneLossPercent: 55,
       smoking: 'heavy',
+      smokingCigsPerDay: null,
       systemic: 'present',
+      hba1c: null,
     });
     expect(result.conflictByKey['pra.bone_loss_percent'].worstSourceId).toBe('b');
     expect(result.conflictByKey['pra.smoking'].worstSourceId).toBe('b');
@@ -284,5 +286,32 @@ describe('buildDisplayChartList', () => {
     if (mergedEntry.kind === 'merged') {
       expect(mergedEntry.sources.map((s) => s.id)).toEqual(['c1', 'c2']);
     }
+  });
+
+  it('merges and resolves conflicts for smoking_cigs_per_day and hba1c', () => {
+    const s1 = makeChart('c1', '2026-01-01', {}, {
+      smoking: 'light',
+      smoking_cigs_per_day: 6,
+      systemic: 'present',
+      hba1c: 6.4,
+    });
+    const s2 = makeChart('c2', '2026-06-01', {}, {
+      smoking: 'heavy',
+      smoking_cigs_per_day: 24,
+      systemic: 'present',
+      hba1c: 8.2,
+    });
+    const worst = deriveMerge([s1, s2], 'worst', {});
+    expect(worst.praInputs.smokingCigsPerDay).toBe(24);
+    expect(worst.praInputs.hba1c).toBe(8.2);
+    expect(worst.conflicts.some((c) => c.key === 'pra.smoking_cigs_per_day')).toBe(true);
+    expect(worst.conflicts.some((c) => c.key === 'pra.hba1c')).toBe(true);
+
+    const resolved = deriveMerge([s1, s2], 'worst', {
+      'pra.smoking_cigs_per_day': 'c1',
+      'pra.hba1c': 'c1',
+    });
+    expect(resolved.praInputs.smokingCigsPerDay).toBe(6);
+    expect(resolved.praInputs.hba1c).toBe(6.4);
   });
 });

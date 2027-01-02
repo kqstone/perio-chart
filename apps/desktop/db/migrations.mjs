@@ -421,6 +421,19 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Add smoking_cigs_per_day (INTEGER) and hba1c (REAL) to charts (Decision 2B).
+    version: 11,
+    up(db) {
+      const cols = db.prepare('PRAGMA table_info(charts)').all();
+      if (!cols.some((c) => c.name === 'smoking_cigs_per_day')) {
+        db.exec('ALTER TABLE charts ADD COLUMN smoking_cigs_per_day INTEGER');
+      }
+      if (!cols.some((c) => c.name === 'hba1c')) {
+        db.exec('ALTER TABLE charts ADD COLUMN hba1c REAL');
+      }
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

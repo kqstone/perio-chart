@@ -193,6 +193,23 @@ async def _owned_patients(db, owner_id, patient_ids):
     return [by_id[patient_id] for patient_id in unique_ids]
 
 
+def _package_audit_fields(audit_meta, *, mode: str) -> dict:
+    if audit_meta is None:
+        return {}
+    out: dict = {}
+    if mode == "export" and audit_meta.export_format:
+        out["export_format"] = audit_meta.export_format
+    if mode == "import" and audit_meta.import_format:
+        out["import_format"] = audit_meta.import_format
+    if audit_meta.package_sha256:
+        out["package_sha256"] = audit_meta.package_sha256.lower()
+    if audit_meta.compressed is not None:
+        out["compressed"] = bool(audit_meta.compressed)
+    if audit_meta.pii_encrypted is not None:
+        out["pii_encrypted"] = bool(audit_meta.pii_encrypted)
+    return out
+
+
 @router.post("/batch-export")
 async def batch_export_patients(
     payload: PatientBatchIdsPayload,
@@ -201,6 +218,7 @@ async def batch_export_patients(
     db: AsyncSession = Depends(get_db),
 ):
     patients = await _owned_patients(db, user.id, payload.patient_ids)
+    audit_extra = _package_audit_fields(payload.audit_meta, mode="export")
     exported = []
     for patient in patients:
         charts = list(reversed(await patient_charts(db, user.id, patient.id)))
@@ -242,7 +260,9 @@ async def batch_export_patients(
                     "data": chart.data or {},
                     "bone_loss_percent": chart.bone_loss_percent,
                     "smoking": chart.smoking or "",
+                    "smoking_cigs_per_day": chart.smoking_cigs_per_day,
                     "systemic": chart.systemic or "",
+                    "hba1c": chart.hba1c,
                     "visible_items": chart.visible_items,
                 }
                 for chart in charts
@@ -259,6 +279,7 @@ async def batch_export_patients(
                     "chart_count": len(charts),
                     "merged_view_count": len(merged_views),
                     "batch_size": len(patients),
+                    **audit_extra,
                 },
                 request=request,
             )
@@ -337,6 +358,7 @@ async def batch_import_patients(
     db: AsyncSession = Depends(get_db),
 ):
     _validate_import_package(payload.package)
+    audit_extra = _package_audit_fields(payload.audit_meta, mode="import")
     result = {"imported": 0, "overwritten": 0, "renamed": 0, "skipped": 0,
               "charts": 0, "merged_views": 0, "details": []}
     for item in payload.package.patients:
@@ -430,7 +452,9 @@ async def batch_import_patients(
                 data=exported_chart.data or {},
                 bone_loss_percent=exported_chart.bone_loss_percent,
                 smoking=exported_chart.smoking,
+                smoking_cigs_per_day=exported_chart.smoking_cigs_per_day,
                 systemic=exported_chart.systemic,
+                hba1c=exported_chart.hba1c,
                 visible_items=exported_chart.visible_items,
             )
             db.add(new_chart)
@@ -516,7 +540,8 @@ async def batch_import_patients(
                 summary=f"患者 {record_no} 批量导入（{status}，{len(item.charts)} 张检查表）",
                 metadata={"status": status, "chart_count": len(item.charts),
                           "merged_view_count": len(new_views),
-                          "conflict_strategy": payload.conflict_strategy},
+                          "conflict_strategy": payload.conflict_strategy,
+                          **audit_extra},
                 request=request,
             )
     await db.commit()

@@ -21,6 +21,7 @@ export type DslDiagnosticCode =
   | 'UNKNOWN_META_KEY'
   | 'META_KEY_UNPERSISTED'
   | 'INVALID_META_VALUE'
+  | 'META_CONFLICT'
   | 'INVALID_TOOTH'
   | 'CROSS_QUADRANT_RANGE'
   | 'EMPTY_TOOTH_SET'
@@ -84,7 +85,9 @@ export interface ChartMeta {
   date?: string | null;
   bl?: number | null;
   smoking?: 'none' | 'light' | 'heavy' | '' | null;
+  cigs?: number | null;
   systemic?: 'none' | 'present' | '' | null;
+  hba1c?: number | null;
   items?: readonly PerioItem[] | null;
 }
 
@@ -128,6 +131,10 @@ export interface DslExtensionManifest {
   readonly deterministicSeedable?: boolean;
   /** Optional neutral syntax hints injected into host LLM prompts (<= 2000 chars). */
   readonly promptHints?: { readonly zh: string; readonly en?: string };
+  /** Optional short human cheat sheet shown in host DSL entry UI (<= 600 chars). */
+  readonly cheatSheet?: { readonly zh: string; readonly en?: string };
+  /** Optional short alias for @ext.<alias>.<verb> statements (unique among enabled). */
+  readonly alias?: string;
   /** Relative path -> SHA-256 hex for every file in the package (excluding manifest/sig). */
   readonly files: Readonly<Record<string, string>>;
 }
@@ -282,6 +289,8 @@ export interface DslExtension {
     state: unknown;
     scopeTeeth: readonly number[];
     scopeFields: readonly PerioDslField[];
+    /** Read-only snapshot of the working chart after explicit, default, and preset stages. */
+    chartData?: Readonly<ChartData>;
   }): { generatedDsl: string; summaryLines?: string[] };
 
   /** Read-only post-execution hook; only warning/info diagnostics are permitted. */

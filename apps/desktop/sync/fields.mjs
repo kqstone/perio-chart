@@ -19,7 +19,9 @@ export const CHART_SYNC_FIELDS = Object.freeze([
   'data',
   'bone_loss_percent',
   'smoking',
+  'smoking_cigs_per_day',
   'systemic',
+  'hba1c',
   'visible_items',
 ]);
 

@@ -480,6 +480,79 @@ describe('unified DSL extension interface v1 (core zero-extension contract)', ()
     expect(res2.applied).toBe(false);
     expect(res2.diagnostics.some((d) => d.code === 'EXTENSION_INCOMPATIBLE')).toBe(true);
   });
+
+  it('passes read-only chartData after defaults/presets to expandStatement', () => {
+    let seenPd16: number | null = null;
+    let seenPd26: number | null = null;
+    let seenMob16: number | null = null;
+
+    const mockExt: DslExtension = {
+      manifest: makeMockManifest('demo-mock', { capabilities: ['custom_statement'] }),
+      parseStatement({ verb }) {
+        return verb === 'inspect' ? { handled: true, payload: {} } : { handled: false };
+      },
+      expandStatement({ chartData }) {
+        seenPd16 = chartData?.['16']?.probing_depth_buccal?.[0] ?? null;
+        seenPd26 = chartData?.['26']?.probing_depth_buccal?.[0] ?? null;
+        seenMob16 = chartData?.['16']?.mobility ?? null;
+        // Attempt to mutate snapshot; must not affect core chartData.
+        if (chartData?.['16']) {
+          (chartData['16'] as { mobility: number | null }).mobility = 3;
+        }
+        return { generatedDsl: seenPd16 === 6 ? '@ovr 16 mob=2' : '', summaryLines: ['inspected 16'] };
+      },
+    };
+
+    const res = applyPerioDsl(
+      [
+        '@ext.demo-mock.inspect',
+        '16 pd.b=6',
+        'default pd=4',
+      ].join('\n'),
+      { extensions: [mockExt] },
+    );
+
+    expect(res.applied).toBe(true);
+    expect(seenPd16).toBe(6);
+    expect(seenPd26).toBe(4); // populated by Stage 4 default before Stage 6 expandStatement
+    expect(seenMob16).toBeNull();
+    expect(res.chartData['16'].mobility).toBe(2); // snapshot mutation ignored; generatedDsl applied
+    expect(res.extensionProvenance).toHaveLength(1);
+    expect(res.extensionProvenance[0].affectedTeeth).toEqual([16]);
+    expect(res.extensionProvenance[0].summaryLines).toContain('inspected 16');
+
+    // Empty generatedDsl succeeds cleanly without parse errors.
+    const emptyExt: DslExtension = {
+      manifest: makeMockManifest('demo-noop', { capabilities: ['custom_statement'] }),
+      parseStatement: ({ verb }) => (verb === 'noop' ? { handled: true, payload: {} } : { handled: false }),
+      expandStatement: () => ({ generatedDsl: '', summaryLines: ['no changes'] }),
+    };
+    const noopRes = applyPerioDsl('@ext.demo-noop.noop', { extensions: [emptyExt] });
+    expect(noopRes.applied).toBe(true);
+    expect(noopRes.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(noopRes.patches).toEqual([]);
+  });
+
+  it('routes @ext.<alias>.<verb> to the extension and rejects ambiguous aliases', () => {
+    const aliasExt: DslExtension = {
+      manifest: makeMockManifest('demo-long-id', { capabilities: ['custom_statement'], alias: 'demo' }),
+      parseStatement: ({ verb }) => (verb === 'mark' ? { handled: true, payload: {} } : { handled: false }),
+      expandStatement: () => ({ generatedDsl: '@ovr 16 mob=1', summaryLines: ['alias ok'] }),
+    };
+    const res = applyPerioDsl('@ext.demo.mark', { extensions: [aliasExt] });
+    expect(res.applied).toBe(true);
+    expect(res.chartData['16'].mobility).toBe(1);
+    expect(res.extensionProvenance[0].extensionId).toBe('demo-long-id');
+
+    const clash: DslExtension = {
+      manifest: makeMockManifest('demo-other', { capabilities: ['custom_statement'], alias: 'demo' }),
+      parseStatement: () => ({ handled: true, payload: {} }),
+      expandStatement: () => ({ generatedDsl: '', summaryLines: [] }),
+    };
+    const clashRes = applyPerioDsl('@ext.demo.mark', { extensions: [aliasExt, clash] });
+    expect(clashRes.applied).toBe(false);
+    expect(clashRes.diagnostics.some((d) => d.code === 'EXTENSION_INCOMPATIBLE')).toBe(true);
+  });
 });
 
 describe('diagnostic completeness (line/column/expected/actual/fixSuggestion)', () => {
@@ -507,5 +580,80 @@ describe('diagnostic completeness (line/column/expected/actual/fixSuggestion)', 
     expect(formatted).toContain('actual="20"');
     expect(formatted).toContain('expected=');
     expect(formatted).toContain('fix=');
+  });
+});
+
+describe('@meta cigs, hba1c, and items=_ extensions (Decision 2B)', () => {
+  it('parses cigs and hba1c, auto-folds legacy smoking/systemic, and supports items=_', () => {
+    const r0 = applyPerioDsl('@perio 2\n@meta date=2026-12-30 cigs=0 systemic=none');
+    expect(r0.applied).toBe(true);
+    expect(r0.meta.cigs).toBe(0);
+    expect(r0.meta.smoking).toBe('none');
+    expect(r0.meta.systemic).toBe('none');
+
+    const r1 = applyPerioDsl('@perio 2\n@meta cigs=12 hba1c=6.8');
+    expect(r1.applied).toBe(true);
+    expect(r1.meta.cigs).toBe(12);
+    expect(r1.meta.smoking).toBe('light');
+    expect(r1.meta.hba1c).toBe(6.8);
+    expect(r1.meta.systemic).toBe('present');
+
+    const r2 = applyPerioDsl('@perio 2\n@meta cigs=20 hba1c=7.4');
+    expect(r2.applied).toBe(true);
+    expect(r2.meta.smoking).toBe('heavy');
+    expect(r2.meta.systemic).toBe('present');
+
+    const r3 = applyPerioDsl('@perio 2\n@meta items=_ cigs=_ hba1c=_', {
+      baseMeta: { cigs: 10, hba1c: 7.2, items: ['pd', 'gm'] },
+    });
+    expect(r3.applied).toBe(true);
+    expect(r3.meta.cigs).toBeNull();
+    expect(r3.meta.hba1c).toBeNull();
+    expect(r3.meta.items).toBeNull();
+
+    // Serialization round-trip preserves cigs=0 and decimal hba1c cleanly
+    const serialized = serializeChartToDsl(createDefaultChartData(), {
+      compact: true,
+      meta: { date: '2026-12-30', bl: 33.5, smoking: 'light', cigs: 8, systemic: 'present', hba1c: 6.5 },
+    });
+    expect(serialized).toContain('cigs=8');
+    expect(serialized).toContain('hba1c=6.5');
+    const reparsed = applyPerioDsl(serialized);
+    expect(reparsed.applied).toBe(true);
+    expect(reparsed.meta).toEqual({
+      date: '2026-12-30',
+      bl: 33.5,
+      smoking: 'light',
+      cigs: 8,
+      systemic: 'present',
+      hba1c: 6.5,
+    });
+  });
+
+  it('rejects out-of-range and conflicting cigs/hba1c without clamping', () => {
+    for (const bad of [
+      '@meta cigs=201',
+      '@meta cigs=-1',
+      '@meta cigs=10.5',
+      '@meta hba1c=2.9',
+      '@meta hba1c=20.1',
+      '@meta hba1c=7.123',
+    ]) {
+      const r = applyPerioDsl(bad);
+      expect(r.applied, bad).toBe(false);
+      expect(r.diagnostics.some((d) => d.code === 'INVALID_META_VALUE'), bad).toBe(true);
+    }
+
+    for (const conflict of [
+      '@meta smoking=light cigs=25',
+      '@meta smoking=none cigs=5',
+      '@meta systemic=none hba1c=6.5',
+      '@meta smoking=heavy\n@meta cigs=10',
+      '@meta systemic=none\n@meta hba1c=7.2',
+    ]) {
+      const r = applyPerioDsl(conflict);
+      expect(r.applied, conflict).toBe(false);
+      expect(r.diagnostics.some((d) => d.code === 'META_CONFLICT'), conflict).toBe(true);
+    }
   });
 });

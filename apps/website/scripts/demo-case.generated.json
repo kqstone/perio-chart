@@ -1,0 +1,6022 @@
+{
+  "generatedFrom": "apps/website/scripts/demoCase.ts",
+  "patient": {
+    "name": "示例病例（虚拟）",
+    "recordNo": "DEMO-001",
+    "birthDate": "1979-05-12",
+    "sex": "男",
+    "disclaimer": "虚拟脱敏示例病例，仅用于功能展示与测试，非真实患者记录"
+  },
+  "summary": [
+    {
+      "id": "demo-exam-1",
+      "date": "2025-03-10",
+      "stageLabel": "初诊基线（虚拟）",
+      "missingTeeth": 4,
+      "toothLoss28": 0,
+      "pdMean": 3.4,
+      "pdDistribution": [
+        117,
+        24,
+        16,
+        11
+      ],
+      "pd4Plus": 64,
+      "pd5Plus": 27,
+      "pd6Plus": 11,
+      "bopSites": 67,
+      "bopTotalSites": 168,
+      "bopPercent": 40,
+      "supPositiveSites": 10,
+      "supTotalSites": 168,
+      "supPercent": 6,
+      "plaqueSites": 60,
+      "plaqueTotalSites": 112,
+      "plaquePercent": 54,
+      "recMax": 2,
+      "recMaxLabel": "16 颊侧",
+      "ktwMean": 3.8,
+      "ktwLt2Count": 3,
+      "ktwEq0Count": 1,
+      "ktwRecordedTeeth": 28,
+      "ktwEligibleTeeth": 28,
+      "mobilityTeeth": 6,
+      "furcationTeeth": 6,
+      "psrMax": 4,
+      "psrSextants": [
+        {
+          "score": 4,
+          "asterisk": true
+        },
+        {
+          "score": 3,
+          "asterisk": false
+        },
+        {
+          "score": 4,
+          "asterisk": false
+        },
+        {
+          "score": 4,
+          "asterisk": true
+        },
+        {
+          "score": 3,
+          "asterisk": false
+        },
+        {
+          "score": 4,
+          "asterisk": true
+        }
+      ],
+      "praOverall": "high",
+      "praOverallLabel": "高风险",
+      "praScore": 5,
+      "recallMonths": 3,
+      "recallDate": "2025-06-10",
+      "praParameters": [
+        {
+          "key": "bop",
+          "label": "BOP",
+          "value": "40%",
+          "level": "high"
+        },
+        {
+          "key": "pockets",
+          "label": "残余袋",
+          "value": "27 位点",
+          "level": "high"
+        },
+        {
+          "key": "toothLoss",
+          "label": "失牙",
+          "value": "0 颗",
+          "level": "low"
+        },
+        {
+          "key": "boneAge",
+          "label": "骨吸收/年龄",
+          "value": "30% / 45 = 0.67",
+          "level": "moderate"
+        },
+        {
+          "key": "systemic",
+          "label": "全身/遗传",
+          "value": "无",
+          "level": "low"
+        },
+        {
+          "key": "smoking",
+          "label": "吸烟",
+          "value": "不吸烟/戒烟>5年",
+          "level": "low"
+        }
+      ]
+    },
+    {
+      "id": "demo-exam-2",
+      "date": "2025-06-16",
+      "stageLabel": "治疗中复查（虚拟）",
+      "missingTeeth": 4,
+      "toothLoss28": 0,
+      "pdMean": 2.7,
+      "pdDistribution": [
+        146,
+        12,
+        8,
+        2
+      ],
+      "pd4Plus": 30,
+      "pd5Plus": 10,
+      "pd6Plus": 2,
+      "bopSites": 30,
+      "bopTotalSites": 168,
+      "bopPercent": 18,
+      "supPositiveSites": 5,
+      "supTotalSites": 168,
+      "supPercent": 3,
+      "plaqueSites": 34,
+      "plaqueTotalSites": 112,
+      "plaquePercent": 30,
+      "recMax": 2,
+      "recMaxLabel": "16 颊侧",
+      "ktwMean": 3.8,
+      "ktwLt2Count": 3,
+      "ktwEq0Count": 1,
+      "ktwRecordedTeeth": 28,
+      "ktwEligibleTeeth": 28,
+      "mobilityTeeth": 3,
+      "furcationTeeth": 5,
+      "psrMax": 4,
+      "psrSextants": [
+        {
+          "score": 4,
+          "asterisk": false
+        },
+        {
+          "score": 1,
+          "asterisk": false
+        },
+        {
+          "score": 3,
+          "asterisk": false
+        },
+        {
+          "score": 4,
+          "asterisk": false
+        },
+        {
+          "score": 1,
+          "asterisk": false
+        },
+        {
+          "score": 3,
+          "asterisk": false
+        }
+      ],
+      "praOverall": "moderate",
+      "praOverallLabel": "中风险",
+      "praScore": 4,
+      "recallMonths": 6,
+      "recallDate": "2025-12-16",
+      "praParameters": [
+        {
+          "key": "bop",
+          "label": "BOP",
+          "value": "18%",
+          "level": "moderate"
+        },
+        {
+          "key": "pockets",
+          "label": "残余袋",
+          "value": "10 位点",
+          "level": "high"
+        },
+        {
+          "key": "toothLoss",
+          "label": "失牙",
+          "value": "0 颗",
+          "level": "low"
+        },
+        {
+          "key": "boneAge",
+          "label": "骨吸收/年龄",
+          "value": "28% / 46 = 0.61",
+          "level": "moderate"
+        },
+        {
+          "key": "systemic",
+          "label": "全身/遗传",
+          "value": "无",
+          "level": "low"
+        },
+        {
+          "key": "smoking",
+          "label": "吸烟",
+          "value": "不吸烟/戒烟>5年",
+          "level": "low"
+        }
+      ]
+    },
+    {
+      "id": "demo-exam-3",
+      "date": "2025-12-15",
+      "stageLabel": "维护期复查（虚拟）",
+      "missingTeeth": 4,
+      "toothLoss28": 0,
+      "pdMean": 2.4,
+      "pdDistribution": [
+        155,
+        8,
+        4,
+        1
+      ],
+      "pd4Plus": 18,
+      "pd5Plus": 5,
+      "pd6Plus": 1,
+      "bopSites": 19,
+      "bopTotalSites": 168,
+      "bopPercent": 11,
+      "supPositiveSites": 3,
+      "supTotalSites": 168,
+      "supPercent": 1.8,
+      "plaqueSites": 25,
+      "plaqueTotalSites": 112,
+      "plaquePercent": 22,
+      "recMax": 2,
+      "recMaxLabel": "16 颊侧",
+      "ktwMean": 3.8,
+      "ktwLt2Count": 3,
+      "ktwEq0Count": 1,
+      "ktwRecordedTeeth": 28,
+      "ktwEligibleTeeth": 28,
+      "mobilityTeeth": 2,
+      "furcationTeeth": 4,
+      "psrMax": 4,
+      "psrSextants": [
+        {
+          "score": 3,
+          "asterisk": false
+        },
+        {
+          "score": 1,
+          "asterisk": false
+        },
+        {
+          "score": 3,
+          "asterisk": false
+        },
+        {
+          "score": 4,
+          "asterisk": false
+        },
+        {
+          "score": 1,
+          "asterisk": false
+        },
+        {
+          "score": 3,
+          "asterisk": false
+        }
+      ],
+      "praOverall": "moderate",
+      "praOverallLabel": "中风险",
+      "praScore": 3,
+      "recallMonths": 6,
+      "recallDate": "2026-06-15",
+      "praParameters": [
+        {
+          "key": "bop",
+          "label": "BOP",
+          "value": "11%",
+          "level": "moderate"
+        },
+        {
+          "key": "pockets",
+          "label": "残余袋",
+          "value": "5 位点",
+          "level": "moderate"
+        },
+        {
+          "key": "toothLoss",
+          "label": "失牙",
+          "value": "0 颗",
+          "level": "low"
+        },
+        {
+          "key": "boneAge",
+          "label": "骨吸收/年龄",
+          "value": "25% / 46 = 0.54",
+          "level": "moderate"
+        },
+        {
+          "key": "systemic",
+          "label": "全身/遗传",
+          "value": "无",
+          "level": "low"
+        },
+        {
+          "key": "smoking",
+          "label": "吸烟",
+          "value": "不吸烟/戒烟>5年",
+          "level": "low"
+        }
+      ]
+    }
+  ],
+  "tooth16Timeline": [
+    {
+      "chartId": "demo-exam-1",
+      "chartDate": "2025-03-10",
+      "stageLabel": "初诊基线（虚拟）",
+      "maxPd": 8,
+      "meanPd": 6,
+      "bopCount": 5,
+      "supCount": 3,
+      "piCount": 4,
+      "mob": 2,
+      "maxFurc": 2,
+      "ktw": 1
+    },
+    {
+      "chartId": "demo-exam-2",
+      "chartDate": "2025-06-16",
+      "stageLabel": "治疗中复查（虚拟）",
+      "maxPd": 6,
+      "meanPd": 4.5,
+      "bopCount": 4,
+      "supCount": 2,
+      "piCount": 3,
+      "mob": 1,
+      "maxFurc": 1,
+      "ktw": 1
+    },
+    {
+      "chartId": "demo-exam-3",
+      "chartDate": "2025-12-15",
+      "stageLabel": "维护期复查（虚拟）",
+      "maxPd": 5,
+      "meanPd": 3.8,
+      "bopCount": 3,
+      "supCount": 1,
+      "piCount": 2,
+      "mob": 1,
+      "maxFurc": 1,
+      "ktw": 1
+    }
+  ],
+  "exams": [
+    {
+      "id": "demo-exam-1",
+      "date": "2025-03-10",
+      "stageLabel": "初诊基线（虚拟）",
+      "praInputs": {
+        "boneLossPercent": 30,
+        "smoking": "none",
+        "systemic": "none"
+      },
+      "dsl": "@perio 2\n18,28,38,48 missing\n26 implant\n41 ktw=0\n16,31 ktw=1\n14,22,25,32,35,36,42,45 ktw=3\n17,27,37,47,15,24,34,44 ktw=5\n11,21 ktw=6\ndefault ktw=4\n17 pd=645/535 gm=101/001 bop=+-+/+-+ sup=--+/--- pi=++-+ mob=1 furc=1/1,0\n16 pd=748/647 gm=212/101 bop=+++/+-+ sup=-++/+-- pi=++++ mob=2 furc=2/1,2\n15 pd=434/324 gm=001/000 bop=+-+/+-- sup=---/--- pi=++--\n14 pd=435/334 gm=100/000 bop=-++/+-+ sup=---/--- pi=+-++\n13 pd=323/323 gm=000/000 bop=---/--+ pi=+---\n12 pd=324/323 gm=000/000 bop=-+-/--- pi=-+--\n11 pd=323/223 gm=000/000 bop=---/--- pi=+---\n21 pd=323/223 gm=000/000 bop=---/--- pi=---+\n22 pd=324/323 gm=000/000 bop=--+/--- pi=+-+-\n23 pd=423/323 gm=000/000 bop=+--/+-- pi=++--\n24 pd=435/434 gm=101/000 bop=+-+/+-+ sup=--+/--- pi=+-++\n25 pd=424/323 gm=000/000 bop=+--/--+ pi=++--\n26 pd=535/434 gm=101/000 bop=+-+/+-+ sup=+--/--- pi=+-++ mob=0\n27 pd=536/435 gm=101/001 bop=+++/--+ sup=---/--+ pi=++++ mob=1 furc=1/1,1\n37 pd=535/434 gm=100/000 bop=+-+/+-+ pi=++--\n36 pd=636/535 gm=101/001 bop=+++/+-+ sup=--+/--- pi=+++- mob=1 furc=2/1\n35 pd=424/323 gm=000/000 bop=--+/--- pi=+---\n34 pd=434/324 gm=000/000 bop=+--/+-- pi=++--\n33 pd=323/323 gm=000/000 bop=---/--+ pi=-+--\n32 pd=323/323 gm=000/000 bop=--+/--- pi=+---\n31 pd=423/323 gm=100/000 bop=+--/--- pi=+-+-\n41 pd=424/323 gm=101/000 bop=+-+/--+ pi=++--\n42 pd=323/323 gm=000/000 bop=---/--+ pi=+---\n43 pd=323/323 gm=000/000 bop=--+/--- pi=-+--\n44 pd=424/323 gm=000/000 bop=+--/+-- pi=++--\n45 pd=434/324 gm=000/000 bop=--+/--+ pi=+-++\n46 pd=647/536 gm=201/101 bop=+++/+-+ sup=+-+/--- pi=++++ mob=2 furc=2/1\n47 pd=535/434 gm=100/000 bop=+-+/--+ pi=+++- mob=1 furc=1/0\npreset normal",
+      "compactDsl": "@perio 2\n18,28,48,38 missing\ndefault gm=000/000 sup=- mob=0\n17 pd=645/535 gm=101/001 bop=+-+/+-+ sup=--+/- pi=++-+ mob=1 furc=1/1,0 ktw=5\n16 pd=748/647 gm=212/101 bop=+/+-+ sup=-++/+-- pi=+ mob=2 furc=2/1,2 ktw=1\n15 pd=434/324 gm=001/000 bop=+-+/+-- pi=++-- ktw=5\n14 pd=435/334 gm=100/000 bop=-++/+-+ pi=+-++ ktw=3\n13 pd=323/323 bop=-/--+ pi=+--- ktw=4\n12 pd=324/323 bop=-+-/- pi=-+-- ktw=4\n11 pd=323/223 bop=- pi=+--- ktw=6\n21 pd=323/223 bop=- pi=---+ ktw=6\n22 pd=324/323 bop=--+/- pi=+-+- ktw=3\n23 pd=423/323 bop=+--/+-- pi=++-- ktw=4\n24 pd=435/434 gm=101/000 bop=+-+/+-+ sup=--+/- pi=+-++ ktw=5\n25 pd=424/323 bop=+--/--+ pi=++-- ktw=3\n26 implant pd=535/434 gm=101/000 bop=+-+/+-+ sup=+--/- pi=+-++ ktw=4\n27 pd=536/435 gm=101/001 bop=+/--+ sup=-/--+ pi=+ mob=1 furc=1 ktw=5\n47 pd=535/434 gm=100/000 bop=+-+/--+ pi=+++- mob=1 furc=1/0 ktw=5\n46 pd=647/536 gm=201/101 bop=+/+-+ sup=+-+/- pi=+ mob=2 furc=2/1 ktw=4\n45 pd=434/324 bop=--+/--+ pi=+-++ ktw=3\n44 pd=424/323 bop=+--/+-- pi=++-- ktw=5\n43 pd=323/323 bop=--+/- pi=-+-- ktw=4\n42 pd=323/323 bop=-/--+ pi=+--- ktw=3\n41 pd=424/323 gm=101/000 bop=+-+/--+ pi=++-- ktw=0\n31 pd=423/323 gm=100/000 bop=+--/- pi=+-+- ktw=1\n32 pd=323/323 bop=--+/- pi=+--- ktw=3\n33 pd=323/323 bop=-/--+ pi=-+-- ktw=4\n34 pd=434/324 bop=+--/+-- pi=++-- ktw=5\n35 pd=424/323 bop=--+/- pi=+--- ktw=3\n36 pd=636/535 gm=101/001 bop=+/+-+ sup=--+/- pi=+++- mob=1 furc=2/1 ktw=3\n37 pd=535/434 gm=100/000 bop=+-+/+-+ pi=++-- furc=0 ktw=5",
+      "stats": {
+        "probableTeeth": 28,
+        "missingTeeth": 4,
+        "toothLoss28": 0,
+        "bopSites": 67,
+        "bopPercent": 40,
+        "pdMean": 3.4,
+        "pd4Plus": 64,
+        "pd5Plus": 27,
+        "pd6Plus": 11,
+        "plaquePercent": 54,
+        "recMax": 2,
+        "mobilityTeeth": 6,
+        "furcationTeeth": 6,
+        "pdSites": 168,
+        "pdDistribution": [
+          117,
+          24,
+          16,
+          11
+        ],
+        "bopTotalSites": 168,
+        "plaqueSites": 60,
+        "plaqueTotalSites": 112,
+        "recMaxLabel": "16 颊侧",
+        "psrSextants": [
+          {
+            "score": 4,
+            "asterisk": true
+          },
+          {
+            "score": 3,
+            "asterisk": false
+          },
+          {
+            "score": 4,
+            "asterisk": false
+          },
+          {
+            "score": 4,
+            "asterisk": true
+          },
+          {
+            "score": 3,
+            "asterisk": false
+          },
+          {
+            "score": 4,
+            "asterisk": true
+          }
+        ],
+        "psrMax": 4,
+        "bop": {
+          "recordedTeeth": 28,
+          "positiveSites": 67,
+          "totalSites": 168,
+          "percent": 39.9,
+          "hasData": true,
+          "positiveTeeth": 26,
+          "buccalPositiveSites": 39,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 28,
+          "lingualTotalSites": 84,
+          "upperPositiveSites": 35,
+          "upperTotalSites": 84,
+          "lowerPositiveSites": 32,
+          "lowerTotalSites": 84,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 63,
+            "totalSites": 162,
+            "percent": 38.9
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 4,
+            "totalSites": 6,
+            "percent": 66.7
+          }
+        },
+        "pi": {
+          "recordedTeeth": 28,
+          "positiveSites": 60,
+          "totalSites": 112,
+          "percent": 53.6,
+          "hasData": true,
+          "positiveTeeth": 28,
+          "buccalPositiveSites": 51,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 9,
+          "lingualTotalSites": 28,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 57,
+            "totalSites": 108,
+            "percent": 52.8
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 3,
+            "totalSites": 4,
+            "percent": 75
+          }
+        },
+        "ktw": {
+          "recordedTeeth": 28,
+          "mean": 3.8,
+          "min": 0,
+          "lt2Count": 3,
+          "eq0Count": 1,
+          "lt2Percent": 10.7,
+          "eligibleTeeth": 28,
+          "coverage": 1,
+          "coveragePercent": 100,
+          "agZeroCount": 7,
+          "natural": {
+            "recordedTeeth": 27,
+            "mean": 3.8,
+            "min": 0,
+            "lt2Count": 3,
+            "eq0Count": 1,
+            "lt2Percent": 11.1
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "mean": 4,
+            "min": 4,
+            "lt2Count": 0,
+            "eq0Count": 0,
+            "lt2Percent": 0
+          }
+        },
+        "sup": {
+          "recordedTeeth": 28,
+          "positiveSites": 10,
+          "totalSites": 168,
+          "percent": 6,
+          "hasData": true,
+          "positiveTeeth": 7,
+          "coPositiveSites": 10,
+          "buccalPositiveSites": 8,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 2,
+          "lingualTotalSites": 84,
+          "upperPositiveSites": 7,
+          "upperTotalSites": 84,
+          "lowerPositiveSites": 3,
+          "lowerTotalSites": 84,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 9,
+            "totalSites": 162,
+            "percent": 5.6
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 1,
+            "totalSites": 6,
+            "percent": 16.7
+          }
+        }
+      },
+      "pra": {
+        "parameters": [
+          {
+            "key": "bop",
+            "label": "BOP",
+            "value": "40%",
+            "level": "high"
+          },
+          {
+            "key": "pockets",
+            "label": "残余袋",
+            "value": "27 位点",
+            "level": "high"
+          },
+          {
+            "key": "toothLoss",
+            "label": "失牙",
+            "value": "0 颗",
+            "level": "low"
+          },
+          {
+            "key": "boneAge",
+            "label": "骨吸收/年龄",
+            "value": "30% / 45 = 0.67",
+            "level": "moderate"
+          },
+          {
+            "key": "systemic",
+            "label": "全身/遗传",
+            "value": "无",
+            "level": "low"
+          },
+          {
+            "key": "smoking",
+            "label": "吸烟",
+            "value": "不吸烟/戒烟>5年",
+            "level": "low"
+          }
+        ],
+        "overall": "high",
+        "complete": true,
+        "recallMonths": 3
+      },
+      "praScore": 5,
+      "recallDate": "2025-06-10",
+      "chartData": {
+        "11": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 6,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "12": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            true,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "13": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "14": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            false,
+            true,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "15": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "16": {
+          "tooth_type": "natural",
+          "mobility": 2,
+          "probing_depth_buccal": [
+            7,
+            4,
+            8
+          ],
+          "bleeding_buccal": [
+            true,
+            true,
+            true
+          ],
+          "recession_buccal": [
+            2,
+            1,
+            2
+          ],
+          "probing_depth_lingual": [
+            6,
+            4,
+            7
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            1,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            2
+          ],
+          "furcation_lingual": [
+            1,
+            2
+          ],
+          "plaque": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 1,
+          "suppuration_buccal": [
+            false,
+            true,
+            true
+          ],
+          "suppuration_lingual": [
+            true,
+            false,
+            false
+          ]
+        },
+        "17": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            6,
+            4,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            5,
+            3,
+            5
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1,
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            true
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "18": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "21": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            true
+          ],
+          "keratinized_tissue_width": 6,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "22": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "23": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "24": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "25": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "26": {
+          "tooth_type": "implant",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            5,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            true,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "27": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            5,
+            3,
+            6
+          ],
+          "bleeding_buccal": [
+            true,
+            true,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1,
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            true
+          ]
+        },
+        "28": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "31": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 1,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "32": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "33": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "34": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "35": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "36": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            6,
+            3,
+            6
+          ],
+          "bleeding_buccal": [
+            true,
+            true,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            5,
+            3,
+            5
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            2
+          ],
+          "furcation_lingual": [
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "37": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            5,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            0
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "38": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "41": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 0,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "42": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "43": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "44": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "45": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "46": {
+          "tooth_type": "natural",
+          "mobility": 2,
+          "probing_depth_buccal": [
+            6,
+            4,
+            7
+          ],
+          "bleeding_buccal": [
+            true,
+            true,
+            true
+          ],
+          "recession_buccal": [
+            2,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            5,
+            3,
+            6
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            1,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            2
+          ],
+          "furcation_lingual": [
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            true,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "47": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            5,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "48": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        }
+      }
+    },
+    {
+      "id": "demo-exam-2",
+      "date": "2025-06-16",
+      "stageLabel": "治疗中复查（虚拟）",
+      "praInputs": {
+        "boneLossPercent": 28,
+        "smoking": "none",
+        "systemic": "none"
+      },
+      "dsl": "@perio 2\n18,28,38,48 missing\n26 implant\n41 ktw=0\n16,31 ktw=1\n14,22,25,32,35,36,42,45 ktw=3\n17,27,37,47,15,24,34,44 ktw=5\n11,21 ktw=6\ndefault ktw=4\n17 pd=434/424 gm=101/000 bop=--+/+-- pi=+--- mob=0 furc=1/0,0\n16 pd=536/535 gm=212/101 bop=+-+/+-+ sup=-++/--- pi=++-+ mob=1 furc=1/1,1\n15 pd=323/323 gm=000/000 bop=--+/--- pi=+---\n14 pd=424/323 gm=100/000 bop=+--/--- pi=+-+-\n13 pd=323/223 gm=000/000 bop=---/--- pi=----\n12 pd=323/223 gm=000/000 bop=---/--- pi=-+--\n11 pd=223/212 gm=000/000 bop=---/--- pi=----\n21 pd=223/212 gm=000/000 bop=---/--- pi=----\n22 pd=323/223 gm=000/000 bop=--+/--- pi=+---\n23 pd=323/223 gm=000/000 bop=---/--- pi=+---\n24 pd=424/323 gm=100/000 bop=--+/+-- pi=++--\n25 pd=323/223 gm=000/000 bop=---/--- pi=+---\n26 pd=434/323 gm=100/000 bop=+-+/--- sup=+--/--- pi=+-+- mob=0\n27 pd=435/424 gm=101/000 bop=+-+/--+ sup=---/--- pi=++-+ mob=0 furc=1/0,1\n37 pd=424/323 gm=000/000 bop=--+/--- pi=+---\n36 pd=525/434 gm=101/001 bop=+-+/+-- sup=--+/--- pi=++-- mob=1 furc=1/1\n35 pd=323/223 gm=000/000 bop=---/--- pi=----\n34 pd=323/223 gm=000/000 bop=+--/--- pi=+---\n33 pd=312/212 gm=000/000 bop=---/--- pi=----\n32 pd=323/212 gm=000/000 bop=---/--- pi=+---\n31 pd=323/223 gm=100/000 bop=+--/--- pi=+-+-\n41 pd=323/223 gm=101/000 bop=--+/--- pi=+---\n42 pd=312/212 gm=000/000 bop=---/--- pi=----\n43 pd=312/212 gm=000/000 bop=---/--- pi=----\n44 pd=323/223 gm=000/000 bop=--+/--- pi=+---\n45 pd=323/223 gm=000/000 bop=---/--+ pi=++--\n46 pd=536/435 gm=201/101 bop=+-+/+-+ sup=--+/--- pi=+++- mob=1 furc=1/1\n47 pd=424/323 gm=100/000 bop=+--/--- pi=++-- mob=0 furc=0/0\npreset normal",
+      "compactDsl": "@perio 2\n18,28,48,38 missing\ndefault gm=000/000 sup=- mob=0\n17 pd=434/424 gm=101/000 bop=--+/+-- pi=+--- furc=1/0,0 ktw=5\n16 pd=536/535 gm=212/101 bop=+-+/+-+ sup=-++/- pi=++-+ mob=1 furc=1 ktw=1\n15 pd=323/323 bop=--+/- pi=+--- ktw=5\n14 pd=424/323 gm=100/000 bop=+--/- pi=+-+- ktw=3\n13 pd=323/223 bop=- pi=- ktw=4\n12 pd=323/223 bop=- pi=-+-- ktw=4\n11,21 pd=223/212 bop=- pi=- ktw=6\n22 pd=323/223 bop=--+/- pi=+--- ktw=3\n23 pd=323/223 bop=- pi=+--- ktw=4\n24 pd=424/323 gm=100/000 bop=--+/+-- pi=++-- ktw=5\n25 pd=323/223 bop=- pi=+--- ktw=3\n26 implant pd=434/323 gm=100/000 bop=+-+/- sup=+--/- pi=+-+- ktw=4\n27 pd=435/424 gm=101/000 bop=+-+/--+ pi=++-+ furc=1/0,1 ktw=5\n47 pd=424/323 gm=100/000 bop=+--/- pi=++-- furc=0 ktw=5\n46 pd=536/435 gm=201/101 bop=+-+/+-+ sup=--+/- pi=+++- mob=1 furc=1 ktw=4\n45 pd=323/223 bop=-/--+ pi=++-- ktw=3\n44 pd=323/223 bop=--+/- pi=+--- ktw=5\n43,33 pd=312/212 bop=- pi=- ktw=4\n42 pd=312/212 bop=- pi=- ktw=3\n41 pd=323/223 gm=101/000 bop=--+/- pi=+--- ktw=0\n31 pd=323/223 gm=100/000 bop=+--/- pi=+-+- ktw=1\n32 pd=323/212 bop=- pi=+--- ktw=3\n34 pd=323/223 bop=+--/- pi=+--- ktw=5\n35 pd=323/223 bop=- pi=- ktw=3\n36 pd=525/434 gm=101/001 bop=+-+/+-- sup=--+/- pi=++-- mob=1 furc=1 ktw=3\n37 pd=424/323 bop=--+/- pi=+--- furc=0 ktw=5",
+      "stats": {
+        "probableTeeth": 28,
+        "missingTeeth": 4,
+        "toothLoss28": 0,
+        "bopSites": 30,
+        "bopPercent": 18,
+        "pdMean": 2.7,
+        "pd4Plus": 30,
+        "pd5Plus": 10,
+        "pd6Plus": 2,
+        "plaquePercent": 30,
+        "recMax": 2,
+        "mobilityTeeth": 3,
+        "furcationTeeth": 5,
+        "pdSites": 168,
+        "pdDistribution": [
+          146,
+          12,
+          8,
+          2
+        ],
+        "bopTotalSites": 168,
+        "plaqueSites": 34,
+        "plaqueTotalSites": 112,
+        "recMaxLabel": "16 颊侧",
+        "psrSextants": [
+          {
+            "score": 4,
+            "asterisk": false
+          },
+          {
+            "score": 1,
+            "asterisk": false
+          },
+          {
+            "score": 3,
+            "asterisk": false
+          },
+          {
+            "score": 4,
+            "asterisk": false
+          },
+          {
+            "score": 1,
+            "asterisk": false
+          },
+          {
+            "score": 3,
+            "asterisk": false
+          }
+        ],
+        "psrMax": 4,
+        "bop": {
+          "recordedTeeth": 28,
+          "positiveSites": 30,
+          "totalSites": 168,
+          "percent": 17.9,
+          "hasData": true,
+          "positiveTeeth": 17,
+          "buccalPositiveSites": 21,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 9,
+          "lingualTotalSites": 84,
+          "upperPositiveSites": 16,
+          "upperTotalSites": 84,
+          "lowerPositiveSites": 14,
+          "lowerTotalSites": 84,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 28,
+            "totalSites": 162,
+            "percent": 17.3
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 2,
+            "totalSites": 6,
+            "percent": 33.3
+          }
+        },
+        "pi": {
+          "recordedTeeth": 28,
+          "positiveSites": 34,
+          "totalSites": 112,
+          "percent": 30.4,
+          "hasData": true,
+          "positiveTeeth": 21,
+          "buccalPositiveSites": 32,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 2,
+          "lingualTotalSites": 28,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 32,
+            "totalSites": 108,
+            "percent": 29.6
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 2,
+            "totalSites": 4,
+            "percent": 50
+          }
+        },
+        "ktw": {
+          "recordedTeeth": 28,
+          "mean": 3.8,
+          "min": 0,
+          "lt2Count": 3,
+          "eq0Count": 1,
+          "lt2Percent": 10.7,
+          "eligibleTeeth": 28,
+          "coverage": 1,
+          "coveragePercent": 100,
+          "agZeroCount": 3,
+          "natural": {
+            "recordedTeeth": 27,
+            "mean": 3.8,
+            "min": 0,
+            "lt2Count": 3,
+            "eq0Count": 1,
+            "lt2Percent": 11.1
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "mean": 4,
+            "min": 4,
+            "lt2Count": 0,
+            "eq0Count": 0,
+            "lt2Percent": 0
+          }
+        },
+        "sup": {
+          "recordedTeeth": 28,
+          "positiveSites": 5,
+          "totalSites": 168,
+          "percent": 3,
+          "hasData": true,
+          "positiveTeeth": 4,
+          "coPositiveSites": 4,
+          "buccalPositiveSites": 5,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 0,
+          "lingualTotalSites": 84,
+          "upperPositiveSites": 3,
+          "upperTotalSites": 84,
+          "lowerPositiveSites": 2,
+          "lowerTotalSites": 84,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 4,
+            "totalSites": 162,
+            "percent": 2.5
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 1,
+            "totalSites": 6,
+            "percent": 16.7
+          }
+        }
+      },
+      "pra": {
+        "parameters": [
+          {
+            "key": "bop",
+            "label": "BOP",
+            "value": "18%",
+            "level": "moderate"
+          },
+          {
+            "key": "pockets",
+            "label": "残余袋",
+            "value": "10 位点",
+            "level": "high"
+          },
+          {
+            "key": "toothLoss",
+            "label": "失牙",
+            "value": "0 颗",
+            "level": "low"
+          },
+          {
+            "key": "boneAge",
+            "label": "骨吸收/年龄",
+            "value": "28% / 46 = 0.61",
+            "level": "moderate"
+          },
+          {
+            "key": "systemic",
+            "label": "全身/遗传",
+            "value": "无",
+            "level": "low"
+          },
+          {
+            "key": "smoking",
+            "label": "吸烟",
+            "value": "不吸烟/戒烟>5年",
+            "level": "low"
+          }
+        ],
+        "overall": "moderate",
+        "complete": true,
+        "recallMonths": 6
+      },
+      "praScore": 4,
+      "recallDate": "2025-12-16",
+      "chartData": {
+        "11": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 6,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "12": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "13": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "14": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "15": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "16": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            5,
+            3,
+            6
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            2,
+            1,
+            2
+          ],
+          "probing_depth_lingual": [
+            5,
+            3,
+            5
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            1,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1,
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            true
+          ],
+          "keratinized_tissue_width": 1,
+          "suppuration_buccal": [
+            false,
+            true,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "17": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            0,
+            0
+          ],
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "18": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "21": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 6,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "22": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "23": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "24": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "25": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "26": {
+          "tooth_type": "implant",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            true,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "27": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            0,
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            true
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "28": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "31": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 1,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "32": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "33": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "34": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "35": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "36": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            5,
+            2,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "37": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            0
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "38": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "41": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 0,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "42": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "43": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "44": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "45": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "46": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            5,
+            3,
+            6
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            2,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            1,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "47": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            0
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "48": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        }
+      }
+    },
+    {
+      "id": "demo-exam-3",
+      "date": "2025-12-15",
+      "stageLabel": "维护期复查（虚拟）",
+      "praInputs": {
+        "boneLossPercent": 25,
+        "smoking": "none",
+        "systemic": "none"
+      },
+      "dsl": "@perio 2\n18,28,38,48 missing\n26 implant\n41 ktw=0\n16,31 ktw=1\n14,22,25,32,35,36,42,45 ktw=3\n17,27,37,47,15,24,34,44 ktw=5\n11,21 ktw=6\ndefault ktw=4\n17 pd=324/323 gm=100/000 bop=--+/--- pi=+--- mob=0 furc=0/0,0\n16 pd=435/434 gm=211/101 bop=+-+/--+ sup=--+/--- pi=++-- mob=1 furc=1/1,0\n15 pd=323/223 gm=000/000 bop=---/--- pi=+---\n14 pd=324/323 gm=100/000 bop=--+/--- pi=+-+-\n13 pd=223/212 gm=000/000 bop=---/--- pi=----\n12 pd=312/212 gm=000/000 bop=---/--- pi=----\n11 pd=212/212 gm=-1,0,-1/0,0,0 bop=---/--- pi=----\n21 pd=212/212 gm=-1,0,-1/0,0,0 bop=---/--- pi=----\n22 pd=312/212 gm=000/000 bop=--+/--- pi=+---\n23 pd=223/212 gm=000/000 bop=---/--- pi=----\n24 pd=423/323 gm=000/000 bop=+--/--- pi=++--\n25 pd=312/212 gm=000/000 bop=---/--- pi=----\n26 pd=423/323 gm=100/000 bop=+--/--- sup=+--/--- pi=+--- mob=0\n27 pd=424/323 gm=100/000 bop=--+/+-- pi=++-- mob=0 furc=1/0,0\n37 pd=323/223 gm=000/000 bop=---/--- pi=+---\n36 pd=524/423 gm=101/000 bop=+--/--+ pi=++-- mob=0 furc=1/0\n35 pd=312/212 gm=000/000 bop=---/--- pi=----\n34 pd=323/212 gm=000/000 bop=---/--- pi=+---\n33 pd=212/212 gm=000/000 bop=---/--- pi=----\n32 pd=223/212 gm=000/000 bop=---/--- pi=----\n31 pd=323/212 gm=100/000 bop=+--/--- pi=+-+-\n41 pd=323/212 gm=100/000 bop=--+/--- pi=+---\n42 pd=212/212 gm=000/000 bop=---/--- pi=----\n43 pd=212/212 gm=000/000 bop=---/--- pi=----\n44 pd=312/212 gm=000/000 bop=---/--- pi=+---\n45 pd=323/212 gm=000/000 bop=---/--+ pi=+---\n46 pd=536/435 gm=201/101 bop=+-+/--+ sup=--+/--- pi=++-+ mob=1 furc=1/1\n47 pd=324/323 gm=100/000 bop=--+/--- pi=+--- mob=0 furc=0/0\npreset normal",
+      "compactDsl": "@perio 2\n18,28,48,38 missing\ndefault gm=000/000 bop=- sup=- mob=0\n17,47 pd=324/323 gm=100/000 bop=--+/- pi=+--- furc=0 ktw=5\n16 pd=435/434 gm=211/101 bop=+-+/--+ sup=--+/- pi=++-- mob=1 furc=1/1,0 ktw=1\n15 pd=323/223 pi=+--- ktw=5\n14 pd=324/323 gm=100/000 bop=--+/- pi=+-+- ktw=3\n13,23 pd=223/212 pi=- ktw=4\n12 pd=312/212 pi=- ktw=4\n11,21 pd=212/212 gm=-1,0,-1/000 pi=- ktw=6\n22 pd=312/212 bop=--+/- pi=+--- ktw=3\n24 pd=423/323 bop=+--/- pi=++-- ktw=5\n25,35 pd=312/212 pi=- ktw=3\n26 implant pd=423/323 gm=100/000 bop=+--/- sup=+--/- pi=+--- ktw=4\n27 pd=424/323 gm=100/000 bop=--+/+-- pi=++-- furc=1/0,0 ktw=5\n46 pd=536/435 gm=201/101 bop=+-+/--+ sup=--+/- pi=++-+ mob=1 furc=1 ktw=4\n45 pd=323/212 bop=-/--+ pi=+--- ktw=3\n44 pd=312/212 pi=+--- ktw=5\n43,33 pd=212/212 pi=- ktw=4\n42 pd=212/212 pi=- ktw=3\n41 pd=323/212 gm=100/000 bop=--+/- pi=+--- ktw=0\n31 pd=323/212 gm=100/000 bop=+--/- pi=+-+- ktw=1\n32 pd=223/212 pi=- ktw=3\n34 pd=323/212 pi=+--- ktw=5\n36 pd=524/423 gm=101/000 bop=+--/--+ pi=++-- furc=1/0 ktw=3\n37 pd=323/223 pi=+--- furc=0 ktw=5",
+      "stats": {
+        "probableTeeth": 28,
+        "missingTeeth": 4,
+        "toothLoss28": 0,
+        "bopSites": 19,
+        "bopPercent": 11,
+        "pdMean": 2.4,
+        "pd4Plus": 18,
+        "pd5Plus": 5,
+        "pd6Plus": 1,
+        "plaquePercent": 22,
+        "recMax": 2,
+        "mobilityTeeth": 2,
+        "furcationTeeth": 4,
+        "pdSites": 168,
+        "pdDistribution": [
+          155,
+          8,
+          4,
+          1
+        ],
+        "bopTotalSites": 168,
+        "plaqueSites": 25,
+        "plaqueTotalSites": 112,
+        "recMaxLabel": "16 颊侧",
+        "psrSextants": [
+          {
+            "score": 3,
+            "asterisk": false
+          },
+          {
+            "score": 1,
+            "asterisk": false
+          },
+          {
+            "score": 3,
+            "asterisk": false
+          },
+          {
+            "score": 4,
+            "asterisk": false
+          },
+          {
+            "score": 1,
+            "asterisk": false
+          },
+          {
+            "score": 3,
+            "asterisk": false
+          }
+        ],
+        "psrMax": 4,
+        "bop": {
+          "recordedTeeth": 28,
+          "positiveSites": 19,
+          "totalSites": 168,
+          "percent": 11.3,
+          "hasData": true,
+          "positiveTeeth": 13,
+          "buccalPositiveSites": 14,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 5,
+          "lingualTotalSites": 84,
+          "upperPositiveSites": 10,
+          "upperTotalSites": 84,
+          "lowerPositiveSites": 9,
+          "lowerTotalSites": 84,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 18,
+            "totalSites": 162,
+            "percent": 11.1
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 1,
+            "totalSites": 6,
+            "percent": 16.7
+          }
+        },
+        "pi": {
+          "recordedTeeth": 28,
+          "positiveSites": 25,
+          "totalSites": 112,
+          "percent": 22.3,
+          "hasData": true,
+          "positiveTeeth": 17,
+          "buccalPositiveSites": 24,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 1,
+          "lingualTotalSites": 28,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 24,
+            "totalSites": 108,
+            "percent": 22.2
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 1,
+            "totalSites": 4,
+            "percent": 25
+          }
+        },
+        "ktw": {
+          "recordedTeeth": 28,
+          "mean": 3.8,
+          "min": 0,
+          "lt2Count": 3,
+          "eq0Count": 1,
+          "lt2Percent": 10.7,
+          "eligibleTeeth": 28,
+          "coverage": 1,
+          "coveragePercent": 100,
+          "agZeroCount": 3,
+          "natural": {
+            "recordedTeeth": 27,
+            "mean": 3.8,
+            "min": 0,
+            "lt2Count": 3,
+            "eq0Count": 1,
+            "lt2Percent": 11.1
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "mean": 4,
+            "min": 4,
+            "lt2Count": 0,
+            "eq0Count": 0,
+            "lt2Percent": 0
+          }
+        },
+        "sup": {
+          "recordedTeeth": 28,
+          "positiveSites": 3,
+          "totalSites": 168,
+          "percent": 1.8,
+          "hasData": true,
+          "positiveTeeth": 3,
+          "coPositiveSites": 3,
+          "buccalPositiveSites": 3,
+          "buccalTotalSites": 84,
+          "lingualPositiveSites": 0,
+          "lingualTotalSites": 84,
+          "upperPositiveSites": 2,
+          "upperTotalSites": 84,
+          "lowerPositiveSites": 1,
+          "lowerTotalSites": 84,
+          "natural": {
+            "recordedTeeth": 27,
+            "positiveSites": 2,
+            "totalSites": 162,
+            "percent": 1.2
+          },
+          "implant": {
+            "recordedTeeth": 1,
+            "positiveSites": 1,
+            "totalSites": 6,
+            "percent": 16.7
+          }
+        }
+      },
+      "pra": {
+        "parameters": [
+          {
+            "key": "bop",
+            "label": "BOP",
+            "value": "11%",
+            "level": "moderate"
+          },
+          {
+            "key": "pockets",
+            "label": "残余袋",
+            "value": "5 位点",
+            "level": "moderate"
+          },
+          {
+            "key": "toothLoss",
+            "label": "失牙",
+            "value": "0 颗",
+            "level": "low"
+          },
+          {
+            "key": "boneAge",
+            "label": "骨吸收/年龄",
+            "value": "25% / 46 = 0.54",
+            "level": "moderate"
+          },
+          {
+            "key": "systemic",
+            "label": "全身/遗传",
+            "value": "无",
+            "level": "low"
+          },
+          {
+            "key": "smoking",
+            "label": "吸烟",
+            "value": "不吸烟/戒烟>5年",
+            "level": "low"
+          }
+        ],
+        "overall": "moderate",
+        "complete": true,
+        "recallMonths": 6
+      },
+      "praScore": 3,
+      "recallDate": "2026-06-15",
+      "chartData": {
+        "11": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            -1,
+            0,
+            -1
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 6,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "12": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "13": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "14": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "15": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "16": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            2,
+            1,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            4
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            1,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1,
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 1,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "17": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            0
+          ],
+          "furcation_lingual": [
+            0,
+            0
+          ],
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "18": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "21": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            -1,
+            0,
+            -1
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 6,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "22": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "23": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "24": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "25": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "26": {
+          "tooth_type": "implant",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            true,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "27": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            4,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            true,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            0,
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "28": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "31": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            true,
+            false
+          ],
+          "keratinized_tissue_width": 1,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "32": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "33": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "34": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "35": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "36": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            5,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "37": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            0
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "38": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        },
+        "41": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 0,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "42": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "43": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "44": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            1,
+            2
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "45": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            false
+          ],
+          "recession_buccal": [
+            0,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            2,
+            1,
+            2
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 3,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "46": {
+          "tooth_type": "natural",
+          "mobility": 1,
+          "probing_depth_buccal": [
+            5,
+            3,
+            6
+          ],
+          "bleeding_buccal": [
+            true,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            2,
+            0,
+            1
+          ],
+          "probing_depth_lingual": [
+            4,
+            3,
+            5
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            true
+          ],
+          "recession_lingual": [
+            1,
+            0,
+            1
+          ],
+          "furcation_buccal": [
+            1
+          ],
+          "furcation_lingual": [
+            1
+          ],
+          "plaque": [
+            true,
+            true,
+            false,
+            true
+          ],
+          "keratinized_tissue_width": 4,
+          "suppuration_buccal": [
+            false,
+            false,
+            true
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "47": {
+          "tooth_type": "natural",
+          "mobility": 0,
+          "probing_depth_buccal": [
+            3,
+            2,
+            4
+          ],
+          "bleeding_buccal": [
+            false,
+            false,
+            true
+          ],
+          "recession_buccal": [
+            1,
+            0,
+            0
+          ],
+          "probing_depth_lingual": [
+            3,
+            2,
+            3
+          ],
+          "bleeding_lingual": [
+            false,
+            false,
+            false
+          ],
+          "recession_lingual": [
+            0,
+            0,
+            0
+          ],
+          "furcation_buccal": [
+            0
+          ],
+          "furcation_lingual": [
+            0
+          ],
+          "plaque": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "keratinized_tissue_width": 5,
+          "suppuration_buccal": [
+            false,
+            false,
+            false
+          ],
+          "suppuration_lingual": [
+            false,
+            false,
+            false
+          ]
+        },
+        "48": {
+          "tooth_type": "missing",
+          "mobility": null,
+          "probing_depth_buccal": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_buccal": null,
+          "recession_buccal": [
+            null,
+            null,
+            null
+          ],
+          "probing_depth_lingual": [
+            null,
+            null,
+            null
+          ],
+          "bleeding_lingual": null,
+          "recession_lingual": [
+            null,
+            null,
+            null
+          ],
+          "furcation_buccal": null,
+          "furcation_lingual": null,
+          "plaque": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "keratinized_tissue_width": null,
+          "suppuration_buccal": null,
+          "suppuration_lingual": null
+        }
+      }
+    }
+  ]
+}
