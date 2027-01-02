@@ -29,6 +29,15 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    flavorDimensions "app"
+    productFlavors {
+        standard { dimension "app" }
+        // periochart语音录入: coexists with the standard package.
+        voice {
+            dimension "app"
+            applicationIdSuffix ".voice"
+        }
+    }
     signingConfigs {
         if (hasReleaseSigning) {
             release {
@@ -60,6 +69,8 @@ repositories {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation files('libs/sherpa-onnx-2.0.1.aar')
+    // WebSocket client for Bailian (DashScope) cloud ASR; isolated to voice flavor (D9A).
+    voiceImplementation "com.squareup.okhttp3:okhttp:4.12.0"
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"

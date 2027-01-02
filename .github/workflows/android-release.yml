@@ -2,7 +2,8 @@ name: Android release APK
 
 # Reusable signed-APK build. The unified release workflow decides when
 # a rebuild is needed and publishes the bundle; this workflow only
-# produces the artifact. Manual dispatch remains for debugging.
+# produces the artifact. Manual dispatch remains for debugging (and for
+# building the standalone voice-entry APK variant).
 on:
   workflow_call:
     inputs:
@@ -10,6 +11,11 @@ on:
         description: Monotonic build number (versionName suffix)
         required: true
         type: number
+      variant:
+        description: "standard=辅助录入工具, voice=语音录入(独立包)"
+        required: false
+        type: string
+        default: standard
     outputs:
       version:
         value: ${{ jobs.build-apk.outputs.version }}
@@ -24,6 +30,11 @@ on:
         required: false
         type: number
         default: 0
+      variant:
+        description: "standard=辅助录入工具, voice=语音录入(独立包)"
+        type: choice
+        options: [standard, voice]
+        default: standard
 
 permissions:
   contents: read
@@ -39,6 +50,10 @@ env:
 
 jobs:
   build-apk:
+    # Voice APK is shielded by default: variant=voice only builds when the
+    # repo variable VOICE_ENABLED is explicitly 'true'. The standard
+    # （辅助录入） APK always builds.
+    if: inputs.variant != 'voice' || vars.VOICE_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -77,6 +92,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build mobile web assets and sync Capacitor
+        env:
+          VITE_VOICE_APP: ${{ inputs.variant == 'voice' && '1' || '' }}
         run: |
           pnpm --filter @kqstone/perio-chart-mobile run build
           pnpm --filter @kqstone/perio-chart-mobile exec cap sync android
@@ -124,17 +141,29 @@ jobs:
           echo "ANDROID_VERSION_CODE=$ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_NAME=$ANDROID_VERSION_NAME" >> "$GITHUB_ENV"
           echo "Building version $ANDROID_VERSION_NAME (versionCode $ANDROID_VERSION_CODE)"
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          if [ "${{ inputs.variant }}" = "voice" ]; then
+            ./gradlew assembleVoiceRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleStandardRelease --no-daemon --stacktrace
+          fi
 
       - name: Verify signature and package APK
         id: meta
         run: |
-          src="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          if [ "${{ inputs.variant }}" = "voice" ]; then
+            src="apps/mobile/android/app/build/outputs/apk/voice/release/app-voice-release.apk"
+          else
+            src="apps/mobile/android/app/build/outputs/apk/standard/release/app-standard-release.apk"
+          fi
           test -f "$src"
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           "$apksigner" verify --print-certs "$src"
           mkdir -p dist-apk
-          apk="perio-chart-mobile-$ANDROID_VERSION_NAME.apk"
+          if [ "${{ inputs.variant }}" = "voice" ]; then
+            apk="perio-chart-voice-$ANDROID_VERSION_NAME.apk"
+          else
+            apk="perio-chart-mobile-$ANDROID_VERSION_NAME.apk"
+          fi
           cp "$src" "dist-apk/$apk"
           cd dist-apk
           sha256sum "$apk" > "$apk.sha256"
@@ -146,10 +175,9 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: perio-chart-mobile-${{ env.ANDROID_VERSION_NAME }}
+          name: perio-chart-${{ inputs.variant == 'voice' && 'voice' || 'mobile' }}-${{ env.ANDROID_VERSION_NAME }}
           path: |
             dist-apk/*.apk
             dist-apk/*.apk.sha256
           if-no-files-found: error
           retention-days: 7
-

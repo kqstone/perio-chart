@@ -434,6 +434,21 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    // Encrypted per-user voice API secrets (safeStorage ciphertext only).
+    version: 12,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS voice_secrets (
+          local_user_id TEXT NOT NULL,
+          key_name TEXT NOT NULL,
+          ciphertext BLOB NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (local_user_id, key_name)
+        );
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

@@ -18,6 +18,7 @@ import {
   fetchAuthConfig,
   fetchMe,
   fetchSsoStatus,
+  fetchVoiceStatus,
   hasAuthToken,
   isDesktopApp,
   login,
@@ -61,6 +62,12 @@ import {
 } from './DesktopSync';
 import { useDesktopSync, type DesktopSyncController } from './useDesktopSync';
 import { normalizeDisplayPreferences, preferencesEqual } from './desktopSyncHelpers';
+import { VoiceSettingsSection } from '../voice/VoiceSettingsSection';
+import { VOICE_OPEN_SETTINGS_EVENT } from '../voice/useWorkbenchVoice';
+import {
+  VOICE_FEATURE_ENABLED,
+  resolveEffectiveVoiceAvailable,
+} from '../voice/voiceFeatureFlag';
 import {
   DEFAULT_PREFERENCES,
   loadPreferences,
@@ -74,6 +81,18 @@ export interface DesktopSyncCallbacks {
     conflict: SyncConflictItem,
     target: 'original' | 'copy'
   ) => Promise<void> | void;
+}
+
+export interface VoiceAuthContext {
+  userId: string | null;
+  available: boolean;
+  webQuota?: {
+    dailyLimitSeconds: number;
+    dailyUsedSeconds: number;
+    dailyRemainingSeconds: number;
+    maxSessionSeconds: number;
+    idleTimeoutSeconds: number;
+  } | null;
 }
 
 const CONSENT_TEXT = (
@@ -111,6 +130,7 @@ function UserMenu({
   onUserChange,
   onRequestChangePassword,
   desktopSync,
+  voiceContext,
 }: {
   user: AuthUser;
   preferences: DisplayPreferences;
@@ -119,9 +139,21 @@ function UserMenu({
   onUserChange: (user: AuthUser) => void;
   onRequestChangePassword?: () => void;
   desktopSync?: DesktopSyncController;
+  voiceContext?: VoiceAuthContext;
 }) {
   const { message, modal } = AntdApp.useApp();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'preferences' | 'voice'>('preferences');
+
+  useEffect(() => {
+    if (!voiceContext?.available) return;
+    const onOpenVoice = () => {
+      setSettingsInitialTab('voice');
+      setSettingsOpen(true);
+    };
+    window.addEventListener(VOICE_OPEN_SETTINGS_EVENT, onOpenVoice);
+    return () => window.removeEventListener(VOICE_OPEN_SETTINGS_EVENT, onOpenVoice);
+  }, [voiceContext?.available]);
 
   const openChangePassword = () => {
     if (onRequestChangePassword) {
@@ -269,7 +301,19 @@ function UserMenu({
           username={user.username}
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
-          onClose={() => setSettingsOpen(false)}
+          initialTab={settingsInitialTab}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitialTab('preferences');
+          }}
+          voiceContent={
+            voiceContext?.available ? (
+              <VoiceSettingsSection
+                userId={voiceContext.userId}
+                webQuota={voiceContext.webQuota}
+              />
+            ) : undefined
+          }
           extensionsContent={isDesktopApp ? <DesktopDslExtensionsCard /> : undefined}
           developerContent={
             desktopSync ? <DesktopDeveloperSettings controller={desktopSync} /> : undefined
@@ -646,6 +690,7 @@ function DesktopAuthShell({
   onApplyRemotePreferences,
   onLogout,
   onUserChange,
+  desktopVoiceEnabled = false,
   children,
 }: {
   user: AuthUser;
@@ -654,11 +699,13 @@ function DesktopAuthShell({
   onApplyRemotePreferences: (prefs: DisplayPreferences) => void;
   onLogout: () => void;
   onUserChange: (user: AuthUser) => void;
+  desktopVoiceEnabled?: boolean;
   children: (
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
     registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
-    onPreferencesChange?: (prefs: DisplayPreferences) => void
+    onPreferencesChange?: (prefs: DisplayPreferences) => void,
+    voiceContext?: VoiceAuthContext
   ) => React.ReactNode;
 }) {
   const { message, modal } = AntdApp.useApp();
@@ -757,6 +804,18 @@ function DesktopAuthShell({
     });
   }, [message, modal, user.has_password]);
 
+  const desktopVoiceContext = useMemo<VoiceAuthContext>(
+    () => ({
+      userId: user.id,
+      available: resolveEffectiveVoiceAvailable({
+        isDesktop: true,
+        desktopRuntimeEnabled: desktopVoiceEnabled,
+        candidateAvailable: true,
+      }),
+    }),
+    [desktopVoiceEnabled, user.id],
+  );
+
   return (
     <>
       {children(
@@ -770,11 +829,13 @@ function DesktopAuthShell({
             onLogout={onLogout}
             onRequestChangePassword={openChangePassword}
             desktopSync={syncController}
+            voiceContext={desktopVoiceContext}
           />
         </>,
         preferences,
         registerSyncCallbacks,
-        onPreferencesChange
+        onPreferencesChange,
+        desktopVoiceContext
       )}
       <DesktopSyncOverlay
         controller={syncController}
@@ -815,12 +876,17 @@ export default function AuthGate({
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
     registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
-    onPreferencesChange?: (prefs: DisplayPreferences) => void
+    onPreferencesChange?: (prefs: DisplayPreferences) => void,
+    voiceContext?: VoiceAuthContext
   ) => React.ReactNode;
 }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [webVoiceContext, setWebVoiceContext] = useState<VoiceAuthContext>({
+    userId: null,
+    available: false,
+  });
   const [ssoView, setSsoView] = useState<SsoView>({ kind: 'none' });
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
   const [forceLogin, setForceLogin] = useState(
@@ -1014,6 +1080,44 @@ export default function AuthGate({
     };
   }, []);
 
+  // D9A + D7C: On Web, NEVER call /api/v1/voice/status when the master switch
+  // (VITE_VOICE_ENABLED) is off or server config says voiceAsrAvailable is false.
+  // Hide voice entry for non-whitelisted users.
+  useEffect(() => {
+    if (isDesktopApp) return;
+    if (!VOICE_FEATURE_ENABLED || !config?.voiceAsrAvailable || !user || user.is_admin) {
+      setWebVoiceContext({ userId: user?.id ?? null, available: false });
+      return;
+    }
+    let cancelled = false;
+    void fetchVoiceStatus()
+      .then((st) => {
+        if (cancelled) return;
+        setWebVoiceContext({
+          userId: user.id,
+          available: resolveEffectiveVoiceAvailable({
+            isDesktop: false,
+            candidateAvailable: Boolean(st.available),
+          }),
+          webQuota: {
+            dailyLimitSeconds: st.dailyLimitSeconds,
+            dailyUsedSeconds: st.dailyUsedSeconds,
+            dailyRemainingSeconds: st.dailyRemainingSeconds,
+            maxSessionSeconds: st.maxSessionSeconds,
+            idleTimeoutSeconds: st.idleTimeoutSeconds,
+          },
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWebVoiceContext({ userId: user.id, available: false });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config?.voiceAsrAvailable, user]);
+
   // Portal entry /app/?sso=auto: no local token -> start SSO once.
   // The sessionStorage flag (plus scrubbing the query) prevents loops
   // when the IdP round-trip lands back here unauthenticated.
@@ -1113,6 +1217,7 @@ export default function AuthGate({
         onPreferencesChange={updatePreferences}
         onApplyRemotePreferences={applyRemotePreferences}
         onUserChange={setUser}
+        desktopVoiceEnabled={config.voiceEnabled === true}
         onLogout={() => {
           void logout().finally(() => setUser(null));
         }}
@@ -1129,6 +1234,7 @@ export default function AuthGate({
           preferences={preferences}
           onPreferencesChange={updatePreferences}
           onUserChange={setUser}
+          voiceContext={webVoiceContext}
           onLogout={() => {
             void fetch('/api/v1/oauth/session', {
               method: 'DELETE',
@@ -1140,6 +1246,7 @@ export default function AuthGate({
         preferences,
         undefined,
         updatePreferences,
+        webVoiceContext,
       )}
     </>
   );

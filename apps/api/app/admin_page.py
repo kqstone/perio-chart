@@ -226,13 +226,29 @@ async function renderUsers(){
   var el=document.getElementById('panel');
   try{
     var q=state.userFilter==='all'?'':'?approval_status='+state.userFilter;
-    state.users=await api('/api/v1/admin/account/users'+q);
+    var pair=await Promise.all([
+      api('/api/v1/admin/account/users'+q),
+      api('/api/admin/voice/whitelist').catch(function(){return null})
+    ]);
+    state.users=pair[0];
+    var voiceMeta=pair[1];
+    var voiceSet={};
+    var voiceUsage={};
+    if(voiceMeta){
+      (voiceMeta.whitelistedUserIds||[]).forEach(function(id){voiceSet[id]=true});
+      voiceUsage=voiceMeta.usageByUserId||{};
+    }
     var rows=state.users.map(function(u){
       var tags='';
       if(u.is_admin)tags+='<span class="tag">管理员</span>';
       if(u.approval_status==='pending')tags+='<span class="tag warn">待审批</span>';
       if(u.approval_status==='rejected')tags+='<span class="tag red">已拒绝</span>';
       if(!u.is_active)tags+='<span class="tag grey">已禁用</span>';
+      var vOn=Boolean(voiceSet[u.id]);
+      if(!u.is_admin&&voiceMeta){
+        var usedMin=Math.floor((voiceUsage[u.id]||0)/60);
+        tags+=vOn?'<span class="tag">语音已开（今日 '+usedMin+' 分）</span>':'<span class="tag grey">语音未开</span>';
+      }
       var acts='';
       if(u.is_admin){
         acts='<span class="note">最后一个管理员，受保护</span>';
@@ -240,12 +256,17 @@ async function renderUsers(){
         if(u.approval_status!=='approved')acts+='<button class="small" data-act="approve" data-id="'+u.id+'">通过审批</button> ';
         if(u.approval_status==='pending')acts+='<button class="small" data-act="reject" data-id="'+u.id+'">拒绝</button> ';
         acts+='<button class="small" data-act="toggle" data-id="'+u.id+'">'+(u.is_active?'禁用':'启用')+'</button> ';
+        if(voiceMeta)acts+='<button class="small" data-act="voice" data-enabled="'+(vOn?'0':'1')+'" data-id="'+u.id+'">'+(vOn?'关闭语音':'开通语音')+'</button> ';
         acts+='<button class="small" data-act="reset" data-id="'+u.id+'">重置密码</button> ';
         acts+='<button class="small" data-act="revoke" data-id="'+u.id+'">撤销会话</button>';
       }
       return '<tr><td>'+esc(u.username)+'</td><td>'+esc(u.email)+'</td><td>'+tags+'</td><td>'+acts+'</td></tr>';
     }).join('');
-    el.innerHTML='<div class="card"><h2>用户管理</h2>'+
+    var voiceNote=voiceMeta
+      ?'<p class="note">Web 语音中继：'+(voiceMeta.available?'已就绪':'未启用（需设 VOICE_ASR_RELAY_ENABLED=true 并配 DASHSCOPE_API_KEY）')
+        +' · 配额：并发 '+voiceMeta.maxConcurrency+' / 单次 '+Math.floor(voiceMeta.maxSessionSeconds/60)+' 分 / 每日 '+voiceMeta.dailyMinutesLimit+' 分 / '+voiceMeta.idleTimeoutSeconds+'s 静默断连（白名单默认关）</p>'
+      :'';
+    el.innerHTML='<div class="card"><h2>用户管理</h2>'+voiceNote+
       '<p><button class="primary small" id="createUser">新建用户</button> '+
       ['all','pending','approved','rejected'].map(function(f){
         return '<button class="small'+(state.userFilter===f?' primary':'')+'" data-filter="'+f+'">'+
@@ -265,11 +286,11 @@ async function renderUsers(){
       catch(e){msg(e.message,'err')}
     };
     el.querySelectorAll('[data-act]').forEach(function(b){
-      b.onclick=function(){userAction(b.getAttribute('data-act'),b.getAttribute('data-id'))};
+      b.onclick=function(){userAction(b.getAttribute('data-act'),b.getAttribute('data-id'),b.getAttribute('data-enabled'))};
     });
   }catch(e){el.innerHTML='<div class="card err">'+esc(e.message)+'</div>'}
 }
-async function userAction(act,id){
+async function userAction(act,id,extra){
   var u=state.users.find(function(x){return x.id===id});
   try{
     if(act==='approve'){await api('/api/v1/admin/account/users/'+id+'/approval',{method:'PATCH',body:{status:'approved'}});msg('已通过审批','ok')}
@@ -280,6 +301,10 @@ async function userAction(act,id){
       if(u.is_active&&!await confirmBox('禁用用户','禁用后「'+esc(u.username)+'」将无法登录，其桌面同步设备也会被撤销。确定禁用吗？','禁用',true))return;
       await api('/api/v1/admin/account/users/'+id,{method:'PATCH',body:{is_active:!u.is_active}});
       msg(u.is_active?'已禁用':'已启用','ok');
+    }else if(act==='voice'){
+      var en=extra==='1';
+      await api('/api/admin/voice/users/'+id,{method:'PUT',body:{enabled:en}});
+      msg(en?'已开通语音白名单':'已关闭语音白名单','ok');
     }else if(act==='reset'){
       var v=await promptBox('重置「'+u.username+'」的密码',[
         {key:'password',label:'新密码（至少 8 位，含字母、数字和特殊字符）',type:'password',autocomplete:'new-password'}],'重置');

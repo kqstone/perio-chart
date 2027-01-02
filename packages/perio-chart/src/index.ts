@@ -280,3 +280,14 @@ export type {
   PerioTemplateChartType,
   PerioTryRecognizeResult,
 } from './templates/templateTypes';
+export {
+  findCursorElement,
+  findCursorRowFallback,
+  isSameCursorTarget,
+  resolveCursorTargetFromElement,
+} from './cursorHighlight';
+export type {
+  CursorTarget,
+  PerioCursorPosition,
+  PerioCursorRowKind,
+} from './cursorHighlight';

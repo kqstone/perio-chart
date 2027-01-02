@@ -7,6 +7,15 @@ export interface AsrStatusResult {
   listening: boolean;
   hasMicPermission: boolean;
   modelDir: string;
+  /** Bailian API key entered in settings (stored on-device, never returned). */
+  cloudKeySet: boolean;
+  /** Active/last ASR path: cloud (Bailian) or local (offline SenseVoice model). */
+  mode: 'cloud' | 'local';
+  /** Continuous phase: dictation streams to cloud; wake = standby/paused,
+   *  cloud disconnected, local model watches for 小周小周/小周继续 only. */
+  voicePhase: 'dictation' | 'wake';
+  /** Wake word needs the local model; without it only the button works. */
+  wakeWatchAvailable: boolean;
 }
 
 export interface AsrDownloadProgressEvent {
@@ -17,6 +26,8 @@ export interface AsrDownloadProgressEvent {
 
 export interface AsrTextEvent {
   text: string;
+  /** Continuous-mode segment sequence; partial and its segment final share it. */
+  seq?: number;
 }
 
 export interface AsrVolumeEvent {
@@ -31,7 +42,28 @@ export interface AsrErrorEvent {
 
 export interface AsrStateEvent {
   listening: boolean;
+  mode?: 'cloud' | 'local';
+  voicePhase?: 'dictation' | 'wake';
   timedOut?: boolean;
+}
+
+export interface AsrWakeEvent {
+  /** wake = 小周小周 heard; resume = 小周继续 heard (only meaningful when paused; bare 继续 never resumes). */
+  kind: 'wake' | 'resume';
+  text: string;
+}
+
+export interface AsrModeEvent {
+  mode: 'cloud' | 'local';
+  message: string;
+}
+
+/** Native auto-pause: 30s of dictation with no effective audio input
+ *  (speech-level RMS or recognized text). Native has already disconnected
+ *  cloud and switched to local wake watch, same as pauseDictation. */
+export interface AsrAutoPausedEvent {
+  idleMs: number;
+  wakeWatchAvailable: boolean;
 }
 
 export interface AsrStopResult {
@@ -44,7 +76,15 @@ export interface SherpaAsrPlugin {
   downloadModel(): Promise<{ ready: boolean }>;
   warmUp(): Promise<{ warmed: boolean }>;
   deleteModel(): Promise<{ deleted: boolean }>;
-  startListening(): Promise<{ started: boolean }>;
+  /** Store/clear the user-entered Bailian API key on-device (empty clears). */
+  setCloudApiKey(options: { apiKey: string }): Promise<{ cloudKeySet: boolean }>;
+  startListening(options?: { continuous?: boolean }): Promise<{ started: boolean }>;
+  /** Standby wake watch (local model only, cloud disconnected). */
+  startWakeListening(): Promise<{ started: boolean; wakeWatchAvailable: boolean }>;
+  /** Pause: disconnect cloud immediately, switch to local wake watch. */
+  pauseDictation(): Promise<{ paused: boolean; cloudDisconnected: boolean; wakeWatchAvailable: boolean }>;
+  /** Resume dictation from standby/pause: reconnect cloud (or local). */
+  resumeDictation(): Promise<{ started: boolean }>;
   stopListening(): Promise<AsrStopResult>;
   addListener(
     eventName: 'downloadProgress',
@@ -55,12 +95,32 @@ export interface SherpaAsrPlugin {
     listenerFunc: (event: AsrVolumeEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: 'partialResult',
+    listenerFunc: (event: AsrTextEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'segmentResult',
+    listenerFunc: (event: AsrTextEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: 'finalResult',
     listenerFunc: (event: AsrTextEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'asrError',
     listenerFunc: (event: AsrErrorEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'modeChange',
+    listenerFunc: (event: AsrModeEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'wakeDetected',
+    listenerFunc: (event: AsrWakeEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'autoPaused',
+    listenerFunc: (event: AsrAutoPausedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'stateChange',
@@ -83,6 +143,10 @@ export const SherpaAsr: SherpaAsrPlugin = {
         listening: false,
         hasMicPermission: false,
         modelDir: '',
+        cloudKeySet: false,
+        mode: 'local',
+        voicePhase: 'dictation',
+        wakeWatchAvailable: false,
       };
     }
     return NativeSherpaAsr.getStatus();
@@ -105,11 +169,35 @@ export const SherpaAsr: SherpaAsrPlugin = {
     }
     return NativeSherpaAsr.deleteModel();
   },
-  async startListening() {
+  async setCloudApiKey(options: { apiKey: string }) {
+    if (!isNativeAndroid()) {
+      throw new Error('云端语音仅支持在 Android APK 中配置');
+    }
+    return NativeSherpaAsr.setCloudApiKey(options);
+  },
+  async startListening(options?: { continuous?: boolean }) {
     if (!isNativeAndroid()) {
       throw new Error('当前非 Android 客户端环境，请使用输入法语音或键盘输入');
     }
-    return NativeSherpaAsr.startListening();
+    return NativeSherpaAsr.startListening(options);
+  },
+  async startWakeListening() {
+    if (!isNativeAndroid()) {
+      return { started: false, wakeWatchAvailable: false };
+    }
+    return NativeSherpaAsr.startWakeListening();
+  },
+  async pauseDictation() {
+    if (!isNativeAndroid()) {
+      return { paused: true, cloudDisconnected: true, wakeWatchAvailable: false };
+    }
+    return NativeSherpaAsr.pauseDictation();
+  },
+  async resumeDictation() {
+    if (!isNativeAndroid()) {
+      throw new Error('当前非 Android 客户端环境，请使用输入法语音或键盘输入');
+    }
+    return NativeSherpaAsr.resumeDictation();
   },
   async stopListening() {
     if (!isNativeAndroid()) {

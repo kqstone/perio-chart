@@ -15,7 +15,7 @@ import {
   convertTextToPerioDsl,
   type ConvertTextToDslOptions,
 } from '../src/llm/llmClient';
-import type { LlmConfig } from '../src/storage/localStore';
+import type { LlmConfig } from '../src/llm/types';
 
 const mockConfig: LlmConfig = {
   presetId: 'deepseek',

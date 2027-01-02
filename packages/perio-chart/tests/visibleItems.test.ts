@@ -49,6 +49,18 @@ describe('getArchRowSpecs visibleItems', () => {
     expect(kinds).toContain('fdi');
   });
 
+  it('ALL_PERIO_ITEMS shows ktw/sup entry rows (voice package passes all items)', () => {
+    for (const isUpper of [true, false]) {
+      const kinds = getArchRowSpecs(isUpper, false, false, false, ALL_PERIO_ITEMS).map((r) => r.row);
+      expect(kinds).toContain('ktw');
+      expect(kinds.filter((k) => k === 'sup')).toHaveLength(2);
+    }
+    // Board default (no visibleItems) hides them — the build.48 voice bug.
+    const kinds = getArchRowSpecs(true, false, false, false).map((r) => r.row);
+    expect(kinds).not.toContain('ktw');
+    expect(kinds).not.toContain('sup');
+  });
+
   it('shows CAL only when pd and gm both visible', () => {
     const kinds = getArchRowSpecs(true, true, false, false, ['pd', 'gm']).map((r) => r.row);
     expect(kinds.filter((k) => k === 'cal')).toHaveLength(2);

@@ -26,6 +26,11 @@ import {
 import { findProtocolUrl, parseProtocolUrl } from './protocol.mjs';
 import { createSyncAuth } from './sync/auth.mjs';
 import { createSyncEngine } from './sync/engine.mjs';
+import { createOfflineModelManager } from './voice/offlineModelManager.mjs';
+import { createOfflineSenseVoiceEngine } from './voice/offlineSenseVoiceEngine.mjs';
+import { createVoiceAsrManager } from './voice/voiceAsrManager.mjs';
+import { createVoiceSecrets } from './voice/voiceSecrets.mjs';
+import { isDesktopVoiceEnabled } from './voice/featureFlag.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PREVIEW_SCHEME = 'perio-preview';
@@ -61,10 +66,21 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+// Master runtime switch for desktop voice (default OFF).
+// Enable with PERIO_VOICE_ENABLED=true|1 (plus VITE_VOICE_ENABLED=true|1 in web build).
+const desktopVoiceEnabled = isDesktopVoiceEnabled(process.env);
+
+// Allow local wake-word AudioContext and voice prompts to start without
+// blocking on Chromium's web autoplay gesture gate when voice is enabled.
+if (desktopVoiceEnabled) {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+}
+
 let mainWindow = null;
 let store = null;
 let syncAuth = null;
 let syncEngine = null;
+let voiceAsrManager = null;
 // Hospital-queue open request waiting for the renderer (cold start, or
 // arrived before login: the workbench only mounts after login and
 // consumes this on mount).
@@ -120,6 +136,7 @@ function createWindow() {
     void syncEngine?.pullNow?.();
   });
   mainWindow.on('closed', () => {
+    voiceAsrManager?.stopSync?.();
     mainWindow = null;
   });
 }
@@ -553,12 +570,36 @@ app.whenReady().then(() => {
   registerPreviewProtocol();
   // Dedicated IPC handlers for the isolated print preview window.
   registerPrintPreviewIpc();
-  // Business + print + sync + DSL extension channels are login-gated inside registerIpc.
+  // Business + print + sync + DSL extension + voice channels are login-gated inside registerIpc.
+  // Voice modules are NOT initialized and voice IPC is NOT registered when PERIO_VOICE_ENABLED is off.
   const dslExtManager = createDesktopDslExtensionManager(store);
+  if (desktopVoiceEnabled) {
+    const voiceSecrets = createVoiceSecrets(store.db, safeStorageCipher);
+    const offlineModelManager = createOfflineModelManager({
+      userDataDir: app.getPath('userData'),
+    });
+    const offlineSenseVoiceEngine = createOfflineSenseVoiceEngine({
+      modelManager: offlineModelManager,
+    });
+    voiceAsrManager = createVoiceAsrManager({
+      voiceSecrets,
+      modelManager: offlineModelManager,
+      offlineEngine: offlineSenseVoiceEngine,
+      syncStore: store.sync,
+      syncAuth,
+      onEvent: (ev) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('perio:voice-asr-event', ev);
+        }
+      },
+    });
+  }
   registerIpc(ipcMain, store, {
     syncAuth,
     syncEngine,
     dslExtManager,
+    voiceEnabled: desktopVoiceEnabled,
+    voiceAsrManager,
     pickPdslxFile: async () => {
       const res = await dialog.showOpenDialog(mainWindow, {
         title: '选择 DSL 扩展包（.pdslx）',
@@ -582,6 +623,10 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  voiceAsrManager?.dispose?.();
 });
 
 app.on('window-all-closed', () => {

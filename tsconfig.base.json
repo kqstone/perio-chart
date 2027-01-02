@@ -15,6 +15,8 @@
       "@kqstone/perio-chart": ["./packages/perio-chart/src/index.ts"],
       "@kqstone/perio-chart/dsl": ["./packages/perio-chart/src/dsl/index.ts"],
       "@kqstone/perio-chart/package": ["./packages/perio-chart/src/package/index.ts"],
+      "@kqstone/perio-voice": ["./packages/perio-voice/src/index.ts"],
+      "@kqstone/perio-voice/llm": ["./packages/perio-voice/src/llm/index.ts"],
       "@kqstone/dsl-ext-runtime": ["./packages/dsl-ext-runtime/src/index.ts"],
       "@kqstone/dsl-ext-runtime/node": ["./packages/dsl-ext-runtime/src/node.ts"]
     }

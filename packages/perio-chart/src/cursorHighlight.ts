@@ -1,5 +1,18 @@
 import type { ChartDisplayMode } from './types';
 
+export type PerioCursorRowKind = 'pd' | 'rec' | 'ktw' | 'bop' | 'sup' | 'plq' | 'furc' | 'mob';
+
+export interface PerioCursorPosition {
+  /** FDI tooth number (e.g. 16). */
+  fdi: number;
+  /** Row kind from ArchRowSpec. */
+  row: PerioCursorRowKind;
+  /** Side of the arch for side-scoped rows; omitted for 'mob'. */
+  side?: 'buccal' | 'lingual';
+  /** Storage site index (0/1/2 for 3-site rows; 0/1 for upper molar palatal furc; 0 for single-cell rows). */
+  siteIndex?: number;
+}
+
 export interface CursorTarget {
   /** FDI tooth number (e.g. 16). */
   fdi: number;
@@ -9,6 +22,8 @@ export interface CursorTarget {
   row: string;
   /** Side of the arch for side-scoped rows; undefined for tooth-level rows like 'mob'. */
   side?: 'buccal' | 'lingual';
+  /** Storage site index parsed from data-site-index when present. */
+  siteIndex?: number;
 }
 
 export interface CursorColumnSpan {
@@ -213,7 +228,86 @@ export function resolveCursorTargetFromElement(
   const side: 'buccal' | 'lingual' | undefined =
     sideRaw === 'buccal' || sideRaw === 'lingual' ? sideRaw : undefined;
 
+  const siteRaw = el.getAttribute('data-site-index');
+  if (siteRaw !== null && /^\d+$/.test(siteRaw)) {
+    const siteIndex = Number(siteRaw);
+    return { fdi, rowKey, row, side, siteIndex };
+  }
+
   return { fdi, rowKey, row, side };
+}
+
+function isEnabledEntryElement(el: Element | null): el is HTMLElement {
+  if (!el || typeof (el as HTMLElement).getAttribute !== 'function') return false;
+  if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('tabindex') === '-1') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Locate the arch block + row element for an external cursor position.
+ * Used both by findCursorElement and as a fallback outline anchor when a
+ * tooth's cell is disabled/non-focusable.
+ */
+export function findCursorRowFallback(
+  boardEl: Element | null,
+  pos: PerioCursorPosition | null,
+): { archEl: HTMLElement; rowEl: HTMLElement } | null {
+  if (!boardEl || !pos || !Number.isInteger(pos.fdi) || pos.fdi <= 0) return null;
+  const arch = pos.fdi < 30 ? 'upper' : 'lower';
+  const archEl = boardEl.querySelector<HTMLElement>(`.perio-arch-block[data-arch="${arch}"]`);
+  if (!archEl) return null;
+  const rowSelector =
+    pos.row !== 'mob' && pos.side
+      ? `.perio-arch-row[data-row-kind="${pos.row}"][data-row-side="${pos.side}"]`
+      : `.perio-arch-row[data-row-kind="${pos.row}"]`;
+  const rowEl = archEl.querySelector<HTMLElement>(rowSelector);
+  if (!rowEl) return null;
+  return { archEl, rowEl };
+}
+
+/**
+ * Locate the DOM entry element matching a controlled cursor position.
+ * Prefers the exact data-site-index cell when enabled; falls back to the
+ * first enabled entry cell inside the tooth cell (e.g. lingual PI / KTW /
+ * single-cell FURC).
+ */
+export function findCursorElement(
+  boardEl: Element | null,
+  pos: PerioCursorPosition | null,
+): HTMLElement | null {
+  const rowHit = findCursorRowFallback(boardEl, pos);
+  if (!rowHit || !pos) return null;
+  const toothCell = rowHit.rowEl.querySelector<HTMLElement>(`.perio-tooth-cell[data-fdi="${pos.fdi}"]`);
+  if (!toothCell) return null;
+
+  if (pos.siteIndex !== undefined && Number.isInteger(pos.siteIndex) && pos.siteIndex >= 0) {
+    const exact = toothCell.querySelector<HTMLElement>(
+      `[data-perio-entry="true"][data-site-index="${pos.siteIndex}"]`,
+    );
+    if (isEnabledEntryElement(exact)) return exact;
+  }
+
+  const all = toothCell.querySelectorAll<HTMLElement>('[data-perio-entry="true"]');
+  for (let i = 0; i < all.length; i += 1) {
+    if (isEnabledEntryElement(all[i])) return all[i];
+  }
+  return null;
+}
+
+/** Compare a resolved DOM cursor target against an external cursor position. */
+export function isSameCursorTarget(
+  a: CursorTarget | null,
+  b: PerioCursorPosition | null,
+): boolean {
+  if (!a || !b) return false;
+  if (a.fdi !== b.fdi || a.row !== b.row) return false;
+  if (b.row !== 'mob' && b.side && a.side !== b.side) return false;
+  if (b.siteIndex !== undefined && a.siteIndex !== undefined && a.siteIndex !== b.siteIndex) {
+    return false;
+  }
+  return true;
 }
 
 /**

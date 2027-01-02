@@ -5,7 +5,7 @@ import {
   type ChartTypeSummary,
   type PerioDslField,
 } from '@kqstone/perio-chart/dsl';
-import type { LlmConfig } from '../storage/localStore';
+import type { LlmConfig } from './types';
 import type { PreviousRound } from './entryContext';
 import {
   buildPerioLlmSystemPrompt,
@@ -80,6 +80,10 @@ export interface ConvertTextToDslOptions {
   incremental?: boolean;
   /** Optional verified enabled extensions providing neutral prompt hints. */
   activeExtensions?: readonly ActiveExtensionPromptMeta[];
+  /** Optional max_tokens cap (used by voice LLM fallback to bound latency & cost). */
+  maxTokens?: number;
+  /** Optional compact cursor JSON string prepended in voice LLM fallback mode. */
+  voiceCursorContext?: string;
   signal?: AbortSignal;
 }
 
@@ -92,21 +96,27 @@ export function buildUserMessage({
   previousRound,
   chartStructureSummary,
   chartDslSnapshot,
+  voiceCursorContext,
 }: {
   userText: string;
   previousRound?: PreviousRound | null;
   chartStructureSummary?: string | null;
   chartDslSnapshot?: string | null;
+  voiceCursorContext?: string;
 }): string {
   const summary = chartStructureSummary?.trim();
   const snapshot = chartDslSnapshot?.trim();
+  const cursorCtx = voiceCursorContext?.trim();
   const hasPrev = Boolean(previousRound && (previousRound.inputText.trim() || previousRound.dslText.trim()));
 
-  if (!summary && !snapshot && !hasPrev) {
+  if (!summary && !snapshot && !cursorCtx && !hasPrev) {
     return userText;
   }
 
   const sections: string[] = [];
+  if (cursorCtx) {
+    sections.push(`【当前游标】\n${cursorCtx}`);
+  }
   if (snapshot) {
     sections.push(`【当前表 PerioDSL 2.0 状态】\n${snapshot}`);
   }
@@ -141,6 +151,8 @@ export async function convertTextToPerioDsl({
   previousRound,
   incremental,
   activeExtensions,
+  maxTokens,
+  voiceCursorContext,
   signal,
 }: ConvertTextToDslOptions): Promise<string> {
   const userText = normalizeAsrText(inputText).trim();
@@ -163,6 +175,7 @@ export async function convertTextToPerioDsl({
     incremental,
     activeExtensions,
     serializeFormat,
+    voiceCursorHint: voiceCursorContext,
   });
 
   const resolvedSnapshot =
@@ -177,7 +190,20 @@ export async function convertTextToPerioDsl({
     previousRound,
     chartStructureSummary,
     chartDslSnapshot: resolvedSnapshot,
+    voiceCursorContext,
   });
+
+  const body: Record<string, unknown> = {
+    model: config.model.trim(),
+    temperature: 0.1,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userMessage },
+    ],
+  };
+  if (typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens > 0) {
+    body.max_tokens = Math.round(maxTokens);
+  }
 
   const response = await fetch(url, {
     method: 'POST',
@@ -185,14 +211,7 @@ export async function convertTextToPerioDsl({
       'Content-Type': 'application/json',
       Authorization: `Bearer ${config.apiKey.trim()}`,
     },
-    body: JSON.stringify({
-      model: config.model.trim(),
-      temperature: 0.1,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage },
-      ],
-    }),
+    body: JSON.stringify(body),
     signal,
   });
 

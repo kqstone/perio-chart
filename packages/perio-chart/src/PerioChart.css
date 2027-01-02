@@ -167,7 +167,7 @@
 }
 
 .perio-arch-row-label {
-  width: 80px;
+  width: var(--perio-row-label-width, 80px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -180,6 +180,17 @@
   left: 0;
   background: #fff;
   z-index: 3;
+}
+
+.perio-arch-divider {
+  height: 2px;
+  background: #1677ff;
+  margin: 16px 0;
+  margin-left: var(--perio-row-label-width, 80px);
+}
+
+.perio-arch-divider.no-labels {
+  margin-left: 0;
 }
 
 /* Index row labels: English full name on hover (fine pointers only).

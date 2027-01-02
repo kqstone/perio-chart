@@ -15,6 +15,9 @@
     "electron": "^36.0.0",
     "electron-builder": "^26.0.0"
   },
+  "optionalDependencies": {
+    "sherpa-onnx-node": "^1.10.42"
+  },
   "build": {
     "appId": "com.kqstone.periochart",
     "productName": "Perio Chart",
@@ -31,7 +34,12 @@
       "vendor/pdfjs/**",
       "db/**",
       "sync/**",
+      "voice/**",
       "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/sherpa-onnx-*/**",
+      "voice/offlineWorker.mjs"
     ],
     "extraResources": [
       {

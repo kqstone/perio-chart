@@ -40,6 +40,8 @@ export interface BuildPerioPromptOptions {
   activeExtensions?: readonly ActiveExtensionPromptMeta[];
   /** Serialization format used for chart context snapshots. Default 'compact' (Decision 7A). */
   serializeFormat?: 'compact' | 'flat';
+  /** Optional concise cursor hint for continuous voice LLM fallback (omitted in standard app). */
+  voiceCursorHint?: string;
 }
 
 /** Build the system prompt instructing the LLM to emit PerioDSL 2.0 lines. */
@@ -86,6 +88,14 @@ export function buildPerioLlmSystemPrompt(options?: BuildPerioPromptOptions): st
         '',
         '【已启用扩展语法（仅限当前已授权且用户同意的扩展）】',
         ...extensionHintsBlocks,
+      ]
+    : [];
+
+  const voiceCursorSection = options?.voiceCursorHint?.trim()
+    ? [
+        '',
+        '【当前语音游标】',
+        `- ${options.voiceCursorHint.trim()}（仅在用户说“这颗牙/当前面/这一侧”等省略牙位时据此消解）`,
       ]
     : [];
 
@@ -147,6 +157,7 @@ export function buildPerioLlmSystemPrompt(options?: BuildPerioPromptOptions): st
     ...constraints,
     ...chartContextSection,
     ...incrementalSection,
+    ...voiceCursorSection,
     ...extensionSection,
     '',
     '【PerioDSL 2.0 语法（严禁使用旧冒号语法 PD:/MISSING:/TYPE:/HEALTH/*_DEFAULT）】',

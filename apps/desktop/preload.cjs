@@ -92,6 +92,37 @@ contextBridge.exposeInMainWorld('perioApi', {
   dslExtRollback: (extId) => ipcRenderer.invoke('perio:dslExtRollback', extId),
   dslExtUninstall: (extId) => ipcRenderer.invoke('perio:dslExtUninstall', extId),
   dslExtReadPackage: (extId) => ipcRenderer.invoke('perio:dslExtReadPackage', extId),
+  // Voice ASR over main-process IPC (API keys never enter the renderer).
+  voiceStatus: (options) => ipcRenderer.invoke('perio:voiceStatus', options),
+  voiceSetApiKey: (apiKey) => ipcRenderer.invoke('perio:voiceSetApiKey', apiKey),
+  voiceSetChannelMode: (mode) => ipcRenderer.invoke('perio:voiceSetChannelMode', mode),
+  voiceModelDownload: () => ipcRenderer.invoke('perio:voiceModelDownload'),
+  voiceModelCancel: () => ipcRenderer.invoke('perio:voiceModelCancel'),
+  voiceModelDelete: () => ipcRenderer.invoke('perio:voiceModelDelete'),
+  voiceAsrStart: (options) => ipcRenderer.invoke('perio:voiceAsrStart', options),
+  voiceAsrPause: () => ipcRenderer.invoke('perio:voiceAsrPause'),
+  voiceAsrStop: () => ipcRenderer.invoke('perio:voiceAsrStop'),
+  voiceAsrSetEchoGated: (gated) => ipcRenderer.invoke('perio:voiceAsrSetEchoGated', gated),
+  voiceAsrSendPcm: (pcm16) => {
+    if (!pcm16) return;
+    let chunk = null;
+    if (ArrayBuffer.isView(pcm16)) {
+      chunk = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
+    } else if (
+      pcm16 instanceof ArrayBuffer ||
+      Object.prototype.toString.call(pcm16) === '[object ArrayBuffer]'
+    ) {
+      chunk = new Uint8Array(pcm16);
+    }
+    if (chunk && chunk.byteLength > 0) {
+      ipcRenderer.send('perio:voiceAsrPcm', chunk);
+    }
+  },
+  onVoiceAsrEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('perio:voice-asr-event', listener);
+    return () => ipcRenderer.removeListener('perio:voice-asr-event', listener);
+  },
   // Hospital-queue deep link: live events while running, plus the
   // pending request from a cold start / pre-login click.
   consumePendingOpen: () => ipcRenderer.invoke('perio:consumePendingOpen'),

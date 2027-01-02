@@ -73,8 +73,10 @@ export const TouchKeypadProvider: React.FC<{
   enabled?: boolean;
   /** Optional listener invoked when the keypad activates, moves, or closes on a cell. */
   onActiveElementChange?: (el: HTMLElement | null) => void;
+  /** Optional imperative handle so the board can dismiss the keypad when an external cursor moves. */
+  closeRef?: React.MutableRefObject<(() => void) | null>;
   children: React.ReactNode;
-}> = ({ enabled = true, onActiveElementChange, children }) => {
+}> = ({ enabled = true, onActiveElementChange, closeRef, children }) => {
   const { messages: m } = usePerioI18n();
   const { skipFilled } = useEntryOrder();
   const [target, setTarget] = useState<EntryTarget | null>(null);
@@ -143,12 +145,21 @@ export const TouchKeypadProvider: React.FC<{
   }, [placeFor]);
 
   const close = useCallback(() => {
+    if (!targetRef.current && !activeElRef.current) return;
     targetRef.current = null;
     activeElRef.current = null;
     setTarget(null);
     setActiveEl(null);
     onActiveElementChangeRef.current?.(null);
   }, []);
+
+  useEffect(() => {
+    if (!closeRef) return undefined;
+    closeRef.current = close;
+    return () => {
+      if (closeRef.current === close) closeRef.current = null;
+    };
+  }, [close, closeRef]);
 
   // Keep the panel off the active row while scrolling / resizing.
   useEffect(() => {

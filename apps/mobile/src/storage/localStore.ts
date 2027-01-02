@@ -4,30 +4,25 @@ import {
   type ChartData,
   type ChartDisplayMode,
 } from '@kqstone/perio-chart';
+import {
+  DEFAULT_LLM_CONFIG,
+  DEFAULT_VOICE_M3_CONFIG,
+  resolveLlmFallbackEnabled,
+  type LlmConfig,
+  type VoiceM3Config,
+} from '@kqstone/perio-voice/llm';
 
-export interface LlmConfig {
-  presetId: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  /** A: unmentioned empty teeth get healthy defaults. Default off. */
-  autoFillUnmentionedTeeth: boolean;
-  /** B: mentioned teeth get unmentioned empty sites filled. Default on. */
-  autoFillMentionedSites: boolean;
-}
+export {
+  DEFAULT_LLM_CONFIG,
+  DEFAULT_VOICE_M3_CONFIG,
+  resolveLlmFallbackEnabled,
+  type LlmConfig,
+  type VoiceM3Config,
+};
 
 const CHART_STORAGE_KEY = 'perio_mobile_chart_v1';
 const CONFIG_STORAGE_KEY = 'perio_mobile_llm_config_v1';
 const DISPLAY_MODE_STORAGE_KEY = 'perio_mobile_display_mode_v1';
-
-export const DEFAULT_LLM_CONFIG: LlmConfig = {
-  presetId: 'deepseek',
-  baseUrl: 'https://api.deepseek.com/v1',
-  apiKey: '',
-  model: 'deepseek-chat',
-  autoFillUnmentionedTeeth: false,
-  autoFillMentionedSites: true,
-};
 
 export function loadStoredChart(): ChartData {
   try {

@@ -8,14 +8,16 @@ import {
   serializeChartToDsl,
   type DslExtension,
 } from '@kqstone/perio-chart/dsl';
-import { buildPerioLlmSystemPrompt, normalizeAsrText } from '../src/llm/promptBuilder';
 import {
+  buildPerioLlmSystemPrompt,
+  buildUserMessage,
   computeDeterministicSeed,
+  convertTextToPerioDsl,
   generateAndApplyEntry,
   guardDefaultCommands,
   guardPdDefault,
-} from '../src/llm/applyVoiceEntry';
-import { buildUserMessage, convertTextToPerioDsl } from '../src/llm/llmClient';
+  normalizeAsrText,
+} from '@kqstone/perio-voice/llm';
 import { loadLlmConfig } from '../src/storage/localStore';
 
 describe('mobile PerioDSL 2.0 core integration', () => {

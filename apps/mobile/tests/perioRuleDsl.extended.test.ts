@@ -14,8 +14,10 @@ import {
   parseToothSpec,
   serializeChartToDsl,
 } from '@kqstone/perio-chart/dsl';
-import { buildPerioLlmSystemPrompt } from '../src/llm/promptBuilder';
-import { generateAndApplyEntry } from '../src/llm/applyVoiceEntry';
+import {
+  buildPerioLlmSystemPrompt,
+  generateAndApplyEntry,
+} from '@kqstone/perio-voice/llm';
 
 describe('semantic tooth groups and exclusions', () => {
   it('expands all!wisdom and semantic groups with ! exclusions', () => {

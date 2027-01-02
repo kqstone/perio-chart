@@ -30,7 +30,7 @@ from app.db_compat import patch_sqlite_partial_indexes, sqlite_audit_trigger_ddl
 
 logger = logging.getLogger(__name__)
 
-SQLITE_SCHEMA_VERSION = 5
+SQLITE_SCHEMA_VERSION = 6
 
 # version -> list of SQL statements, applied in order on upgrade.
 # Version 1 is the initial create_all schema; no statements needed.
@@ -125,6 +125,10 @@ SQLITE_MIGRATIONS: dict[int, list[str]] = {
     # (alembic 0012 on PostgreSQL), added idempotently by
     # _ensure_charts_pra_detail_columns.
     5: [],
+    # Version 6 adds voice_asr_grants and voice_asr_daily_usage
+    # (alembic 0013 on PostgreSQL); purely additive tables created by
+    # create_all(checkfirst).
+    6: [],
 }
 
 _VERSION_TABLE_DDL = (

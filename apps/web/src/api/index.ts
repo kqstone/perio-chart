@@ -257,6 +257,10 @@ export interface AuthConfig {
   requireApproval: boolean;
   emailCodeRequired?: boolean;
   emailCodeAvailable?: boolean;
+  /** Server-side Web ASR relay availability (D9A: hides Web voice entry when false). */
+  voiceAsrAvailable?: boolean;
+  /** Desktop main-process runtime voice switch (PERIO_VOICE_ENABLED). Default false. */
+  voiceEnabled?: boolean;
   /** Desktop local multi-user accounts (Electron only). */
   desktop?: boolean;
   hasUser?: boolean;
@@ -489,6 +493,23 @@ export function releasePatientLockBeacon(id: string, holderId: string): void {
 }
 
 export const fetchAuthConfig = impl.fetchAuthConfig;
+export type { WebVoiceStatus } from './http';
+export function fetchVoiceStatus(): Promise<import('./http').WebVoiceStatus> {
+  return impl === http
+    ? http.fetchVoiceStatus()
+    : Promise.resolve({
+        available: false,
+        relayEnabled: false,
+        keyConfigured: false,
+        whitelisted: false,
+        reason: '',
+        dailyLimitSeconds: 0,
+        dailyUsedSeconds: 0,
+        dailyRemainingSeconds: 0,
+        maxSessionSeconds: 0,
+        idleTimeoutSeconds: 0,
+      });
+}
 export const fetchMe = impl.fetchMe;
 export const login = impl.login;
 export const fetchCaptcha = impl.fetchCaptcha;

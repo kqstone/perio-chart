@@ -1240,6 +1240,14 @@ export function createStore(db, { dbPath = '', dataDir = '', loginDelayMs } = {}
         ).run(ts, ts, owner);
         db.prepare('DELETE FROM local_edit_audit_buffer WHERE owner_id = ?').run(owner);
         sync.clearOwnerSyncData(owner);
+        if (
+          db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'voice_secrets'")
+            .get()
+        ) {
+          db.prepare('DELETE FROM voice_secrets WHERE local_user_id = ?').run(owner);
+        }
+        db.prepare('DELETE FROM sync_meta WHERE key = ?').run(`voice_channel_mode:${owner}`);
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');

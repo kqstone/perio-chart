@@ -235,6 +235,69 @@ export interface DesktopRegistryCatalogResponse {
   ext_api_version: number;
 }
 
+export interface DesktopVoiceMainDiagnostics {
+  pcmFramesReceived: number;
+  pcmFramesDroppedGated: number;
+  pcmFramesForwardedCloud: number;
+  pcmFramesForwardedLocal: number;
+  vadSegmentsEmitted: number;
+  lastMainRms: number;
+  echoGated: boolean;
+  wsState: 'none' | 'connecting' | 'open' | 'started';
+  offlineWorkerState: 'idle' | 'ready' | 'error';
+  offlineLastError: string;
+  lastError: string;
+}
+
+export interface DesktopVoiceStatus {
+  supported: boolean;
+  listening: boolean;
+  mode: 'cloud' | 'local';
+  voicePhase: 'dictation' | 'wake';
+  cloudReady: boolean;
+  cloudKeySet: boolean;
+  channelMode: 'direct' | 'server_relay';
+  serverSyncBound: boolean;
+  serverRelayAvailable: boolean;
+  serverRelayReason: string;
+  dailyRemainingSeconds?: number;
+  dailyLimitSeconds?: number;
+  modelReady: boolean;
+  downloading: boolean;
+  downloadProgress: number;
+  downloadMessage: string;
+  modelDir: string;
+  runtimeAvailable: boolean;
+  runtimeReason: string;
+  wakeWatchAvailable: boolean;
+  diagnostics?: DesktopVoiceMainDiagnostics;
+}
+
+export interface DesktopVoiceAsrEvent {
+  type:
+    | 'started'
+    | 'partial'
+    | 'segment'
+    | 'finished'
+    | 'modeChange'
+    | 'wakeDetected'
+    | 'error'
+    | 'stateChange'
+    | 'downloadProgress';
+  text?: string;
+  seq?: number;
+  mode?: 'cloud' | 'local';
+  message?: string;
+  code?: string;
+  kind?: 'wake' | 'resume';
+  listening?: boolean;
+  voicePhase?: 'dictation' | 'wake';
+  progress?: number;
+  ready?: boolean;
+  downloadedBytes?: number;
+  totalBytes?: number;
+}
+
 export interface PerioDesktopApi {
   configGet(): Promise<AuthConfig>;
   authStatus(): Promise<DesktopAuthStatus>;
@@ -314,6 +377,18 @@ export interface PerioDesktopApi {
   onSyncDataChanged(callback: (info: SyncDataChangedInfo) => void): () => void;
   consumePendingOpen(): Promise<HospitalOpenRequest | null>;
   onOpenPatient(callback: (request: HospitalOpenRequest) => void): () => void;
+  voiceStatus?: (options?: { checkServer?: boolean }) => Promise<DesktopVoiceStatus>;
+  voiceSetApiKey?: (apiKey: string) => Promise<{ cloudKeySet: boolean; cloudReady: boolean }>;
+  voiceSetChannelMode?: (mode: 'direct' | 'server_relay') => Promise<{ channelMode: 'direct' | 'server_relay' }>;
+  voiceModelDownload?: () => Promise<{ ready: boolean; cancelled?: boolean; error?: string; modelDir: string }>;
+  voiceModelCancel?: () => Promise<{ cancelled: boolean }>;
+  voiceModelDelete?: () => Promise<{ deleted: boolean }>;
+  voiceAsrStart?: (options?: { phase?: 'dictation' | 'wake' }) => Promise<{ started: boolean; wakeWatchAvailable?: boolean; mode?: 'cloud' | 'local' }>;
+  voiceAsrPause?: () => Promise<{ paused: boolean; cloudDisconnected: boolean; wakeWatchAvailable: boolean }>;
+  voiceAsrStop?: () => Promise<{ text: string }>;
+  voiceAsrSetEchoGated?: (gated: boolean) => Promise<{ ok: boolean }>;
+  voiceAsrSendPcm?: (pcm16: ArrayBuffer) => void;
+  onVoiceAsrEvent?: (callback: (ev: DesktopVoiceAsrEvent) => void) => () => void;
   dslExtList?: () => Promise<import('../dslExtensions').AvailableDslExtensionItem[]>;
   dslExtFetchRegistry?: (options?: { forceRefresh?: boolean }) => Promise<DesktopRegistryCatalogResponse>;
   dslExtInstallFromRegistry?: (

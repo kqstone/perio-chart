@@ -345,6 +345,23 @@ export function fetchAuthConfig(): Promise<AuthConfig> {
   return requestJson<AuthConfig>('/api/config');
 }
 
+export interface WebVoiceStatus {
+  available: boolean;
+  relayEnabled: boolean;
+  keyConfigured: boolean;
+  whitelisted: boolean;
+  reason: string;
+  dailyLimitSeconds: number;
+  dailyUsedSeconds: number;
+  dailyRemainingSeconds: number;
+  maxSessionSeconds: number;
+  idleTimeoutSeconds: number;
+}
+
+export function fetchVoiceStatus(): Promise<WebVoiceStatus> {
+  return requestJson<WebVoiceStatus>('/api/v1/voice/status');
+}
+
 export async function fetchMe(): Promise<{ authMode: string; user: AuthUser | null }> {
   if (!getToken()) return { authMode: 'local', user: null };
   try {

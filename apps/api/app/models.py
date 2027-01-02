@@ -617,3 +617,40 @@ class DslExtensionConsent(Base):
     created_at: Mapped[datetime] = mapped_column(
         TZDateTime, nullable=False, default=_now, server_default=func.now()
     )
+
+
+class VoiceAsrGrant(Base):
+    """Per-user admin whitelist for server-managed Web/relay voice ASR (D7C).
+
+    Default OFF: users without an enabled row cannot fetch tickets or open
+    relay WebSockets, and the Web UI hides the voice entry completely (D9A).
+    """
+
+    __tablename__ = "voice_asr_grants"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    granted_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )
+
+
+class VoiceAsrDailyUsage(Base):
+    """Cumulative daily relay ASR seconds per user (D7C quota tracking)."""
+
+    __tablename__ = "voice_asr_daily_usage"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True)
+    usage_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    used_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TZDateTime, nullable=False, default=_now, server_default=func.now()
+    )

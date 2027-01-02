@@ -129,7 +129,7 @@ function handleEntryNavKeyDown(
 // Tapping Ctrl toggles, but Ctrl as part of a chord (Ctrl+Z undo, Ctrl+digit) must not:
 // toggle only on Ctrl keyup when no other key was pressed while Ctrl was held.
 // Space/Enter also toggle; Backspace/Delete clears (whole side for BOP/SUP, single site for PI).
-const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabIndex, dataSide, dataMetric, onToggle, onClear, onMarkBoth, entry }: {
+const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabIndex, dataSide, dataMetric, dataSiteIndex, onToggle, onClear, onMarkBoth, entry }: {
   className: string;
   active: boolean;
   examined: boolean;
@@ -138,6 +138,7 @@ const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabI
   tabIndex?: number;
   dataSide?: 'buccal' | 'lingual';
   dataMetric?: PerioItem;
+  dataSiteIndex?: number;
   onToggle: (scope: ParentNode) => void;
   onClear?: () => void;
   onMarkBoth?: (scope: ParentNode) => void;
@@ -152,6 +153,7 @@ const StatusDot = memo(({ className, active, examined, uncertain, disabled, tabI
       data-perio-entry="true"
       data-side={dataSide}
       data-metric={dataMetric}
+      data-site-index={dataSiteIndex}
       data-filled={examined ? 'true' : undefined}
       aria-label={entry?.label}
       onFocus={(e) => { if (!disabled && entry) keypad.syncIfOpen(entry, e.currentTarget); }}
@@ -217,6 +219,7 @@ const ProbingRow = memo(({ values, bopValues, onChange, disabled, uncertain, tab
         key={i}
         data-perio-entry="true"
         data-metric="pd"
+        data-site-index={i}
         data-filled={v != null ? 'true' : undefined}
         data-value={v == null ? '' : v}
         tabIndex={disabled ? -1 : tabIndices?.[i]}
@@ -276,6 +279,7 @@ const BleedingRow = memo(({ values, side, onChange, onClearSide, disabled, uncer
             tabIndex={tabIndices?.[i]}
             dataSide={side}
             dataMetric="bop"
+            dataSiteIndex={i}
             entry={entryLabels ? {
               kind: 'bop',
               label: entryLabels[i],
@@ -326,6 +330,7 @@ const SuppurationRow = memo(({ values, side, onChange, onMarkBoth, onNoSupAndNex
             tabIndex={tabIndices?.[i]}
             dataSide={side}
             dataMetric="sup"
+            dataSiteIndex={i}
             entry={entryLabels ? {
               kind: 'sup',
               label: entryLabels[i],
@@ -409,6 +414,7 @@ const KtwCell = memo(({ value, isImplant, onChange, disabled, tabIndex, entryLab
         ref={cellRef}
         data-perio-entry="true"
         data-metric="ktw"
+        data-site-index={0}
         data-filled={normVal != null ? 'true' : undefined}
         data-value={draftOne ? '1' : normVal == null ? '' : normVal}
         tabIndex={disabled ? -1 : tabIndex}
@@ -503,6 +509,7 @@ const PlaqueBuccalRow = memo(({ values, onChange, disabled, uncertain, tabIndice
             tabIndex={tabIndices?.[i]}
             dataSide="buccal"
             dataMetric="pi"
+            dataSiteIndex={i}
             entry={entryLabels ? {
               kind: 'pi',
               label: entryLabels[i],
@@ -539,6 +546,7 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex,
         tabIndex={tabIndex}
         dataSide="lingual"
         dataMetric="pi"
+        dataSiteIndex={0}
         entry={entryLabel ? {
           kind: 'pi',
           label: entryLabel,
@@ -556,13 +564,14 @@ const PlaqueLingualRow = memo(({ value, onChange, disabled, uncertain, tabIndex,
 // GM cell: blank (null) is unrecorded, 0 is a measured margin at the CEJ,
 // negative is coronal to the CEJ. Entry: see gmShortcutValue tiers,
 // or type "-" then a digit.
-const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabel }: {
+const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabel, dataSiteIndex }: {
   value: number | null;
   onChange: (val: number | null) => void;
   disabled?: boolean;
   uncertain?: boolean;
   tabIndex?: number;
   entryLabel?: string;
+  dataSiteIndex?: number;
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const keypad = useTouchKeypad();
@@ -579,6 +588,7 @@ const GmCell = memo(({ value, onChange, disabled, uncertain, tabIndex, entryLabe
     <div
       data-perio-entry="true"
       data-metric="gm"
+      data-site-index={dataSiteIndex}
       data-filled={value != null ? 'true' : undefined}
       data-value={draft ?? (value == null ? '' : value)}
       tabIndex={disabled ? -1 : tabIndex}
@@ -637,6 +647,7 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices, 
         uncertain={uncertain?.[i]}
         tabIndex={tabIndices?.[i]}
         entryLabel={entryLabels?.[i]}
+        dataSiteIndex={i}
       />
     ))}
   </div>
@@ -646,12 +657,13 @@ const RecessionRow = memo(({ values, onChange, disabled, uncertain, tabIndices, 
 // Touch/pen tap opens the touch keypad (0/I/II/III/IV/清空).
 // Press 0-4 keys for direct entry; Backspace/Delete clears to blank (null).
 // Blank (null) means not recorded; explicit 0 is a recorded grade.
-const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: {
+const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel, dataSiteIndex }: {
   value: number | null;
   onChange: (val: number | null) => void;
   disabled?: boolean;
   tabIndex?: number;
   entryLabel?: string;
+  dataSiteIndex?: number;
 }) => {
   const keypad = useTouchKeypad();
   const { skipFilled } = useEntryOrder();
@@ -678,6 +690,7 @@ const FurcationCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }:
       className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
       data-perio-entry="true"
       data-metric="furc"
+      data-site-index={dataSiteIndex}
       data-filled={value != null ? 'true' : undefined}
       onClick={(e) => {
         if (disabled) return;
@@ -715,6 +728,7 @@ const MobilityCell = memo(({ value, onChange, disabled, tabIndex, entryLabel }: 
       className={`furcation-btn ${value != null && value > 0 ? `f${value}` : ''}`}
       data-perio-entry="true"
       data-metric="mob"
+      data-site-index={0}
       data-filled={value != null ? 'true' : undefined}
       onClick={(e) => {
         if (disabled) return;
@@ -1212,6 +1226,7 @@ export const ToothRowCell = memo(({ fdi, data, isUpper, row, side = 'buccal', re
               }}
               disabled={isFurcationDisabled}
               tabIndex={getTabIndex(fdi, 'furc', side, i)}
+              dataSiteIndex={i}
               entryLabel={`${fdi} ${joinSideSite(isUpper, side, furcVals.length > 1 ? (i === 0 ? m.mesial : m.distal) : '', locale, m)} ${m.furcLabel}`}
             />
           ); })}
@@ -1524,6 +1539,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
             onChange={(val) => handleFurcLingual(i, val)}
             disabled={isFurcationDisabled}
             tabIndex={getTabIndex(fdi, 'furc', 'lingual', i)}
+            dataSiteIndex={i}
             entryLabel={`${fdi} ${joinSideSite(isUpper, 'lingual', furcLingual.length > 1 ? (i === 0 ? m.mesial : m.distal) : '', effectiveLocale, m)} ${m.furcLabel}`}
           />
         ); })}
@@ -1544,7 +1560,7 @@ export const ToothColumn = memo(({ fdi, data, isUpper, invertLingual = false, hi
   const buccalFurcation = visible.has('furc') ? (
     <div className="furcation-placeholder">
       {hasFurcation && (
-        <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getTabIndex(fdi, 'furc', 'buccal', 0)} entryLabel={`${fdi} ${m.buccal} ${m.furcLabel}`} />
+        <FurcationCell value={data.tooth_type === 'implant' ? null : furcBuccal[0]} onChange={v => handleFurcBuccal(0, v)} disabled={isFurcationDisabled} tabIndex={getTabIndex(fdi, 'furc', 'buccal', 0)} dataSiteIndex={0} entryLabel={`${fdi} ${m.buccal} ${m.furcLabel}`} />
       )}
     </div>
   ) : null;

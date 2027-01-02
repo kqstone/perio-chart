@@ -4,6 +4,8 @@
     "packages/perio-chart/src",
     "packages/perio-chart/tests",
     "packages/perio-chart/tsup.config.ts",
+    "packages/perio-voice/src",
+    "packages/perio-voice/tests",
     "apps/web/src",
     "apps/web/tests",
     "apps/web/vite.config.ts",
