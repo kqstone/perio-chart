@@ -1255,18 +1255,13 @@ export default function App({
   const voice = useWorkbenchVoice({
     available: Boolean(voiceContext?.available),
     userId: voiceContext?.userId ?? null,
-    hasActiveChart: Boolean(activeChart && !isMergedViewActive),
+    hasChart: Boolean(activeChart),
+    isMergedView: isMergedViewActive,
+    lockMode,
+    lockLost,
+    editPermission: true, // TODO: wire account-level edit permission when a backend source exists
     chartId: activeChart && !isMergedViewActive ? activeChart.id : null,
     latestChartDataRef,
-    readOnly: effectiveReadOnly,
-    readOnlyReason: isMergedViewActive
-      ? '合并视图为只读，无法语音录入'
-      : lockLost
-        ? '编辑锁已被其他设备接管，已转为只读'
-        : readOnly
-          ? '当前患者正由其他会话编辑，已锁定只读'
-          : undefined,
-    lockLost,
     saveStatusLabel: voiceSaveStatusLabel,
     createWebAsrRuntime: () =>
       new CompositeBrowserAsrRuntime({

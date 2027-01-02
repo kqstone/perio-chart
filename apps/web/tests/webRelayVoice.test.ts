@@ -164,6 +164,8 @@ describe('Patient edit lock loss stops active voice dictation', () => {
       onChartCommit: () => {},
     });
 
+    // WorkbenchLockAdapter is fail-closed until the workbench pushes real state.
+    lock.syncLock({ canEdit: true });
     await ctrl.refreshAsrStatus();
     await ctrl.enterDictation();
     expect(ctrl.getSnapshot().convState).toBe('active');

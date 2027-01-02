@@ -257,7 +257,7 @@ function isMeaningfulIntent(intent: VoiceIntent): boolean {
 
 export function buildVoiceTtsSystemAlert(
   kind: 'cloud_fallback' | 'asr_error' | 'save_failed' | 'readonly_locked' | 'lock_lost',
-  _detail?: string,
+  detail?: string,
 ): VoiceTtsAnnouncement {
   if (kind === 'cloud_fallback') {
     return {
@@ -279,7 +279,7 @@ export function buildVoiceTtsSystemAlert(
   }
   if (kind === 'readonly_locked') {
     return {
-      text: '当前检查表已锁定只读，无法语音录入',
+      text: detail || '当前检查表已锁定只读，无法语音录入',
       priority: 'alert',
       category: 'readonly',
       interrupt: true,

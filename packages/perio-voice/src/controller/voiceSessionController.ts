@@ -140,6 +140,11 @@ export interface VoiceSessionControllerDeps {
   onExternalFinal?: (ev: { text: string; timedOut?: boolean }) => void;
   onExternalPartial?: (text: string) => void;
   isHoldRecording?: () => boolean;
+  /**
+   * Bind ports in the constructor (default true). React hosts pass false and
+   * call `attach()`/`detach()` from effects so StrictMode remounts stay live.
+   */
+  autoAttach?: boolean;
 }
 
 export class VoiceSessionController {
@@ -174,6 +179,7 @@ export class VoiceSessionController {
   private fallbackSeq = 0;
   private historySeq = 0;
   private disposed = false;
+  private bound = false;
 
   private snapshot: VoiceSessionControllerSnapshot;
   private readonly listeners = new Set<(snap: VoiceSessionControllerSnapshot) => void>();
@@ -247,7 +253,40 @@ export class VoiceSessionController {
       mediumRiskWarnings: [],
     };
 
+    if (deps.autoAttach !== false) this.attach();
+  }
+
+  isAttached(): boolean {
+    return this.bound;
+  }
+
+  /** Idempotently bind port subscriptions and catch up with the current edit-lock state. */
+  attach(): void {
+    if (this.disposed || this.bound) return;
+    this.bound = true;
     this.bindPorts();
+    this.applyEditLockState(this.editLock.getState());
+  }
+
+  /** Re-read the edit-lock port and apply it (defensive resync against drift). */
+  resyncEditLock(): void {
+    if (this.disposed || !this.bound) return;
+    this.applyEditLockState(this.editLock.getState());
+  }
+
+  /** Reversible counterpart of attach(): unbind ports & timers without making the controller terminal. */
+  detach(): void {
+    this.llmCtrl.abort();
+    this.clearEchoGateTimers();
+    if (this.elapsedTimer) clearInterval(this.elapsedTimer);
+    if (this.autoPauseTimer) clearInterval(this.autoPauseTimer);
+    if (this.pendingTimer) clearInterval(this.pendingTimer);
+    this.elapsedTimer = null;
+    this.autoPauseTimer = null;
+    this.pendingTimer = null;
+    for (const unsub of this.unsubs) unsub();
+    this.unsubs = [];
+    this.bound = false;
   }
 
   getSnapshot(): VoiceSessionControllerSnapshot {
@@ -624,11 +663,13 @@ export class VoiceSessionController {
         'warning',
         this.snapshot.editLockState.reasonText || '当前检查表已锁定只读，无法语音录入',
       );
-      this.speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked'));
+      this.speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked', this.snapshot.editLockState.reasonText));
       this.recordAudit('readonly_blocked', {
         utteranceId: 0,
         source: 'voice_system',
-        riskReasons: [this.snapshot.editLockState.reasonText || 'readonly'],
+        riskReasons: [
+          this.snapshot.editLockState.reasonCode || this.snapshot.editLockState.reasonText || 'readonly',
+        ],
       });
       return;
     }
@@ -1449,40 +1490,42 @@ export class VoiceSessionController {
       });
   }
 
+  private applyEditLockState(st: EditLockState): void {
+    if (!st.canEdit) {
+      this.llmCtrl.abort();
+      const lockEv = this.engine?.setReadOnly(true, st.reasonText);
+      if (lockEv?.connectionAction === 'disconnect') {
+        this.aligner.reset();
+        this.resetWaveform();
+        void this.asr.pauseDictation().catch(() => undefined);
+        this.patch({
+          editLockState: st,
+          llmBusy: false,
+          pendingAction: null,
+          pendingRemainingSec: 0,
+          convState: 'standby',
+          pauseReason: undefined,
+          voiceCursor: null,
+          ...this.clearPreviewPatch(),
+        });
+        return;
+      }
+      this.patch({
+        editLockState: st,
+        llmBusy: false,
+        pendingAction: null,
+        pendingRemainingSec: 0,
+      });
+    } else {
+      this.engine?.setReadOnly(false);
+      this.patch({ editLockState: st });
+    }
+  }
+
   private bindPorts(): void {
     // 1. Edit lock subscription + lock-loss hard stop
     this.unsubs.push(
-      this.editLock.subscribe((st) => {
-        if (!st.canEdit) {
-          this.llmCtrl.abort();
-          const lockEv = this.engine?.setReadOnly(true, st.reasonText);
-          if (lockEv?.connectionAction === 'disconnect') {
-            this.aligner.reset();
-            this.resetWaveform();
-            void this.asr.pauseDictation().catch(() => undefined);
-            this.patch({
-              editLockState: st,
-              llmBusy: false,
-              pendingAction: null,
-              pendingRemainingSec: 0,
-              convState: 'standby',
-              pauseReason: undefined,
-              voiceCursor: null,
-              ...this.clearPreviewPatch(),
-            });
-            return;
-          }
-          this.patch({
-            editLockState: st,
-            llmBusy: false,
-            pendingAction: null,
-            pendingRemainingSec: 0,
-          });
-        } else {
-          this.engine?.setReadOnly(false);
-          this.patch({ editLockState: st });
-        }
-      }),
+      this.editLock.subscribe((st) => this.applyEditLockState(st)),
       this.editLock.onLockLost((st) => {
         this.deps.onPauseSave?.();
         this.llmCtrl.abort();
@@ -1678,12 +1721,14 @@ export class VoiceSessionController {
       this.asr.onWakeDetected((ev) => {
         if (this.echoGate.shouldDropAsr(this.now())) return;
         if (!this.snapshot.editLockState.canEdit) {
-          this.speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked'));
+          this.speakAnnouncement(buildVoiceTtsSystemAlert('readonly_locked', this.snapshot.editLockState.reasonText));
           this.recordAudit('readonly_blocked', {
             utteranceId: 0,
             rawText: ev.text,
             source: 'voice_system',
-            riskReasons: [this.snapshot.editLockState.reasonText || 'readonly'],
+            riskReasons: [
+          this.snapshot.editLockState.reasonCode || this.snapshot.editLockState.reasonText || 'readonly',
+        ],
           });
           return;
         }
@@ -1743,17 +1788,8 @@ export class VoiceSessionController {
   }
 
   dispose(): void {
+    this.detach();
     this.disposed = true;
-    this.llmCtrl.abort();
-    this.clearEchoGateTimers();
-    if (this.elapsedTimer) clearInterval(this.elapsedTimer);
-    if (this.autoPauseTimer) clearInterval(this.autoPauseTimer);
-    if (this.pendingTimer) clearInterval(this.pendingTimer);
-    this.elapsedTimer = null;
-    this.autoPauseTimer = null;
-    this.pendingTimer = null;
-    for (const unsub of this.unsubs) unsub();
-    this.unsubs = [];
     this.listeners.clear();
   }
 }

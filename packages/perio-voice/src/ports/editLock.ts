@@ -11,12 +11,16 @@ export type EditLockMode =
   | 'readonly_manual'
   | 'readonly_locked_by_other'
   | 'readonly_lock_lost'
-  | 'readonly_archived';
+  | 'readonly_archived'
+  | 'readonly_no_chart'
+  | 'readonly_no_permission';
 
 export interface EditLockState {
   mode: EditLockMode;
   canEdit: boolean;
   reasonText?: string;
+  /** Machine-readable block reason (e.g. VoiceBlockReason) used for audit. */
+  reasonCode?: string;
   lockToken?: string;
   holderLabel?: string;
 }

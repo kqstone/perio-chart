@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createDefaultChartData } from '@kqstone/perio-chart';
 import { VoiceAuditStore } from '../src/audit/voiceAuditStore';
 import { VoiceSessionController } from '../src/controller/voiceSessionController';
-import { LocalChartLockAdapter } from '../src/ports/editLock';
+import { LocalChartLockAdapter, type EditLockState, type VoiceEditLockPort } from '../src/ports/editLock';
+import { bindControllerLifecycle } from '../src/controller/useVoiceSessionController';
 import type { VoiceAsrRuntimePort } from '../src/ports/asrRuntime';
 import type { VoiceTtsPort, VoiceTtsSpeakEvent } from '../src/ports/tts';
 
@@ -367,5 +368,175 @@ describe('VoiceSessionController (headless)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+class FakeLock implements VoiceEditLockPort {
+  state: EditLockState = { mode: 'readonly_no_chart', canEdit: false, reasonText: 'no chart' };
+  subscribeCalls = 0;
+  private subs = new Set<(s: EditLockState) => void>();
+  private lost = new Set<(s: EditLockState) => void>();
+  getState() {
+    return { ...this.state };
+  }
+  async acquire() {
+    return this.getState();
+  }
+  async renew() {
+    return this.getState();
+  }
+  async release() {
+    return this.getState();
+  }
+  subscribe(cb: (s: EditLockState) => void) {
+    this.subscribeCalls += 1;
+    this.subs.add(cb);
+    return () => {
+      this.subs.delete(cb);
+    };
+  }
+  onLockLost(cb: (s: EditLockState) => void) {
+    this.lost.add(cb);
+    return () => {
+      this.lost.delete(cb);
+    };
+  }
+  get subscriberCount() {
+    return this.subs.size;
+  }
+  set(canEdit: boolean, lostEvent = false) {
+    this.state = canEdit
+      ? { mode: 'editable', canEdit: true }
+      : { mode: 'readonly_lock_lost', canEdit: false, reasonText: 'lost' };
+    this.subs.forEach((cb) => cb(this.getState()));
+    if (lostEvent) this.lost.forEach((cb) => cb(this.getState()));
+  }
+}
+
+function makeCtrl(lock: FakeLock, extra: Partial<ConstructorParameters<typeof VoiceSessionController>[0]> = {}) {
+  const asr = createMockAsr();
+  const tts = createMockTts();
+  const ctrl = new VoiceSessionController({
+    asr: asr.port,
+    tts: tts.port,
+    editLock: lock,
+    auditStore: new VoiceAuditStore(),
+    initialChart: createDefaultChartData(),
+    enableTimers: false,
+    llmFallbackAvailable: false,
+    onChartCommit: () => {},
+    ...extra,
+  });
+  return { ctrl, asr, tts };
+}
+
+describe('VoiceSessionController attach/detach lifecycle (StrictMode regression)', () => {
+  it('T1: dispose is terminal - later lock changes are ignored', () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock);
+    ctrl.dispose();
+    lock.set(true);
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(false);
+    ctrl.attach();
+    expect(ctrl.isAttached()).toBe(false);
+  });
+
+  it('T2: attach -> sync(no chart) -> detach -> attach -> sync(editable) ends editable', () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock, { autoAttach: false });
+    ctrl.attach();
+    lock.set(false);
+    ctrl.detach();
+    ctrl.attach();
+    lock.set(true);
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(true);
+  });
+
+  it('T3: lock change while detached is caught up on attach', () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock, { autoAttach: false });
+    ctrl.attach();
+    ctrl.detach();
+    lock.set(true);
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(false);
+    ctrl.attach();
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(true);
+  });
+
+  it('T4: attach is idempotent (single editLock subscription)', () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock, { autoAttach: false });
+    ctrl.attach();
+    ctrl.attach();
+    expect(lock.subscribeCalls).toBe(1);
+    expect(lock.subscriberCount).toBe(1);
+    ctrl.detach();
+    expect(lock.subscriberCount).toBe(0);
+  });
+
+  it('T5: asr status refresh resolving after detach applies once re-attached', async () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock, { autoAttach: false });
+    ctrl.attach();
+    const pending = ctrl.refreshAsrStatus();
+    ctrl.detach();
+    ctrl.attach();
+    await pending;
+    expect(ctrl.getSnapshot().asrStatus.supported).toBe(true);
+  });
+
+  it('T6: default (no autoAttach option) binds in constructor', () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock);
+    expect(ctrl.isAttached()).toBe(true);
+    expect(lock.subscriberCount).toBe(1);
+    lock.set(true);
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(true);
+    ctrl.dispose();
+  });
+
+  it('T7: attach catching up to a readonly state converges an active session to standby and pauses ASR', async () => {
+    const lock = new FakeLock();
+    lock.set(true);
+    const { ctrl, asr } = makeCtrl(lock, { autoAttach: false });
+    ctrl.attach();
+    await ctrl.refreshAsrStatus();
+    await ctrl.refreshTtsStatus();
+    await ctrl.enterDictation();
+    expect(ctrl.getSnapshot().convState).toBe('active');
+    ctrl.detach();
+    lock.set(false); // while detached: nobody notified
+    ctrl.attach();
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(false);
+    expect(ctrl.getSnapshot().convState).toBe('standby');
+    expect(asr.port.pauseDictation).toHaveBeenCalled();
+  });
+
+  it('T8: bindControllerLifecycle setup->cleanup->setup->sync(true) stays editable; lock loss still stops recording', async () => {
+    const lock = new FakeLock();
+    const { ctrl } = makeCtrl(lock, { autoAttach: false });
+    const cleanup1 = bindControllerLifecycle(ctrl);
+    lock.set(false);
+    cleanup1();
+    const cleanup2 = bindControllerLifecycle(ctrl);
+    lock.set(true);
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(true);
+    await ctrl.refreshAsrStatus();
+    await ctrl.refreshTtsStatus();
+    await ctrl.enterDictation();
+    expect(ctrl.getSnapshot().convState).toBe('active');
+    lock.set(false, true);
+    expect(ctrl.getSnapshot().convState).toBe('standby');
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(false);
+    cleanup2();
+  });
+
+  it('lock loss is never reverted by attach/resync', async () => {
+    const lock = new FakeLock();
+    lock.set(true);
+    const { ctrl } = makeCtrl(lock);
+    lock.set(false, true);
+    ctrl.resyncEditLock();
+    expect(ctrl.getSnapshot().editLockState.canEdit).toBe(false);
   });
 });

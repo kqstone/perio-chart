@@ -31,6 +31,7 @@ import {
   voiceAuditDbNameForUser,
 } from './voiceLocalPrefs';
 import { WorkbenchLockAdapter } from './workbenchLockAdapter';
+import { deriveWorkbenchVoiceLock } from './workbenchVoiceLock';
 
 export const VOICE_SETTINGS_CHANGED_EVENT = 'perio:voice-settings-changed';
 export const VOICE_OPEN_SETTINGS_EVENT = 'perio:open-voice-settings';
@@ -48,16 +49,18 @@ export interface UseWorkbenchVoiceOptions {
   available: boolean;
   /** User id used for per-user IndexedDB audit store and local prefs isolation (D8A). */
   userId?: string | null;
-  /** Whether a writable chart is currently active. */
-  hasActiveChart: boolean;
+  /** Whether a regular (non-merged) chart is currently open. */
+  hasChart: boolean;
+  /** Whether the merged (read-only) view is active. */
+  isMergedView: boolean;
+  /** Patient lock mode from the workbench (null = undecided, treated as editable like manual editing). */
+  lockMode: 'editor' | 'readonly' | null;
+  /** Account-level edit permission (default true; no backend source yet). */
+  editPermission?: boolean;
   /** Chart identifier (triggers session reset when switching charts). */
   chartId: string | null;
   /** Current chart data ref. */
   latestChartDataRef: React.MutableRefObject<ChartData>;
-  /** Effective read-only status (patient lock / merged view / no chart). */
-  readOnly: boolean;
-  /** Reason string shown when readOnly is true. */
-  readOnlyReason?: string;
   /** True when the patient edit lock was lost due to takeover by another session. */
   lockLost?: boolean;
   /** Save status label for VoicePanel footer. */
@@ -179,6 +182,28 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     optionsRef.current = options;
   });
 
+  const lockView = useMemo(
+    () =>
+      deriveWorkbenchVoiceLock({
+        editPermission: options.editPermission ?? true,
+        hasChart: options.hasChart,
+        isMergedView: options.isMergedView,
+        lockMode: options.lockMode,
+        lockLost: Boolean(options.lockLost),
+      }),
+    [
+      options.editPermission,
+      options.hasChart,
+      options.isMergedView,
+      options.lockMode,
+      options.lockLost,
+    ],
+  );
+  const lockViewRef = useRef(lockView);
+  useEffect(() => {
+    lockViewRef.current = lockView;
+  }, [lockView]);
+
   const lockAdapterRef = useRef<WorkbenchLockAdapter | null>(null);
   if (!lockAdapterRef.current) {
     lockAdapterRef.current = new WorkbenchLockAdapter();
@@ -267,7 +292,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
   const startedStandbyWakeRef = useRef(false);
   useEffect(() => {
     if (snapshot.convState !== 'off') return;
-    if (!options.available || !options.hasActiveChart || options.readOnly) return;
+    if (!options.available || !lockView.canEdit) return;
     if (!snapshot.asrStatus.supported || !snapshot.asrStatus.wakeWatchAvailable) return;
     if (!snapshot.asrStatus.hasMicPermission) return;
     if (startedStandbyWakeRef.current) return;
@@ -280,8 +305,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
   }, [
     controller,
     options.available,
-    options.hasActiveChart,
-    options.readOnly,
+    lockView.canEdit,
     snapshot.asrStatus.hasMicPermission,
     snapshot.asrStatus.supported,
     snapshot.asrStatus.wakeWatchAvailable,
@@ -363,20 +387,14 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
 
   // Sync edit lock state (patient lock takeover, merged view readonly, no active chart).
   useEffect(() => {
-    const canEdit = options.hasActiveChart && !options.readOnly;
     lockAdapter.syncLock({
-      canEdit,
-      mode: !options.hasActiveChart
-        ? 'readonly_archived'
-        : options.lockLost
-          ? 'readonly_lock_lost'
-          : 'readonly_locked_by_other',
-      reasonText: !options.hasActiveChart
-        ? '请先打开一份可编辑的牙周检查表'
-        : options.readOnlyReason || '当前检查表已锁定只读，无法语音录入',
-      lost: Boolean(options.lockLost),
+      canEdit: lockView.canEdit,
+      mode: lockView.mode,
+      reasonText: lockView.reasonText,
+      reasonCode: lockView.reason ?? undefined,
+      lost: lockView.lost,
     });
-  }, [lockAdapter, options.hasActiveChart, options.lockLost, options.readOnly, options.readOnlyReason]);
+  }, [lockAdapter, lockView]);
 
   // Dispose underlying ASR runtime on unmount.
   useEffect(() => {
@@ -407,15 +425,16 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
   const requestStartWithPrivacyCheck = useCallback(
     (kind: 'start' | 'resume') => {
       if (!optionsRef.current.available) return;
-      if (!optionsRef.current.hasActiveChart) {
-        message.warning('请先打开一份牙周检查表后再开始语音录入');
+      const view = lockViewRef.current;
+      if (!view.canEdit) {
+        message.warning(view.reasonText || '当前检查表为只读状态，无法语音录入');
         return;
       }
-      if (optionsRef.current.readOnly) {
-        message.warning(
-          optionsRef.current.readOnlyReason || '当前检查表为只读状态，无法语音录入',
-        );
-        return;
+      // Defensive: resync the controller if its snapshot drifted from the workbench view.
+      if (!controller.getSnapshot().editLockState.canEdit) {
+        console.warn('[voice] edit-lock snapshot drifted from workbench state; resyncing');
+        controller.attach();
+        controller.resyncEditLock();
       }
       if (!hasVoicePrivacyAck(optionsRef.current.userId)) {
         pendingStartActionRef.current = kind;
@@ -424,7 +443,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
       }
       void executeStart();
     },
-    [executeStart, message],
+    [controller, executeStart, message],
   );
 
   const confirmPrivacyAndStart = useCallback(() => {

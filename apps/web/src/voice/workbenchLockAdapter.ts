@@ -1,4 +1,5 @@
 import type { EditLockMode, EditLockState, VoiceEditLockPort } from '@kqstone/perio-voice';
+import { VOICE_BLOCK_TEXT } from './workbenchVoiceLock';
 
 /**
  * Edit-lock adapter bridging workbench lock state (Web patient lease lock,
@@ -8,9 +9,12 @@ import type { EditLockMode, EditLockState, VoiceEditLockPort } from '@kqstone/pe
  * disconnect without delay.
  */
 export class WorkbenchLockAdapter implements VoiceEditLockPort {
+  // Fail-closed until the workbench pushes its first real state.
   private state: EditLockState = {
-    mode: 'editable',
-    canEdit: true,
+    mode: 'readonly_no_chart',
+    canEdit: false,
+    reasonText: VOICE_BLOCK_TEXT.no_chart,
+    reasonCode: 'no_chart',
   };
   private readonly subscribers = new Set<(state: EditLockState) => void>();
   private readonly lockLostHandlers = new Set<(state: EditLockState) => void>();
@@ -35,6 +39,7 @@ export class WorkbenchLockAdapter implements VoiceEditLockPort {
     canEdit: boolean;
     mode?: EditLockMode;
     reasonText?: string;
+    reasonCode?: string;
     lost?: boolean;
   }): void {
     const prevCanEdit = this.state.canEdit;
@@ -44,11 +49,13 @@ export class WorkbenchLockAdapter implements VoiceEditLockPort {
           mode: params.mode ?? 'readonly_locked_by_other',
           canEdit: false,
           reasonText: params.reasonText ?? '当前检查表已锁定只读，无法语音录入',
+          ...(params.reasonCode ? { reasonCode: params.reasonCode } : {}),
         };
     const changed =
       prevCanEdit !== next.canEdit ||
       this.state.mode !== next.mode ||
-      this.state.reasonText !== next.reasonText;
+      this.state.reasonText !== next.reasonText ||
+      this.state.reasonCode !== next.reasonCode;
     this.state = next;
     if (changed) {
       for (const cb of this.subscribers) cb(this.getState());
