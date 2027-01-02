@@ -29,6 +29,7 @@ import {
   type AsrDownloadProgressEvent,
   type AsrStatusResult,
 } from '../native/sherpaAsr';
+import type { ChartDisplayMode } from '@kqstone/perio-chart';
 import type { LlmConfig } from '../storage/localStore';
 import { MobileDslExtensionsSection } from './MobileDslExtensionsSection';
 
@@ -41,6 +42,8 @@ interface SettingsModalProps {
   onClose: () => void;
   config: LlmConfig;
   onSaveConfig: (next: LlmConfig) => void;
+  chartDisplayMode: ChartDisplayMode;
+  onChartDisplayModeChange: (mode: ChartDisplayMode) => void;
   asrStatus: AsrStatusResult;
   onRefreshAsrStatus: () => Promise<void>;
   onExtensionsChanged?: () => void;
@@ -51,6 +54,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   config,
   onSaveConfig,
+  chartDisplayMode,
+  onChartDisplayModeChange,
   asrStatus,
   onRefreshAsrStatus,
   onExtensionsChanged,
@@ -178,6 +183,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'basic' ? (
           <Flex vertical gap={12}>
+            <Flex align="center" justify="space-between" gap={8}>
+              <Text strong>检查表显示方式</Text>
+              <Segmented
+                aria-label="检查表显示方式"
+                value={chartDisplayMode}
+                options={[
+                  { label: '经典', value: 'classic' },
+                  { label: '解剖弧形', value: 'anatomic' },
+                ]}
+                onChange={(v) => onChartDisplayModeChange(v as ChartDisplayMode)}
+              />
+            </Flex>
+
+            <Divider style={{ margin: '4px 0' }} />
+
             <Flex align="center" gap={6}>
               <ApiOutlined />
               <Text strong>LLM API 配置（OpenAI 兼容格式）</Text>

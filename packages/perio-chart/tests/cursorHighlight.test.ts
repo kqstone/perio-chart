@@ -71,10 +71,70 @@ describe('computeCursorColumnSpan', () => {
     expect(computeCursorColumnSpan(rows, 'top-svg')).toBeNull();
     expect(computeCursorColumnSpan(rows, 'fdi')).toBeNull();
     expect(computeCursorColumnSpan(rows, 'does-not-exist')).toBeNull();
+    expect(computeCursorColumnSpan(rows, 'top-svg', 'anatomic')).toBeNull();
+    expect(computeCursorColumnSpan(rows, 'fdi', 'anatomic')).toBeNull();
 
     const chartOnlyRows = getArchRowSpecs(true, false, false, false, undefined, true);
     expect(computeCursorColumnSpan(chartOnlyRows, 'top-svg')).toBeNull();
     expect(computeCursorColumnSpan(chartOnlyRows, 'bottom-svg')).toBeNull();
+  });
+
+  it('anatomic mode (Decision 1丙) wraps only active-side input rows, never SVG or opposite side', () => {
+    // Upper arch: top = buccal, bottom = lingual
+    const upperRows = getArchRowSpecs(true, true, false, false);
+    const buccalRows = upperRows.filter((r) => r.side === 'buccal' && r.row !== 'svg');
+    const lingualRows = upperRows.filter((r) => r.side === 'lingual' && r.row !== 'svg');
+
+    for (const row of buccalRows) {
+      const span = computeCursorColumnSpan(upperRows, row.key, 'anatomic');
+      expect(span).not.toBeNull();
+      const covered = upperRows.slice(span!.startRowIndex, span!.endRowIndex + 1);
+      expect(covered.map((r) => r.key)).toEqual(buccalRows.map((r) => r.key));
+      expect(covered.some((r) => r.row === 'svg')).toBe(false);
+      expect(covered.some((r) => r.side === 'lingual')).toBe(false);
+      expect(span?.includesFdi).toBe(false);
+    }
+
+    for (const row of lingualRows) {
+      const span = computeCursorColumnSpan(upperRows, row.key, 'anatomic');
+      expect(span).not.toBeNull();
+      const covered = upperRows.slice(span!.startRowIndex, span!.endRowIndex + 1);
+      expect(covered.map((r) => r.key)).toEqual(lingualRows.map((r) => r.key));
+      expect(covered.some((r) => r.row === 'svg')).toBe(false);
+      expect(covered.some((r) => r.side === 'buccal')).toBe(false);
+      expect(span?.includesFdi).toBe(false);
+    }
+
+    // Mobility row sits between SVGs: wraps only 'mob', never crosses into SVG rows
+    const mobSpan = computeCursorColumnSpan(upperRows, 'mob', 'anatomic');
+    expect(mobSpan).not.toBeNull();
+    expect(mobSpan?.startRowKey).toBe('mob');
+    expect(mobSpan?.endRowKey).toBe('mob');
+    expect(mobSpan?.includesFdi).toBe(false);
+
+    // Lower arch (top = lingual, bottom = buccal) + invertLingual + subset visibleItems
+    for (const rows of [
+      getArchRowSpecs(false, true, false, false),
+      getArchRowSpecs(false, false, true, false),
+      getArchRowSpecs(true, false, false, true),
+      getArchRowSpecs(true, false, false, false, ['pd', 'gm', 'ktw']),
+    ]) {
+      for (const side of ['buccal', 'lingual'] as const) {
+        const sideEntry = rows.filter((r) => r.side === side && r.row !== 'svg');
+        for (const r of sideEntry) {
+          const span = computeCursorColumnSpan(rows, r.key, 'anatomic');
+          expect(span).not.toBeNull();
+          const covered = rows.slice(span!.startRowIndex, span!.endRowIndex + 1);
+          expect(covered.every((c) => c.side === side && c.row !== 'svg')).toBe(true);
+          expect(covered).toHaveLength(sideEntry.length);
+        }
+      }
+    }
+
+    // Classic explicit matches classic default
+    expect(computeCursorColumnSpan(upperRows, 'top-pd', 'classic')).toEqual(
+      computeCursorColumnSpan(upperRows, 'top-pd'),
+    );
   });
 });
 

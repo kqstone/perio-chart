@@ -46,6 +46,7 @@ export type {
   BoolTriple,
   BuildChartDataOptions,
   ChartData,
+  ChartDisplayMode,
   PlaqueQuad,
   SiteTriple,
   SiteValue,
@@ -136,6 +137,70 @@ export {
   getToothSvgViewBox,
 } from './toothSvgPaths';
 export type { ToothSideSvg, ToothSvgSpec } from './toothSvgPaths';
+export {
+  ANATOMIC_CEJ_ARC_HEIGHTS_MM,
+  ANATOMIC_CEJ_EXPONENT,
+  ANATOMIC_CONTACT_CEJ_OFFSET_MM,
+  ANATOMIC_LOWER_ARCH_X_SCALE,
+  ANATOMIC_SVG_CENTER_X,
+  ANATOMIC_SVG_HEIGHT,
+  ANATOMIC_SVG_UNITS_PER_MM,
+  ANATOMIC_SVG_VIEW_H,
+  ANATOMIC_SVG_VIEW_Y,
+  ANATOMIC_SVG_WIDTH,
+  ANATOMIC_TOOTH_SVG_SPECS,
+  buildCejArcSvgPath,
+  evalCejArcY,
+  findOutlineWallX,
+  flipSvgPathY,
+  getAnatomicCejArcHeightsMm,
+  getAnatomicToothSideSvg,
+  isLowerArchFdi,
+  sampleSvgPath,
+  scaleSvgPathX,
+  toCanonicalFdi,
+} from './anatomicToothSvgPaths';
+export type {
+  AnatomicArcHeightPair,
+  AnatomicToothArcSpec,
+  AnatomicToothSideSvg,
+  AnatomicToothSvgSpec,
+  SvgPoint,
+} from './anatomicToothSvgPaths';
+export {
+  ANATOMIC_LUT_MIN_HALF_WIDTH_SVG,
+  ANATOMIC_LUT_SAMPLE_COUNT,
+  extractAnatomicContourLut,
+  getAnatomicContourLut,
+  getAnatomicLutSafeIndexRange,
+  lutIndexToY,
+  queryAnatomicContourX,
+} from './anatomicContourLut';
+export type { ToothContourLUT } from './anatomicContourLut';
+export {
+  ANATOMIC_DEFAULT_SVG_HEIGHT,
+  ANATOMIC_MIN_HALF_WIDTH_PX,
+  buildAnatomicArchGeometry,
+  computeAnatomicToothGm,
+  computeAnatomicToothPd,
+  connectAnatomicGmPair,
+  connectAnatomicPdPair,
+  evalBacY,
+  layoutAnatomicArchRow,
+  solveGmProximalPointSvg,
+} from './anatomicGeometry';
+export type {
+  AnatomicArchGeometry,
+  AnatomicArchLayout,
+  AnatomicCejRenderItem,
+  AnatomicGmJoinInfo,
+  AnatomicGmJoinKind,
+  AnatomicLayoutOptions,
+  AnatomicSeparatorBoundary,
+  AnatomicToothGmGeometry,
+  AnatomicToothPdGeometry,
+  AnatomicToothPlacement,
+} from './anatomicGeometry';
 export {
   DEPTH_PX_PER_MM,
   TOOTH_COL_WIDTH,

@@ -96,6 +96,15 @@
   .print-sheet.has-extra-items .print-sheet-board {
     zoom: 0.71;
   }
+
+  /* Anatomic mode: taller proportional tooth rows + connector bands; zoom
+     proportionally so the full-mouth 32-tooth sheet + stats/PRA stays on 1 A4 page. */
+  .print-sheet.is-anatomic .print-sheet-board {
+    zoom: 0.56;
+  }
+  .print-sheet.is-anatomic.has-extra-items .print-sheet-board {
+    zoom: 0.52;
+  }
   .print-sheet.has-extra-items .print-sheet-board .perio-arch-row-teeth > div > .perio-tooth-cell .ktw-input {
     height: 14px;
     line-height: 12px;

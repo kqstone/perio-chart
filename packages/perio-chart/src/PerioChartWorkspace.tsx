@@ -9,7 +9,7 @@ import {
   groupUncertainByTooth,
   mergeChartFillEmpty,
 } from './types';
-import type { ChartData, ToothData, ToothFieldValue } from './types';
+import type { ChartData, ChartDisplayMode, ToothData, ToothFieldValue } from './types';
 import { CHART_TYPE_LABEL } from './templates/templateTypes';
 import { formatShortDateTime } from './dateFormat';
 import type { PerioItem } from './visibleItems';
@@ -58,6 +58,8 @@ export const PerioChartWorkspace: React.FC<{
   readOnly?: boolean;
   /** Legacy inverted lingual display. Defaults to false. */
   invertLingual?: boolean;
+  /** Chart display style: 'classic' (default) or 'anatomic' (curved CEJ/GM/PD). */
+  chartDisplayMode?: ChartDisplayMode;
   /** Hide tooth-chart rows on the entry board. Defaults to false. */
   hideToothChart?: boolean;
   /** Entry items to show; hidden items render no rows/markers. Defaults to all. */
@@ -87,6 +89,7 @@ export const PerioChartWorkspace: React.FC<{
   hideSave,
   readOnly = false,
   invertLingual = false,
+  chartDisplayMode = 'classic',
   hideToothChart = false,
   visibleItems,
   entryOrder,
@@ -382,6 +385,7 @@ export const PerioChartWorkspace: React.FC<{
         compact={compact}
         readOnly={readOnly}
         invertLingual={invertLingual}
+        chartDisplayMode={chartDisplayMode}
         hideToothChart={hideToothChart}
         visibleItems={visibleItems}
         entryOrder={entryOrder}
@@ -423,6 +427,7 @@ export const PerioChartWorkspace: React.FC<{
             fileType={sourcePreview?.fileType}
             compact={compact}
             invertLingual={invertLingual}
+            chartDisplayMode={chartDisplayMode}
             visibleItems={visibleItems}
             locale={locale ?? outer.locale}
             messages={messages}

@@ -1,4 +1,9 @@
-import { buildChartData, createDefaultChartData, type ChartData } from '@kqstone/perio-chart';
+import {
+  buildChartData,
+  createDefaultChartData,
+  type ChartData,
+  type ChartDisplayMode,
+} from '@kqstone/perio-chart';
 
 export interface LlmConfig {
   presetId: string;
@@ -13,6 +18,7 @@ export interface LlmConfig {
 
 const CHART_STORAGE_KEY = 'perio_mobile_chart_v1';
 const CONFIG_STORAGE_KEY = 'perio_mobile_llm_config_v1';
+const DISPLAY_MODE_STORAGE_KEY = 'perio_mobile_display_mode_v1';
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
   presetId: 'deepseek',
@@ -68,6 +74,24 @@ export function loadLlmConfig(): LlmConfig {
 export function saveLlmConfig(config: LlmConfig): void {
   try {
     localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore quota failures
+  }
+}
+
+export function loadChartDisplayMode(): ChartDisplayMode {
+  try {
+    return localStorage.getItem(DISPLAY_MODE_STORAGE_KEY) === 'anatomic'
+      ? 'anatomic'
+      : 'classic';
+  } catch {
+    return 'classic';
+  }
+}
+
+export function saveChartDisplayMode(mode: ChartDisplayMode): void {
+  try {
+    localStorage.setItem(DISPLAY_MODE_STORAGE_KEY, mode);
   } catch {
     // Ignore quota failures
   }

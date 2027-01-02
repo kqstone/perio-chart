@@ -1,6 +1,7 @@
 import type { SyncEngineStatus, SyncPreflightSummary } from '../api';
 import { entryOrderEqual, normalizeEntryOrder } from '@kqstone/perio-chart';
 import {
+  normalizeChartDisplayMode,
   normalizeDefaultEntryItems,
   type DisplayPreferences,
 } from '../preferences';
@@ -346,6 +347,8 @@ export function isValidDisplayPreferences(raw: unknown): raw is DisplayPreferenc
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
   const obj = raw as Record<string, unknown>;
   return (
+    obj.chartDisplayMode === 'classic' ||
+    obj.chartDisplayMode === 'anatomic' ||
     typeof obj.invertLingual === 'boolean' ||
     typeof obj.hideToothChart === 'boolean' ||
     typeof obj.hideEntryItemsPanel === 'boolean' ||
@@ -357,6 +360,7 @@ export function isValidDisplayPreferences(raw: unknown): raw is DisplayPreferenc
 export function normalizeDisplayPreferences(raw: unknown): DisplayPreferences | null {
   if (!isValidDisplayPreferences(raw)) return null;
   return {
+    chartDisplayMode: normalizeChartDisplayMode(raw.chartDisplayMode),
     invertLingual: raw.invertLingual === true,
     hideToothChart: raw.hideToothChart === true,
     hideEntryItemsPanel: raw.hideEntryItemsPanel === true,
@@ -367,6 +371,7 @@ export function normalizeDisplayPreferences(raw: unknown): DisplayPreferences | 
 
 export function preferencesEqual(a: DisplayPreferences, b: DisplayPreferences): boolean {
   return (
+    a.chartDisplayMode === b.chartDisplayMode &&
     a.invertLingual === b.invertLingual &&
     a.hideToothChart === b.hideToothChart &&
     a.hideEntryItemsPanel === b.hideEntryItemsPanel &&
