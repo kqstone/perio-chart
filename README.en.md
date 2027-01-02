@@ -42,12 +42,6 @@ The repo ships in a few forms; pick the one that fits:
   <img src="apps/website/public/videos/promo.webp" alt="PerioChart promo video (48s, live cursor-follow entry, captions and background music)" width="760" />
 </p>
 
-<p align="center">
-  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>Repo MP4 original (48s · captions &amp; BGM)</strong></a>
-</p>
-
-*Above is a silent looping preview; the full version with narration, captions and BGM is in the MP4 original. All visuals show a fictional case.*
-
 ## Features
 
 - Full dentition, six sites per tooth: PD (0–19 mm), GM (-19–19 mm), BOP, PI, MOB (0–3), FURC (0–4), and tooth type (missing, implant, etc.); hovering a row label shows its English full name. An entry cursor highlights the active tooth column and metric row with customizable entry order. Blank is never zero: unrecorded/unexamined states use `null`, strictly distinct from an explicitly recorded `0` or examined-negative. Display-to-field mapping (field names unchanged): GM is stored in `recession_buccal/lingual`, PI in `plaque`, MOB in `mobility`, FURC in `furcation_buccal/lingual`.
