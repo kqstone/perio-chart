@@ -39,18 +39,14 @@ The repo ships in a few forms; pick the one that fits:
 ## Promo video
 
 <p align="center">
-  <a href="https://periochart.gingiva.top:18443/#promo">
-    <img src="apps/website/public/videos/promo-poster.jpg" alt="PerioChart 2.0 promo video (48s, live cursor-follow entry, upbeat music and Chinese captions)" width="760" />
-  </a>
+  <img src="apps/website/public/videos/promo.webp" alt="PerioChart promo video (48s, live cursor-follow entry, captions and background music)" width="760" />
 </p>
 
 <p align="center">
-  ▶ <a href="https://periochart.gingiva.top:18443/#promo"><strong>Watch on the website (48s · captions &amp; upbeat BGM)</strong></a> ·
-  <a href="apps/website/public/videos/promo.mp4">Repo MP4 file</a> ·
-  <a href="https://periochart.gingiva.top:18443/#videos">10-chapter tutorial</a>
+  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>Repo MP4 original (48s · captions &amp; BGM)</strong></a>
 </p>
 
-*GitHub Markdown does not inline-play repo-relative `.mp4` files — click the poster or links above to watch. All visuals show a fictional, de-identified case.*
+*Above is a silent looping preview; the full version with narration, captions and BGM is in the MP4 original. All visuals show a fictional case.*
 
 ## Features
 
