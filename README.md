@@ -39,10 +39,15 @@
 ## 视频
 
 <p align="center">
-  <a href="https://periochart.gingiva.top:18443/#promo">
-    <img src="apps/website/public/videos/promo-poster.jpg" width="760" />
-  </a>
+  <img src="apps/website/public/videos/promo.webp" alt="PerioChart 宣传片（48 秒，真实录入跟随、字幕与背景音乐）" width="760" />
 </p>
+
+<p align="center">
+  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>仓库 MP4 原片（48 秒 · 字幕与背景音乐）</strong></a> ·
+  <a href="apps/website/public/videos/tutorial-full.mp4">10 章使用指导视频</a>
+</p>
+
+*上方为宣传片动图预览（无声循环）；完整版含旁白、字幕与背景音乐，见 MP4 原片。画面均为虚拟病例。*
 
 ## 功能
 
