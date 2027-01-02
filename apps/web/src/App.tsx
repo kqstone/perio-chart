@@ -1273,6 +1273,7 @@ export default function App({
     editPermission: true, // TODO: wire account-level edit permission when a backend source exists
     chartId: activeChart && !isMergedViewActive ? activeChart.id : null,
     latestChartDataRef,
+    committedChart: currentChartData,
     saveStatusLabel: voiceSaveStatusLabel,
     createWebAsrRuntime: voiceRuntimeEnabled
       ? () =>
@@ -1288,6 +1289,7 @@ export default function App({
       }
     },
     onBeforePanelOpen: () => {
+      setCurrentChartData(latestChartDataRef.current);
       if (dslOpenRef.current) {
         setDslOpen(false);
       }

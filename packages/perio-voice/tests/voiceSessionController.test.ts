@@ -244,7 +244,7 @@ describe('VoiceSessionController (headless)', () => {
   });
 
   it('handles auto-pause, background pause, and edit-lock loss hard stop', async () => {
-    let now = 5_000;
+    const now = 5_000;
     const asr = createMockAsr();
     const tts = createMockTts();
     const editLock = new LocalChartLockAdapter();

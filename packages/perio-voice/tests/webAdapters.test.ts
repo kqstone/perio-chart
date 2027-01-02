@@ -28,6 +28,7 @@ import type {
   VoiceAudioCapturePort,
 } from '../src/ports/audioCapture';
 import type {
+  VoiceAsrRuntimePort,
   VoiceAsrTransportEvent,
   VoiceAsrTransportPort,
 } from '../src/ports/asrRuntime';
@@ -275,7 +276,8 @@ describe('CompositeBrowserAsrRuntime', () => {
     h.runtime.onVolume((ev) => volumes.push(ev.rms));
     h.runtime.onAutoPaused((ev) => autoPaused.push(ev.idleMs));
 
-    await h.runtime.startDictation({ continuous: true });
+    const port: VoiceAsrRuntimePort = h.runtime;
+    await port.startDictation({ continuous: true });
     expect(h.transport.connect).toHaveBeenCalledTimes(1);
     expect(h.capture.start).toHaveBeenCalledTimes(1);
 

@@ -1573,7 +1573,7 @@ export class VoiceSessionEngine {
 
   /** M3 read-only hard gate (P9A): entering read-only disconnects cloud,
    *  locks engine in STANDBY, clears drafts/pending confirms, and blocks all writes. */
-  setReadOnly(flag: boolean, reason?: string, now: number = Date.now()): VoiceProtocolEvent | null {
+  setReadOnly(flag: boolean, reason?: string): VoiceProtocolEvent | null {
     const prevState = this.state;
     this.readOnly = flag;
     this.readOnlyReason = flag ? (reason || '当前检查表已锁定只读') : undefined;

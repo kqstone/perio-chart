@@ -35,7 +35,7 @@ export interface ElectronDesktopAsrRuntimeOptions {
 export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
   private readonly api: PerioDesktopApi;
   private readonly capture: VoiceAudioCapturePort;
-  private readonly getRawMicMode: () => boolean;
+  private getRawMicMode: () => boolean;
   private readonly idleMonitor: VoiceIdleAutoPauseMonitor;
 
   private listening = false;
@@ -152,6 +152,10 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     }
   }
 
+  setGetRawMicMode(getter: () => boolean): void {
+    this.getRawMicMode = getter;
+  }
+
   /** Expose manual idle check for deterministic unit tests (when pollIntervalMs = 0). */
   checkIdle(at?: number): void {
     this.idleMonitor.check(at);
@@ -188,7 +192,7 @@ export class ElectronDesktopAsrRuntime implements VoiceAsrRuntimePort {
     };
   }
 
-  async startDictation(_opts: { continuous: boolean }): Promise<{ started: boolean }> {
+  async startDictation(): Promise<{ started: boolean }> {
     return this.resumeDictation();
   }
 

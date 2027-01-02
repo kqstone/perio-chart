@@ -9,7 +9,6 @@ import {
   isRightDockValid,
   openDslDockState,
   openPraDock,
-  openStatsDock,
   openVoiceDock,
   prepareDocksForMergedView,
   toggleDslDockState,

@@ -156,8 +156,10 @@ export function VoiceMobileWorkspace() {
   const [dailyLlmUsed, setDailyLlmUsed] = useState(0);
 
   const chartDataRef = useRef(chartData);
-  chartDataRef.current = chartData;
-  const auditStoreRef = useRef<VoiceAuditStore>(new VoiceAuditStore());
+  useEffect(() => {
+    chartDataRef.current = chartData;
+  }, [chartData]);
+  const [auditStore] = useState<VoiceAuditStore>(() => new VoiceAuditStore());
   const chartSessionKeyRef = useRef<string>(generateChartSessionKey());
   const lockAdapterRef = useRef<LocalChartLockAdapter>(
     new LocalChartLockAdapter({ watchStorageKey: CHART_META_KEY }),
@@ -181,7 +183,7 @@ export function VoiceMobileWorkspace() {
     asr: new CapacitorSherpaAsrRuntime(),
     tts: new CapacitorAndroidTtsAdapter(),
     editLock: lockAdapterRef.current,
-    auditStore: auditStoreRef.current,
+    auditStore,
     initialChart: chartDataRef.current,
     chartSessionKey: chartSessionKeyRef.current,
     llmConfig,
@@ -734,7 +736,7 @@ export function VoiceMobileWorkspace() {
       <VoiceAuditDrawer
         open={auditOpen}
         onClose={() => setAuditOpen(false)}
-        auditStore={auditStoreRef.current}
+        auditStore={auditStore}
       />
     </div>
   );

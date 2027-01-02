@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveSaveStatusMeta } from '../src/components/SaveStatusBadge';
+import { deriveSaveStatusMeta } from '../src/components/saveStatusMeta';
 
 const base = {
   lastSavedAt: new Date('2027-01-02T14:30:45'),

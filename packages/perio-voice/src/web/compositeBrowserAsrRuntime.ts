@@ -145,7 +145,7 @@ export class CompositeBrowserAsrRuntime implements VoiceAsrRuntimePort {
     };
   }
 
-  async startDictation(_opts: { continuous: boolean }): Promise<{ started: boolean }> {
+  async startDictation(): Promise<{ started: boolean }> {
     return this.resumeDictation();
   }
 

@@ -25,7 +25,7 @@ export class NoopWakeDetector implements VoiceWakeDetectorPort {
     // Nothing to stop.
   }
 
-  onWake(_cb: (ev: VoiceWakeEvent) => void): () => void {
+  onWake(): () => void {
     return () => {};
   }
 }

@@ -68,6 +68,8 @@ export interface UseWorkbenchVoiceOptions {
   chartId: string | null;
   /** Current chart data ref. */
   latestChartDataRef: React.MutableRefObject<ChartData>;
+  /** Reactive committed chart snapshot used for rendering voice panel site cards. */
+  committedChart?: ChartData;
   /** True when the patient edit lock was lost due to takeover by another session. */
   lockLost?: boolean;
   /** Save status label for VoicePanel footer. */
@@ -218,11 +220,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     lockViewRef.current = lockView;
   }, [lockView]);
 
-  const lockAdapterRef = useRef<WorkbenchLockAdapter | null>(null);
-  if (!lockAdapterRef.current) {
-    lockAdapterRef.current = new WorkbenchLockAdapter();
-  }
-  const lockAdapter = lockAdapterRef.current;
+  const [lockAdapter] = useState(() => new WorkbenchLockAdapter());
 
   const auditStore = useMemo(
     () => new VoiceAuditStore({ dbName: voiceAuditDbNameForUser(options.userId) }),
@@ -231,26 +229,30 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
 
   const runtimeEnabled = options.runtimeEnabled ?? true;
 
-  const asrRuntimeRef = useRef<VoiceAsrRuntimePort | null>(null);
-  if (!asrRuntimeRef.current) {
+  const [asrRuntime] = useState<VoiceAsrRuntimePort>(() => {
     if (!runtimeEnabled) {
-      asrRuntimeRef.current = new DisabledAsrRuntime();
-    } else if (isDesktopApp && typeof window !== 'undefined' && window.perioApi) {
-      asrRuntimeRef.current = new ElectronDesktopAsrRuntime({
-        api: window.perioApi,
-        getRawMicMode: () => loadVoiceRawMicMode(optionsRef.current.userId),
-      });
-    } else if (options.createWebAsrRuntime) {
-      asrRuntimeRef.current = options.createWebAsrRuntime();
-    } else {
-      asrRuntimeRef.current = new DisabledAsrRuntime();
+      return new DisabledAsrRuntime();
     }
-  }
+    if (isDesktopApp && typeof window !== 'undefined' && window.perioApi) {
+      return new ElectronDesktopAsrRuntime({
+        api: window.perioApi,
+        getRawMicMode: () => loadVoiceRawMicMode(options.userId),
+      });
+    }
+    if (options.createWebAsrRuntime) {
+      return options.createWebAsrRuntime();
+    }
+    return new DisabledAsrRuntime();
+  });
 
-  const ttsAdapterRef = useRef<WebSpeechTtsAdapter | null>(null);
-  if (!ttsAdapterRef.current) {
-    ttsAdapterRef.current = new WebSpeechTtsAdapter();
-  }
+  const [ttsAdapter] = useState(() => new WebSpeechTtsAdapter());
+
+  // Keep ElectronDesktopAsrRuntime's raw-mic preference reader aligned with the active userId.
+  useEffect(() => {
+    if (asrRuntime instanceof ElectronDesktopAsrRuntime) {
+      asrRuntime.setGetRawMicMode(() => loadVoiceRawMicMode(options.userId));
+    }
+  }, [asrRuntime, options.userId]);
 
   const initialTtsConfig = useMemo(
     () => loadVoiceTtsConfig(options.userId),
@@ -263,8 +265,8 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
 
   const { controller, snapshot, waveformSamplesRef, waveformLastAtRef } =
     useVoiceSessionController(() => ({
-      asr: asrRuntimeRef.current!,
-      tts: ttsAdapterRef.current!,
+      asr: asrRuntime,
+      tts: ttsAdapter,
       editLock: lockAdapter,
       auditStore,
       initialChart: options.latestChartDataRef.current ?? createDefaultChartData(),
@@ -349,7 +351,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     if (!panelOpen || !options.available) return;
     let alive = true;
     const poll = () => {
-      const rt = asrRuntimeRef.current;
+      const rt = asrRuntime;
       setRuntimeDiag(rt?.getDiagnostics?.() ?? null);
       if (rt instanceof ElectronDesktopAsrRuntime) {
         const cached = rt.getMainDiagnostics();
@@ -370,7 +372,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
       alive = false;
       clearInterval(timer);
     };
-  }, [options.available, panelOpen]);
+  }, [asrRuntime, options.available, panelOpen]);
 
   // Listen to settings updates (TTS, transcript retention, API key, channel mode, model download).
   useEffect(() => {
@@ -421,10 +423,10 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
   // Dispose underlying ASR runtime on unmount.
   useEffect(() => {
     return () => {
-      const rt = asrRuntimeRef.current as { dispose?: () => void } | null;
-      rt?.dispose?.();
+      const rt = asrRuntime as { dispose?: () => void };
+      rt.dispose?.();
     };
-  }, []);
+  }, [asrRuntime]);
 
   // Force disconnect cloud WS on pagehide / unload (Plan §4.2).
   useEffect(() => {
@@ -579,7 +581,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
         ttsText: snapshot.ttsSpeakingText,
         elapsedSec: snapshot.sessionElapsedSec,
         cursor: displayedCursor,
-        committedChart: options.latestChartDataRef.current ?? createDefaultChartData(),
+        committedChart: options.committedChart ?? createDefaultChartData(),
         previewChart: snapshot.previewChart,
         rawTranscript: snapshot.rawTranscript,
         calibratedTranscript: snapshot.calibratedTranscript,
@@ -597,7 +599,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
         readOnlyReason: snapshot.editLockState.reasonText,
         shortcutHint: 'Alt+V 开始 / 暂停 / 恢复',
       }),
-    [displayedCursor, options.latestChartDataRef, options.saveStatusLabel, snapshot],
+    [displayedCursor, options.committedChart, options.saveStatusLabel, snapshot],
   );
 
   const diagnostics = useMemo<WorkbenchVoiceDiagnostics>(

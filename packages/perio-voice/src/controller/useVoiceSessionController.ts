@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   VoiceSessionController,
   type VoiceSessionControllerDeps,
@@ -46,11 +46,9 @@ export function bindControllerLifecycle(controller: VoiceSessionController): () 
 export function useVoiceSessionController(
   factory: () => VoiceSessionControllerDeps,
 ): UseVoiceSessionControllerResult {
-  const controllerRef = useRef<VoiceSessionController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = new VoiceSessionController({ ...factory(), autoAttach: false });
-  }
-  const controller = controllerRef.current;
+  const [controller] = useState(
+    () => new VoiceSessionController({ ...factory(), autoAttach: false }),
+  );
 
   const snapshot = useSyncExternalStore(
     (onStoreChange) => controller.subscribe(onStoreChange),
