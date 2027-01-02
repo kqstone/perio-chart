@@ -114,6 +114,7 @@ import {
 } from './api';
 import type { DesktopSyncCallbacks, VoiceAuthContext } from './components/AuthGate';
 import { useWorkbenchVoice } from './voice/useWorkbenchVoice';
+import { VOICE_FEATURE_ENABLED } from './voice/voiceFeatureFlag';
 import { WorkbenchVoiceDock, WorkbenchVoiceOverlays } from './voice/WorkbenchVoiceDock';
 import { WebRelayAsrTransport } from './voice/webRelayAsrTransport';
 import {
@@ -1261,8 +1262,16 @@ export default function App({
               ? '版本冲突'
               : '';
 
+  const voiceFeatureAvailable = VOICE_FEATURE_ENABLED && Boolean(voiceContext?.available);
+  // Desktop runtime config is already loaded before App mounts, so both flags
+  // are known immediately. Web keeps the runtime enabled when the build flag is
+  // on so async whitelist checks can flip `voiceContext.available` to true.
+  const voiceRuntimeEnabled =
+    VOICE_FEATURE_ENABLED && (!isDesktopApp || Boolean(voiceContext?.available));
+
   const voice = useWorkbenchVoice({
-    available: Boolean(voiceContext?.available),
+    available: voiceFeatureAvailable,
+    runtimeEnabled: voiceRuntimeEnabled,
     userId: voiceContext?.userId ?? null,
     hasChart: Boolean(activeChart),
     isMergedView: isMergedViewActive,
@@ -1272,11 +1281,13 @@ export default function App({
     chartId: activeChart && !isMergedViewActive ? activeChart.id : null,
     latestChartDataRef,
     saveStatusLabel: voiceSaveStatusLabel,
-    createWebAsrRuntime: () =>
-      new CompositeBrowserAsrRuntime({
-        capture: new WebAudioCaptureAdapter(),
-        transport: new WebRelayAsrTransport(),
-      }),
+    createWebAsrRuntime: voiceRuntimeEnabled
+      ? () =>
+          new CompositeBrowserAsrRuntime({
+            capture: new WebAudioCaptureAdapter(),
+            transport: new WebRelayAsrTransport(),
+          })
+      : undefined,
     onCommitChart: handleVoiceChartCommit,
     onFlushSave: () => {
       if (!readOnly && autoSaveRef.current.hasUnsavedChanges()) {
@@ -1389,21 +1400,21 @@ export default function App({
   const handleToggleStatsDock = useCallback(() => {
     applyDockTransition(
       (prev) => toggleStatsDock(prev, { voiceAvailable: voice.available, dslDockMode: true }),
-      '已收起语音录入并打开统计',
+      voice.available ? '已收起语音录入并打开统计' : undefined,
     );
   }, [applyDockTransition, voice.available]);
 
   const handleTogglePraDock = useCallback(() => {
     applyDockTransition(
       (prev) => togglePraDock(prev, { voiceAvailable: voice.available, dslDockMode: true }),
-      '已收起语音录入并打开 PRA风险评估',
+      voice.available ? '已收起语音录入并打开 PRA风险评估' : undefined,
     );
   }, [applyDockTransition, voice.available]);
 
   const handleOpenPraDock = useCallback(() => {
     applyDockTransition(
       (prev) => openPraDock(prev, { voiceAvailable: voice.available, dslDockMode: true }),
-      '已收起语音录入并打开 PRA风险评估',
+      voice.available ? '已收起语音录入并打开 PRA风险评估' : undefined,
     );
   }, [applyDockTransition, voice.available]);
 

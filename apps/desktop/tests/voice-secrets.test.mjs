@@ -124,7 +124,7 @@ test('voice IPC enforces login, trusted file: sender, and never returns plaintex
     },
   });
 
-  const handlers = createIpcHandlers(store, { voiceAsrManager: manager });
+  const handlers = createIpcHandlers(store, { voiceEnabled: true, voiceAsrManager: manager });
   const trustedEvent = { senderFrame: { url: 'file:///app/dist/index.html' } };
   const evilEvent = { senderFrame: { url: 'https://evil.example/index.html' } };
 

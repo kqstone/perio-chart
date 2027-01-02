@@ -65,6 +65,10 @@ import { normalizeDisplayPreferences, preferencesEqual } from './desktopSyncHelp
 import { VoiceSettingsSection } from '../voice/VoiceSettingsSection';
 import { VOICE_OPEN_SETTINGS_EVENT } from '../voice/useWorkbenchVoice';
 import {
+  VOICE_FEATURE_ENABLED,
+  resolveEffectiveVoiceAvailable,
+} from '../voice/voiceFeatureFlag';
+import {
   DEFAULT_PREFERENCES,
   loadPreferences,
   savePreferences,
@@ -142,13 +146,14 @@ function UserMenu({
   const [settingsInitialTab, setSettingsInitialTab] = useState<'preferences' | 'voice'>('preferences');
 
   useEffect(() => {
+    if (!voiceContext?.available) return;
     const onOpenVoice = () => {
       setSettingsInitialTab('voice');
       setSettingsOpen(true);
     };
     window.addEventListener(VOICE_OPEN_SETTINGS_EVENT, onOpenVoice);
     return () => window.removeEventListener(VOICE_OPEN_SETTINGS_EVENT, onOpenVoice);
-  }, []);
+  }, [voiceContext?.available]);
 
   const openChangePassword = () => {
     if (onRequestChangePassword) {
@@ -685,6 +690,7 @@ function DesktopAuthShell({
   onApplyRemotePreferences,
   onLogout,
   onUserChange,
+  desktopVoiceEnabled = false,
   children,
 }: {
   user: AuthUser;
@@ -693,6 +699,7 @@ function DesktopAuthShell({
   onApplyRemotePreferences: (prefs: DisplayPreferences) => void;
   onLogout: () => void;
   onUserChange: (user: AuthUser) => void;
+  desktopVoiceEnabled?: boolean;
   children: (
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
@@ -797,6 +804,18 @@ function DesktopAuthShell({
     });
   }, [message, modal, user.has_password]);
 
+  const desktopVoiceContext = useMemo<VoiceAuthContext>(
+    () => ({
+      userId: user.id,
+      available: resolveEffectiveVoiceAvailable({
+        isDesktop: true,
+        desktopRuntimeEnabled: desktopVoiceEnabled,
+        candidateAvailable: true,
+      }),
+    }),
+    [desktopVoiceEnabled, user.id],
+  );
+
   return (
     <>
       {children(
@@ -810,13 +829,13 @@ function DesktopAuthShell({
             onLogout={onLogout}
             onRequestChangePassword={openChangePassword}
             desktopSync={syncController}
-            voiceContext={{ userId: user.id, available: true }}
+            voiceContext={desktopVoiceContext}
           />
         </>,
         preferences,
         registerSyncCallbacks,
         onPreferencesChange,
-        { userId: user.id, available: true }
+        desktopVoiceContext
       )}
       <DesktopSyncOverlay
         controller={syncController}
@@ -1061,11 +1080,12 @@ export default function AuthGate({
     };
   }, []);
 
-  // D9A + D7C: On Web, NEVER call /api/v1/voice/status when server config
-  // says voiceAsrAvailable is false. Hide voice entry for non-whitelisted users.
+  // D9A + D7C: On Web, NEVER call /api/v1/voice/status when the master switch
+  // (VITE_VOICE_ENABLED) is off or server config says voiceAsrAvailable is false.
+  // Hide voice entry for non-whitelisted users.
   useEffect(() => {
     if (isDesktopApp) return;
-    if (!config?.voiceAsrAvailable || !user || user.is_admin) {
+    if (!VOICE_FEATURE_ENABLED || !config?.voiceAsrAvailable || !user || user.is_admin) {
       setWebVoiceContext({ userId: user?.id ?? null, available: false });
       return;
     }
@@ -1075,7 +1095,10 @@ export default function AuthGate({
         if (cancelled) return;
         setWebVoiceContext({
           userId: user.id,
-          available: Boolean(st.available),
+          available: resolveEffectiveVoiceAvailable({
+            isDesktop: false,
+            candidateAvailable: Boolean(st.available),
+          }),
           webQuota: {
             dailyLimitSeconds: st.dailyLimitSeconds,
             dailyUsedSeconds: st.dailyUsedSeconds,
@@ -1194,6 +1217,7 @@ export default function AuthGate({
         onPreferencesChange={updatePreferences}
         onApplyRemotePreferences={applyRemotePreferences}
         onUserChange={setUser}
+        desktopVoiceEnabled={config.voiceEnabled === true}
         onLogout={() => {
           void logout().finally(() => setUser(null));
         }}

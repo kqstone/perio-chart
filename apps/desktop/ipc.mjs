@@ -48,8 +48,18 @@ function assertTrustedSyncSender(event) {
 // so a compromised or bypassed renderer still cannot reach the data.
 export function createIpcHandlers(
   store,
-  { printPreview, consumePendingOpen, syncAuth, syncEngine, dslExtManager, pickPdslxFile, voiceAsrManager } = {}
+  {
+    printPreview,
+    consumePendingOpen,
+    syncAuth,
+    syncEngine,
+    dslExtManager,
+    pickPdslxFile,
+    voiceEnabled = false,
+    voiceAsrManager,
+  } = {}
 ) {
+  const voiceActive = Boolean(voiceEnabled) && Boolean(voiceAsrManager);
   const guarded = (fn) => (...args) => {
     store.auth.requireAuth();
     return fn(...args);
@@ -104,7 +114,10 @@ export function createIpcHandlers(
 
   const handlers = {
     // Open before login: the auth gate needs these to render.
-    'perio:configGet': () => store.configGet(),
+    'perio:configGet': () => ({
+      ...store.configGet(),
+      voiceEnabled: voiceActive,
+    }),
     'perio:authStatus': () => store.authStatus(),
     'perio:authRegister': (_e, username, password) =>
       startEngineAfterAuth(store.authRegister(username, password)),
@@ -295,8 +308,9 @@ export function createIpcHandlers(
     // request is only handed to a logged-in workbench.
     handlers['perio:consumePendingOpen'] = guarded(() => consumePendingOpen());
   }
-  if (voiceAsrManager) {
+  if (voiceActive) {
     // Voice ASR channels: login-gated + trusted local file: sender.
+    // Registered ONLY when PERIO_VOICE_ENABLED=true|1 and manager is initialized.
     // API keys and OAuth tokens are NEVER returned over IPC.
     handlers['perio:voiceStatus'] = voiceGuarded((user, _e, options) =>
       voiceAsrManager.getStatus(String(user.id), options || {})
@@ -340,7 +354,7 @@ export function registerIpc(ipcMain, store, options) {
   for (const [channel, handler] of Object.entries(createIpcHandlers(store, options))) {
     ipcMain.handle(channel, handler);
   }
-  if (options?.voiceAsrManager && typeof ipcMain.on === 'function') {
+  if (Boolean(options?.voiceEnabled) && options?.voiceAsrManager && typeof ipcMain.on === 'function') {
     ipcMain.on('perio:voiceAsrPcm', (event, pcmChunk) => {
       try {
         store.auth.requireAuth();

@@ -47,6 +47,13 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 export interface UseWorkbenchVoiceOptions {
   /** Whether voice feature is allowed/available for the current user (D9A). */
   available: boolean;
+  /**
+   * Whether the underlying ASR runtime (desktop IPC bridge or web capture/relay)
+   * may be instantiated. When false (master switch off), a no-op stub is used
+   * and no voice listeners/IPC/wake watch are attached. Defaults to true so
+   * async web whitelist checks can flip `available` from false -> true later.
+   */
+  runtimeEnabled?: boolean;
   /** User id used for per-user IndexedDB audit store and local prefs isolation (D8A). */
   userId?: string | null;
   /** Whether a regular (non-merged) chart is currently open. */
@@ -222,9 +229,13 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     [options.userId],
   );
 
+  const runtimeEnabled = options.runtimeEnabled ?? true;
+
   const asrRuntimeRef = useRef<VoiceAsrRuntimePort | null>(null);
   if (!asrRuntimeRef.current) {
-    if (isDesktopApp && typeof window !== 'undefined' && window.perioApi) {
+    if (!runtimeEnabled) {
+      asrRuntimeRef.current = new DisabledAsrRuntime();
+    } else if (isDesktopApp && typeof window !== 'undefined' && window.perioApi) {
       asrRuntimeRef.current = new ElectronDesktopAsrRuntime({
         api: window.perioApi,
         getRawMicMode: () => loadVoiceRawMicMode(optionsRef.current.userId),
@@ -363,6 +374,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
 
   // Listen to settings updates (TTS, transcript retention, API key, channel mode, model download).
   useEffect(() => {
+    if (!runtimeEnabled) return;
     const onSettingsChanged = () => {
       const uid = optionsRef.current.userId;
       const nextTts: VoiceTtsConfig = loadVoiceTtsConfig(uid);
@@ -371,11 +383,13 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
         ...DEFAULT_VOICE_M3_CONFIG,
         auditSaveTranscript: loadAuditSaveTranscript(uid),
       });
-      void controller.refreshAsrStatus();
+      if (optionsRef.current.available) {
+        void controller.refreshAsrStatus();
+      }
     };
     window.addEventListener(VOICE_SETTINGS_CHANGED_EVENT, onSettingsChanged);
     return () => window.removeEventListener(VOICE_SETTINGS_CHANGED_EVENT, onSettingsChanged);
-  }, [controller]);
+  }, [controller, runtimeEnabled]);
 
   // Sync active chart changes into the controller (pauses dictation cleanly on switch).
   const prevChartIdRef = useRef<string | null>(options.chartId);
@@ -414,6 +428,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
 
   // Force disconnect cloud WS on pagehide / unload (Plan §4.2).
   useEffect(() => {
+    if (!runtimeEnabled) return;
     const onPageHide = () => {
       if (controller.getSnapshot().convState === 'active') {
         controller.handleBackgroundPause();
@@ -421,7 +436,7 @@ export function useWorkbenchVoice(options: UseWorkbenchVoiceOptions): UseWorkben
     };
     window.addEventListener('pagehide', onPageHide);
     return () => window.removeEventListener('pagehide', onPageHide);
-  }, [controller]);
+  }, [controller, runtimeEnabled]);
 
   const executeStart = useCallback(async () => {
     optionsRef.current.onBeforePanelOpen?.();

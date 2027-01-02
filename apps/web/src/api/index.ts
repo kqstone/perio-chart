@@ -259,6 +259,8 @@ export interface AuthConfig {
   emailCodeAvailable?: boolean;
   /** Server-side Web ASR relay availability (D9A: hides Web voice entry when false). */
   voiceAsrAvailable?: boolean;
+  /** Desktop main-process runtime voice switch (PERIO_VOICE_ENABLED). Default false. */
+  voiceEnabled?: boolean;
   /** Desktop local multi-user accounts (Electron only). */
   desktop?: boolean;
   hasUser?: boolean;
