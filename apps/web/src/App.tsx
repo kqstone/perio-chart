@@ -155,6 +155,13 @@ import {
 } from './hooks/rightDockState';
 import { countCorePraInputs, type ExplicitPraPayload } from './newChartPra';
 import {
+  buildStatsCacheKey,
+  mergeLiveActiveDraftIntoSource,
+  resolveSyncedChartData,
+  shouldIgnoreWorkspaceDirty,
+  shouldInvalidateStatsOnAutoSave,
+} from './chartDraftSync';
+import {
   buildDisplayChartList,
   createMergedViewId,
   deriveMerge,
@@ -637,6 +644,7 @@ export default function App({
   const activePatientRef = useRef<PatientDetail | null>(null);
   const activeChartRef = useRef<ChartDetail | null>(null);
   const viewRef = useRef<View>('home');
+  const tabRef = useRef<PatientTab>(tab);
   const searchQueryRef = useRef('');
   useEffect(() => {
     activePatientRef.current = activePatient;
@@ -648,12 +656,24 @@ export default function App({
     viewRef.current = view;
   }, [view]);
   useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+  useEffect(() => {
     searchQueryRef.current = searchQuery;
   }, [searchQuery]);
   const activeMergedViewIdRef = useRef<string | null>(null);
   useEffect(() => {
     activeMergedViewIdRef.current = activeMergedViewId;
   }, [activeMergedViewId]);
+  const syncActiveChartDraftToState = useCallback(() => {
+    const activeId = activeChartRef.current?.id;
+    if (!activeId || activeMergedViewIdRef.current) return;
+    const latestData = latestChartDataRef.current;
+    setActiveChart((prev) => {
+      if (!prev || prev.id !== activeId || prev.data === latestData) return prev;
+      return { ...prev, data: latestData };
+    });
+  }, []);
   useEffect(() => {
     mergedViewsByPatientRef.current = mergedViewsByPatient;
   }, [mergedViewsByPatient]);
@@ -1071,11 +1091,17 @@ export default function App({
       dslMetaRef.current = undefined;
       forceOverwriteRef.current = false;
       versionRef.current = updated.version ?? versionRef.current + 1;
+      const syncedData = resolveSyncedChartData({
+        savedChartId: chartId,
+        activeChartId: activeChartRef.current?.id,
+        latestChartData: latestChartDataRef.current,
+        serverData: updated.data,
+      });
       setActiveChart((prev) =>
-        prev && prev.id === chartId ? { ...prev, ...updated, data: prev.data } : prev
+        prev && prev.id === chartId ? { ...prev, ...updated, data: syncedData } : prev
       );
       setLatestChart((prev) =>
-        prev && prev.id === chartId ? { ...prev, ...updated, data: prev.data } : prev
+        prev && prev.id === chartId ? { ...prev, ...updated, data: syncedData } : prev
       );
       setActivePatient((prev) =>
         prev
@@ -1090,7 +1116,9 @@ export default function App({
           : prev
       );
       setSavedToken((t) => t + 1);
-      statsKeyRef.current = '';
+      if (shouldInvalidateStatsOnAutoSave(tabRef.current)) {
+        statsKeyRef.current = '';
+      }
       setRemoteUpdateNotice(null);
       setMergedPreviewSources((prev) => {
         const existing = prev[chartId];
@@ -1218,6 +1246,7 @@ export default function App({
         dsl_source: 'voice',
       };
       latestChartDataRef.current = normalized;
+      statsKeyRef.current = '';
       setCurrentChartData(normalized);
       setActiveChart((prev) => (prev ? { ...prev, data: normalized } : null));
       historyPush({
@@ -2282,6 +2311,7 @@ export default function App({
       setLoadingMerge(true);
       try {
         await loadMergeSourceDetails(view.sourceIds);
+        syncActiveChartDraftToState();
         setActiveMergedViewId(view.id);
         setFloatPanel(null);
         setPraInputOpen(false);
@@ -2293,7 +2323,7 @@ export default function App({
         setLoadingMerge(false);
       }
     },
-    [loadMergeSourceDetails, message, voice],
+    [loadMergeSourceDetails, message, syncActiveChartDraftToState, voice],
   );
 
   // ---- merged-view persistence (optimistic + rollback on failure) -------
@@ -2432,6 +2462,7 @@ export default function App({
             [patientId]: [...(prev[patientId] ?? []), newView],
           }));
           exitChartSelectMode();
+          syncActiveChartDraftToState();
           setActiveMergedViewId(newView.id);
           setFloatPanel(null);
           setPraInputOpen(false);
@@ -2508,6 +2539,7 @@ export default function App({
             : v,
         ),
       }));
+      syncActiveChartDraftToState();
       setActiveMergedViewId(editId);
       message.success('已更新合并设置');
       persistMergedViewUpdate(
@@ -2556,6 +2588,7 @@ export default function App({
         [patientId]: [...(prev[patientId] ?? []), newView],
       }));
       exitChartSelectMode();
+      syncActiveChartDraftToState();
       setActiveMergedViewId(newView.id);
       setFloatPanel(null);
       setPraInputOpen(false);
@@ -2906,12 +2939,14 @@ export default function App({
     setPraInputs(snap.pra);
     setVisibleItems(snap.visibleItems);
     setSyncData((prev) => ({ data: snap.data, token: (prev?.token ?? 0) + 1 }));
+    statsKeyRef.current = '';
   }, []);
 
   // Stable handler: an inline callback would re-fire the workspace effect on
   // every render and echo stale data back into history after undo/redo.
   const handleWorkspaceDirty = useCallback(
-    (_dirty: boolean, data: ChartData) => {
+    (dirty: boolean, data: ChartData) => {
+      if (shouldIgnoreWorkspaceDirty(dirty)) return;
       const pending = pendingSyncDataRef.current;
       if (pending !== null) {
         if (!sameChartValue(data, pending)) return; // stale pre-sync echo
@@ -2933,6 +2968,7 @@ export default function App({
           visibleItems: visibleItemsRef.current,
         };
         autoSaveRef.current.update();
+        statsKeyRef.current = '';
       }
       if (!readOnly) {
         historyPush(
@@ -2952,6 +2988,7 @@ export default function App({
   const updatePraInputs = useCallback(
     (next: PraInputs, coalesceKey: string) => {
       praInputsRef.current = next;
+      statsKeyRef.current = '';
       setPraInputs(next);
       historyPush(
         {
@@ -2975,6 +3012,7 @@ export default function App({
         : current.filter((entry) => entry !== item);
       if (next.length === 0) return; // keep at least one entry item
       visibleItemsRef.current = next;
+      statsKeyRef.current = '';
       setVisibleItems(next);
       historyPush(
         {
@@ -3009,7 +3047,7 @@ export default function App({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !activeChart || readOnly) return;
+      if (tab !== 'chart' || !(e.ctrlKey || e.metaKey) || !activeChart || readOnly) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -3032,7 +3070,7 @@ export default function App({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeChart, handleRedo, handleUndo, readOnly]);
+  }, [activeChart, handleRedo, handleUndo, readOnly, tab]);
 
   const handleTakeover = () => {
     if (!activePatient) return;
@@ -3064,6 +3102,7 @@ export default function App({
     if (!activeChart) return;
     auditSourceRef.current = undefined;
     autoSave.clearConflict();
+    statsKeyRef.current = '';
     await loadChartDetail(activeChart.id);
     setWorkspaceToken((t) => t + 1);
   };
@@ -3137,6 +3176,7 @@ export default function App({
   const handleDateChange = (nextDate: string) => {
     if (!nextDate || readOnly) return;
     chartDateRef.current = nextDate;
+    statsKeyRef.current = '';
     setChartDate(nextDate);
     historyPush(
       {
@@ -3256,6 +3296,7 @@ export default function App({
       };
       pendingSyncDataRef.current = normalizedData;
       latestChartDataRef.current = normalizedData;
+      statsKeyRef.current = '';
       setCurrentChartData(normalizedData);
       setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
       const toastKey = `dsl-apply-${Date.now()}`;
@@ -3327,6 +3368,7 @@ export default function App({
       auditSourceRef.current = 'qr_scan';
       pendingSyncDataRef.current = normalizedData;
       latestChartDataRef.current = normalizedData;
+      statsKeyRef.current = '';
       setCurrentChartData(normalizedData);
       setSyncData((prev) => ({ data: normalizedData, token: (prev?.token ?? 0) + 1 }));
       const toastKey = `qr-apply-${Date.now()}`;
@@ -3418,7 +3460,11 @@ export default function App({
   // Stats tab: aggregate top-level items (merged views replace their source charts).
   useEffect(() => {
     if (view !== 'patient' || tab !== 'stats' || !activePatient) return;
-    const key = `${activePatient.id}:${activePatient.charts.map((c) => c.id).join(',')}:${savedToken}:${mergedViewsSig}`;
+    const key = buildStatsCacheKey(
+      activePatient.id,
+      activePatient.charts.map((c) => c.id),
+      mergedViewsSig,
+    );
     if (statsKeyRef.current === key) return;
     statsKeyRef.current = key;
     let cancelled = false;
@@ -3426,21 +3472,17 @@ export default function App({
     Promise.all(activePatient.charts.map((c) => fetchChart(c.id)))
       .then((details) => {
         if (cancelled) return;
+        const liveDraft = {
+          activeChartId: activeChartRef.current?.id,
+          activeMergedViewId: activeMergedViewIdRef.current,
+          data: latestChartDataRef.current,
+          chartDate: chartDateRef.current,
+          pra: praInputsRef.current,
+          visibleItems: visibleItemsRef.current,
+        };
         const sourceMap = new Map<string, MergeSourceChart>();
         for (const d of details) {
-          sourceMap.set(d.id, {
-            id: d.id,
-            chart_date: d.chart_date,
-            created_at: d.created_at,
-            updated_at: d.updated_at,
-            data: buildChartData(d.data),
-            bone_loss_percent: d.bone_loss_percent,
-            smoking: d.smoking ?? '',
-            smoking_cigs_per_day: d.smoking_cigs_per_day ?? null,
-            systemic: d.systemic ?? '',
-            hba1c: d.hba1c ?? null,
-            visible_items: d.visible_items,
-          });
+          sourceMap.set(d.id, mergeLiveActiveDraftIntoSource(d, liveDraft));
         }
         const entries = buildDisplayChartList(activePatient.charts, activeMergedViews);
         const rows: ChartStats[] = [];
@@ -3497,7 +3539,7 @@ export default function App({
     return () => {
       cancelled = true;
     };
-  }, [activeMergedViews, activePatient, mergedViewsSig, message, savedToken, tab, view]);
+  }, [activeMergedViews, activePatient, mergedViewsSig, message, tab, view]);
 
   const ageText = formatAge(draft.birth_date);
   const summaryMeta = [
@@ -3781,6 +3823,9 @@ export default function App({
                   onChange={(key) => {
                     const next = key as PatientTab;
                     if (next === tab) return;
+                    if (tab === 'chart' && next !== 'chart') {
+                      syncActiveChartDraftToState();
+                    }
                     setTab(next);
                   }}
                   items={[
@@ -3967,8 +4012,11 @@ export default function App({
               </div>
             ) : null}
 
-            {tab === 'chart' && activePatient ? (
-              <div className="chart-layout">
+            {activePatient ? (
+              <div
+                className={`chart-layout${tab !== 'chart' ? ' is-hidden' : ''}`}
+                hidden={tab !== 'chart'}
+              >
                 <aside
                   className={`date-list${dateListCollapsed ? ' is-collapsed' : ''}`}
                   aria-label={dateListCollapsed ? '检查日期（已收起）' : '检查日期'}
