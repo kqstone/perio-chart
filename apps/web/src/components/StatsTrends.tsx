@@ -5,6 +5,7 @@ import {
   normalizeVisibleItems,
   siteDisplayOrder,
   type ChartData,
+  type ChartDisplayMode,
   type PerioItem,
   type ToothData,
 } from '@kqstone/perio-chart';
@@ -440,14 +441,16 @@ const ReadOnlyArch: React.FC<{
   data: ChartData;
   selected: number | null;
   invertLingual?: boolean;
+  chartDisplayMode?: ChartDisplayMode;
   onSelect: (fdi: number) => void;
-}> = ({ data, selected, invertLingual, onSelect }) => (
+}> = ({ data, selected, invertLingual, chartDisplayMode, onSelect }) => (
   <div className="readonly-chart">
     <PerioChartBoard
       chartData={data}
       chartOnly
       readOnly
       invertLingual={invertLingual}
+      chartDisplayMode={chartDisplayMode}
       selectedTooth={selected}
       onToothSelect={onSelect}
       onToothChange={noopToothChange}
@@ -461,7 +464,7 @@ const fmtTriple = (fdi: number, t?: readonly (number | null)[]) =>
     .map((i) => { const v = t?.[i]; return v == null ? '·' : v; })
     .join(' · ');
 
-const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: boolean }> = ({ rows, fdi, invertLingual }) => {
+const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: boolean; chartDisplayMode?: ChartDisplayMode }> = ({ rows, fdi, invertLingual, chartDisplayMode }) => {
   const items = rows.map((r) => ({ row: r, tooth: r.data[String(fdi)] }));
   const pdMean = items.map(({ tooth }) => {
     const vals = tooth
@@ -500,6 +503,7 @@ const ToothCompare: React.FC<{ rows: StatsRow[]; fdi: number; invertLingual?: bo
               hideRowLabels
               teeth={[fdi]}
               invertLingual={invertLingual}
+              chartDisplayMode={chartDisplayMode}
               onToothChange={noopToothChange}
             />
             <small>
@@ -575,7 +579,7 @@ const praInputsText = (r: StatsRow) =>
   `骨吸收 ${r.praInputs.boneLossPercent != null ? `${r.praInputs.boneLossPercent}%` : '未记录'} · 吸烟 ${formatSmokingDisplay(r.praInputs.smoking, r.praInputs.smokingCigsPerDay)} · 全身 ${formatSystemicDisplay(r.praInputs.systemic, r.praInputs.hba1c)}`;
 
 /** 指标变化 tab：8 趋势 + 历次检查（点开只读牙图，点牙单牙对比）。 */
-export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: boolean }> = ({ rows, invertLingual }) => {
+export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: boolean; chartDisplayMode?: ChartDisplayMode }> = ({ rows, invertLingual, chartDisplayMode }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedTooth, setSelectedTooth] = useState<number | null>(null);
   const [trendsFull, setTrendsFull] = useState(false);
@@ -710,11 +714,11 @@ export const MetricsChangeTab: React.FC<{ rows: StatsRow[]; invertLingual?: bool
                 <i style={{ background: PD_COLORS[0] }} />PD ≤4<i style={{ background: PD_COLORS[1] }} />4 BOP+
                 <i style={{ background: PD_COLORS[2] }} />5<i style={{ background: PD_COLORS[3] }} />≥6</span>
             </div>
-            <Card size="small"><ReadOnlyArch data={expanded.data} selected={selectedTooth} invertLingual={invertLingual} onSelect={setSelectedTooth} /></Card>
+            <Card size="small"><ReadOnlyArch data={expanded.data} selected={selectedTooth} invertLingual={invertLingual} chartDisplayMode={chartDisplayMode} onSelect={setSelectedTooth} /></Card>
             <div className="mc-compare">
               {selectedTooth != null ? (<>
                 <h3 className="tooth-compare-title">单牙历次对比 · {selectedTooth}</h3>
-                <ToothCompare rows={rows} fdi={selectedTooth} invertLingual={invertLingual} />
+                <ToothCompare rows={rows} fdi={selectedTooth} invertLingual={invertLingual} chartDisplayMode={chartDisplayMode} />
               </>) : <p className="stats-muted mc-compare-empty">点击牙齿查看该牙历次对比</p>}
             </div>
           </div>

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Tabs, Typography } from 'antd';
+import { Segmented, Space, Tabs, Typography } from 'antd';
 import {
   LOWER_TEETH_LEFT_TO_RIGHT,
   PerioChartWorkspace,
@@ -9,6 +9,7 @@ import {
   UPPER_TEETH_LEFT_TO_RIGHT,
   buildChartData,
   type ChartData,
+  type ChartDisplayMode,
   type PerioChartLayout,
   type PerioChartTemplate,
   type PerioTemplateApi,
@@ -51,6 +52,7 @@ function makeSampleSvgBlob(): Blob {
 }
 
 export const PlaygroundApp: React.FC = () => {
+  const [chartDisplayMode, setChartDisplayMode] = useState<ChartDisplayMode>('classic');
   const [compareChart, setCompareChart] = useState<ChartData>(() => {
     const data = buildChartData();
     data['16'].probing_depth_buccal = [4, 3, 5];
@@ -101,9 +103,20 @@ export const PlaygroundApp: React.FC = () => {
 
   return (
     <div style={{ padding: 24, maxWidth: 1320, margin: '0 auto' }}>
-      <Paragraph type="secondary">
-        @kqstone/perio-chart 本地调试 Playground（纯前端组件验证，无后端服务）。
-      </Paragraph>
+      <Space style={{ marginBottom: 12, justifyContent: 'space-between', width: '100%' }}>
+        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          @kqstone/perio-chart 本地调试 Playground（纯前端组件验证，无后端服务）。
+        </Paragraph>
+        <Segmented
+          aria-label="检查表显示方式"
+          value={chartDisplayMode}
+          options={[
+            { label: '经典', value: 'classic' },
+            { label: '解剖弧形', value: 'anatomic' },
+          ]}
+          onChange={(v) => setChartDisplayMode(v as ChartDisplayMode)}
+        />
+      </Space>
       <Tabs
         items={[
           {
@@ -112,6 +125,7 @@ export const PlaygroundApp: React.FC = () => {
             children: (
               <PerioChartWorkspace
                 initialChartData={buildChartData()}
+                chartDisplayMode={chartDisplayMode}
                 onSave={async (data) => {
                   console.info('Saved chart data:', data);
                 }}
@@ -132,6 +146,7 @@ export const PlaygroundApp: React.FC = () => {
             children: (
               <PerioRecognizeCompare
                 chartData={compareChart}
+                chartDisplayMode={chartDisplayMode}
                 cellConfidence={{ '16.probing_depth_buccal.2': 0.42 }}
                 onToothChange={(fdi: number, field: keyof ToothData, value: ToothFieldValue) => {
                   setCompareChart((prev) => ({

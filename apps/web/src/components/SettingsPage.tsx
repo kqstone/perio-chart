@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Button, Checkbox, Switch } from 'antd';
+import { Button, Checkbox, Segmented, Switch } from 'antd';
 import {
   ALL_PERIO_ITEMS,
   PERIO_ITEM_LABELS,
+  type ChartDisplayMode,
   type PerioItem,
 } from '@kqstone/perio-chart';
 import {
@@ -212,6 +213,28 @@ export default function SettingsPage({
             <>
             <div className="settings-card">
               <div className="settings-card-title">牙周检查表显示</div>
+              <div className="settings-pref-row">
+                <div className="settings-pref-text">
+                  <div className="settings-pref-title">检查表显示方式</div>
+                  <div className="settings-pref-desc">
+                    经典模式保留平直 CEJ 与等宽牙位图；解剖弧形模式采用真实牙宽比例与弧形 CEJ/龈缘/探诊曲线（牙间隔斜虚线对齐录入格）。切换即时生效，不修改检查数据，工作台、指标变化、单牙对比、合并图与打印同步跟随。
+                  </div>
+                </div>
+                <Segmented
+                  aria-label="检查表显示方式"
+                  value={preferences.chartDisplayMode}
+                  options={[
+                    { label: '经典', value: 'classic' },
+                    { label: '解剖弧形', value: 'anatomic' },
+                  ]}
+                  onChange={(v) =>
+                    onPreferencesChange({
+                      ...preferences,
+                      chartDisplayMode: v as ChartDisplayMode,
+                    })
+                  }
+                />
+              </div>
               <PreferenceRow
                 title="倒置舌侧牙位图与录入"
                 desc="开启后舌侧牙位图恢复旧版倒置方向（上颌腭侧冠朝上、下颌舌侧冠朝下），舌侧录入行同步镜像；关闭时舌侧与颊侧同向、录入顺序一致。打印跟随此设置。"

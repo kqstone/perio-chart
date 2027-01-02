@@ -4845,6 +4845,7 @@ export default function App({
                                 hideSave
                                 readOnly
                                 invertLingual={preferences.invertLingual}
+                                chartDisplayMode={preferences.chartDisplayMode}
                                 hideToothChart={preferences.hideToothChart}
                                 visibleItems={activeMergedDerived.visibleItems}
                                 onSave={async () => undefined}
@@ -4868,6 +4869,7 @@ export default function App({
                                 hideSave
                                 readOnly={readOnly}
                                 invertLingual={preferences.invertLingual}
+                                chartDisplayMode={preferences.chartDisplayMode}
                                 hideToothChart={preferences.hideToothChart}
                                 visibleItems={visibleItems}
                                 entryOrder={preferences.entryOrder}
@@ -4929,7 +4931,12 @@ export default function App({
 
             {tab === 'stats' && activePatient ? (
               <Spin spinning={loadingStats}>
-                <MetricsChangeTab key={activePatient.id} rows={statsRows} invertLingual={preferences.invertLingual} />
+                <MetricsChangeTab
+                  key={activePatient.id}
+                  rows={statsRows}
+                  invertLingual={preferences.invertLingual}
+                  chartDisplayMode={preferences.chartDisplayMode}
+                />
               </Spin>
             ) : null}
               </div>
@@ -5407,6 +5414,7 @@ export default function App({
                 pageIndex={index + 1}
                 pageTotal={printSheets.length}
                 invertLingual={preferences.invertLingual}
+                chartDisplayMode={preferences.chartDisplayMode}
                 visibleItems={sheet.visibleItems}
                 mergedSources={sheet.mergedSources}
               />

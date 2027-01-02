@@ -2,7 +2,7 @@ import React, { useMemo, type ReactNode } from 'react';
 import { Typography } from 'antd';
 import { PerioChartBoard } from './PerioChartBoard';
 import { groupUncertainByTooth } from './types';
-import type { ChartData, ToothData, ToothFieldValue } from './types';
+import type { ChartData, ChartDisplayMode, ToothData, ToothFieldValue } from './types';
 import type { PerioItem } from './visibleItems';
 import { PerioI18nProvider, resolvePerioMessages, usePerioI18n, type PerioLocale, type PerioMessages } from './i18n';
 import './PerioChart.css';
@@ -52,6 +52,7 @@ export const PerioRecognizeCompare: React.FC<{
   fileType?: string | null;
   compact?: boolean;
   invertLingual?: boolean;
+  chartDisplayMode?: ChartDisplayMode;
   visibleItems?: readonly PerioItem[] | null;
   warnings?: string[];
   footer?: React.ReactNode;
@@ -69,6 +70,7 @@ export const PerioRecognizeCompare: React.FC<{
   fileType,
   compact,
   invertLingual = false,
+  chartDisplayMode = 'classic',
   visibleItems,
   warnings,
   footer,
@@ -100,6 +102,7 @@ export const PerioRecognizeCompare: React.FC<{
             chartData={chartData}
             compact={compact}
             invertLingual={invertLingual}
+            chartDisplayMode={chartDisplayMode}
             visibleItems={visibleItems}
             locale={locale ?? outer.locale}
             messages={messages}

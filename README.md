@@ -39,9 +39,7 @@
 ## 视频
 
 <p align="center">
-  <a href="https://periochart.gingiva.top:18443/#promo">
-    <img src="apps/website/public/videos/promo-poster.jpg" width="760" />
-  </a>
+  <img src="apps/website/public/videos/promo.webp" alt="PerioChart 宣传片（48 秒，真实录入跟随、字幕与背景音乐）" width="760" />
 </p>
 
 ## 功能

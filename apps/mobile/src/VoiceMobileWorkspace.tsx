@@ -15,6 +15,7 @@ import {
   PerioChartBoard,
   createDefaultChartData,
   type ChartData,
+  type ChartDisplayMode,
   type ToothData,
   type ToothFieldValue,
 } from '@kqstone/perio-chart';
@@ -54,8 +55,10 @@ import {
   type LoadedMobileExtensionsResult,
 } from './storage/extensionStore';
 import {
+  loadChartDisplayMode,
   loadLlmConfig,
   loadStoredChart,
+  saveChartDisplayMode,
   saveLlmConfig,
 } from './storage/localStore';
 import {
@@ -111,6 +114,9 @@ export function VoiceMobileWorkspace() {
   const [chartData, setChartData] = useState<ChartData>(() => loadStoredChart());
   const [undoSnapshot, setUndoSnapshot] = useState<ChartData | null>(null);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() => loadLlmConfig());
+  const [chartDisplayMode, setChartDisplayMode] = useState<ChartDisplayMode>(() =>
+    loadChartDisplayMode(),
+  );
   const [m3Config, setM3Config] = useState<VoiceM3Config>(() => loadVoiceM3Config());
   const [ttsConfig, setTtsConfig] = useState<VoiceTtsConfig>(() => loadVoiceTtsConfig());
   const [saveStatus, setSaveStatus] = useState<ChartSaveStatus>({
@@ -325,6 +331,11 @@ export function VoiceMobileWorkspace() {
     [controller],
   );
 
+  const handleChartDisplayModeChange = useCallback((next: ChartDisplayMode) => {
+    setChartDisplayMode(next);
+    saveChartDisplayMode(next);
+  }, []);
+
   const handleOpenSettings = useCallback(
     (draft: LlmConfig) => {
       setCloudKeyDraft('');
@@ -535,6 +546,7 @@ export function VoiceMobileWorkspace() {
             chartData={snapshot.previewChart ?? chartData}
             readOnly={!snapshot.editLockState.canEdit}
             hideRowLabels={!layout.showLandscapeRowLabels}
+            chartDisplayMode={chartDisplayMode}
             visibleItems={ALL_PERIO_ITEMS}
             externalCursor={boardExternalCursor}
             onManualCursorChange={(target) => controller.handleManualCursorChange(target)}
@@ -691,6 +703,8 @@ export function VoiceMobileWorkspace() {
         onClose={() => setSettingsOpen(false)}
         config={llmConfig}
         onSaveConfig={handleSaveConfig}
+        chartDisplayMode={chartDisplayMode}
+        onChartDisplayModeChange={handleChartDisplayModeChange}
         asrStatus={nativeAsrStatus}
         onRefreshAsrStatus={refreshAsrStatus}
         onExtensionsChanged={refreshExtensions}

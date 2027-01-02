@@ -1,3 +1,5 @@
+import type { ChartDisplayMode } from './types';
+
 export type PerioCursorRowKind = 'pd' | 'rec' | 'ktw' | 'bop' | 'sup' | 'plq' | 'furc' | 'mob';
 
 export interface PerioCursorPosition {
@@ -56,22 +58,55 @@ export interface CursorRowMeta {
 
 /**
  * Derive the vertical row span for the active tooth's column outline.
- * The blue frame wraps the whole tooth: every row of the arch, buccal and
- * lingual/palatal alike (entry rows, both tooth-chart SVG rows, FDI and
- * mobility), whichever side or metric is being entered. So the span is
- * always first row → last row, and moving between sides/metrics of the
- * same tooth never changes the outline geometry.
+ * - Classic mode: the blue frame wraps the whole tooth — every row of the
+ *   arch, buccal and lingual/palatal alike (entry rows, both tooth-chart
+ *   SVG rows, FDI and mobility).
+ * - Anatomic mode (Decision 1丙): tooth-chart rows are unequal-width while
+ *   input rows stay equal-width, so the cursor frame covers only the input
+ *   grid rows of the active side (buccal OR lingual/palatal), never the SVG
+ *   rows and never both sides at once. For tooth-level rows like 'mob', it
+ *   covers only that input row.
  * Non-entry rows ('svg', 'fdi') or unknown keys return null.
  */
 export function computeCursorColumnSpan(
   rows: readonly CursorRowMeta[],
   activeRowKey: string,
+  chartDisplayMode: ChartDisplayMode = 'classic',
 ): CursorColumnSpan | null {
   const activeIdx = rows.findIndex((r) => r.key === activeRowKey);
   if (activeIdx < 0) return null;
 
   const active = rows[activeIdx];
   if (active.row === 'svg' || active.row === 'fdi') return null;
+
+  if (chartDisplayMode === 'anatomic') {
+    if (active.side === 'buccal' || active.side === 'lingual') {
+      let startRowIndex = -1;
+      let endRowIndex = -1;
+      for (let i = 0; i < rows.length; i += 1) {
+        const candidate = rows[i];
+        if (candidate.side === active.side && candidate.row !== 'svg') {
+          if (startRowIndex < 0) startRowIndex = i;
+          endRowIndex = i;
+        }
+      }
+      if (startRowIndex < 0 || endRowIndex < 0) return null;
+      return {
+        startRowIndex,
+        endRowIndex,
+        startRowKey: rows[startRowIndex].key,
+        endRowKey: rows[endRowIndex].key,
+        includesFdi: false,
+      };
+    }
+    return {
+      startRowIndex: activeIdx,
+      endRowIndex: activeIdx,
+      startRowKey: active.key,
+      endRowKey: active.key,
+      includesFdi: false,
+    };
+  }
 
   return {
     startRowIndex: 0,

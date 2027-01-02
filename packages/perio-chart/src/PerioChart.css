@@ -81,6 +81,11 @@
   stroke-linecap: round;
 }
 
+.depth-line-rec-bridge {
+  stroke-dasharray: 4 3;
+  opacity: 0.85;
+}
+
 .depth-line-pd {
   fill: none;
   stroke: #2563eb;
@@ -752,6 +757,87 @@
   font-weight: 700;
   color: #94a3b8;
   pointer-events: none;
+}
+
+/* Anatomic display mode (Decision 1丙: unequal-width contacting tooth row
+   bridged to equal-width input rows with diagonal dashed separators). */
+.anatomic-arch-svg {
+  display: block;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.anatomic-sep-diag,
+.anatomic-sep-tooth {
+  fill: none;
+  stroke: #94a3b8;
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+}
+
+.anatomic-sep-tooth {
+  opacity: 0.7;
+}
+
+.anatomic-sep-midline {
+  fill: none;
+  stroke: #4f46e5;
+  stroke-width: 1px;
+}
+
+.anatomic-tooth-bg-bridge {
+  fill: #f0fdfa;
+}
+
+.anatomic-tooth-bg-removable {
+  fill: #fff7ed;
+}
+
+.anatomic-tooth-bg-selected {
+  fill: rgba(37, 99, 235, 0.08);
+}
+
+.anatomic-tooth.missing {
+  opacity: 0.25;
+}
+
+.anatomic-tooth.missing .tooth-svg-outline {
+  stroke: #94a3b8;
+  fill: #f8fafc;
+}
+
+.anatomic-tooth.is-selected .tooth-svg-outline {
+  stroke: #2563eb;
+  stroke-width: 1.6px;
+}
+
+.anatomic-tooth-missing-x {
+  font-size: 16px;
+  font-weight: 700;
+  fill: #94a3b8;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.anatomic-depth-overlay {
+  pointer-events: none;
+}
+
+.anatomic-tooth-hit {
+  fill: transparent;
+  cursor: pointer;
+  transition: fill 0.12s ease;
+}
+
+.anatomic-tooth-hit:hover {
+  fill: rgba(79, 70, 229, 0.08);
+}
+
+@media print {
+  .anatomic-tooth-hit {
+    display: none;
+  }
 }
 .tooth-icon-area {
   width: 52px;

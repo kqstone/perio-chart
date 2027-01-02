@@ -1,6 +1,12 @@
 import React, { memo, useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { ToothRowCell, ToothTypePickerHost } from './ToothColumn';
+import { applyToothTypeChange, useToothTypePicker } from './toothTypePickerContext';
 import { getArchRowSpecs, type ArchRowSpec } from './boardRows';
+import {
+  ANATOMIC_DEFAULT_SVG_HEIGHT,
+  buildAnatomicArchGeometry,
+} from './anatomicGeometry';
+import { getAnatomicToothSideSvg } from './anatomicToothSvgPaths';
 import {
   computeCursorColumnSpan,
   cursorOutlineCacheKey,
@@ -34,6 +40,7 @@ import {
   createDefaultToothData,
   groupUncertainByTooth,
   type ChartData,
+  type ChartDisplayMode,
   type ToothData,
   type ToothFieldValue,
 } from './types';
@@ -230,7 +237,357 @@ const DepthOverlay = memo(({ teeth, chartData, side, midlineGap = 0, invertLingu
   return true;
 });
 
-const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, invertLingual, hideToothChart, visibleItems, chartOnly, cursorEnabled, selectedTooth, onToothSelect, uncertainByTooth, onToothChange }: {
+const ANATOMIC_CONNECTOR_BAND_HEIGHT = 12;
+
+const AnatomicArchSvgRow = memo(({
+  teeth,
+  chartData,
+  side,
+  midlineGap = 0,
+  invertLingual = false,
+  visibleItems,
+  readOnly = false,
+  selectedTooth,
+  onToothSelect,
+  onToothChange,
+  connectTop,
+  connectBottom,
+}: {
+  teeth: number[];
+  chartData: ChartData;
+  side: 'buccal' | 'lingual';
+  midlineGap?: number;
+  invertLingual?: boolean;
+  visibleItems?: readonly PerioItem[] | null;
+  readOnly?: boolean;
+  selectedTooth?: number | null;
+  onToothSelect?: (fdi: number) => void;
+  onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
+  connectTop: boolean;
+  connectBottom: boolean;
+}) => {
+  const gradientBaseId = useId();
+  const { messages: m } = usePerioI18n();
+  const typePicker = useToothTypePicker();
+  const rowWidth = teeth.length * TOOTH_COL_WIDTH + midlineGap;
+  const svgHeight = ANATOMIC_DEFAULT_SVG_HEIGHT;
+
+  const geometry = useMemo(
+    () =>
+      buildAnatomicArchGeometry(teeth, chartData, side, {
+        rowWidth,
+        svgHeight,
+        midlineGap,
+        invertLingual,
+        visibleItems,
+      }),
+    [teeth, chartData, side, rowWidth, svgHeight, midlineGap, invertLingual, visibleItems],
+  );
+
+  const hasInternalSeparators = teeth.length > 1;
+  const topBandH = hasInternalSeparators && connectTop ? ANATOMIC_CONNECTOR_BAND_HEIGHT : 0;
+  const bottomBandH = hasInternalSeparators && connectBottom ? ANATOMIC_CONNECTOR_BAND_HEIGHT : 0;
+  const totalHeight = topBandH + svgHeight + bottomBandH;
+  const interactive = Boolean(onToothSelect) || !readOnly;
+
+  const {
+    layout,
+    gmSegments,
+    bridgeGmSegments,
+    pdSegments,
+    depthFills,
+    ktwSegments,
+    bopDots,
+    supDots,
+    plaqueDots,
+    furcationMarkers,
+  } = geometry;
+
+  const internalSeparators = layout.separators.filter(
+    (sep) => sep.index > 0 && sep.index < teeth.length,
+  );
+
+  return (
+    <svg
+      className="anatomic-arch-svg"
+      width={rowWidth}
+      height={totalHeight}
+      viewBox={`0 0 ${rowWidth} ${totalHeight}`}
+      data-anatomic-side={side}
+    >
+      <defs>
+        {depthFills.map((fill, i) => (
+          <linearGradient
+            key={`grad-${i}`}
+            id={`${gradientBaseId}-anatomic-fill-${i}`}
+            x1="0%"
+            y1="0%"
+            x2="100%"
+            y2="0%"
+          >
+            {fill.stops.map((stop, j) => (
+              <stop
+                key={j}
+                offset={`${stop.offset * 100}%`}
+                stopColor={stop.color}
+                stopOpacity={stop.opacity}
+              />
+            ))}
+          </linearGradient>
+        ))}
+      </defs>
+
+      {/* Layer 0: subtle slot backgrounds for prosthetic / selected teeth */}
+      {layout.placements.map((pl, idx) => {
+        const sepLeft = layout.separators[idx];
+        const sepRight = layout.separators[idx + 1];
+        if (!sepLeft || !sepRight) return null;
+        const isSelected = selectedTooth === pl.fdi;
+        const bgClass = isSelected
+          ? 'anatomic-tooth-bg-selected'
+          : pl.toothType === 'bridge'
+            ? 'anatomic-tooth-bg-bridge'
+            : pl.toothType === 'removable'
+              ? 'anatomic-tooth-bg-removable'
+              : null;
+        if (!bgClass) return null;
+        return (
+          <rect
+            key={`bg-${pl.fdi}`}
+            x={sepLeft.toothX}
+            y={topBandH}
+            width={Math.max(1, sepRight.toothX - sepLeft.toothX)}
+            height={svgHeight}
+            className={bgClass}
+          />
+        );
+      })}
+
+      {/* Layer 1: Decision 1丙 inter-tooth separators & diagonal dashed connectors */}
+      <g className="anatomic-separators" aria-hidden="true">
+        {internalSeparators.map((sep) => {
+          const lineClass = sep.isMidline ? 'anatomic-sep-midline' : 'anatomic-sep-diag';
+          const toothLineClass = sep.isMidline ? 'anatomic-sep-midline' : 'anatomic-sep-tooth';
+          return (
+            <g key={`sep-${sep.index}`} data-midline={sep.isMidline ? 'true' : undefined}>
+              {topBandH > 0 && (
+                <line
+                  x1={sep.gridX}
+                  y1={0}
+                  x2={sep.toothX}
+                  y2={topBandH}
+                  className={lineClass}
+                />
+              )}
+              <line
+                x1={sep.toothX}
+                y1={topBandH}
+                x2={sep.toothX}
+                y2={topBandH + svgHeight}
+                className={toothLineClass}
+              />
+              {bottomBandH > 0 && (
+                <line
+                  x1={sep.toothX}
+                  y1={topBandH + svgHeight}
+                  x2={sep.gridX}
+                  y2={totalHeight}
+                  className={lineClass}
+                />
+              )}
+            </g>
+          );
+        })}
+      </g>
+
+      {/* Layer 2: Anatomic tooth shapes (unequal width, zero-gap contact) */}
+      <g transform={topBandH ? `translate(0, ${topBandH})` : undefined}>
+        {layout.placements.map((pl) => {
+          const spec = getAnatomicToothSideSvg(pl.fdi, side, pl.toothType, invertLingual);
+          if (!spec) return null;
+          const isMissing = pl.toothType === 'missing';
+          const isSelected = selectedTooth === pl.fdi;
+          return (
+            <g key={`tooth-${pl.fdi}`}>
+              <g
+                className={`anatomic-tooth tooth-svg-${side} ${pl.toothType}${isSelected ? ' is-selected' : ''}`}
+                data-fdi={pl.fdi}
+                data-side={side}
+                data-tooth-type={pl.toothType}
+                transform={`translate(${pl.translateX}, ${pl.translateY}) scale(${pl.scale})`}
+              >
+                {spec.basePath && <path d={spec.basePath} className="tooth-svg-base" />}
+                {spec.behindPaths.map((d, idx) => (
+                  <path key={`b-${idx}`} d={d} className="tooth-svg-behind" />
+                ))}
+                <path
+                  d={spec.outline}
+                  className="tooth-svg-outline"
+                  strokeDasharray={isMissing ? '2.5 2' : undefined}
+                />
+                {spec.crownTint && <path d={spec.crownTint} className="tooth-svg-crown-tint" />}
+                {spec.cejPath && <path d={spec.cejPath} className="tooth-svg-cej" />}
+                {spec.frontPaths.map((d, idx) => (
+                  <path key={`f-${idx}`} d={d} className="tooth-svg-detail" />
+                ))}
+              </g>
+              {isMissing && (
+                <text
+                  x={pl.centerX}
+                  y={pl.translateY + 55 * pl.scale}
+                  className="anatomic-tooth-missing-x"
+                >
+                  ✕
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </g>
+
+      {/* Layer 3: Clinical overlays (depthFills, GM/bridge/PD curves, BOP/SUP/PI, KTW, FURC) */}
+      <g
+        className="anatomic-depth-overlay"
+        transform={topBandH ? `translate(0, ${topBandH})` : undefined}
+      >
+        {depthFills.map((fill, i) => (
+          <polygon
+            key={`fill-${i}`}
+            points={toPointsAttr(fill.points)}
+            fill={`url(#${gradientBaseId}-anatomic-fill-${i})`}
+          />
+        ))}
+        {bridgeGmSegments.map((seg, i) => (
+          <polyline
+            key={`bridge-gm-${i}`}
+            points={toPointsAttr(seg)}
+            className="depth-line-rec depth-line-rec-bridge"
+          />
+        ))}
+        {gmSegments.map((seg, i) => (
+          <polyline
+            key={`gm-${i}`}
+            points={toPointsAttr(seg)}
+            className="depth-line-rec"
+          />
+        ))}
+        {pdSegments.map((seg, i) => (
+          <polyline
+            key={`pd-${i}`}
+            points={toPointsAttr(seg)}
+            className="depth-line-pd"
+          />
+        ))}
+        {bopDots.map((pt, i) => (
+          <circle key={`bop-${i}`} cx={pt.x} cy={pt.y} r={3.4} className="tooth-dot-bop" />
+        ))}
+        {supDots.map((pt, i) => {
+          const half = pt.coPositiveWithBop ? 2.4 : 3.9;
+          return (
+            <polygon
+              key={`sup-${i}`}
+              points={`${pt.x},${pt.y - half} ${pt.x + half},${pt.y} ${pt.x},${pt.y + half} ${pt.x - half},${pt.y}`}
+              className={pt.coPositiveWithBop ? 'tooth-dot-sup on-bop' : 'tooth-dot-sup'}
+            />
+          );
+        })}
+        {ktwSegments.map((seg, i) => (
+          <polyline
+            key={`ktw-${i}`}
+            points={toPointsAttr(seg)}
+            className="depth-line-ktw"
+          />
+        ))}
+        {plaqueDots.map((pt, i) => (
+          <circle key={`plq-${i}`} cx={pt.x} cy={pt.y} r={3.4} className="tooth-dot-plaque" />
+        ))}
+        {furcationMarkers.map((fm, i) => (
+          <g key={`furc-${i}`} className={`furcation-marker grade-${fm.grade}`}>
+            <polygon points={furcationTrianglePoints(fm)} className="furcation-marker-triangle" />
+            <text
+              x={fm.x}
+              y={fm.pointing === 'up' ? fm.y + 2 : fm.y - 2}
+              className="furcation-marker-text"
+            >
+              {FURCATION_ROMAN[fm.grade]}
+            </text>
+          </g>
+        ))}
+      </g>
+
+      {/* Layer 4: Interactive per-tooth hit targets (tooth type picker / single-tooth select) */}
+      {interactive && (
+        <g className="anatomic-tooth-hits">
+          {layout.placements.map((pl, idx) => {
+            const sepLeft = layout.separators[idx];
+            const sepRight = layout.separators[idx + 1];
+            if (!sepLeft || !sepRight) return null;
+            return (
+              <rect
+                key={`hit-${pl.fdi}`}
+                x={sepLeft.toothX}
+                y={topBandH}
+                width={Math.max(1, sepRight.toothX - sepLeft.toothX)}
+                height={svgHeight}
+                className={`anatomic-tooth-hit${onToothSelect ? ' perio-tooth-selectable' : ''}`}
+                data-fdi={pl.fdi}
+                data-perio-type-trigger={!onToothSelect && !readOnly ? 'true' : undefined}
+                onClick={(e) => {
+                  if (onToothSelect) {
+                    onToothSelect(pl.fdi);
+                  } else if (!readOnly && typePicker.hasHost) {
+                    typePicker.toggle({
+                      fdi: pl.fdi,
+                      current: pl.toothType,
+                      onChange: (nextType) => applyToothTypeChange(pl.fdi, nextType, onToothChange),
+                      anchorEl: e.currentTarget,
+                    });
+                  }
+                }}
+              >
+                {onToothSelect ? <title>{`${pl.fdi} ${m.historyCompare}`}</title> : null}
+              </rect>
+            );
+          })}
+        </g>
+      )}
+    </svg>
+  );
+}, (prev, next) => {
+  if (
+    prev.side !== next.side ||
+    prev.midlineGap !== next.midlineGap ||
+    prev.invertLingual !== next.invertLingual ||
+    prev.readOnly !== next.readOnly ||
+    prev.selectedTooth !== next.selectedTooth ||
+    prev.onToothSelect !== next.onToothSelect ||
+    prev.onToothChange !== next.onToothChange ||
+    prev.connectTop !== next.connectTop ||
+    prev.connectBottom !== next.connectBottom ||
+    prev.teeth.length !== next.teeth.length
+  ) {
+    return false;
+  }
+  const prevItems = prev.visibleItems;
+  const nextItems = next.visibleItems;
+  if (prevItems !== nextItems) {
+    if (!prevItems || !nextItems || prevItems.length !== nextItems.length) return false;
+    for (let i = 0; i < prevItems.length; i += 1) {
+      if (prevItems[i] !== nextItems[i]) return false;
+    }
+  }
+  for (let i = 0; i < prev.teeth.length; i += 1) {
+    const fdi = prev.teeth[i];
+    if (fdi !== next.teeth[i]) return false;
+    const key = String(fdi);
+    if (!sideToothFieldsEqual(prev.chartData[key], next.chartData[key], prev.side)) {
+      return false;
+    }
+  }
+  return true;
+});
+
+const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels, showCalRow, readOnly, invertLingual, chartDisplayMode, hideToothChart, visibleItems, chartOnly, cursorEnabled, selectedTooth, onToothSelect, uncertainByTooth, onToothChange }: {
   rightTeeth: number[];
   leftTeeth: number[];
   chartData: ChartData;
@@ -239,6 +596,7 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
   showCalRow: boolean;
   readOnly: boolean;
   invertLingual: boolean;
+  chartDisplayMode: ChartDisplayMode;
   hideToothChart: boolean;
   visibleItems: PerioItem[];
   chartOnly: boolean;
@@ -283,7 +641,18 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
         hideCursorOutline(overlay);
         return;
       }
-      const measured = measureArchColumn(archEl, selectedTooth, rows[0].key, rows[rows.length - 1].key);
+      let startKey = rows[0].key;
+      let endKey = rows[rows.length - 1].key;
+      if (chartDisplayMode === 'anatomic') {
+        const midRows = rows.filter((r) => r.row === 'fdi' || r.row === 'mob');
+        if (midRows.length === 0) {
+          hideCursorOutline(overlay);
+          return;
+        }
+        startKey = midRows[0].key;
+        endKey = midRows[midRows.length - 1].key;
+      }
+      const measured = measureArchColumn(archEl, selectedTooth, startKey, endKey);
       if (!measured) {
         hideCursorOutline(overlay);
         return;
@@ -298,11 +667,14 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
       hideCursorOutline(overlay);
       fdiCell?.classList.remove('perio-cursor-active-fdi');
     };
-  }, [cursorEnabled, selectedTooth, rows, hideRowLabels]);
+  }, [cursorEnabled, selectedTooth, rows, hideRowLabels, chartDisplayMode]);
 
   return (
     <div ref={archRef} className="perio-arch-block" data-arch={isUpper ? 'upper' : 'lower'} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
-      {rows.map((spec) => (
+      {rows.map((spec, rowIdx) => {
+        const isAnatomicSvg =
+          chartDisplayMode === 'anatomic' && spec.row === 'svg' && spec.side != null;
+        return (
         <div
           key={spec.key}
           className="perio-arch-row"
@@ -322,60 +694,80 @@ const ArchRow = memo(({ rightTeeth, leftTeeth, chartData, isUpper, hideRowLabels
             </div>
           )}
           <div className="perio-arch-row-teeth">
-            <div style={{ display: 'flex' }}>
-              {rightTeeth.map((fdi) => (
-                <ToothRowCell
-                  key={fdi}
-                  fdi={fdi}
-                  data={chartData[String(fdi)] ?? createDefaultToothData()}
-                  isUpper={isUpper}
-                  row={spec.row}
-                  side={spec.side}
-                  readOnly={readOnly}
-                  invertLingual={invertLingual}
-                  hideToothChart={hideToothChart}
-                  bopVisible={visibleItems.includes('bop')}
-                  selected={selectedTooth === fdi}
-                  onSelect={onToothSelect}
-                  uncertain={uncertainByTooth[String(fdi)]}
-                  onChange={onToothChange}
-                />
-              ))}
-            </div>
-            {rightTeeth.length > 0 && leftTeeth.length > 0 && <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />}
-            <div style={{ display: 'flex' }}>
-              {leftTeeth.map((fdi) => (
-                <ToothRowCell
-                  key={fdi}
-                  fdi={fdi}
-                  data={chartData[String(fdi)] ?? createDefaultToothData()}
-                  isUpper={isUpper}
-                  row={spec.row}
-                  side={spec.side}
-                  readOnly={readOnly}
-                  invertLingual={invertLingual}
-                  hideToothChart={hideToothChart}
-                  bopVisible={visibleItems.includes('bop')}
-                  selected={selectedTooth === fdi}
-                  onSelect={onToothSelect}
-                  uncertain={uncertainByTooth[String(fdi)]}
-                  onChange={onToothChange}
-                />
-              ))}
-            </div>
-            {spec.row === 'svg' && spec.side && (
-              <DepthOverlay
+            {isAnatomicSvg && spec.side ? (
+              <AnatomicArchSvgRow
                 teeth={archTeeth}
                 chartData={chartData}
                 side={spec.side}
                 midlineGap={rightTeeth.length > 0 && leftTeeth.length > 0 ? 1 : 0}
                 invertLingual={invertLingual}
                 visibleItems={visibleItems}
+                readOnly={readOnly}
+                selectedTooth={selectedTooth}
+                onToothSelect={onToothSelect}
+                onToothChange={onToothChange}
+                connectTop={rowIdx > 0}
+                connectBottom={rowIdx < rows.length - 1}
               />
+            ) : (
+              <>
+                <div style={{ display: 'flex' }}>
+                  {rightTeeth.map((fdi) => (
+                    <ToothRowCell
+                      key={fdi}
+                      fdi={fdi}
+                      data={chartData[String(fdi)] ?? createDefaultToothData()}
+                      isUpper={isUpper}
+                      row={spec.row}
+                      side={spec.side}
+                      readOnly={readOnly}
+                      invertLingual={invertLingual}
+                      hideToothChart={hideToothChart}
+                      bopVisible={visibleItems.includes('bop')}
+                      selected={selectedTooth === fdi}
+                      onSelect={onToothSelect}
+                      uncertain={uncertainByTooth[String(fdi)]}
+                      onChange={onToothChange}
+                    />
+                  ))}
+                </div>
+                {rightTeeth.length > 0 && leftTeeth.length > 0 && <div className="perio-midline" style={{ height: 'auto', alignSelf: 'stretch', margin: 0 }} />}
+                <div style={{ display: 'flex' }}>
+                  {leftTeeth.map((fdi) => (
+                    <ToothRowCell
+                      key={fdi}
+                      fdi={fdi}
+                      data={chartData[String(fdi)] ?? createDefaultToothData()}
+                      isUpper={isUpper}
+                      row={spec.row}
+                      side={spec.side}
+                      readOnly={readOnly}
+                      invertLingual={invertLingual}
+                      hideToothChart={hideToothChart}
+                      bopVisible={visibleItems.includes('bop')}
+                      selected={selectedTooth === fdi}
+                      onSelect={onToothSelect}
+                      uncertain={uncertainByTooth[String(fdi)]}
+                      onChange={onToothChange}
+                    />
+                  ))}
+                </div>
+                {spec.row === 'svg' && spec.side && (
+                  <DepthOverlay
+                    teeth={archTeeth}
+                    chartData={chartData}
+                    side={spec.side}
+                    midlineGap={rightTeeth.length > 0 && leftTeeth.length > 0 ? 1 : 0}
+                    invertLingual={invertLingual}
+                    visibleItems={visibleItems}
+                  />
+                )}
+              </>
             )}
           </div>
         </div>
-      ))}
+        );
+      })}
       {cursorEnabled && <CursorOutlineOverlay dataAttr="data-cursor-outline" />}
       {selectedTooth != null && !cursorEnabled && <CursorOutlineOverlay dataAttr="data-selected-outline" />}
     </div>
@@ -397,6 +789,13 @@ export const PerioChartBoard: React.FC<{
    * rows mirrored. Defaults to false (lingual order matches buccal).
    */
   invertLingual?: boolean;
+  /**
+   * Chart rendering style:
+   * - 'classic' (default): equal-width columns, straight CEJ, classic tooth shapes.
+   * - 'anatomic': proportional contacting tooth chart with curved CEJ/GM/PD and
+   *   diagonal dashed separators bridging to equal-width input rows.
+   */
+  chartDisplayMode?: ChartDisplayMode;
   /** Hide the tooth-chart (SVG) rows, entry rows only. Defaults to false. */
   hideToothChart?: boolean;
   /**
@@ -439,7 +838,7 @@ export const PerioChartBoard: React.FC<{
   /** Override individual UI strings. */
   messages?: Partial<PerioMessages>;
   onToothChange: (fdi: number, field: keyof ToothData, value: ToothFieldValue) => void;
-}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, hideToothChart = false, visibleItems, entryOrder, chartOnly = false, teeth, selectedTooth, onToothSelect, externalCursor = null, onManualCursorChange, uncertainByTooth = {}, onToothChange }) => {
+}> = ({ chartData, locale, messages, hideRowLabels = false, showCalRow = false, readOnly = false, invertLingual = false, chartDisplayMode = 'classic', hideToothChart = false, visibleItems, entryOrder, chartOnly = false, teeth, selectedTooth, onToothSelect, externalCursor = null, onManualCursorChange, uncertainByTooth = {}, onToothChange }) => {
   const outer = usePerioI18n();
   const items = normalizeVisibleItems(visibleItems);
   const only = teeth ? new Set(teeth) : null;
@@ -579,7 +978,7 @@ export const PerioChartBoard: React.FC<{
         metas = readArchRowMetas(archEl);
         st.archMetasCache.set(archEl, metas);
       }
-      span = computeCursorColumnSpan(metas, target.rowKey);
+      span = computeCursorColumnSpan(metas, target.rowKey, chartDisplayMode);
       st.span = span;
     }
 
@@ -623,7 +1022,7 @@ export const PerioChartBoard: React.FC<{
     };
     paintCursorOutline(nextOutlineEl, colRect, rowRect, archWidth, archEl.offsetHeight);
     st.outlineKey = nextOutlineKey;
-  }, [clearCursor, cursorEnabled]);
+  }, [chartDisplayMode, clearCursor, cursorEnabled]);
 
   const applyExternalCursor = useCallback((pos: PerioCursorPosition | null, forceMeasure = false) => {
     const boardEl = boardRef.current;
@@ -709,7 +1108,7 @@ export const PerioChartBoard: React.FC<{
       metas = readArchRowMetas(archEl);
       st.archMetasCache.set(archEl, metas);
     }
-    const span = computeCursorColumnSpan(metas, rowKey);
+    const span = computeCursorColumnSpan(metas, rowKey, chartDisplayMode);
     const nextOutlineEl = archEl.querySelector<HTMLElement>('[data-cursor-outline="true"]');
     if (st.activeOutlineEl && st.activeOutlineEl !== nextOutlineEl) {
       st.activeOutlineEl.classList.remove('is-visible');
@@ -742,7 +1141,7 @@ export const PerioChartBoard: React.FC<{
     };
     paintCursorOutline(nextOutlineEl, colRect, rowRect, archEl.offsetWidth, archEl.offsetHeight);
     st.outlineKey = cursorOutlineCacheKey(archIndex, pos.fdi, span, rowKey);
-  }, [applyCursor, clearCursor, cursorEnabled]);
+  }, [applyCursor, chartDisplayMode, clearCursor, cursorEnabled]);
 
   const handleTouchActiveElement = useCallback((el: HTMLElement | null) => {
     if (suppressingExternalRef.current) return;
@@ -759,7 +1158,7 @@ export const PerioChartBoard: React.FC<{
     }
   }, [applyCursor, applyExternalCursor, clearCursor]);
 
-  const layoutSig = `${items.join(',')}|${hideToothChart ? 1 : 0}|${invertLingual ? 1 : 0}|${showCalRow ? 1 : 0}|${hideRowLabels ? 1 : 0}|${upperRight.join(',')}|${upperLeft.join(',')}|${lowerRight.join(',')}|${lowerLeft.join(',')}`;
+  const layoutSig = `${chartDisplayMode}|${items.join(',')}|${hideToothChart ? 1 : 0}|${invertLingual ? 1 : 0}|${showCalRow ? 1 : 0}|${hideRowLabels ? 1 : 0}|${upperRight.join(',')}|${upperLeft.join(',')}|${lowerRight.join(',')}|${lowerLeft.join(',')}`;
   const externalCursorKey = externalCursor
     ? `${externalCursor.fdi}|${externalCursor.row}|${externalCursor.side ?? ''}|${externalCursor.siteIndex ?? ''}`
     : '';
@@ -875,7 +1274,7 @@ export const PerioChartBoard: React.FC<{
     <ToothTypePickerHost enabled={!readOnly}>
     <div
       ref={boardRef}
-      className={`perio-section${chartOnly ? ' perio-chart-only' : ''}${cursorEnabled ? ' perio-cursor-enabled' : ''}`}
+      className={`perio-section${chartDisplayMode === 'anatomic' ? ' perio-display-anatomic' : ''}${chartOnly ? ' perio-chart-only' : ''}${cursorEnabled ? ' perio-cursor-enabled' : ''}`}
     >
       <div
         style={{
@@ -894,6 +1293,7 @@ export const PerioChartBoard: React.FC<{
           showCalRow={showCalRow}
           readOnly={readOnly}
           invertLingual={invertLingual}
+          chartDisplayMode={chartDisplayMode}
           hideToothChart={hideToothChart}
           visibleItems={items}
           chartOnly={chartOnly}
@@ -920,6 +1320,7 @@ export const PerioChartBoard: React.FC<{
           showCalRow={showCalRow}
           readOnly={readOnly}
           invertLingual={invertLingual}
+          chartDisplayMode={chartDisplayMode}
           hideToothChart={hideToothChart}
           visibleItems={items}
           chartOnly={chartOnly}

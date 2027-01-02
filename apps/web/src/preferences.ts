@@ -9,11 +9,14 @@ import {
   DEFAULT_PERIO_ITEMS,
   normalizeEntryOrder,
   normalizeVisibleItems,
+  type ChartDisplayMode,
   type EntryOrderConfig,
   type PerioItem,
 } from '@kqstone/perio-chart';
 
 export interface DisplayPreferences {
+  /** Chart display style: 'classic' (default) or 'anatomic' (curved CEJ/GM/PD). */
+  chartDisplayMode: ChartDisplayMode;
   /** Legacy inverted lingual tooth chart + mirrored lingual entry rows. */
   invertLingual: boolean;
   /** Hide tooth-chart rows on the entry page only (print unaffected). */
@@ -27,12 +30,17 @@ export interface DisplayPreferences {
 }
 
 export const DEFAULT_PREFERENCES: DisplayPreferences = {
+  chartDisplayMode: 'classic',
   invertLingual: false,
   hideToothChart: false,
   hideEntryItemsPanel: false,
   defaultEntryItems: [...DEFAULT_PERIO_ITEMS],
   entryOrder: normalizeEntryOrder(DEFAULT_ENTRY_ORDER),
 };
+
+export function normalizeChartDisplayMode(mode: unknown): ChartDisplayMode {
+  return mode === 'anatomic' ? 'anatomic' : 'classic';
+}
 
 export function normalizeDefaultEntryItems(items?: readonly string[] | null): PerioItem[] {
   return normalizeVisibleItems(items);
@@ -47,6 +55,7 @@ export function loadPreferences(userId: string | null | undefined): DisplayPrefe
     if (!raw) return DEFAULT_PREFERENCES;
     const parsed = JSON.parse(raw) as Partial<DisplayPreferences>;
     return {
+      chartDisplayMode: normalizeChartDisplayMode(parsed.chartDisplayMode),
       invertLingual: parsed.invertLingual === true,
       hideToothChart: parsed.hideToothChart === true,
       hideEntryItemsPanel: parsed.hideEntryItemsPanel === true,

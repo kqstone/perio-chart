@@ -9,6 +9,7 @@ function normalizeDisplayPreferencesSetting(value) {
     throw makeError('INVALID_SETTING_VALUE', '显示偏好设置格式不正确');
   }
   return {
+    chartDisplayMode: value.chartDisplayMode === 'anatomic' ? 'anatomic' : 'classic',
     invertLingual: Boolean(value.invertLingual),
     hideToothChart: Boolean(value.hideToothChart),
     hideEntryItemsPanel: Boolean(value.hideEntryItemsPanel),

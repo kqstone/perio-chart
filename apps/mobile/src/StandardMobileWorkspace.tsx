@@ -12,6 +12,7 @@ import {
   PerioChartBoard,
   createDefaultChartData,
   type ChartData,
+  type ChartDisplayMode,
   type ToothData,
   type ToothFieldValue,
 } from '@kqstone/perio-chart';
@@ -32,8 +33,10 @@ import {
   type LoadedMobileExtensionsResult,
 } from './storage/extensionStore';
 import {
+  loadChartDisplayMode,
   loadLlmConfig,
   loadStoredChart,
+  saveChartDisplayMode,
   saveLlmConfig,
   saveStoredChart,
 } from './storage/localStore';
@@ -105,6 +108,9 @@ export function StandardMobileWorkspace() {
   const [chartData, setChartData] = useState<ChartData>(() => loadStoredChart());
   const [undoSnapshot, setUndoSnapshot] = useState<ChartData | null>(null);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() => loadLlmConfig());
+  const [chartDisplayMode, setChartDisplayMode] = useState<ChartDisplayMode>(() =>
+    loadChartDisplayMode(),
+  );
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInitialText, setAiInitialText] = useState('');
@@ -190,6 +196,11 @@ export function StandardMobileWorkspace() {
   const handleSaveConfig = useCallback((next: LlmConfig) => {
     setLlmConfig(next);
     saveLlmConfig(next);
+  }, []);
+
+  const handleChartDisplayModeChange = useCallback((next: ChartDisplayMode) => {
+    setChartDisplayMode(next);
+    saveChartDisplayMode(next);
   }, []);
 
   const handleToothChange = useCallback(
@@ -485,6 +496,7 @@ export function StandardMobileWorkspace() {
           <PerioChartBoard
             chartData={chartData}
             hideRowLabels={!layout.showLandscapeRowLabels}
+            chartDisplayMode={chartDisplayMode}
             onToothChange={handleToothChange}
           />
         </ZoomableBoard>
@@ -616,6 +628,8 @@ export function StandardMobileWorkspace() {
         onClose={() => setSettingsOpen(false)}
         config={llmConfig}
         onSaveConfig={handleSaveConfig}
+        chartDisplayMode={chartDisplayMode}
+        onChartDisplayModeChange={handleChartDisplayModeChange}
         asrStatus={asrStatus}
         onRefreshAsrStatus={refreshAsrStatus}
         onExtensionsChanged={refreshExtensions}

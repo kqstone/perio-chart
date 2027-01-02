@@ -3,7 +3,7 @@ import { Alert, Button, Modal, Typography } from 'antd';
 
 import { PerioRecognizeCompare } from '../PerioRecognizeCompare';
 import { buildChartData } from '../types';
-import type { ChartData, ToothData, ToothFieldValue } from '../types';
+import type { ChartData, ChartDisplayMode, ToothData, ToothFieldValue } from '../types';
 import { normalizeLayout } from './perioTemplateLayout';
 import { PerioLayoutOverlay } from './PerioLayoutOverlay';
 import { CHART_TYPE_LABEL, type PerioLayoutRow, type PerioTryRecognizeResult } from './templateTypes';
@@ -59,8 +59,9 @@ export const PerioTryRecognizeModal: React.FC<{
   open: boolean;
   result: PerioTryRecognizeResult | null;
   sourceUrl?: string;
+  chartDisplayMode?: ChartDisplayMode;
   onClose: () => void;
-}> = ({ open, result, sourceUrl, onClose }) => {
+}> = ({ open, result, sourceUrl, chartDisplayMode = 'classic', onClose }) => {
   const layout = useMemo(
     () => (result?.layout ? normalizeLayout(result.layout) : null),
     [result],
@@ -188,6 +189,7 @@ export const PerioTryRecognizeModal: React.FC<{
           sourceLabel="导入的检查表"
           boardLabel="识别结果"
           compact
+          chartDisplayMode={chartDisplayMode}
           warnings={result.warnings}
           footer={(
             <Text type="secondary">

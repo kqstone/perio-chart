@@ -1,5 +1,7 @@
 // Type definitions for Periodontal Chart
 
+export type ChartDisplayMode = 'classic' | 'anatomic';
+
 export type ToothType = 'natural' | 'implant' | 'crown' | 'bridge' | 'removable' | 'missing';
 
 /** One recorded site value; null = not recorded (blank), 0 = measured zero. */
