@@ -452,7 +452,7 @@ export function computeHorizontalScrollTarget(
   const visibleLeft = scrollLeft + safeLabelWidth + effPad;
   const visibleRight = scrollLeft + clientWidth - effPad;
 
-  let target = scrollLeft;
+  let target: number;
   if (cellLeft < visibleLeft) {
     target = cellLeft - safeLabelWidth - effPad;
   } else if (cellRight > visibleRight) {
