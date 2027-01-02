@@ -24,6 +24,7 @@ from app.routers import (
     sso,
     sync,
     sync_devices,
+    voice,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ app.include_router(oauth.router)
 app.include_router(sync_devices.router)
 app.include_router(sync.router)
 app.include_router(config.router)
+app.include_router(voice.router)
 app.include_router(downloads.router)
 app.include_router(dsl_extensions.router)
 app.include_router(patients.router)

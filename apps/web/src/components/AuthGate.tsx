@@ -18,6 +18,7 @@ import {
   fetchAuthConfig,
   fetchMe,
   fetchSsoStatus,
+  fetchVoiceStatus,
   hasAuthToken,
   isDesktopApp,
   login,
@@ -863,6 +864,10 @@ export default function AuthGate({
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [webVoiceContext, setWebVoiceContext] = useState<VoiceAuthContext>({
+    userId: null,
+    available: false,
+  });
   const [ssoView, setSsoView] = useState<SsoView>({ kind: 'none' });
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
   const [forceLogin, setForceLogin] = useState(
@@ -1056,6 +1061,40 @@ export default function AuthGate({
     };
   }, []);
 
+  // D9A + D7C: On Web, NEVER call /api/v1/voice/status when server config
+  // says voiceAsrAvailable is false. Hide voice entry for non-whitelisted users.
+  useEffect(() => {
+    if (isDesktopApp) return;
+    if (!config?.voiceAsrAvailable || !user || user.is_admin) {
+      setWebVoiceContext({ userId: user?.id ?? null, available: false });
+      return;
+    }
+    let cancelled = false;
+    void fetchVoiceStatus()
+      .then((st) => {
+        if (cancelled) return;
+        setWebVoiceContext({
+          userId: user.id,
+          available: Boolean(st.available),
+          webQuota: {
+            dailyLimitSeconds: st.dailyLimitSeconds,
+            dailyUsedSeconds: st.dailyUsedSeconds,
+            dailyRemainingSeconds: st.dailyRemainingSeconds,
+            maxSessionSeconds: st.maxSessionSeconds,
+            idleTimeoutSeconds: st.idleTimeoutSeconds,
+          },
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWebVoiceContext({ userId: user.id, available: false });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config?.voiceAsrAvailable, user]);
+
   // Portal entry /app/?sso=auto: no local token -> start SSO once.
   // The sessionStorage flag (plus scrubbing the query) prevents loops
   // when the IdP round-trip lands back here unauthenticated.
@@ -1171,6 +1210,7 @@ export default function AuthGate({
           preferences={preferences}
           onPreferencesChange={updatePreferences}
           onUserChange={setUser}
+          voiceContext={webVoiceContext}
           onLogout={() => {
             void fetch('/api/v1/oauth/session', {
               method: 'DELETE',
@@ -1182,6 +1222,7 @@ export default function AuthGate({
         preferences,
         undefined,
         updatePreferences,
+        webVoiceContext,
       )}
     </>
   );

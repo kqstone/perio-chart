@@ -140,6 +140,18 @@ class Settings(BaseSettings):
     SYNC_SNAPSHOT_DEFAULT_LIMIT: int = 200
     SYNC_SNAPSHOT_MAX_LIMIT: int = 500
 
+    # Web/Desktop-relay Voice ASR (D3A: server-managed key only, no BYOK;
+    # D7C: quotas + per-user admin whitelist default OFF).
+    VOICE_ASR_RELAY_ENABLED: bool = False
+    DASHSCOPE_API_KEY: str = ""
+    VOICE_ASR_UPSTREAM_URL: str = "wss://dashscope.aliyuncs.com/api-ws/v1/inference/"
+    VOICE_ASR_VOCABULARY_ID: str = "vocab-perio4-dd2cacae4dac4e349ae27dd75fca0643"
+    VOICE_ASR_MAX_CONCURRENCY: int = 1
+    VOICE_ASR_MAX_SESSION_SECONDS: int = 1800      # 30 min
+    VOICE_ASR_DAILY_MINUTES_LIMIT: int = 30        # 30 min per user per UTC day
+    VOICE_ASR_IDLE_TIMEOUT_SECONDS: int = 45
+    VOICE_ASR_TICKET_TTL_SECONDS: int = 30
+
     @model_validator(mode="after")
     def assemble_db_url(self) -> "Settings":
         if not self.DATABASE_URL:
@@ -155,6 +167,10 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.SMTP_HOST.strip())
+
+    @property
+    def voice_asr_available(self) -> bool:
+        return bool(self.VOICE_ASR_RELAY_ENABLED and self.DASHSCOPE_API_KEY.strip())
 
     @property
     def is_sqlite(self) -> bool:

@@ -112,6 +112,11 @@ import {
 import type { DesktopSyncCallbacks, VoiceAuthContext } from './components/AuthGate';
 import { useWorkbenchVoice } from './voice/useWorkbenchVoice';
 import { WorkbenchVoiceDock } from './voice/WorkbenchVoiceDock';
+import { WebRelayAsrTransport } from './voice/webRelayAsrTransport';
+import {
+  CompositeBrowserAsrRuntime,
+  WebAudioCaptureAdapter,
+} from '@kqstone/perio-voice';
 import { formatChartConflictLabel } from './components/desktopSyncHelpers';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
@@ -1263,6 +1268,11 @@ export default function App({
           : undefined,
     lockLost,
     saveStatusLabel: voiceSaveStatusLabel,
+    createWebAsrRuntime: () =>
+      new CompositeBrowserAsrRuntime({
+        capture: new WebAudioCaptureAdapter(),
+        transport: new WebRelayAsrTransport(),
+      }),
     onCommitChart: handleVoiceChartCommit,
     onFlushSave: () => {
       if (!readOnly && autoSaveRef.current.hasUnsavedChanges()) {

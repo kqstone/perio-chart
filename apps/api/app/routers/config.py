@@ -47,6 +47,8 @@ async def public_config(db: AsyncSession = Depends(get_db)):
         # can warn that credentials travel unencrypted on the LAN.
         "standalone": settings.PERIO_STANDALONE,
         "insecureHttp": settings.PERIO_STANDALONE,
+        # D9A: Web hides voice entry completely when false. Never exposes key.
+        "voiceAsrAvailable": settings.voice_asr_available,
     }
 
 
