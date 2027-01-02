@@ -26,6 +26,7 @@ import {
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
+  AudioOutlined,
   CalendarOutlined,
   CloseOutlined,
   DiffOutlined,
@@ -108,7 +109,9 @@ import {
   type SyncConflictItem,
   type SyncDataChangedInfo,
 } from './api';
-import type { DesktopSyncCallbacks } from './components/AuthGate';
+import type { DesktopSyncCallbacks, VoiceAuthContext } from './components/AuthGate';
+import { useWorkbenchVoice } from './voice/useWorkbenchVoice';
+import { WorkbenchVoiceDock } from './voice/WorkbenchVoiceDock';
 import { formatChartConflictLabel } from './components/desktopSyncHelpers';
 import { NewChartModal } from './NewChartModal';
 import { PatientFormModal } from './components/PatientFormModal';
@@ -336,11 +339,13 @@ export default function App({
   preferences = DEFAULT_PREFERENCES,
   onPreferencesChange,
   onRegisterSyncCallbacks,
+  voiceContext,
 }: {
   headerExtra?: React.ReactNode;
   preferences?: DisplayPreferences;
   onPreferencesChange?: (prefs: DisplayPreferences) => void;
   onRegisterSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void;
+  voiceContext?: VoiceAuthContext;
 }) {
   const { message, modal } = AntdApp.useApp();
   const defaultEntryItemsForNewChart = useCallback(
@@ -408,6 +413,7 @@ export default function App({
     initial?: PatientPayload;
   }>({ open: false, mode: 'create' });
   const [lockMode, setLockMode] = useState<'editor' | 'readonly' | null>(null);
+  const [lockLost, setLockLost] = useState(false);
   const lockRef = useRef<{ patientId: string; mode: 'editor' | 'readonly' } | null>(null);
   const lockRenewRef = useRef<{ patientId: string; promise: Promise<void> } | null>(null);
   const versionRef = useRef<number>(1);
@@ -913,6 +919,7 @@ export default function App({
       }
       lockRef.current = { patientId, mode: 'readonly' };
       setLockMode('readonly');
+      setLockLost(true);
       modal.warning({
         title: '编辑已被其他设备接管',
         content:
@@ -1187,6 +1194,81 @@ export default function App({
   const autoSaveRef = useRef(autoSave);
   useEffect(() => {
     autoSaveRef.current = autoSave;
+  });
+
+  useEffect(() => {
+    if (lockMode === 'editor') setLockLost(false);
+  }, [lockMode, activePatient?.id]);
+
+  const handleVoiceChartCommit = useCallback(
+    (nextChart: ChartData) => {
+      if (!activeChart || activeMergedViewIdRef.current || readOnly) return;
+      const normalized = buildChartData(nextChart, { legacyZeroBlank: false });
+      auditSourceRef.current = 'voice_dsl';
+      dslMetaRef.current = {
+        dsl_version: 2,
+        dsl_source: 'voice',
+      };
+      latestChartDataRef.current = normalized;
+      setCurrentChartData(normalized);
+      setActiveChart((prev) => (prev ? { ...prev, data: normalized } : null));
+      historyPush({
+        data: normalized,
+        chartDate: chartDateRef.current,
+        pra: praInputsRef.current,
+        visibleItems: visibleItemsRef.current,
+      });
+      setSyncData((prev) => ({ data: normalized, token: (prev?.token ?? 0) + 1 }));
+      snapshotRef.current = {
+        data: normalized,
+        boneLossPercent: praInputsRef.current.boneLossPercent,
+        smoking: praInputsRef.current.smoking,
+        smokingCigsPerDay: praInputsRef.current.smokingCigsPerDay ?? null,
+        systemic: praInputsRef.current.systemic,
+        hba1c: praInputsRef.current.hba1c ?? null,
+        chartDate: chartDateRef.current,
+        visibleItems: visibleItemsRef.current,
+      };
+      autoSaveRef.current.update();
+    },
+    [activeChart, historyPush, readOnly]
+  );
+
+  const voiceSaveStatusLabel =
+    autoSave.status === 'saving'
+      ? '保存中'
+      : autoSave.status === 'saved'
+        ? '已保存'
+        : autoSave.status === 'dirty'
+          ? '待保存'
+          : autoSave.status === 'error'
+            ? '保存失败'
+            : autoSave.status === 'conflict'
+              ? '版本冲突'
+              : '';
+
+  const voice = useWorkbenchVoice({
+    available: Boolean(voiceContext?.available),
+    userId: voiceContext?.userId ?? null,
+    hasActiveChart: Boolean(activeChart && !isMergedViewActive),
+    chartId: activeChart && !isMergedViewActive ? activeChart.id : null,
+    latestChartDataRef,
+    readOnly: effectiveReadOnly,
+    readOnlyReason: isMergedViewActive
+      ? '合并视图为只读，无法语音录入'
+      : lockLost
+        ? '编辑锁已被其他设备接管，已转为只读'
+        : readOnly
+          ? '当前患者正由其他会话编辑，已锁定只读'
+          : undefined,
+    lockLost,
+    saveStatusLabel: voiceSaveStatusLabel,
+    onCommitChart: handleVoiceChartCommit,
+    onFlushSave: () => {
+      if (!readOnly && autoSaveRef.current.hasUnsavedChanges()) {
+        void autoSaveRef.current.flushNow();
+      }
+    },
   });
 
   // Warn on close with unsaved changes; release the lock best-effort.
@@ -4245,24 +4327,52 @@ export default function App({
                       </Card>
                     </div>
                   ) : activeChart ? (
-                    <div className="chart-board-wrap">
-                    <Card size="small" loading={loadingChart} className="workspace-card">
-                      <PerioChartWorkspace
-                        key={`${activeChart.id}-${workspaceToken}`}
-                        initialChartData={activeChart.data}
-                        hideRecognize
-                        hideSave
-                        readOnly={readOnly}
-                        invertLingual={preferences.invertLingual}
-                        hideToothChart={preferences.hideToothChart}
-                        visibleItems={visibleItems}
-                        entryOrder={preferences.entryOrder}
-                        savedToken={savedToken}
-                        syncChartData={syncData}
-                        onDirtyChange={handleWorkspaceDirty}
-                        onSave={handleManualSave}
-                      />
-                    </Card>
+                    <div className="chart-voice-split">
+                      <div className="chart-board-wrap">
+                        <Card size="small" loading={loadingChart} className="workspace-card">
+                          <PerioChartWorkspace
+                            key={`${activeChart.id}-${workspaceToken}`}
+                            initialChartData={activeChart.data}
+                            hideRecognize
+                            hideSave
+                            readOnly={readOnly}
+                            invertLingual={preferences.invertLingual}
+                            hideToothChart={preferences.hideToothChart}
+                            visibleItems={visibleItems}
+                            entryOrder={preferences.entryOrder}
+                            savedToken={savedToken}
+                            syncChartData={syncData}
+                            externalCursor={voice.externalCursor}
+                            onManualCursorChange={voice.handleManualCursorChange}
+                            onDirtyChange={handleWorkspaceDirty}
+                            onSave={handleManualSave}
+                          />
+                        </Card>
+                      </div>
+                      {voice.available ? (
+                        <WorkbenchVoiceDock
+                          open={voice.panelOpen}
+                          onClose={() => voice.setPanelOpen(false)}
+                          auditOpen={voice.auditOpen}
+                          onOpenAudit={() => voice.setAuditOpen(true)}
+                          onCloseAudit={() => voice.setAuditOpen(false)}
+                          auditStore={voice.auditStore}
+                          model={voice.panelModel}
+                          samplesRef={voice.waveformSamplesRef}
+                          lastSampleAtRef={voice.waveformLastAtRef}
+                          privacyModalOpen={voice.privacyModalOpen}
+                          onConfirmPrivacy={voice.confirmPrivacyAndStart}
+                          onCancelPrivacy={voice.cancelPrivacyModal}
+                          isDesktop={isDesktopApp}
+                          onStart={voice.startVoice}
+                          onPause={voice.pauseVoice}
+                          onResume={voice.resumeVoice}
+                          onEnd={voice.endVoice}
+                          onUndo={voice.undoVoice}
+                          onConfirmPending={voice.confirmPending}
+                          onCancelPending={voice.cancelPending}
+                        />
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -4274,6 +4384,19 @@ export default function App({
                           style={{ top: floatTopOffset }}
                           ref={floatActionsTopRef}
                         >
+                          {voice.available && !readOnly ? (
+                            <Tooltip placement="left" title="语音录入（Alt+V）">
+                              <button
+                                type="button"
+                                className={`float-icon-btn${voice.panelOpen ? ' on' : ''}`}
+                                aria-label="语音录入"
+                                aria-pressed={voice.panelOpen}
+                                onClick={voice.toggleVoicePanel}
+                              >
+                                <AudioOutlined />
+                              </button>
+                            </Tooltip>
+                          ) : null}
                           {!readOnly ? (
                             <Tooltip placement="left" title="DSL 快速录入（临床模式）">
                               <button

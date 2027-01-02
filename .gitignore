@@ -22,3 +22,7 @@ extensions/*/build/
 
 # Website raw video source clips (Flow originals kept outside git)
 apps/website/assets-src/
+
+# Offline voice models (on-demand download to userData, never committed)
+*.onnx
+voice-models/

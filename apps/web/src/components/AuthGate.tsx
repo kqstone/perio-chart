@@ -61,6 +61,8 @@ import {
 } from './DesktopSync';
 import { useDesktopSync, type DesktopSyncController } from './useDesktopSync';
 import { normalizeDisplayPreferences, preferencesEqual } from './desktopSyncHelpers';
+import { VoiceSettingsSection } from '../voice/VoiceSettingsSection';
+import { VOICE_OPEN_SETTINGS_EVENT } from '../voice/useWorkbenchVoice';
 import {
   DEFAULT_PREFERENCES,
   loadPreferences,
@@ -74,6 +76,18 @@ export interface DesktopSyncCallbacks {
     conflict: SyncConflictItem,
     target: 'original' | 'copy'
   ) => Promise<void> | void;
+}
+
+export interface VoiceAuthContext {
+  userId: string | null;
+  available: boolean;
+  webQuota?: {
+    dailyLimitSeconds: number;
+    dailyUsedSeconds: number;
+    dailyRemainingSeconds: number;
+    maxSessionSeconds: number;
+    idleTimeoutSeconds: number;
+  } | null;
 }
 
 const CONSENT_TEXT = (
@@ -111,6 +125,7 @@ function UserMenu({
   onUserChange,
   onRequestChangePassword,
   desktopSync,
+  voiceContext,
 }: {
   user: AuthUser;
   preferences: DisplayPreferences;
@@ -119,9 +134,20 @@ function UserMenu({
   onUserChange: (user: AuthUser) => void;
   onRequestChangePassword?: () => void;
   desktopSync?: DesktopSyncController;
+  voiceContext?: VoiceAuthContext;
 }) {
   const { message, modal } = AntdApp.useApp();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'preferences' | 'voice'>('preferences');
+
+  useEffect(() => {
+    const onOpenVoice = () => {
+      setSettingsInitialTab('voice');
+      setSettingsOpen(true);
+    };
+    window.addEventListener(VOICE_OPEN_SETTINGS_EVENT, onOpenVoice);
+    return () => window.removeEventListener(VOICE_OPEN_SETTINGS_EVENT, onOpenVoice);
+  }, []);
 
   const openChangePassword = () => {
     if (onRequestChangePassword) {
@@ -269,7 +295,19 @@ function UserMenu({
           username={user.username}
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
-          onClose={() => setSettingsOpen(false)}
+          initialTab={settingsInitialTab}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitialTab('preferences');
+          }}
+          voiceContent={
+            voiceContext?.available ? (
+              <VoiceSettingsSection
+                userId={voiceContext.userId}
+                webQuota={voiceContext.webQuota}
+              />
+            ) : undefined
+          }
           extensionsContent={isDesktopApp ? <DesktopDslExtensionsCard /> : undefined}
           developerContent={
             desktopSync ? <DesktopDeveloperSettings controller={desktopSync} /> : undefined
@@ -658,7 +696,8 @@ function DesktopAuthShell({
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
     registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
-    onPreferencesChange?: (prefs: DisplayPreferences) => void
+    onPreferencesChange?: (prefs: DisplayPreferences) => void,
+    voiceContext?: VoiceAuthContext
   ) => React.ReactNode;
 }) {
   const { message, modal } = AntdApp.useApp();
@@ -770,11 +809,13 @@ function DesktopAuthShell({
             onLogout={onLogout}
             onRequestChangePassword={openChangePassword}
             desktopSync={syncController}
+            voiceContext={{ userId: user.id, available: true }}
           />
         </>,
         preferences,
         registerSyncCallbacks,
-        onPreferencesChange
+        onPreferencesChange,
+        { userId: user.id, available: true }
       )}
       <DesktopSyncOverlay
         controller={syncController}
@@ -815,7 +856,8 @@ export default function AuthGate({
     headerExtra: React.ReactNode,
     preferences: DisplayPreferences,
     registerSyncCallbacks?: (callbacks: DesktopSyncCallbacks | null) => void,
-    onPreferencesChange?: (prefs: DisplayPreferences) => void
+    onPreferencesChange?: (prefs: DisplayPreferences) => void,
+    voiceContext?: VoiceAuthContext
   ) => React.ReactNode;
 }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);

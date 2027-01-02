@@ -47,7 +47,7 @@ function assertTrustedSyncSender(event) {
 // so a compromised or bypassed renderer still cannot reach the data.
 export function createIpcHandlers(
   store,
-  { printPreview, consumePendingOpen, syncAuth, syncEngine, dslExtManager, pickPdslxFile } = {}
+  { printPreview, consumePendingOpen, syncAuth, syncEngine, dslExtManager, pickPdslxFile, voiceAsrManager } = {}
 ) {
   const guarded = (fn) => (...args) => {
     store.auth.requireAuth();
@@ -87,6 +87,15 @@ export function createIpcHandlers(
     return fn(event, ...rest);
   };
 
+  const voiceGuarded = (fn) => (event, ...rest) => {
+    const user = store.auth.requireAuth();
+    assertTrustedSyncSender(event);
+    if (!voiceAsrManager) {
+      throw makeError('VOICE_UNAVAILABLE', '语音模块未初始化');
+    }
+    return fn(user, event, ...rest);
+  };
+
   const startEngineAfterAuth = (result) => {
     void syncEngine?.start?.();
     return result;
@@ -104,6 +113,7 @@ export function createIpcHandlers(
       Promise.resolve(store.authLogin(idOrUsername, password)).then(startEngineAfterAuth),
 
     'perio:authLogout': guarded(() => {
+      voiceAsrManager?.stopSync?.();
       syncEngine?.stop?.();
       return store.authLogout();
     }),
@@ -111,6 +121,7 @@ export function createIpcHandlers(
       store.authChangePassword(current, next)
     ),
     'perio:authDeleteUser': guarded((_e, password) => {
+      voiceAsrManager?.stopSync?.();
       syncEngine?.stop?.();
       return store.authDeleteUser(password);
     }),
@@ -283,6 +294,41 @@ export function createIpcHandlers(
     // request is only handed to a logged-in workbench.
     handlers['perio:consumePendingOpen'] = guarded(() => consumePendingOpen());
   }
+  if (voiceAsrManager) {
+    // Voice ASR channels: login-gated + trusted local file: sender.
+    // API keys and OAuth tokens are NEVER returned over IPC.
+    handlers['perio:voiceStatus'] = voiceGuarded((user, _e, options) =>
+      voiceAsrManager.getStatus(String(user.id), options || {})
+    );
+    handlers['perio:voiceSetApiKey'] = voiceGuarded((user, _e, apiKey) =>
+      voiceAsrManager.setApiKey(String(user.id), apiKey)
+    );
+    handlers['perio:voiceSetChannelMode'] = voiceGuarded((user, _e, mode) =>
+      voiceAsrManager.setChannelMode(String(user.id), mode)
+    );
+    handlers['perio:voiceModelDownload'] = voiceGuarded(() =>
+      voiceAsrManager.downloadModel()
+    );
+    handlers['perio:voiceModelCancel'] = voiceGuarded(() =>
+      voiceAsrManager.cancelModelDownload()
+    );
+    handlers['perio:voiceModelDelete'] = voiceGuarded(() =>
+      voiceAsrManager.deleteModel()
+    );
+    handlers['perio:voiceAsrStart'] = voiceGuarded((user, _e, options) =>
+      voiceAsrManager.start(String(user.id), options || {})
+    );
+    handlers['perio:voiceAsrPause'] = voiceGuarded(() =>
+      voiceAsrManager.pause()
+    );
+    handlers['perio:voiceAsrStop'] = voiceGuarded(() =>
+      voiceAsrManager.stop()
+    );
+    handlers['perio:voiceAsrSetEchoGated'] = voiceGuarded((_user, _e, gated) => {
+      voiceAsrManager.setEchoGated(Boolean(gated));
+      return { ok: true };
+    });
+  }
   if (printPreview) {
     handlers['print-preview'] = guarded((event, meta) => printPreview(event, meta));
   }
@@ -292,5 +338,16 @@ export function createIpcHandlers(
 export function registerIpc(ipcMain, store, options) {
   for (const [channel, handler] of Object.entries(createIpcHandlers(store, options))) {
     ipcMain.handle(channel, handler);
+  }
+  if (options?.voiceAsrManager && typeof ipcMain.on === 'function') {
+    ipcMain.on('perio:voiceAsrPcm', (event, pcmChunk) => {
+      try {
+        store.auth.requireAuth();
+        assertTrustedSyncSender(event);
+        options.voiceAsrManager.feedPcm(pcmChunk);
+      } catch {
+        // Drop unauthorized or untrusted PCM frames silently.
+      }
+    });
   }
 }

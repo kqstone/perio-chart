@@ -23,7 +23,7 @@ test('migration v11 adds smoking_cigs_per_day and hba1c on upgrade from v10', ()
     }
     raw.close();
 
-    assert.equal(LATEST_VERSION, 11);
+    assert.ok(LATEST_VERSION >= 11);
     const store = openStore({ dataDir: dir });
     try {
       const cols = store.db.prepare('PRAGMA table_info(charts)').all().map((c) => c.name);

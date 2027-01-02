@@ -8,6 +8,7 @@ import {
 import {
   AppstoreAddOutlined,
   ArrowLeftOutlined,
+  AudioOutlined,
   CloudServerOutlined,
   InfoCircleOutlined,
   RightOutlined,
@@ -17,7 +18,7 @@ import {
 import type { DisplayPreferences } from '../preferences';
 import EntryOrderSettingsCard from './EntryOrderSettingsCard';
 
-type SettingsTab = 'account' | 'preferences' | 'extensions' | 'developer' | 'about';
+type SettingsTab = 'account' | 'preferences' | 'voice' | 'extensions' | 'developer' | 'about';
 
 const PERIO_ITEM_NAMES: Record<PerioItem, string> = {
   pd: '探诊深度',
@@ -61,6 +62,14 @@ const BASE_TABS: SettingsTabItem[] = [
     color: '#722ed1',
   },
 ];
+
+const VOICE_TAB: SettingsTabItem = {
+  key: 'voice',
+  label: '语音录入',
+  desc: '语音识别通道、离线模型、播报与本机审计',
+  icon: <AudioOutlined />,
+  color: '#0f766e',
+};
 
 const EXTENSIONS_TAB: SettingsTabItem = {
   key: 'extensions',
@@ -110,26 +119,34 @@ export default function SettingsPage({
   preferences,
   onPreferencesChange,
   accountContent,
+  voiceContent,
   extensionsContent,
   developerContent,
+  initialTab,
   onClose,
 }: {
   username: string;
   preferences: DisplayPreferences;
   onPreferencesChange: (prefs: DisplayPreferences) => void;
   accountContent: React.ReactNode;
+  voiceContent?: React.ReactNode;
   extensionsContent?: React.ReactNode;
   developerContent?: React.ReactNode;
+  initialTab?: SettingsTab;
   onClose: () => void;
 }) {
   const tabs: SettingsTabItem[] = [
     BASE_TABS[0],
     BASE_TABS[1],
+    ...(voiceContent ? [VOICE_TAB] : []),
     ...(extensionsContent ? [EXTENSIONS_TAB] : []),
     ...(developerContent ? [DEVELOPER_TAB] : []),
     BASE_TABS[2],
   ];
-  const [tab, setTab] = useState<SettingsTab>('preferences');
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    if (initialTab && tabs.some((t) => t.key === initialTab)) return initialTab;
+    return 'preferences';
+  });
   // Mobile only: false = grouped list, true = sub-page (CSS ignores on desktop).
   const [mobileDetail, setMobileDetail] = useState(false);
   const active = tabs.find((t) => t.key === tab) ?? tabs[1];
@@ -185,6 +202,8 @@ export default function SettingsPage({
 
           {tab === 'account' ? (
             <div className="settings-card">{accountContent}</div>
+          ) : tab === 'voice' && voiceContent ? (
+            voiceContent
           ) : tab === 'extensions' && extensionsContent ? (
             extensionsContent
           ) : tab === 'developer' && developerContent ? (

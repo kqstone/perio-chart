@@ -257,6 +257,8 @@ export interface AuthConfig {
   requireApproval: boolean;
   emailCodeRequired?: boolean;
   emailCodeAvailable?: boolean;
+  /** Server-side Web ASR relay availability (D9A: hides Web voice entry when false). */
+  voiceAsrAvailable?: boolean;
   /** Desktop local multi-user accounts (Electron only). */
   desktop?: boolean;
   hasUser?: boolean;

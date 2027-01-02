@@ -13,12 +13,13 @@ const tree = (
   <ConfigProvider locale={zhCN} theme={{ token: { colorPrimary: '#0d9488', borderRadius: 8 } }}>
     <AntdApp>
       <AuthGate>
-        {(headerExtra, preferences, registerSyncCallbacks, onPreferencesChange) => (
+        {(headerExtra, preferences, registerSyncCallbacks, onPreferencesChange, voiceContext) => (
           <App
             headerExtra={headerExtra}
             preferences={preferences}
             onPreferencesChange={onPreferencesChange}
             onRegisterSyncCallbacks={registerSyncCallbacks}
+            voiceContext={voiceContext}
           />
         )}
       </AuthGate>
