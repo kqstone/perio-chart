@@ -42,12 +42,6 @@
   <img src="apps/website/public/videos/promo.webp" alt="PerioChart 宣传片（48 秒，真实录入跟随、字幕与背景音乐）" width="760" />
 </p>
 
-<p align="center">
-  ▶ <a href="apps/website/public/videos/promo.mp4"><strong>仓库 MP4 原片（48 秒 · 字幕与背景音乐）</strong></a>
-</p>
-
-*上方为宣传片动图预览（无声循环）；完整版含旁白、字幕与背景音乐，见 MP4 原片。画面均为虚拟病例。*
-
 ## 功能
 
 - 全口 32 颗牙、每牙六位点录入：PD（0–19 mm）、GM（-19–19 mm）、BOP、PI、MOB（0–3）、FURC（0–4）、牙型（缺失、种植等），行标签悬停显示英文全称。录入游标实时高亮整牙列与当前指标行，支持自定义录入走位顺序。空不等于 0：未录入/未检查状态统一为 `null`，与明确录入的 `0` 或已查阴性严格区分。界面缩写与数据字段的对应：GM 存 `recession_buccal/lingual`、PI 存 `plaque`、MOB 存 `mobility`、FURC 存 `furcation_buccal/lingual`，字段名不变。
