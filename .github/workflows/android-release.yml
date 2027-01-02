@@ -50,6 +50,10 @@ env:
 
 jobs:
   build-apk:
+    # Voice APK is shielded by default: variant=voice only builds when the
+    # repo variable VOICE_ENABLED is explicitly 'true'. The standard
+    # （辅助录入） APK always builds.
+    if: inputs.variant != 'voice' || vars.VOICE_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
