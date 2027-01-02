@@ -410,3 +410,96 @@ export const measureArchColumn = (
     }),
   };
 };
+
+export interface HorizontalScrollTargetInput {
+  cellLeft: number;
+  cellWidth: number;
+  scrollLeft: number;
+  clientWidth: number;
+  scrollWidth: number;
+  labelWidth: number;
+  padding?: number;
+}
+
+/**
+ * Pure static-coordinate helper for keeping a cursor tooth column inside the
+ * horizontal scroll container's unobstructed area (right of the sticky label
+ * column). Returns the new scrollLeft, or null when no scroll is needed.
+ */
+export function computeHorizontalScrollTarget(
+  input: HorizontalScrollTargetInput,
+): number | null {
+  const {
+    cellLeft,
+    cellWidth,
+    scrollLeft,
+    clientWidth,
+    scrollWidth,
+    labelWidth,
+    padding = 8,
+  } = input;
+
+  if (scrollWidth <= clientWidth + 1) return null;
+
+  const safeLabelWidth = Math.max(0, labelWidth);
+  const availWidth = clientWidth - safeLabelWidth;
+  if (availWidth <= 0) return null;
+
+  const safeCellWidth = Math.max(0, cellWidth);
+  const cellRight = cellLeft + safeCellWidth;
+  const effPad = availWidth >= safeCellWidth + padding * 2 ? padding : 0;
+
+  const visibleLeft = scrollLeft + safeLabelWidth + effPad;
+  const visibleRight = scrollLeft + clientWidth - effPad;
+
+  let target = scrollLeft;
+  if (cellLeft < visibleLeft) {
+    target = cellLeft - safeLabelWidth - effPad;
+  } else if (cellRight > visibleRight) {
+    target = cellRight - clientWidth + effPad;
+  } else {
+    return null;
+  }
+
+  const maxScroll = Math.max(0, scrollWidth - clientWidth);
+  target = Math.max(0, Math.min(maxScroll, target));
+  if (Math.abs(target - scrollLeft) < 1) return null;
+  return target;
+}
+
+/**
+ * Instantly scroll the board's horizontal scroller so the cursor's full tooth
+ * column is visible clear of the sticky left label column. Uses static layout
+ * offsets (offsetLeft/offsetWidth) to avoid mid-scroll jitter.
+ */
+export function ensureCursorToothVisible(
+  scrollerEl: HTMLElement | null,
+  rowEl: HTMLElement | null,
+  fdi: number,
+  hideRowLabels: boolean,
+  padding = 8,
+): boolean {
+  if (!scrollerEl || !rowEl) return false;
+  if (scrollerEl.scrollWidth <= scrollerEl.clientWidth + 1) return false;
+
+  const teethEl = rowEl.querySelector<HTMLElement>('.perio-arch-row-teeth');
+  const toothCell = teethEl?.querySelector<HTMLElement>(`.perio-tooth-cell[data-fdi="${fdi}"]`);
+  if (!teethEl || !toothCell) return false;
+
+  const labelEl = hideRowLabels ? null : rowEl.querySelector<HTMLElement>('.perio-arch-row-label');
+  const labelWidth = labelEl ? labelEl.offsetWidth : 0;
+
+  const target = computeHorizontalScrollTarget({
+    cellLeft: teethEl.offsetLeft + toothCell.offsetLeft,
+    cellWidth: toothCell.offsetWidth,
+    scrollLeft: scrollerEl.scrollLeft,
+    clientWidth: scrollerEl.clientWidth,
+    scrollWidth: scrollerEl.scrollWidth,
+    labelWidth,
+    padding,
+  });
+
+  if (target === null) return false;
+  scrollerEl.scrollLeft = target;
+  return true;
+}

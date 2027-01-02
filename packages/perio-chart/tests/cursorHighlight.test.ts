@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { getArchRowSpecs } from '../src/boardRows';
 import {
@@ -6,7 +9,9 @@ import {
   computeCursorFramePath,
   computeCursorRectPath,
   computeCursorUnionPath,
+  computeHorizontalScrollTarget,
   cursorOutlineCacheKey,
+  ensureCursorToothVisible,
   resolveCursorTargetFromElement,
   shouldClearCursorOnFocusOut,
 } from '../src/cursorHighlight';
@@ -337,5 +342,254 @@ describe('resolveCursorTargetFromElement & shouldClearCursorOnFocusOut', () => {
     const outside = makeMockElement({ inBoard: false });
     expect(shouldClearCursorOnFocusOut(outside.el, outside.boardEl)).toBe(true);
     expect(shouldClearCursorOnFocusOut(null, outside.boardEl)).toBe(true);
+  });
+});
+
+function extractCssRule(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = css.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`));
+  return match ? match[1] : '';
+}
+
+describe('classic depth overlay layering (Bug 1 regression)', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const css = readFileSync(resolve(here, '../src/PerioChart.css'), 'utf8');
+
+  it('keeps .depth-line-overlay below sticky row labels without altering cursor/focus z-index', () => {
+    const overlayRule = extractCssRule(css, '.depth-line-overlay');
+    const labelRule = extractCssRule(css, '.perio-arch-row-label');
+    const unionRule = extractCssRule(css, '.perio-cursor-union');
+
+    const overlayZ = Number(overlayRule.match(/z-index:\s*(\d+)/)?.[1]);
+    const labelZ = Number(labelRule.match(/z-index:\s*(\d+)/)?.[1]);
+    const unionZ = Number(unionRule.match(/z-index:\s*(\d+)/)?.[1]);
+
+    expect(overlayZ).toBe(1);
+    expect(labelZ).toBe(3);
+    expect(overlayZ).toBeLessThan(labelZ);
+    expect(overlayRule).toMatch(/overflow:\s*visible/);
+    expect(unionZ).toBe(3);
+    expect(css).toMatch(/\.perio-cursor-active-cell[\s\S]*?z-index:\s*4;/);
+  });
+});
+
+describe('computeHorizontalScrollTarget (Bug 2 regression)', () => {
+  it('returns null when container does not overflow horizontally', () => {
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 80,
+        cellWidth: 50,
+        scrollLeft: 0,
+        clientWidth: 900,
+        scrollWidth: 880,
+        labelWidth: 80,
+      }),
+    ).toBeNull();
+  });
+
+  it('returns null when full tooth column is already inside the safe area', () => {
+    // visibleLeft = 100 + 80 + 8 = 188, visibleRight = 100 + 500 - 8 = 592
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 200,
+        cellWidth: 50,
+        scrollLeft: 100,
+        clientWidth: 500,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBeNull();
+  });
+
+  it('scrolls left to clear desktop sticky label width (80px) plus padding', () => {
+    // cellLeft = 180 is inside [scrollLeft=150, scrollLeft+label=230] (occluded by label)
+    // target = 180 - 80 - 8 = 92
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 180,
+        cellWidth: 50,
+        scrollLeft: 150,
+        clientWidth: 500,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBe(92);
+  });
+
+  it('scrolls left using dynamic mobile label width (48px)', () => {
+    // target = 180 - 48 - 8 = 124
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 180,
+        cellWidth: 50,
+        scrollLeft: 150,
+        clientWidth: 400,
+        scrollWidth: 850,
+        labelWidth: 48,
+      }),
+    ).toBe(124);
+  });
+
+  it('does not deduct label width when hideRowLabels (labelWidth=0)', () => {
+    // visibleLeft = 150 + 0 + 8 = 158; cellLeft = 180 is already visible
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 180,
+        cellWidth: 50,
+        scrollLeft: 150,
+        clientWidth: 500,
+        scrollWidth: 900,
+        labelWidth: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it('scrolls right when full tooth column overflows past the right edge', () => {
+    // visibleRight = 0 + 400 - 8 = 392; cellRight = 430 -> target = 430 - 400 + 8 = 38
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 380,
+        cellWidth: 50,
+        scrollLeft: 0,
+        clientWidth: 400,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBe(38);
+  });
+
+  it('clamps target to [0, scrollWidth - clientWidth] and ignores sub-pixel deltas', () => {
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 80,
+        cellWidth: 50,
+        scrollLeft: 20,
+        clientWidth: 400,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBe(0);
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 850,
+        cellWidth: 50,
+        scrollLeft: 400,
+        clientWidth: 400,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBe(500);
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 88,
+        cellWidth: 50,
+        scrollLeft: 0.4,
+        clientWidth: 400,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBeNull();
+  });
+
+  it('drops padding on ultra-narrow viewports and left-aligns without bouncing', () => {
+    // availWidth = 120 - 80 = 40 < 50 -> effPad = 0, target = 180 - 80 = 100
+    expect(
+      computeHorizontalScrollTarget({
+        cellLeft: 180,
+        cellWidth: 50,
+        scrollLeft: 150,
+        clientWidth: 120,
+        scrollWidth: 900,
+        labelWidth: 80,
+      }),
+    ).toBe(100);
+  });
+});
+
+describe('ensureCursorToothVisible', () => {
+  function makeMockScroller(opts: {
+    scrollLeft: number;
+    clientWidth: number;
+    scrollWidth: number;
+    labelWidth: number;
+    teethOffsetLeft: number;
+    toothOffsetLeft: number;
+    toothWidth: number;
+  }) {
+    let scrollWrites = 0;
+    let currentScrollLeft = opts.scrollLeft;
+    const scrollerEl = {
+      get scrollLeft() {
+        return currentScrollLeft;
+      },
+      set scrollLeft(v: number) {
+        scrollWrites += 1;
+        currentScrollLeft = v;
+      },
+      clientWidth: opts.clientWidth,
+      scrollWidth: opts.scrollWidth,
+    } as unknown as HTMLElement;
+
+    const toothCell = {
+      offsetLeft: opts.toothOffsetLeft,
+      offsetWidth: opts.toothWidth,
+    } as unknown as HTMLElement;
+
+    const teethEl = {
+      offsetLeft: opts.teethOffsetLeft,
+      querySelector: (sel: string) => (sel.includes('data-fdi="16"') ? toothCell : null),
+    } as unknown as HTMLElement;
+
+    const labelEl = {
+      offsetWidth: opts.labelWidth,
+    } as unknown as HTMLElement;
+
+    const rowEl = {
+      querySelector: (sel: string) => {
+        if (sel === '.perio-arch-row-teeth') return teethEl;
+        if (sel === '.perio-arch-row-label') return labelEl;
+        return null;
+      },
+    } as unknown as HTMLElement;
+
+    return {
+      scrollerEl,
+      rowEl,
+      getScrollWrites: () => scrollWrites,
+      getScrollLeft: () => currentScrollLeft,
+    };
+  }
+
+  it('scrolls occluded tooth clear of the sticky label using static offsets', () => {
+    const mock = makeMockScroller({
+      scrollLeft: 200,
+      clientWidth: 500,
+      scrollWidth: 900,
+      labelWidth: 80,
+      teethOffsetLeft: 80,
+      toothOffsetLeft: 150, // cellLeft = 230, occluded by [200, 280]
+      toothWidth: 50,
+    });
+    expect(ensureCursorToothVisible(mock.scrollerEl, mock.rowEl, 16, false)).toBe(true);
+    expect(mock.getScrollLeft()).toBe(142); // 230 - 80 - 8
+    expect(mock.getScrollWrites()).toBe(1);
+
+    // Calling again once visible performs 0 scrollLeft writes (no jitter)
+    expect(ensureCursorToothVisible(mock.scrollerEl, mock.rowEl, 16, false)).toBe(false);
+    expect(mock.getScrollWrites()).toBe(1);
+  });
+
+  it('ignores label width when hideRowLabels is true', () => {
+    const mock = makeMockScroller({
+      scrollLeft: 200,
+      clientWidth: 500,
+      scrollWidth: 900,
+      labelWidth: 80,
+      teethOffsetLeft: 0,
+      toothOffsetLeft: 210, // cellLeft = 210 >= 200 + 0 + 8
+      toothWidth: 50,
+    });
+    expect(ensureCursorToothVisible(mock.scrollerEl, mock.rowEl, 16, true)).toBe(false);
+    expect(mock.getScrollWrites()).toBe(0);
   });
 });
