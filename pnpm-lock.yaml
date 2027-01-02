@@ -139,6 +139,9 @@ importers:
       '@kqstone/perio-chart':
         specifier: workspace:*
         version: link:../../packages/perio-chart
+      '@kqstone/perio-voice':
+        specifier: workspace:*
+        version: link:../../packages/perio-voice
       antd:
         specifier: ^6.3.6
         version: 6.7.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
