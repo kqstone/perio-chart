@@ -144,7 +144,7 @@ import { PraDetail, PraOverallBadge } from './components/PraPanel';
 import { PraInputsForm } from './components/PraInputsForm';
 import { SaveStatusBadge } from './components/SaveStatusBadge';
 import { WorkbenchInsightsDock } from './components/WorkbenchInsightsDock';
-import { CurrentStatsPanel, MetricsChangeTab, type StatsRow } from './components/StatsTrends';
+import { MetricsChangeTab, type StatsRow } from './components/StatsTrends';
 import {
   closePraDock,
   closeStatsDock,
@@ -1116,13 +1116,6 @@ export default function App({
       return {};
     },
   });
-  const chartDirty =
-    autoSave.status === 'dirty' ||
-    autoSave.status === 'saving' ||
-    autoSave.status === 'retrying' ||
-    autoSave.status === 'error' ||
-    autoSave.status === 'conflict';
-
   // Feed every draft change into the auto-saver.
   useEffect(() => {
     if (!activeChart || readOnly || activeMergedViewId) return;
